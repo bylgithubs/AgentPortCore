@@ -14,9 +14,8 @@ from pathlib import Path
 try:
     from watchdog.events import FileSystemEventHandler
     from watchdog.observers import Observer
-except ImportError:
-    print("watchdog not installed. Run: pip install watchdog")
-    sys.exit(1)
+except ImportError as e:
+    raise ImportError("watchdog not installed. Run: uv pip install watchdog") from e
 
 
 AGENT_MARKER_FILES = {"manifest.py", "__init__.py"}
