@@ -35,6 +35,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   lg-pg-worker:
     build:
@@ -54,7 +60,31 @@ services:
       postgres:
         condition: service_healthy
       lg-pg-api:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  deepagents:
+    build:
+      context: .
+      dockerfile: engines/deepagents/Dockerfile
+    environment:
+      DEEPAGENTS_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
+      DEEPAGENTS_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
+      DEEPAGENTS_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-flash}
+      DEEPAGENTS_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8003/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   product-a:
     build:
@@ -62,17 +92,26 @@ services:
       dockerfile: apps/product_a/Dockerfile
     environment:
       AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
-      AGENTMESH_ENGINE_URL: http://lg-pg-api:8001
       AGENTMESH_PROCESS_ROLE: api
       AGENTMESH_SCHEDULER_MODE: local
       AGENTMESH_EVENT_BUS_BACKEND: memory
+      AGENTMESH_ENGINES_MAP: '{"langgraph_pg":"http://lg-pg-api:8001","deepagents":"http://deepagents:8003"}'
+      AGENTMESH_DEFAULT_ENGINE_SLUG: langgraph_pg
     ports:
       - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
       lg-pg-api:
-        condition: service_started
+        condition: service_healthy
+      deepagents:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   frontend:
     build:
@@ -84,8 +123,55 @@ services:
     ports:
       - "80:80"
     depends_on:
-      - lg-pg-api
-      - product-a
+      lg-pg-api:
+        condition: service_healthy
+      deepagents:
+        condition: service_healthy
+      product-a:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    depends_on:
+      lg-pg-api:
+        condition: service_healthy
+      deepagents:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  grafana:
+    image: grafana/grafana:11.6
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: agentmesh
+    volumes:
+      - ./deploy/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/agentmesh.json:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
 volumes:
   pgdata:
+  prometheus_data:

@@ -1,11 +1,26 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Response
 
+from agentmesh.engines.deepagents.infrastructure.execution.runtime import get_runtime
 from agentmesh.engines.deepagents.server.routers import agent, health, run
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    runtime = await get_runtime()
+    await runtime.start()
+    try:
+        yield
+    finally:
+        await runtime.stop()
+
 
 app = FastAPI(
     title="AgentMesh DeepAgents Engine API",
     description="Lightweight LangChain-based Engine for AgentMesh",
-    version="0.1.0",
+    version="0.2.0",
+    lifespan=lifespan,
 )
 
 app.include_router(run.router, prefix="/api/v1", tags=["runs"])

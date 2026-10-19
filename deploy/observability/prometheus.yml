@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - "alerting-rules.yml"
+
+scrape_configs:
+  - job_name: "langgraph-pg-engine"
+    static_configs:
+      - targets: ["lg-pg-api:8001"]
+    metrics_path: "/metrics"
+
+  - job_name: "deepagents-engine"
+    static_configs:
+      - targets: ["deepagents:8003"]
+    metrics_path: "/metrics"
+
+  - job_name: "product-a"
+    static_configs:
+      - targets: ["product-a:8080"]
+    metrics_path: "/metrics"

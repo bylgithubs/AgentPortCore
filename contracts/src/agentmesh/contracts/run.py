@@ -19,6 +19,7 @@ class RunRequest(BaseModel):
     conversation_thread_id: str = Field(..., description="会话线程 ID，同 thread_id 的 Run 串行执行")
     uid: str = Field(..., description="用户 ID")
     agent_slug: str = Field(..., description="要执行的 Agent slug")
+    engine_slug: str | None = Field(default=None, description="指定执行引擎；None 由 Gateway/Registry 决定")
     input: dict[str, Any] = Field(default_factory=dict, description="Run 输入")
     project_id: int | None = None
     runtime_scope_id: str | None = None

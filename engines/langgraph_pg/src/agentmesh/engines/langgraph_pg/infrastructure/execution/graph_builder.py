@@ -108,6 +108,29 @@ class ManifestGraphBuilder:
 
             return pass_node
 
+        if node_type == "tool":
+            tool_name = node_def.get("tool_name", "")
+            tools_registry = node_def.get("_tools_registry") or {}
+
+            async def tool_node(state: dict) -> dict:
+                tool_fn = tools_registry.get(tool_name)
+                if tool_fn is None:
+                    logger.warning(f"Tool '{tool_name}' not found in registry")
+                    return state
+                try:
+                    existing = state.get("messages", [])
+                    user_input = state.get("user_input", "") or ""
+                    result = tool_fn(user_input) if not hasattr(tool_fn, "ainvoke") else await tool_fn.ainvoke({"input": user_input})
+                    from langchain_core.messages import ToolMessage
+
+                    tool_msg = ToolMessage(content=str(result), tool_call_id=f"tc_{tool_name}")
+                    return {"messages": [*existing, tool_msg]}
+                except Exception as e:
+                    logger.error(f"Tool '{tool_name}' error: {e}")
+                    return state
+
+            return tool_node
+
         async def unknown_node(state: dict) -> dict:
             logger.warning(f"Unknown node type: {node_type}")
             return state

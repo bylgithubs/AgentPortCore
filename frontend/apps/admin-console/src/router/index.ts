@@ -1,8 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Dashboard from '../views/Dashboard.vue'
-import Runs from '../views/Runs.vue'
-import Agents from '../views/Agents.vue'
-import Metrics from '../views/Metrics.vue'
+
+const Dashboard = () => import('../views/Dashboard.vue')
+const Runs = () => import('../views/Runs.vue')
+const Agents = () => import('../views/Agents.vue')
+const Metrics = () => import('../views/Metrics.vue')
 
 const router = createRouter({
   history: createWebHistory(),

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +38,12 @@ class Settings(BaseSettings):
 
     ENGINE_URL: str = "http://localhost:8001"
     ENGINE_SLUG: str = "langgraph_pg"
+
+    ENGINES_MAP: dict[str, str] = {
+        "langgraph_pg": "http://localhost:8001",
+        "deepagents": "http://localhost:8003",
+    }
+    DEFAULT_ENGINE_SLUG: str = "langgraph_pg"
 
 
 _settings: Settings | None = None

@@ -1,56 +1,51 @@
 from agentmesh.contracts.run import RunRequest, RunResponse, RunSummary
+from agentmesh.engines.langgraph_pg.infrastructure.engine_adapter import LangGraphPgEngineAdapter
 from agentmesh.engines.langgraph_pg.application.deps import get_event_bus, get_run_repository
-from agentmesh.engines.langgraph_pg.application.use_cases.cancel_run import CancelRunUseCase
-from agentmesh.engines.langgraph_pg.application.use_cases.create_run import CreateRunUseCase
 from agentmesh.engines.langgraph_pg.infrastructure.postgres.models import RunEvent
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
 router = APIRouter()
+_adapter = LangGraphPgEngineAdapter()
 
 
 @router.post("/runs", response_model=RunResponse)
 async def create_run(request: RunRequest):
     try:
-        use_case = CreateRunUseCase()
-        result = await use_case.execute(request)
-        return RunResponse(**result)
+        return await _adapter.create_run(request)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/runs/{run_id}", response_model=RunResponse)
 async def get_run(run_id: str):
-    repo = get_run_repository()
-    run = await repo.get_run(run_id)
-    if not run:
-        raise HTTPException(status_code=404, detail="Run not found")
-    return RunResponse(**run)
+    try:
+        return await _adapter.get_run(run_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 @router.get("/runs", response_model=list[RunSummary])
 async def list_runs(thread_id: str, limit: int = 50):
-    repo = get_run_repository()
-    runs = await repo.list_runs_by_thread(thread_id, limit)
-    return [
-        RunSummary(
-            id=r["id"],
-            conversation_thread_id=r["conversation_thread_id"],
-            agent_slug=r["agent_slug"],
-            status=r["status"],
-            attempt_count=r.get("attempt_count", 0),
-            created_at=r.get("created_at", ""),
-        )
-        for r in runs
-    ]
+    return await _adapter.list_runs(thread_id, limit)
 
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, reason: str | None = None):
-    use_case = CancelRunUseCase()
-    await use_case.execute(run_id, reason)
-    return {"status": "cancellation_requested", "run_id": run_id}
+    try:
+        await _adapter.cancel_run(run_id, reason)
+        return {"status": "cancellation_requested", "run_id": run_id}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.post("/runs/{run_id}/resume")
+async def resume_run(run_id: str, checkpoint_id: str | None = None):
+    try:
+        return await _adapter.resume_run(run_id, checkpoint_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 @router.get("/runs/{run_id}/stream")

@@ -29,8 +29,19 @@ def get_tracer():
     return _tracer
 
 
+def _augment_attrs(attributes: dict | None = None) -> dict:
+    attrs = dict(attributes) if attributes else {}
+    try:
+        s = get_settings()
+        attrs.setdefault("engine_slug", s.ENGINE_SLUG)
+        attrs.setdefault("service.name", f"agentmesh-{s.ENGINE_SLUG}")
+    except Exception:
+        pass
+    return attrs
+
+
 def start_span(name: str, attributes: dict | None = None):
-    return get_tracer().start_span(name, attributes)
+    return get_tracer().start_span(name, _augment_attrs(attributes))
 
 
 class _NoOpSpan:
@@ -46,4 +57,5 @@ class _NoOpSpan:
 
 class _NoOpTracer:
     def start_span(self, name: str, attributes: dict | None = None) -> _NoOpSpan:
+        _augment_attrs(attributes)
         return _NoOpSpan()

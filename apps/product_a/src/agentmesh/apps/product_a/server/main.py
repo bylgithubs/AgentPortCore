@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from agentmesh.apps.product_a.engine_client.http_client import get_engine_client
 from agentmesh.contracts.run import RunRequest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 
 @asynccontextmanager
@@ -12,7 +12,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="AgentMesh Product A",
-    description="Layer4 示例产品：通过 contracts.EnginePort 调用 LangGraph PG 引擎",
+    description="Layer4 产品：通过 contracts.EnginePort + engine_slug 路由调用多引擎",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -21,19 +21,37 @@ app = FastAPI(
 @app.get("/health")
 async def health():
     client = get_engine_client()
-    engine_health = await client.health()
+    engines = client.list_engines()
+    engine_health = None
+    for e in engines:
+        try:
+            eng_health = await client.health()
+            engine_health = eng_health.model_dump()
+            break
+        except Exception:
+            continue
     return {
         "status": "ok",
         "service": "agentmesh-product-a",
         "version": "0.1.0",
-        "engine_health": engine_health.model_dump(),
+        "available_engines": engines,
+        "engine_health": engine_health,
     }
+
+
+@app.get("/api/v1/engines")
+async def list_engines():
+    client = get_engine_client()
+    return {"engines": client.list_engines()}
 
 
 @app.post("/api/v1/chat")
 async def chat(request: RunRequest):
     client = get_engine_client()
-    return await client.create_run(request)
+    try:
+        return await client.create_run(request)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @app.get("/api/v1/runs/{run_id}")

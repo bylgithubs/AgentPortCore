@@ -1,0 +1,65 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "title": "AgentMesh Multi-Engine Overview",
+      "type": "row",
+      "panels": [],
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 1,
+      "title": "Runs Created (by engine)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "agentmesh_runs_created_total",
+          "legendFormat": "langgraph_pg {{agent_slug}}"
+        },
+        {
+          "expr": "deepagents_runs_created_total",
+          "legendFormat": "deepagents {{agent_slug}}"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 }
+    },
+    {
+      "id": 2,
+      "title": "Active Runs",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "deepagents_runs_active", "legendFormat": "deepagents" }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 1 }
+    },
+    {
+      "id": 3,
+      "title": "Run Duration (P95)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, rate(deepagents_run_duration_seconds_bucket[5m]))",
+          "legendFormat": "deepagents P95"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["agentmesh", "multi-engine"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "AgentMesh Multi-Engine Dashboard",
+  "uid": "agentmesh-overview",
+  "version": 1
+}

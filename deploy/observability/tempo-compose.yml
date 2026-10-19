@@ -1,0 +1,31 @@
+services:
+  tempo:
+    image: grafana/tempo:latest
+    command: ['--target=all', '--storage.trace.backend=local', '--storage.trace.local.path=/var/tempo', '--storage.trace.compactor.disable=false']
+    container_name: agentmesh-tempo
+    ports:
+      - '3200:3200'
+    volumes:
+      - tempo_data:/var/tempo
+    networks:
+      - agentmesh-net
+    profiles: ['observability']
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ['--config=/etc/otel-collector-config.yaml']
+    container_name: agentmesh-otel-collector
+    volumes:
+      - ./deploy/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - '4317:4317'
+      - '4318:4318'
+      - '8889:8889'
+    depends_on:
+      - tempo
+    networks:
+      - agentmesh-net
+    profiles: ['observability']
+
+volumes:
+  tempo_data:

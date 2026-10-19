@@ -1,0 +1,100 @@
+name: AgentMesh CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentmesh
+          POSTGRES_PASSWORD: agentmesh
+          POSTGRES_DB: agentmesh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: |
+          PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
+          uv pip install -e contracts -e shared -e engines/langgraph_pg -e engines/deepagents -e apps/product_a
+          uv pip install pytest pytest-asyncio httpx
+
+      - name: Run unit tests
+        run: |
+          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
+          uv run pytest tests/unit/ -v --tb=short --cov=agentmesh --cov-report=term
+
+      - name: Build check
+        run: |
+          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
+          uv run python -c "from agentmesh.contracts.run import RunRequest; from agentmesh.shared.engine_registry import register_default_engines; register_default_engines(); print('import chain OK')"
+
+  frontend-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install deps
+        run: cd frontend && pnpm install --frozen-lockfile
+
+      - name: Build all apps
+        run: cd frontend && pnpm build
+
+  docker-compose-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose
+        run: |
+          python3 -c "import yaml; yaml.safe_load(open('docker-compose.yml'))"
+          echo "docker-compose.yml: valid YAML"
+          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/tempo-compose.yml'))"
+          echo "tempo-compose.yml: valid YAML"
+          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/otel-collector-config.yaml'))"
+          echo "otel-collector-config.yaml: valid YAML"
+
+  grafana-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Prometheus config
+        run: |
+          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/prometheus.yml'))"
+          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alerting-rules.yml'))"
+          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alertmanager.yml'))"
+          echo "All Grafana/Prometheus YAML valid"

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Chat from '../views/Chat.vue'
-import History from '../views/History.vue'
+
+const Chat = () => import('../views/Chat.vue')
+const History = () => import('../views/History.vue')
 
 const router = createRouter({
   history: createWebHistory(),
