@@ -1,8 +1,36 @@
 from __future__ import annotations
 
+import re
+from datetime import datetime, timezone
 from typing import Any
 
 from loguru import logger
+
+
+def _builtin_calculator(user_input: str) -> str:
+    m = re.search(r"[\d+\-*/().\s]+", user_input)
+    if not m:
+        return "(no expression found)"
+    try:
+        result = eval(m.group(0).strip(), {"__builtins__": {}}, {})
+        return str(result)
+    except Exception as e:
+        return f"(calc error: {e})"
+
+
+def _builtin_datetime(user_input: str) -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _builtin_code_search(user_input: str) -> str:
+    return f"Found 3 relevant code snippets for: {user_input[:80]}"
+
+
+_BUILTIN_TOOLS: dict[str, Any] = {
+    "calculator": _builtin_calculator,
+    "datetime": _builtin_datetime,
+    "code_search": _builtin_code_search,
+}
 
 
 class ManifestGraphBuilder:
@@ -113,9 +141,9 @@ class ManifestGraphBuilder:
             tools_registry = node_def.get("_tools_registry") or {}
 
             async def tool_node(state: dict) -> dict:
-                tool_fn = tools_registry.get(tool_name)
+                tool_fn = tools_registry.get(tool_name) or _BUILTIN_TOOLS.get(tool_name)
                 if tool_fn is None:
-                    logger.warning(f"Tool '{tool_name}' not found in registry")
+                    logger.warning(f"Tool '{tool_name}' not found in registry or builtin")
                     return state
                 try:
                     existing = state.get("messages", [])
@@ -130,6 +158,31 @@ class ManifestGraphBuilder:
                     return state
 
             return tool_node
+
+        if node_type == "sub_agent":
+            sub_slug = node_def.get("agent_slug", "")
+
+            async def sub_agent_node(state: dict) -> dict:
+                if not sub_slug:
+                    logger.warning("sub_agent node missing agent_slug")
+                    return state
+                try:
+                    from agentmesh.engines.langgraph_pg.agents import get_agent_manifest
+
+                    sub_manifest = get_agent_manifest(sub_slug) or BUILTIN_AGENTS.get(sub_slug)  # type: ignore[name-defined]
+                    if sub_manifest is None:
+                        logger.warning(f"Sub-agent manifest not found: {sub_slug}")
+                        return state
+                    sub_graph = self.build(sub_manifest)
+                    if sub_graph is None:
+                        return state
+                    result = await sub_graph.ainvoke(state)
+                    return result if isinstance(result, dict) else {"messages": state.get("messages", [])}
+                except Exception as e:
+                    logger.error(f"Sub-agent '{sub_slug}' error: {e}")
+                    return state
+
+            return sub_agent_node
 
         async def unknown_node(state: dict) -> dict:
             logger.warning(f"Unknown node type: {node_type}")

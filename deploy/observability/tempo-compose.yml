@@ -7,25 +7,18 @@ services:
       - '3200:3200'
     volumes:
       - tempo_data:/var/tempo
-    networks:
-      - agentmesh-net
-    profiles: ['observability']
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
     command: ['--config=/etc/otel-collector-config.yaml']
     container_name: agentmesh-otel-collector
     volumes:
-      - ./deploy/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
     ports:
       - '4317:4317'
       - '4318:4318'
-      - '8889:8889'
     depends_on:
       - tempo
-    networks:
-      - agentmesh-net
-    profiles: ['observability']
 
 volumes:
   tempo_data:

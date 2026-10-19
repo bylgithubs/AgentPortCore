@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -75,6 +76,15 @@ class DeepAgentsAdapter(EnginePort):
             })
 
             logger.info(f"[DeepAgents] Run queued: {run_id} agent={request.agent_slug} thread_msgs={len(thread_msgs)}")
+
+            try:
+                from agentmesh.engines.deepagents.infrastructure.execution.runtime import _get_runtime
+                rt = _get_runtime()
+                if rt and rt._running:
+                    asyncio.create_task(rt._tick_once())
+            except Exception:
+                pass
+
             return RunResponse(**run)
 
     async def get_run(self, run_id: str) -> RunResponse:

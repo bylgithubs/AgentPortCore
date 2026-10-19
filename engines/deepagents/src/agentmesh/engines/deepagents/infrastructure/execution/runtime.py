@@ -48,7 +48,14 @@ class DeepAgentsRuntime:
                 await self._task
             except asyncio.CancelledError:
                 pass
-        logger.info("[DeepAgents] Runtime stopped")
+
+        active = [rid for rid, r in _in_memory_runs.items() if r.get("status") in ("running", "queued")]
+        for rid in active:
+            _in_memory_runs[rid]["status"] = "cancelled"
+            _in_memory_runs[rid]["ended_at"] = _now_iso()
+
+        await asyncio.sleep(0)
+        logger.info(f"[DeepAgents] Runtime stopped ({len(active)} runs drained)")
 
     async def _dispatch_loop(self):
         while self._running:
@@ -69,8 +76,7 @@ class DeepAgentsRuntime:
                 run["status"] = "cancelled"
                 run["ended_at"] = _now_iso()
                 continue
-            if not self._semaphore.locked() or self._semaphore._value > 0:
-                asyncio.create_task(self._execute_run_limited(rid))
+            asyncio.create_task(self._execute_run_limited(rid))
 
     async def _execute_run_limited(self, run_id: str):
         async with self._semaphore:
@@ -189,4 +195,6 @@ async def get_runtime() -> DeepAgentsRuntime:
     global _runtime
     if _runtime is None:
         _runtime = DeepAgentsRuntime()
+    return _runtime
+def _get_runtime() -> DeepAgentsRuntime | None:
     return _runtime

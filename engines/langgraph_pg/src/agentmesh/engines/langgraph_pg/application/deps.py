@@ -7,6 +7,7 @@ from agentmesh.shared.config.settings import get_settings
 from loguru import logger
 
 if TYPE_CHECKING:
+    from agentmesh.engines.langgraph_pg.application.use_cases.run_executor import RunExecutor
     from agentmesh.engines.langgraph_pg.domain.ports.agent_registry import AgentRegistryPort
     from agentmesh.engines.langgraph_pg.domain.ports.checkpoint_store import CheckpointStorePort
     from agentmesh.engines.langgraph_pg.domain.ports.event_bus import EventBusPort
@@ -30,16 +31,18 @@ _llm_gateway: LLMGatewayPort | None = None
 _sandbox: SandboxPort | None = None
 _agent_registry: AgentRegistryPort | None = None
 _observability: ObservabilityPort | None = None
+_executor: RunExecutor | None = None
 
 
 async def init_deps() -> None:
-    """初始化所有 ports 实现。在 FastAPI lifespan 或 Worker 启动时调用。"""
     global _scheduler, _lease_manager, _run_repository, _event_bus
     global _checkpoint_store, _execution_runtime, _security_gateway
-    global _llm_gateway, _sandbox, _agent_registry, _observability
+    global _llm_gateway, _sandbox, _agent_registry, _observability, _executor
 
+    from agentmesh.engines.langgraph_pg.application.use_cases.run_executor import RunExecutor
     from agentmesh.engines.langgraph_pg.infrastructure.asyncio_scheduler.scheduler import AsyncioTaskScheduler
     from agentmesh.engines.langgraph_pg.infrastructure.event_bus.pg_persistent import PgPersistentEventBus
+    from agentmesh.engines.langgraph_pg.infrastructure.execution.graph_builder import ManifestGraphBuilder
     from agentmesh.engines.langgraph_pg.infrastructure.execution.langgraph_runtime import LangGraphExecutionRuntime
     from agentmesh.engines.langgraph_pg.infrastructure.llm.gateway import DefaultLLMGateway
     from agentmesh.engines.langgraph_pg.infrastructure.observability.otel_tracer import DefaultObservability
@@ -50,7 +53,6 @@ async def init_deps() -> None:
     from agentmesh.engines.langgraph_pg.infrastructure.postgres.security_gateway import PostgresSecurityGateway
     from agentmesh.engines.langgraph_pg.infrastructure.sandbox.adapter import DefaultSandbox
 
-    s = get_settings()
     es = get_engine_settings()
 
     _run_repository = PostgresRunRepository()
@@ -58,19 +60,15 @@ async def init_deps() -> None:
     _security_gateway = PostgresSecurityGateway()
     _agent_registry = PostgresAgentRegistry()
 
-    if s.EVENT_BUS_BACKEND == "pg_persist":
+    if get_settings().EVENT_BUS_BACKEND == "pg_persist":
         _event_bus = PgPersistentEventBus()
     else:
         from agentmesh.engines.langgraph_pg.infrastructure.event_bus.memory import MemoryEventBus
 
         _event_bus = MemoryEventBus()
 
-    _scheduler = AsyncioTaskScheduler(
-        pg_notify_channel=es.PG_NOTIFY_NEW_RUN_CHANNEL,
-    )
-
+    _scheduler = AsyncioTaskScheduler(pg_notify_channel=es.PG_NOTIFY_NEW_RUN_CHANNEL)
     _checkpoint_store = AsyncPostgresCheckpointStore()
-
     _execution_runtime = LangGraphExecutionRuntime()
     _llm_gateway = DefaultLLMGateway()
     _sandbox = DefaultSandbox()
@@ -81,8 +79,15 @@ async def init_deps() -> None:
     if _checkpoint_store is not None:
         try:
             await _checkpoint_store.setup()
+            saver = _checkpoint_store.get_langgraph_saver()
+            if saver is not None and hasattr(_execution_runtime, "set_checkpointer"):
+                _execution_runtime.set_checkpointer(saver)
+                logger.info("[deps] Injected LangGraph AsyncPostgresSaver into execution runtime")
         except Exception as e:
             logger.warning(f"Checkpoint store setup failed: {e}")
+
+# RunExecutor takes no args — pulls all deps from global singleton_getters
+    _executor = RunExecutor()
 
     from agentmesh.engines.langgraph_pg.agents.chatbot.manifest import BUILTIN_AGENTS
 
@@ -95,10 +100,9 @@ async def init_deps() -> None:
 
 
 async def reset_deps() -> None:
-    """清理所有 deps（用于测试或 shutdown）。"""
     global _scheduler, _lease_manager, _run_repository, _event_bus
     global _checkpoint_store, _execution_runtime, _security_gateway
-    global _llm_gateway, _sandbox, _agent_registry, _observability
+    global _llm_gateway, _sandbox, _agent_registry, _observability, _executor
 
     if _scheduler is not None:
         await _scheduler.stop()
@@ -118,10 +122,11 @@ async def reset_deps() -> None:
     _sandbox = None
     _agent_registry = None
     _observability = None
+    _executor = None
 
 
 def get_scheduler() -> SchedulerPort:
-    assert _scheduler is not None, "deps not initialized. Call init_deps() first."  # noqa: S101
+    assert _scheduler is not None, "deps not initialized."  # noqa: S101
     return _scheduler
 
 
@@ -172,3 +177,8 @@ def get_agent_registry() -> AgentRegistryPort:
 def get_observability() -> ObservabilityPort:
     assert _observability is not None, "deps not initialized."  # noqa: S101
     return _observability
+
+
+def get_executor() -> RunExecutor:
+    assert _executor is not None, "deps not initialized."  # noqa: S101
+    return _executor

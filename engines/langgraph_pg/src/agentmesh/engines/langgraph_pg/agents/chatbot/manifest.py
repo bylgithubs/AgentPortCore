@@ -41,3 +41,9 @@ BUILTIN_AGENTS: dict[str, dict] = {
     "chatbot": CHATBOT_MANIFEST,
     "subagent": SUBAGENT_MANIFEST,
 }
+
+try:
+    from agentmesh.engines.langgraph_pg.agents.orchestrator.manifest import BUILTIN_AGENTS as OA
+    BUILTIN_AGENTS.update(OA)
+except ImportError:
+    pass

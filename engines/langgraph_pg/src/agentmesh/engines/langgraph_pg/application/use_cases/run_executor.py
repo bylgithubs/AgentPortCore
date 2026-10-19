@@ -146,6 +146,17 @@ class RunExecutor:
             pm.emit_cancelled(agent_slug=run["agent_slug"])
             return
 
+        messages = result.get("messages", []) if isinstance(result, dict) else []
+        history = []
+        for msg in messages:
+            if hasattr(msg, "type") and hasattr(msg, "content"):
+                history.append({"role": msg.type, "content": msg.content})
+            elif isinstance(msg, dict):
+                history.append(msg)
+
+        if history:
+            await self.repo.update_execution_history(run_id, history)
+
         await self.repo.mark_terminal(run_id, "completed")
         await self.event_bus.publish(
             run_id=run_id,

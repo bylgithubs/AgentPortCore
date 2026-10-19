@@ -6,16 +6,18 @@ services:
       POSTGRES_USER: agentmesh
       POSTGRES_PASSWORD: agentmesh
     ports:
-      - "5432:5432"
+    - 5432:5432
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
+    - pgdata:/var/lib/postgresql/data
+    - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agentmesh"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U agentmesh
       interval: 5s
       timeout: 5s
       retries: 5
-
+    restart: always
   lg-pg-api:
     build:
       context: .
@@ -31,17 +33,19 @@ services:
       AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
       AGENTMESH_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     ports:
-      - "8001:8001"
+    - 8001:8001
     depends_on:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost:8001/health || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
-
+    restart: on-failure:3
   lg-pg-worker:
     build:
       context: .
@@ -62,12 +66,14 @@ services:
       lg-pg-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost:8002/health || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
-
+    restart: on-failure:3
   deepagents:
     build:
       context: .
@@ -78,14 +84,16 @@ services:
       DEEPAGENTS_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-flash}
       DEEPAGENTS_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     ports:
-      - "8003:8003"
+    - 8003:8003
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8003/health || exit 1"]
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost:8003/health || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
-
+    restart: on-failure:3
   product-a:
     build:
       context: .
@@ -98,7 +106,7 @@ services:
       AGENTMESH_ENGINES_MAP: '{"langgraph_pg":"http://lg-pg-api:8001","deepagents":"http://deepagents:8003"}'
       AGENTMESH_DEFAULT_ENGINE_SLUG: langgraph_pg
     ports:
-      - "8080:8080"
+    - 8080:8080
     depends_on:
       postgres:
         condition: service_healthy
@@ -107,12 +115,14 @@ services:
       deepagents:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost:8080/health || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
-
+    restart: on-failure:3
   frontend:
     build:
       context: ./frontend
@@ -121,7 +131,7 @@ services:
       ENGINE_UPSTREAM: lg-pg-api:8001
       PRODUCT_UPSTREAM: product-a:8080
     ports:
-      - "80:80"
+    - 80:80
     depends_on:
       lg-pg-api:
         condition: service_healthy
@@ -130,48 +140,56 @@ services:
       product-a:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost/ || exit 1"]
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost/ || exit 1
       interval: 15s
       timeout: 5s
       retries: 3
-
+    restart: on-failure:3
   prometheus:
     image: prom/prometheus:v2.54
     ports:
-      - "9090:9090"
+    - 9090:9090
     volumes:
-      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus_data:/prometheus
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml
+    - prometheus_data:/prometheus
+    command:
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
     depends_on:
       lg-pg-api:
         condition: service_healthy
       deepagents:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
+      test:
+      - CMD-SHELL
+      - wget -qO- http://localhost:9090/-/healthy || exit 1
       interval: 15s
       timeout: 5s
       retries: 3
-
+    restart: always
   grafana:
     image: grafana/grafana:11.6
     ports:
-      - "3000:3000"
+    - 3000:3000
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: agentmesh
     volumes:
-      - ./deploy/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/agentmesh.json:ro
+    - ./deploy/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/agentmesh.json:ro
     depends_on:
       prometheus:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      test:
+      - CMD-SHELL
+      - wget -qO- http://localhost:3000/api/health || exit 1
       interval: 15s
       timeout: 5s
       retries: 3
-
+    restart: always
 volumes:
-  pgdata:
-  prometheus_data:
+  pgdata: null
+  prometheus_data: null

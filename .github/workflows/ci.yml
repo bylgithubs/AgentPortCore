@@ -98,3 +98,72 @@ jobs:
           python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alerting-rules.yml'))"
           python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alertmanager.yml'))"
           echo "All Grafana/Prometheus YAML valid"
+  playwright-e2e:
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentmesh
+          POSTGRES_PASSWORD: agentmesh
+          POSTGRES_DB: agentmesh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+
+      - name: Install Python deps
+        run: |
+          PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
+          uv pip install -e contracts -e shared -e engines/langgraph_pg -e engines/deepagents -e apps/product_a
+          uv pip install pytest-asyncio httpx
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install pnpm
+        run: npm install -g pnpm
+
+      - name: Install frontend deps
+        run: cd frontend && pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium
+
+      - name: Start DeepAgents engine
+        run: |
+          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
+          cd engines/deepagents/src && nohup uvicorn agentmesh.engines.deepagents.server.main:app --host 0.0.0.0 --port 8003 > /tmp/da.log 2>&1 &
+          sleep 3
+          curl -sf http://127.0.0.1:8003/health || { cat /tmp/da.log; exit 1; }
+
+      - name: Run Playwright E2E
+        run: |
+          cd frontend
+          PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npx playwright test
+
+      - name: Upload Playwright trace
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-trace
+          path: frontend/test-results/
+          if-no-files-found: ignore

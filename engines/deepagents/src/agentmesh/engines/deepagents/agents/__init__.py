@@ -39,3 +39,13 @@ def get_agent_manifest(agent_slug: str) -> dict[str, Any] | None:
 
 def list_agent_slugs() -> list[str]:
     return sorted(_discover_agents().keys())
+
+
+def reload_agents() -> dict[str, dict[str, Any]]:
+    import sys
+    global _discovered_agents
+    for mod_name in list(sys.modules):
+        if "deepagents.agents" in mod_name and mod_name.endswith("manifest"):
+            del sys.modules[mod_name]
+    _discovered_agents = None
+    return _discover_agents()
