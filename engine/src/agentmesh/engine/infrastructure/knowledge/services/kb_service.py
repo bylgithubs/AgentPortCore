@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select, func, update
+from loguru import logger
+
+from agentmesh.engine.domain.ports.knowledge_base import (
+    KnowledgeBase,
+    KnowledgeBaseSpec,
+    RetrievalStrategy,
+)
+from agentmesh.engine.infrastructure.postgres.database import db_manager
+from agentmesh.engine.infrastructure.postgres.models import (
+    KnowledgeBase as KBModel,
+    KnowledgeChunk as ChunkModel,
+    KnowledgeFile as FileModel,
+)
+from agentmesh.engine.infrastructure.knowledge.mappers import kb_model_to_domain
+
+from loguru import logger
+
+
+
+class KnowledgeBaseService:
+
+
+    async def create_kb(self, spec: KnowledgeBaseSpec, *, uid: str) -> KnowledgeBase:
+        from agentmesh.engine.config.settings import get_settings
+
+        s = get_settings()
+        max_chunks = spec.max_chunks if spec.max_chunks is not None else s.knowledge_max_chunks_per_kb
+
+        async with db_manager.session(uid=uid) as db:
+            new_id = uuid.uuid4().hex
+            model = KBModel(
+                id=new_id,
+                uid=uid,
+                name=spec.name,
+                description=spec.description,
+                project_id=spec.project_id,
+                chunk_size=spec.chunk_size,
+                chunk_overlap=spec.chunk_overlap,
+                chunking_strategy=spec.chunking_strategy,
+                embedding_model=spec.embedding_model,
+                embedding_dim=spec.embedding_dim,
+                retrieval_strategy=spec.retrieval_strategy,
+                reranker_enabled=spec.reranker_enabled,
+                reranker_model=spec.reranker_model,
+                bm25_weight=spec.bm25_weight,
+                vector_weight=spec.vector_weight,
+                rrf_k=spec.rrf_k,
+                max_chunks=max_chunks,
+                chunk_count=0,
+                file_count=0,
+                extra_metadata=spec.extra_metadata,
+            )
+            db.add(model)
+            await db.flush()
+            return kb_model_to_domain(model)
+
+    async def get_kb(self, kb_id: str, *, uid: str) -> KnowledgeBase | None:
+        async with db_manager.read_session(uid=uid) as db:
+            result = await db.execute(
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+            )
+            model = result.scalar_one_or_none()
+            return kb_model_to_domain(model) if model else None
+
+    async def list_kbs(
+        self,
+        *,
+        uid: str,
+        project_id: int | None = None,
+    ) -> list[KnowledgeBase]:
+        async with db_manager.read_session(uid=uid) as db:
+            stmt = select(KBModel).where(KBModel.uid == uid, KBModel.is_deleted == False)
+            if project_id is not None:
+                stmt = stmt.where(KBModel.project_id == project_id)
+            result = await db.execute(stmt)
+            return [kb_model_to_domain(m) for m in result.scalars().all()]
+
+    async def update_kb(
+        self,
+        kb_id: str,
+        patch: dict[str, Any],
+        *,
+        uid: str,
+    ) -> KnowledgeBase:
+        from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
+        allowed_fields = {
+            "name",
+            "description",
+            "chunk_size",
+            "chunk_overlap",
+            "chunking_strategy",
+            "embedding_model",
+            "embedding_dim",
+            "retrieval_strategy",
+            "reranker_enabled",
+            "reranker_model",
+            "bm25_weight",
+            "vector_weight",
+            "rrf_k",
+            "max_chunks",
+            "extra_metadata",
+        }
+
+        triggered_reindex = False
+        old_embedding_model: str | None = None
+
+        async with db_manager.session(uid=uid) as db:
+            result = await db.execute(
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+            )
+            model = result.scalar_one_or_none()
+            if model is None:
+                raise ValueError(f"knowledge base {kb_id} not found")
+
+            if "embedding_model" in patch and patch["embedding_model"] != model.embedding_model:
+                old_embedding_model = model.embedding_model
+                triggered_reindex = True
+
+            for field_name in allowed_fields:
+                if field_name in patch:
+                    setattr(model, field_name, patch[field_name])
+
+            await db.flush()
+
+        if triggered_reindex and old_embedding_model is not None:
+            from agentmesh.engine.infrastructure.knowledge.reindex import submit_reindex
+
+            try:
+                await submit_reindex(
+                    kb_id=kb_id,
+                    uid=uid,
+                    new_embedding_model=patch["embedding_model"],
+                )
+                logger.info(
+                    f"Auto-submitted reindex for kb {kb_id}: "
+                    f"embedding_model {old_embedding_model} -> {patch['embedding_model']}"
+                )
+            except Exception as exc:
+                logger.warning(f"Failed to auto-submit reindex for kb {kb_id}: {exc}")
+
+        await invalidate_kb_cache(kb_id)
+        return kb_model_to_domain(model)
+
+    async def delete_kb(self, kb_id: str, *, uid: str, hard: bool = False) -> None:
+        async with db_manager.session(uid=uid) as db:
+            result = await db.execute(
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+            )
+            model = result.scalar_one_or_none()
+            if model is None:
+                raise ValueError(f"knowledge base {kb_id} not found")
+
+            if hard:
+                from sqlalchemy import delete
+
+                await db.execute(delete(ChunkModel).where(ChunkModel.kb_id == kb_id))
+                await db.execute(delete(FileModel).where(FileModel.kb_id == kb_id))
+                await db.delete(model)
+            else:
+                from sqlalchemy import update
+
+                model.is_deleted = True
+                await db.execute(
+                    update(ChunkModel).where(ChunkModel.kb_id == kb_id).values(is_deleted=True)
+                )
+                await db.execute(
+                    update(FileModel).where(FileModel.kb_id == kb_id).values(status="deleted")
+                )
+
+        try:
+            from agentmesh.engine.infrastructure.knowledge.vector.factory import get_vector_store
+            store = get_vector_store()
+            if hard:
+                await store.soft_delete_by_kb("knowledge_chunks", kb_id)
+            else:
+                await store.soft_delete_by_kb("knowledge_chunks", kb_id)
+        except Exception:
+            pass
+
+        try:
+            from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+            await invalidate_kb_cache(kb_id)
+        except Exception:
+            pass
+
+    async def get_stats(self, *, uid: str) -> dict[str, int]:
+        from sqlalchemy import func
+
+        async with db_manager.read_session(uid=uid) as db:
+            kb_result = await db.execute(
+                select(func.count(KBModel.id)).where(KBModel.uid == uid, KBModel.is_deleted == False)
+            )
+            kb_count = kb_result.scalar() or 0
+
+            chunk_result = await db.execute(
+                select(func.count(ChunkModel.id)).where(ChunkModel.uid == uid, ChunkModel.is_deleted == False)
+            )
+            total_chunks = chunk_result.scalar() or 0
+
+            file_result = await db.execute(
+                select(func.count(FileModel.id)).where(FileModel.uid == uid)
+            )
+            total_files = file_result.scalar() or 0
+
+        return {
+            "kb_count": int(kb_count),
+            "total_chunks": int(total_chunks),
+            "total_files": int(total_files),
+        }
+
+    async def find_file_by_hash(
+        self,
+        *,
+        kb_id: str,
+        uid: str,
+        file_path: str,
+    ) -> KnowledgeFile | None:
+        import hashlib
+        import os
+
+        if not os.path.isfile(file_path):
+            return None
+
+        hasher = hashlib.sha256()
+        try:
+            with open(file_path, "rb") as f:
+                for chunk in iter(lambda: f.read(8192), b""):
+                    hasher.update(chunk)
+        except Exception:
+            return None
+
+        content_hash = hasher.hexdigest()
+        async with db_manager.read_session(uid=uid) as db:
+            result = await db.execute(
+                select(FileModel).where(
+                    FileModel.kb_id == kb_id,
+                    FileModel.uid == uid,
+                    FileModel.content_hash == content_hash,
+                )
+            )
+            model = result.scalar_one_or_none()
+            if model is None:
+                return None
+            return file_model_to_domain(model)
+
+    async def reembed_batch(
+        self,
+        kb_id: str,
+        chunks: list[dict[str, Any]],
+        *,
+        uid: str,
+        embedding_model: str,
+    ) -> list[str]:
+        from agentmesh.engine.infrastructure.embeddings.service import get_embeddings
+
+        texts = [c["content"] for c in chunks]
+        try:
+            embeddings = await get_embeddings(texts, model=embedding_model)
+        except Exception as exc:
+            logger.warning(f"reembed embedding failed: {exc}")
+            embeddings = [None] * len(texts)
+
+        async with db_manager.session(uid=uid) as db:
+            for chunk, emb in zip(chunks, embeddings):
+                chunk_id = chunk.get("chunk_id")
+                if not chunk_id:
+                    continue
+                stmt = select(ChunkModel).where(
+                    ChunkModel.id == chunk_id,
+                    ChunkModel.kb_id == kb_id,
+                    ChunkModel.uid == uid,
+                )
+                result = await db.execute(stmt)
+                row = result.scalar_one_or_none()
+                if row is None:
+                    continue
+                if emb is not None:
+                    row.embedding = emb
+                row.embedding_model = embedding_model
+                row.embedding_version = (row.embedding_version or 1) + 1
+        return [c.get("chunk_id", "") for c in chunks]
+
+    def _detect_content_type(self, filename: str) -> str:
+        ext_map = {
+            ".pdf": "pdf",
+            ".docx": "docx",
+            ".doc": "doc",
+            ".md": "markdown",
+            ".markdown": "markdown",
+            ".txt": "text",
+            ".html": "html",
+            ".htm": "html",
+            ".csv": "csv",
+            ".json": "json",
+            ".jsonl": "jsonl",
+        }
+        _, ext = filename.rsplit(".", 1) if "." in filename else ("", "")
+        return ext_map.get(f".{ext.lower()}", "text")

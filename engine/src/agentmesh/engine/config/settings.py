@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from typing import Any, Literal
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from pydantic import BaseModel, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class LLMProviderConfig(BaseModel):
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+    def __getitem__(self, key: str) -> Any:
+        return getattr(self, key)
+
+
+def _default_llm_providers() -> dict[str, LLMProviderConfig]:
+    return {
+        "dashscope": LLMProviderConfig(
+            model="deepseek-v4-flash-0731",
+            api_key=None,
+        ),
+    }
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # ── Database ──────────────────────────────────────────────────────
+    database_url: str = Field(default="postgresql+asyncpg://postgres:postgres@localhost:5432/agentmesh")
+    database_pool_size: int = Field(default=20)
+    database_max_overflow: int = Field(default=10)
+    database_pool_pre_ping: bool = Field(default=True)
+    database_pool_recycle_seconds: int = Field(default=1800)
+    database_statement_timeout_ms: int = Field(default=30000)
+    redis_url: str | None = Field(default=None)
+
+    # ── App / Server ──────────────────────────────────────────────────
+    app_host: str = Field(default="0.0.0.0")
+    app_port: int = Field(default=5050)
+    cors_origins: str = Field(
+        default="*",
+        description="Comma-separated list of allowed CORS origins, or '*' for dev wildcard.",
+    )
+    sandbox_mode: Literal["local", "docker"] = Field(default="local")
+    log_level: str = Field(default="INFO")
+    process_role: Literal["api", "worker", "all"] = Field(default="all")
+
+    # ── Runtime / Scheduler ────────────────────────────────────────────
+    scheduler_mode: Literal["local", "distributed"] = Field(default="distributed")
+    distributed_backend: Literal["postgres_listen", "redis"] = Field(default="postgres_listen")
+    task_queue_concurrency: int = Field(default=8)
+    reconciliation_interval_seconds: int = Field(default=30)
+
+    # ── Run Lifecycle ─────────────────────────────────────────────────
+    run_lease_seconds: int = Field(default=120)
+    run_heartbeat_seconds: int = Field(default=30)
+    run_heartbeat_max_failures: int = Field(default=2)
+    run_heartbeat_retry_base_seconds: float = Field(default=1.0)
+    run_cancel_poll_seconds: float = Field(default=0.2)
+    run_durable_cancel_poll_seconds: float = Field(default=1.0)
+    run_timeout_seconds: int = Field(default=1800)
+
+    # ── Concurrency / Quota ───────────────────────────────────────────
+    max_parallel_runs: int = Field(default=16)
+    max_subagent_depth: int = Field(default=3)
+    max_concurrent_runs_per_user: int = Field(default=8)
+    max_tokens_per_run: int = Field(default=200_000)
+
+    # ── Tenant ─────────────────────────────────────────────────────────
+    tenant_mode: Literal["single", "multi"] = Field(default="single")
+    max_projects_per_user: int = Field(default=100)
+    max_kbs_per_project: int = Field(default=50)
+
+    # ── LLM ───────────────────────────────────────────────────────────
+    default_llm_provider: str = Field(default="dashscope")
+    llm_providers: dict[str, LLMProviderConfig] = Field(default_factory=_default_llm_providers)
+    default_llm_fallback_chain: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _inject_provider_api_keys_from_env(self) -> "Settings":
+        env_map = {
+            "dashscope": "DASHSCOPE_API_KEY",
+            "openai": "OPENAI_API_KEY",
+        }
+        for name, env_var in env_map.items():
+            key = os.environ.get(env_var)
+            if key and name in self.llm_providers and self.llm_providers[name].api_key is None:
+                self.llm_providers[name] = self.llm_providers[name].model_copy(update={"api_key": key})
+        return self
+
+    # ── Protocol: MCP ──────────────────────────────────────────────────
+    mcp_enabled: bool = Field(default=True)
+    mcp_server_port: int = Field(default=5051)
+    mcp_server_transport: Literal["streamable_http", "sse", "stdio"] = Field(default="streamable_http")
+    mcp_server_auth_required: bool = Field(default=False)
+    mcp_agent_addressing_enabled: bool = Field(default=True)
+
+    # ── Protocol: A2A ──────────────────────────────────────────────────
+    a2a_enabled: bool = Field(default=True)
+    a2a_endpoint_base: str = Field(default="http://localhost:5050")
+    a2a_trace_context_enabled: bool = Field(default=True)
+
+    # ── Protocol: AG-UI ───────────────────────────────────────────────
+    agui_enabled: bool = Field(default=True)
+    agui_standardize_events: bool = Field(default=True)
+
+    # ── Protocol: Federation ──────────────────────────────────────────
+    federation_auth_enabled: bool = Field(default=False)
+    federation_enabled: bool = Field(default=False)
+    federation_delegation_enabled: bool = Field(default=False)
+    federation_endpoints: list[str] = Field(default_factory=list)
+
+    # ── Observability: Tracing ────────────────────────────────────────
+    otel_exporter: Literal["none", "jaeger", "otlp", "console"] = Field(default="none")
+    step_trace_enabled: bool = Field(default=True)
+    step_trace_ietf_export: bool = Field(default=True)
+    otel_step_span_export: bool = Field(default=True)
+
+    # ── Observability: Metrics ─────────────────────────────────────────
+    metrics_enabled: bool = Field(default=True)
+    metrics_prometheus_export: bool = Field(default=False)
+
+    # ── Observability: LangSmith / Langfuse ────────────────────────────
+    langsmith_enabled: bool = Field(default=False)
+    langsmith_project: str = Field(default="agentmesh")
+    langfuse_enabled: bool = Field(default=False)
+    langfuse_public_key: str | None = Field(default=None)
+    langfuse_secret_key: str | None = Field(default=None)
+    langfuse_base_url: str = Field(default="http://localhost:3000")
+
+    # ── Agent Router ──────────────────────────────────────────────────
+    router_strategy: Literal["heuristic", "embedding", "hybrid"] = Field(default="hybrid")
+    router_embedding_weight: float = Field(default=0.6)
+    router_keyword_weight: float = Field(default=0.4)
+    router_rerank_enabled: bool = Field(default=True)
+
+    # ── Object Storage ────────────────────────────────────────────────
+    object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
+    object_store_endpoint: str = Field(default="localhost:9000")
+    object_store_access_key: str | None = Field(default=None)
+    object_store_secret_key: str | None = Field(default=None)
+    object_store_bucket: str = Field(default="agentmesh-knowledge")
+    object_store_use_ssl: bool = Field(default=False)
+    object_store_local_dir: str = Field(default="./.agentmesh/object-store")
+
+    # ── Cache ─────────────────────────────────────────────────────────
+    knowledge_cache_enabled: bool = Field(default=False)
+    knowledge_search_cache_ttl: int = Field(default=300)
+    knowledge_meta_cache_ttl: int = Field(default=600)
+    knowledge_stats_cache_ttl: int = Field(default=120)
+
+    # ── Knowledge Base ────────────────────────────────────────────────
+    knowledge_default_embedding_model: str = Field(default="text-embedding-v3")
+    knowledge_default_embedding_dim: int = Field(default=1024)
+    knowledge_default_chunk_size: int = Field(default=512)
+    knowledge_default_chunk_overlap: int = Field(default=64)
+    knowledge_default_strategy: Literal["vector", "bm25", "hybrid", "hybrid_rerank"] = Field(default="hybrid_rerank")
+    knowledge_default_reranker_enabled: bool = Field(default=False)
+    knowledge_default_reranker_model: str = Field(default="bge-reranker-v2-m3")
+    knowledge_bm25_weight: float = Field(default=0.4)
+    knowledge_vector_weight: float = Field(default=0.6)
+    knowledge_rrf_k: int = Field(default=60)
+    knowledge_dense_recall_top_k: int = Field(default=100)
+    knowledge_sparse_recall_top_k: int = Field(default=50)
+    knowledge_rerank_top_k: int = Field(default=30)
+    knowledge_default_parser: str = Field(default="auto")
+    knowledge_default_chunker: Literal["recursive", "semantic", "separator", "parent_child"] = Field(default="recursive")
+
+    knowledge_max_chunks_per_kb: int = Field(default=100_000)
+    knowledge_max_files_per_kb: int = Field(default=1_000)
+    knowledge_max_kbs_per_user: int = Field(default=50)
+
+    knowledge_ingest_concurrency: int = Field(default=4)
+    knowledge_ingest_max_retry: int = Field(default=3)
+    knowledge_ingest_lock_timeout_seconds: int = Field(default=300)
+    knowledge_retriever_timeout_ms: int = Field(default=3000)
+
+    knowledge_vector_backend: Literal["pgvector", "qdrant", "milvus"] = Field(default="pgvector")
+    knowledge_qdrant_url: str = Field(default="http://localhost:6333")
+    knowledge_qdrant_api_key: str | None = Field(default=None)
+    knowledge_milvus_host: str = Field(default="localhost")
+    knowledge_milvus_port: int = Field(default=19530)
+    knowledge_milvus_user: str = Field(default="root")
+    knowledge_milvus_password: str | None = Field(default=None)
+    knowledge_milvus_db: str = Field(default="default")
+
+    knowledge_ingest_use_redis_lock: bool = Field(default=False)
+
+    auto_knowledge_graph_build: bool = Field(default=True)
+    graph_extractor_model: str | None = Field(default="deepseek-v4-flash")
+    knowledge_graph_backend: Literal["postgres", "neo4j"] = Field(default="postgres")
+    knowledge_neo4j_uri: str = Field(default="bolt://localhost:7687")
+    knowledge_neo4j_user: str = Field(default="neo4j")
+    knowledge_neo4j_password: str | None = Field(default=None)
+    knowledge_neo4j_database: str = Field(default="neo4j")
+
+    knowledge_default_language: Literal["english", "chinese", "auto"] = Field(default="english")
+
+    knowledge_reranker_backend: Literal["bge_local", "cohere", "none"] = Field(default="bge_local")
+    knowledge_sparse_retriever_enabled: bool = Field(default=True)
+    knowledge_trgm_retriever_enabled: bool = Field(default=True)
+    knowledge_graph_retriever_enabled: bool = Field(default=False)
+
+    embeddings_backend: Literal["openai", "ollama", "dashscope"] = Field(default="dashscope")
+
+    knowledge_circuit_breaker_enabled: bool = Field(default=True)
+    knowledge_cb_failure_threshold: int = Field(default=5)
+    knowledge_cb_recovery_seconds: int = Field(default=30)
+    knowledge_cb_redis_sync: bool = Field(default=False)
+
+    knowledge_trusted_uids: list[str] = Field(default_factory=list)
+    knowledge_search_cache_ttl: int = Field(default=300)
+
+    graph_extractor_max_concurrency: int = Field(default=2)
+    graph_extractor_timeout_seconds: int = Field(default=60)
+    graph_extractor_max_retry: int = Field(default=3)
+
+    knowledge_reindex_batch_size: int = Field(default=50)
+    knowledge_reindex_concurrency: int = Field(default=1)
+
+    kb_temporal_rerank_enabled: bool = Field(default=False)
+    kb_authority_rerank_enabled: bool = Field(default=False)
+    kb_authority_weight: float = Field(default=0.3)
+
+    knowledge_eval_enabled: bool = Field(default=False)
+
+    knowledge_chunker_extensions: list[str | dict[str, Any]] = Field(default_factory=list)
+    knowledge_parser_extensions: list[str | dict[str, Any]] = Field(default_factory=list)
+
+    # ── Agent Features ────────────────────────────────────────────────
+    dynamic_agent_registration: bool = Field(default=True)
+    agent_market_enabled: bool = Field(default=True)
+    agent_market_flush_interval_seconds: int = Field(default=300)
+    adaptive_dag_enabled: bool = Field(default=False)
+    skill_market_enabled: bool = Field(default=True)
+    store_enabled: bool = Field(default=True)
+
+    # ── Checkpoint ────────────────────────────────────────────────────
+    checkpoint_enabled: bool = Field(default=True)
+    checkpoint_store: Literal["postgres", "memory"] = Field(default="postgres")
+    checkpoint_mode: Literal["standard", "delta"] = Field(default="delta")
+
+    # ── DAG Persistence / Recovery ────────────────────────────────────
+    dag_persistence_enabled: bool = Field(default=True)
+    dag_recovery_on_startup: bool = Field(default=True)
+    llm_replan_enabled: bool = Field(default=True)
+    llm_replan_max_nodes: int = Field(default=20)
+
+    # ── Event Bus ─────────────────────────────────────────────────────
+    event_bus_backend: Literal["memory", "pg_persist"] = Field(default="memory")
+
+    # ── Security: Verification ────────────────────────────────────────
+    verifier_enabled: bool = Field(default=True)
+    verifier_mode: Literal["auto", "llm_judge", "sandbox_exec"] = Field(default="auto")
+    verifier_complexity_threshold: str = Field(default="L3")
+    verifier_max_sandbox_timeout_seconds: int = Field(default=60)
+
+    # ── Security: Tool ────────────────────────────────────────────────
+    tool_security_enabled: bool = Field(default=True)
+    tool_param_validation: bool = Field(default=True)
+    tool_sideeffect_detection: bool = Field(default=True)
+
+    # ── Governance / HITL ─────────────────────────────────────────────
+    governance_enabled: bool = Field(default=True)
+    hitl_enabled: bool = Field(default=True)
+    default_risk_level: Literal["L0_AUTO", "L1_THRESHOLD", "L2_APPROVAL", "L3_REVIEW"] = Field(default="L1_THRESHOLD")
+    approval_poll_interval_seconds: float = Field(default=2.0)
+    approval_timeout_seconds: int = Field(default=1800)
+
+    # ── Webhook ────────────────────────────────────────────────────────
+    webhook_enabled: bool = Field(default=True)
+    webhook_max_retries: int = Field(default=3)
+    webhook_rate_limit_per_min: int = Field(default=100)
+
+    # ── Memory ─────────────────────────────────────────────────────────
+    memory_auto_orchestration: bool = Field(default=True)
+    memory_pre_run_boost: bool = Field(default=True)
+    memory_post_run_consolidation: bool = Field(default=True)
+    memory_poisoning_guard: bool = Field(default=True)
+
+    # ── Sandbox ────────────────────────────────────────────────────────
+    sandbox_workspace_dir: str = Field(
+        default="",
+        description="本地 sandbox 工作区根目录。默认自动解析为 AgentMesh 项目 src/agentmesh/workspaces/local_sandbox",
+    )
+    sandbox_max_commands: int = Field(default=100)
+    sandbox_command_denylist: list[str] = Field(
+        default_factory=lambda: [
+            "sudo",
+            "su ",
+            "chmod 777",
+            "chown -R",
+            "rm -rf /",
+            "curl | bash",
+        "wget | bash",
+    ]
+)
+    sandbox_chunk_debounce_ms: int = Field(
+        default=30,
+        description="Debounce window (ms) for combining sandbox command output chunks before publishing SSE events.",
+    )
+
+    # ── Evaluation ─────────────────────────────────────────────────────
+    eval_l1_enabled: bool = Field(default=True)
+    eval_l2_enabled: bool = Field(default=True)
+    eval_l3_enabled: bool = Field(default=True)
+    eval_aggregate_weight_l1: float = Field(default=0.3)
+    eval_aggregate_weight_l2: float = Field(default=0.4)
+    eval_aggregate_weight_l3: float = Field(default=0.3)
+
+    # ── Blackboard ─────────────────────────────────────────────────────
+    blackboard_persistence_enabled: bool = Field(default=True)
+    blackboard_memory_merge_enabled: bool = Field(default=True)
+
+    # ── Collaboration ──────────────────────────────────────────────────
+    collaboration_max_collaborators: int = Field(default=3)
+    collaboration_max_debate_rounds: int = Field(default=5)
+    collaboration_consensus_threshold: float = Field(default=0.6)
+    collaboration_min_for_consensus: int = Field(default=2)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

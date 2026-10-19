@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class CreateRunRequest(BaseModel):
+    uid: str = Field(default="default-user", description="用户ID")
+    agent_slug: str = Field(default="ChatbotAgent", description="Agent标识")
+    message: str = Field(..., description="用户消息")
+    thread_id: str | None = None
+    project_id: int | None = None
+    agent_context: dict[str, Any] | None = None
+    plan_type: Literal["direct", "sequential", "plan_execute", "full_orchestration"] | None = None
+    plan_data: dict[str, Any] | None = None
+
+
+class CreateRunResponse(BaseModel):
+    run_id: str
+    thread_id: str = ""
+    created: bool = True
+
+
+class RunDetailResponse(BaseModel):
+    id: str
+    status: str
+    run_type: str
+    agent_slug: str
+    thread_id: str | None = None
+    created_by_run_id: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    execution_history: list[dict[str, Any]] = []
+    token_usage: dict[str, Any] = {}
+    error_type: str | None = None
+    error_message: str | None = None
+
+
+class CancelRunResponse(BaseModel):
+    cancelled: bool
+
+
+class CreateThreadRequest(BaseModel):
+    uid: str = Field(default="default-user")
+    project_id: int | None = None
+    title: str | None = None
+
+
+class CreateThreadResponse(BaseModel):
+    thread_id: str
+    uid: str
+
+
+class ListRunsByThreadResponse(BaseModel):
+    runs: list[RunDetailResponse]
+
+
+class ListMessagesResponse(BaseModel):
+    messages: list[dict[str, Any]]
+
+
+class RunResumeRequest(BaseModel):
+    uid: str = Field(default="default-user")
+    checkpoint_thread_id: str | None = None
+
+
+class RunResumeResponse(BaseModel):
+    resumed: bool
+    from_checkpoint: bool = False
+    checkpoint_id: str | None = None
+
+
+class RouteIntentRequest(BaseModel):
+    query: str
+    agents: list[dict[str, Any]] | None = None
+
+
+class RouteDecisionResponse(BaseModel):
+    primary_agent: str
+    plan: str
+    complexity_level: str
+    sub_agents: list[str] | None = None
+    need_verify: bool = False

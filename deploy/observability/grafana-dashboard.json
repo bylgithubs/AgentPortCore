@@ -22,11 +22,11 @@
       "targets": [
         {
           "expr": "agentmesh_runs_created_total",
-          "legendFormat": "langgraph_pg {{agent_slug}}"
+          "legendFormat": "agentmesh {{agent_slug}}"
         },
         {
-          "expr": "deepagents_runs_created_total",
-          "legendFormat": "deepagents {{agent_slug}}"
+          "expr": "agentmesh_runs_created_total",
+          "legendFormat": "agentmesh {{agent_slug}}"
         }
       ],
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 }
@@ -37,7 +37,7 @@
       "type": "gauge",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "deepagents_runs_active", "legendFormat": "deepagents" }
+        { "expr": "agentmesh_runs_active", "legendFormat": "agentmesh" }
       ],
       "gridPos": { "h": 8, "w": 6, "x": 12, "y": 1 }
     },
@@ -48,8 +48,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(deepagents_run_duration_seconds_bucket[5m]))",
-          "legendFormat": "deepagents P95"
+          "expr": "histogram_quantile(0.95, rate(agentmesh_run_duration_seconds_bucket[5m]))",
+          "legendFormat": "agentmesh P95"
         }
       ],
       "gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 }

@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: EngineDown
-        expr: up{job=~"langgraph-pg-engine|deepagents-engine"} == 0
+        expr: up{job=~"agentmesh-engine|agentmesh-engine"} == 0
         for: 1m
         labels:
           severity: critical
@@ -14,25 +14,25 @@ groups:
 
       - alert: HighRunFailureRate
         expr: |
-          sum(rate(deepagents_runs_failed_total[5m])) /
-          sum(rate(deepagents_runs_created_total[5m])) > 0.1
+          sum(rate(agentmesh_runs_failed_total[5m])) /
+          sum(rate(agentmesh_runs_created_total[5m])) > 0.1
         for: 3m
         labels:
           severity: warning
           team: agentmesh
         annotations:
-          summary: "DeepAgents Engine high failure rate"
+          summary: "AgentMesh Engine high failure rate"
           description: "Failure rate > 10% over the last 5 minutes."
 
       - alert: HighRunLatency
         expr: |
-          histogram_quantile(0.95, rate(deepagents_run_duration_seconds_bucket[5m])) > 30
+          histogram_quantile(0.95, rate(agentmesh_run_duration_seconds_bucket[5m])) > 30
         for: 5m
         labels:
           severity: warning
           team: agentmesh
         annotations:
-          summary: "DeepAgents P95 latency exceeds 30s"
+          summary: "AgentMesh P95 latency exceeds 30s"
           description: "P95 run duration is {{ $value }}s."
 
       - alert: LangGraphPGDBNotReady

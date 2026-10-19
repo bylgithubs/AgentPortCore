@@ -4,7 +4,7 @@ import path from 'path'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const engineProxy = env.VITE_ENGINE_PROXY_TARGET || 'http://localhost:8001'
+  const engineProxy = env.VITE_ENGINE_PROXY_TARGET || 'http://localhost:5050'
 
   return {
     plugins: [vue()],

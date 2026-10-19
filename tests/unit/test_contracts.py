@@ -1,4 +1,5 @@
 import pytest
+
 from agentmesh.contracts.run import RunRequest
 
 
@@ -19,7 +20,7 @@ def test_run_request_engine_slug():
         conversation_thread_id="t1",
         uid="u1",
         agent_slug="chatbot",
-        engine_slug="deepagents",
+        engine_slug="agentmesh",
         input={"message": "hi"},
     )
-    assert req.engine_slug == "deepagents"
+    assert req.engine_slug == "agentmesh"

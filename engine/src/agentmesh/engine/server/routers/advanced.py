@@ -1,0 +1,500 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from agentmesh.engine.infrastructure.observability.metrics import metrics
+from agentmesh.engine.infrastructure.postgres.agent_market_repository import AgentRecord, agent_market_repository
+from agentmesh.engine.server.schemas import (
+    AgentMatchRequest,
+    AgentRegisterRequest,
+    EvaluateRunRequest,
+    EvaluateRunResponse,
+    HumanReviewRejectRequest,
+    HumanReviewResolveRequest,
+)
+
+router = APIRouter(tags=["advanced"])
+
+
+@router.post("/market/agents/register")
+async def agent_market_register(req: AgentRegisterRequest):
+    record = AgentRecord(
+        agent_id=req.agent_id,
+        version=req.version,
+        slug=req.slug or req.agent_id,
+        name=req.name or req.agent_id,
+        description=req.description,
+        capabilities=req.capabilities,
+        endpoint=req.endpoint,
+        owner=req.owner,
+        is_remote=req.is_remote,
+        tags=req.tags,
+        metadata=req.metadata,
+    )
+    agent_market_repository.register(record)
+    metrics.incr("agent_market_registrations")
+    return JSONResponse(content={"agent_id": req.agent_id, "registered": True})
+
+
+@router.delete("/market/agents/{agent_id}")
+async def agent_market_unregister(agent_id: str):
+    ok = agent_market_repository.unregister(agent_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"agent {agent_id} not found in market")
+    return JSONResponse(content={"agent_id": agent_id, "unregistered": True})
+
+
+@router.get("/market/agents")
+async def agent_market_list():
+    agents = agent_market_repository.list_all()
+    return JSONResponse(
+        content={
+            "agents": [
+                {
+                    "agent_id": a.agent_id,
+                    "slug": a.slug,
+                    "capabilities": a.capabilities,
+                    "is_remote": a.is_remote,
+                    "success_rate": a.success_rate,
+                    "avg_latency_ms": round(a.avg_latency_ms, 1),
+                    "total_calls": a.total_calls,
+                }
+                for a in agents
+            ],
+            "stats": agent_market_repository.stats_summary(),
+        }
+    )
+
+
+@router.get("/market/agents/{agent_id}")
+async def agent_market_detail(agent_id: str):
+    agent = agent_market_repository.get(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail=f"agent {agent_id} not found")
+    return JSONResponse(
+        content={
+            "agent_id": agent.agent_id,
+            "version": agent.version,
+            "slug": agent.slug,
+            "name": agent.name,
+            "description": agent.description,
+            "capabilities": agent.capabilities,
+            "endpoint": agent.endpoint,
+            "owner": agent.owner,
+            "is_remote": agent.is_remote,
+            "tags": agent.tags,
+            "success_rate": agent.success_rate,
+            "avg_latency_ms": round(agent.avg_latency_ms, 1),
+            "total_calls": agent.total_calls,
+        }
+    )
+
+
+@router.post("/market/agents/match")
+async def agent_market_match(req: AgentMatchRequest):
+    candidates = agent_market_repository.find_by_capabilities(req.required_capabilities, top_k=req.top_k)
+    return JSONResponse(
+        content={
+            "query": {"required_capabilities": req.required_capabilities, "top_k": req.top_k},
+            "matches": [
+                {
+                    "agent_id": a.agent_id,
+                    "capabilities": a.capabilities,
+                    "success_rate": a.success_rate,
+                    "avg_latency_ms": round(a.avg_latency_ms, 1),
+                }
+                for a in candidates
+            ],
+        }
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# v1.1.0 新增：评估框架 + L3 人工评审端点
+# ═══════════════════════════════════════════════════════════
+
+from agentmesh.engine.domain.services.evaluation_framework import (
+    EvaluationSuite,
+    HumanReviewQueue,
+)
+
+_eval_suites: dict[str, EvaluationSuite] = {}
+_review_queue = HumanReviewQueue()
+
+
+def _default_suite(suite_id: str, name: str = "default") -> EvaluationSuite:
+    suite = _eval_suites.get(suite_id)
+    if suite:
+        return suite
+    s = EvaluationSuite(suite_id=suite_id, name=name)
+    s.add_l1_rule("non_empty_output", "output should be non-empty", lambda o: 1.0 if o else 0.0, threshold=1.0)
+    s.add_l1_rule(
+        "has_content", "output should have meaningful content", lambda o: 1.0 if len(str(o)) > 5 else 0.0, threshold=1.0
+    )
+    _eval_suites[suite_id] = s
+    return s
+
+
+@router.post("/evaluations/run", response_model=EvaluateRunResponse)
+async def evaluate_run(req: EvaluateRunRequest) -> EvaluateRunResponse:
+    suite = _default_suite(req.suite_id, req.suite_id)
+    l1_results = suite.evaluate_l1(req.run_output)
+
+    l2_results = []
+    if req.llm_judge:
+        try:
+            l2_results = await suite.evaluate_l2(req.run_output)
+        except Exception:
+            pass
+
+    all_results = l1_results + l2_results
+    pending_l3 = suite.pending_l3()
+
+    pending_tickets = []
+    for criterion in pending_l3:
+        ticket = _review_queue.submit(
+            run_id=req.run_id,
+            suite_id=req.suite_id,
+            criterion_id=criterion.criterion_id,
+            description=criterion.description,
+            run_output=req.run_output,
+        )
+        pending_tickets.append(ticket.ticket_id)
+
+    metrics.incr("evaluation_runs")
+
+    return EvaluateRunResponse(
+        run_id=req.run_id,
+        suite_id=req.suite_id,
+        results=[
+            EvaluationResultSchema(
+                criterion_id=r.criterion_id,
+                level=r.level.value,
+                score=r.score,
+                status=r.status.value,
+                message=r.message,
+                details=r.details,
+            )
+            for r in all_results
+        ],
+        aggregate_score=round(suite.aggregate(all_results), 4),
+        overall_pass=suite.is_overall_pass(all_results),
+        pending_l3_count=len(pending_tickets),
+    )
+
+
+@router.get("/reviews/pending")
+async def list_pending_reviews(limit: int = 50, assigned_to: str | None = None):
+    tickets = _review_queue.list_pending(limit=limit, assigned_to=assigned_to)
+    return JSONResponse(
+        content={
+            "tickets": [
+                {
+                    "ticket_id": t.ticket_id,
+                    "run_id": t.run_id,
+                    "suite_id": t.suite_id,
+                    "criterion_id": t.criterion_id,
+                    "description": t.description,
+                    "assigned_to": t.assigned_to,
+                    "created_at": t.created_at,
+                }
+                for t in tickets
+            ],
+            "stats": _review_queue.stats(),
+        }
+    )
+
+
+@router.post("/reviews/tickets/{ticket_id}/resolve")
+async def review_resolve(ticket_id: str, req: HumanReviewResolveRequest):
+    ok = _review_queue.resolve(ticket_id, req.score, req.comment, req.reviewer)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"ticket {ticket_id} not found")
+    metrics.incr("human_reviews_resolved")
+    return JSONResponse(content={"ticket_id": ticket_id, "resolved": True, "score": req.score})
+
+
+@router.post("/reviews/tickets/{ticket_id}/reject")
+async def review_reject(ticket_id: str, req: HumanReviewRejectRequest = None):
+    ok = _review_queue.reject(ticket_id, req.comment if req else None)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"ticket {ticket_id} not found")
+    metrics.incr("human_reviews_rejected")
+    return JSONResponse(content={"ticket_id": ticket_id, "rejected": True})
+
+
+@router.get("/reviews/stats")
+async def review_stats():
+    return JSONResponse(content=_review_queue.stats())
+
+
+# ═══════════════════════════════════════════════════════════
+# v1.1.0 新增：生产级运营端点
+# ═══════════════════════════════════════════════════════════
+
+from agentmesh.engine.infrastructure.audit.token_budget import TokenBudgetManager
+
+_token_budget_mgr = TokenBudgetManager()
+
+
+@router.post("/evals/run/{run_id}")
+async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
+    from agentmesh.engine.domain.services.evaluation_framework import eval_engine
+
+    query = (body or {}).get("query", "")
+    result_text = (body or {}).get("result", "")
+    complexity = (body or {}).get("complexity", "L3")
+    steps = (body or {}).get("step_traces")
+    results = await eval_engine.evaluate_run(
+        run_id=run_id,
+        query=query,
+        result=result_text,
+        step_traces=steps,
+        complexity=complexity,
+    )
+    return JSONResponse(
+        content={
+            "run_id": run_id,
+            "evaluations": [r.to_dict() for r in results],
+            "aggregate_score": eval_engine.get_aggregate_score(run_id),
+        }
+    )
+
+
+@router.post("/evals/human-review")
+async def eval_human_review(body: dict):
+    from agentmesh.engine.domain.services.evaluation_framework import eval_engine
+
+    run_id = body.get("run_id", "")
+    reviewer = body.get("reviewer_id", "human")
+    result = eval_engine.submit_l3_human_review(
+        run_id=run_id,
+        reviewer_id=reviewer,
+        passed=body.get("passed", True),
+        quality_score=float(body.get("quality_score", 0.7)),
+        notes=body.get("notes"),
+        dimension_scores=body.get("dimension_scores"),
+    )
+    return JSONResponse(content=result.to_dict())
+
+
+@router.get("/evals/run/{run_id}")
+async def get_run_evals(run_id: str):
+    from agentmesh.engine.domain.services.evaluation_framework import eval_engine
+
+    return JSONResponse(
+        content={
+            "run_id": run_id,
+            "evaluations": eval_engine.get_run_evaluations(run_id),
+            "aggregate_score": eval_engine.get_aggregate_score(run_id),
+        }
+    )
+
+
+@router.get("/evals/snapshot")
+async def evals_snapshot():
+    from agentmesh.engine.domain.services.evaluation_framework import eval_engine
+
+    return JSONResponse(content=eval_engine.snapshot())
+
+
+@router.get("/federation/agents")
+async def federation_list_agents(available_only: bool = True):
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    agents = gateway.list_agents(available_only=available_only)
+    return JSONResponse(
+        content={
+            "count": len(agents),
+            "enabled": gateway.enabled,
+            "agents": [
+                {
+                    "agent_id": a.agent_id,
+                    "name": a.name,
+                    "description": a.description,
+                    "endpoint": a.endpoint,
+                    "skills": a.skills,
+                    "tags": a.tags,
+                    "is_available": a.is_available,
+                    "response_time_ms": a.response_time_ms,
+                    "last_seen_at": a.last_seen_at,
+                }
+                for a in agents
+            ],
+        }
+    )
+
+
+@router.post("/federation/discover")
+async def federation_discover():
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    results = await gateway.discover()
+    stats = gateway.stats()
+    return JSONResponse(
+        content={
+            "discovered": results,
+            "total_agents": stats.agents_discovered,
+            "available_agents": stats.agents_available,
+        }
+    )
+
+
+@router.post("/federation/invoke")
+async def federation_invoke(request: Request):
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    body = await request.json()
+    agent_id = body.get("agent_id")
+    if not agent_id:
+        return JSONResponse(status_code=400, content={"error": "agent_id required"})
+    result = await gateway.invoke(
+        agent_id,
+        query=body.get("query"),
+        messages=body.get("messages"),
+        context=body.get("context"),
+        timeout_ms=body.get("timeout_ms", 60_000),
+    )
+    if not result.get("success"):
+        return JSONResponse(status_code=502, content=result)
+    return JSONResponse(content=result)
+
+
+@router.get("/federation/nodes")
+async def federation_nodes():
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    nodes = gateway.list_nodes()
+    return JSONResponse(content={"nodes": nodes, "count": len(nodes)})
+
+
+@router.post("/federation/nodes")
+async def federation_add_node(request: Request):
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    body = await request.json()
+    endpoint = body.get("endpoint", "").strip()
+    name = body.get("name", "").strip() or None
+    api_key = body.get("api_key") or None
+    if not endpoint:
+        return JSONResponse(content={"detail": "endpoint is required"}, status_code=400)
+    node_id = body.get("node_id") or endpoint
+    node = gateway.add_node(node_id=node_id, endpoint=endpoint, name=name, api_key=api_key)
+    return JSONResponse(content=node, status_code=201)
+
+
+@router.delete("/federation/nodes")
+async def federation_remove_node(node_id: str | None = None, endpoint: str | None = None):
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    target_id = node_id or endpoint
+    if not target_id:
+        return JSONResponse(content={"detail": "node_id or endpoint query param required"}, status_code=400)
+
+    ok = gateway.remove_node(target_id)
+    if not ok:
+        return JSONResponse(content={"detail": f"node {target_id} not found in runtime registry"}, status_code=404)
+    return JSONResponse(content={"removed": target_id})
+
+
+@router.get("/federation/stats")
+async def federation_stats():
+    from agentmesh.engine.infrastructure.federation import gateway
+
+    s = gateway.stats()
+    return JSONResponse(
+        content={
+            "enabled": s.enabled,
+            "endpoints_configured": s.endpoints_configured,
+            "agents_discovered": s.agents_discovered,
+            "agents_available": s.agents_available,
+            "remote_calls_total": s.remote_calls_total,
+            "remote_calls_failed": s.remote_calls_failed,
+        }
+    )
+
+
+@router.get("/federation/p2p/route/{agent_id}")
+async def p2p_route(agent_id: str):
+    from agentmesh.engine.infrastructure.federation import p2p_router
+
+    route = await p2p_router.route(agent_id)
+    return JSONResponse(
+        content={
+            "agent_id": route.agent_id,
+            "mode": route.mode,
+            "peer_endpoint": route.peer_endpoint,
+            "peer_name": route.peer_name,
+            "routing_latency_ms": route.latency_ms,
+            "p2p_enabled": p2p_router.enabled,
+        }
+    )
+
+
+@router.post("/federation/p2p/invoke")
+async def p2p_invoke(request: Request):
+    from agentmesh.engine.infrastructure.federation import p2p_router
+
+    body = await request.json()
+    agent_id = body.get("agent_id")
+    if not agent_id:
+        return JSONResponse(status_code=400, content={"error": "agent_id required"})
+
+    route = await p2p_router.route(agent_id)
+    if route.mode == "peer":
+        result = await p2p_router.invoke_peer(
+            route.peer_endpoint,
+            agent_id,
+            query=body.get("query"),
+            messages=body.get("messages"),
+            context=body.get("context"),
+        )
+        return JSONResponse(content=result)
+    return JSONResponse(
+        status_code=200,
+        content={"mode": "local", "message": f"agent {agent_id} available locally, route via scheduler"},
+    )
+
+
+@router.get("/federation/p2p/stats")
+async def p2p_stats():
+    from agentmesh.engine.infrastructure.federation import p2p_router
+
+    s = p2p_router.stats()
+    return JSONResponse(
+        content={
+            "enabled": s.enabled,
+            "local_routes": s.local_routes,
+            "peer_routes": s.peer_routes,
+            "peer_invokes_total": s.peer_invokes_total,
+            "peer_invokes_failed": s.peer_invokes_failed,
+            "routing_latency_ms_p50": s.routing_latency_ms_p50,
+        }
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# A2A 平台级 API（需要版本化，与 federation 同组）
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/a2a/trace-context")
+async def a2a_trace_snapshot():
+    from agentmesh.engine.protocol.a2a_trace import a2a_trace_propagator
+
+    return JSONResponse(content=a2a_trace_propagator.snapshot())
+
+
+@router.get("/a2a/agent-cards")
+async def a2a_list_agent_cards():
+    from agentmesh.engine.protocol.a2a import a2a_service
+
+    return JSONResponse(content={"agent_cards": a2a_service.list_agent_cards()})
+
+
+@router.get("/a2a/tasks/{task_id}")
+async def a2a_get_task_v1(task_id: str):
+    from agentmesh.engine.protocol.a2a import a2a_service
+
+    return JSONResponse(content=a2a_service._handle_task_get({"id": task_id}, "api"))

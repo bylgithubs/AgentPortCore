@@ -2,8 +2,8 @@
 members = [
     "contracts",
     "shared",
-    "engines/langgraph_pg",
-    "engines/deepagents",
+    "engine",
+    "orchestrator",
     "apps/product_a",
 ]
 
@@ -17,6 +17,13 @@ description = "AgentMesh: Multi-Engine × Multi-Product Agent Orchestration Plat
 requires-python = ">=3.13"
 readme = "README.md"
 license = { text = "MIT" }
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]
 
 [tool.ruff]
 line-length = 120

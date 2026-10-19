@@ -23,6 +23,9 @@ class EngineRegistry:
         self._adapters[engine_slug] = adapter
         logger.info(f"Engine registered: {engine_slug}")
 
+    def unregister(self, engine_slug: str) -> None:
+        self._adapters.pop(engine_slug, None)
+
     def get(self, engine_slug: str) -> EnginePort | None:
         return self._adapters.get(engine_slug)
 
@@ -34,7 +37,10 @@ class EngineRegistry:
     ):
         adapter = self.get(engine_slug)
         if adapter is None:
-            raise ValueError(f"Unknown engine: {engine_slug}. Available: {self.list_slugs()}")
+            raise ValueError(
+                f"Unknown engine: {engine_slug}. Available: {self.list_slugs()}. "
+                f"Register an EnginePort implementation or install the engine package."
+            )
         return await adapter.create_run(request)
 
 
@@ -46,13 +52,21 @@ def get_engine_registry() -> EngineRegistry:
 
 
 def register_default_engines() -> None:
-    """注册所有已配置的引擎适配器。
+    """Auto-discover EnginePort implementations via Python entry_points.
 
-    在 FastAPI lifespan.startup 时调用，
-    将 EnginePort 实现注入全局 Registry。
+    FastAPI lifespan.startup 时调用。任何包只要在其 pyproject.toml
+    的 [project.entry-points."agentmesh.engines"] 下声明即可自动注册，
+    无需硬编码 import。
     """
-    from agentmesh.engines.langgraph_pg.infrastructure.engine_adapter import LangGraphPgEngineAdapter
-    from agentmesh.engines.deepagents.infrastructure.engine_adapter import DeepAgentsAdapter
+    try:
+        from importlib.metadata import entry_points
 
-    _registry.register("langgraph_pg", LangGraphPgEngineAdapter())
-    _registry.register("deepagents", DeepAgentsAdapter())
+        eps = entry_points(group="agentmesh.engines")
+        for ep in eps:
+            try:
+                adapter_cls = ep.load()
+                _registry.register(ep.name, adapter_cls())
+            except Exception as e:
+                logger.warning(f"Failed to register engine entry_point {ep.name}: {e}")
+    except Exception as e:
+        logger.debug(f"No entry_points available: {e}")

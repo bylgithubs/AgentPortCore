@@ -6,14 +6,14 @@ rule_files:
   - "alerting-rules.yml"
 
 scrape_configs:
-  - job_name: "langgraph-pg-engine"
+  - job_name: "agentmesh-engine"
     static_configs:
-      - targets: ["lg-pg-api:8001"]
+      - targets: ["agentmesh-api:5050"]
     metrics_path: "/metrics"
 
-  - job_name: "deepagents-engine"
+  - job_name: "agentmesh-engine"
     static_configs:
-      - targets: ["deepagents:8003"]
+      - targets: ["agentmesh-api:5050"]
     metrics_path: "/metrics"
 
   - job_name: "product-a"

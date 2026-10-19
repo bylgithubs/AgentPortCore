@@ -12,7 +12,7 @@ async function loadMetrics() {
     const resp = await fetch(endpoint)
     metricsText.value = await resp.text()
   } catch (e: any) {
-    metricsText.value = `无法连接到 ${endpoint} — ${e?.message || '服务未启动'}\n\n提示: 需要引擎服务暴露 /metrics 端点（当前 langgraph_pg 引擎尚未接入 Prometheus exporter）。`
+    metricsText.value = `无法连接到 ${endpoint} — ${e?.message || '服务未启动'}\n\n提示: 需要引擎服务暴露 /metrics 端点。`
   } finally {
     loading.value = false
   }

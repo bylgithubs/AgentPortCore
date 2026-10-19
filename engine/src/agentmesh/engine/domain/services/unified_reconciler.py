@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from loguru import logger
+
+
+class UnifiedReconciler:
+    def __init__(self, run_repository=None, lease_manager=None, checkpoint_store=None, event_bus=None):
+        self._run_repo = run_repository
+        self._lease_mgr = lease_manager
+        self._checkpoint = checkpoint_store
+        self._event_bus = event_bus
+
+    async def run(self, lease_limit: int = 100, interrupted_limit: int = 50) -> dict:
+        summary = {"lease_expired": 0, "checkpoint_interrupted": 0, "errors": []}
+
+        try:
+            if self._run_repo and hasattr(self._run_repo, "list_expired_leases"):
+                expired = await self._run_repo.list_expired_leases(limit=lease_limit)
+                for run in expired:
+                    run_id = run.get("id") if isinstance(run, dict) else str(run.id)
+                    try:
+                        await self._run_repo.mark_terminal(
+                            run_id, status="failed",
+                            error_type="lease_expired",
+                            error_message="CAS lease expired, reconciler force-terminated"
+                        )
+                        summary["lease_expired"] += 1
+                        logger.warning(f"Reconciler: lease expired → force-terminated run={run_id}")
+                    except Exception as e:
+                        summary["errors"].append(f"lease:{run_id}:{e}")
+
+            if self._run_repo and hasattr(self._run_repo, "list_interrupted_runs"):
+                interrupted = await self._run_repo.list_interrupted_runs(limit=interrupted_limit)
+                for run in interrupted:
+                    run_id = run.get("id") if isinstance(run, dict) else str(run.id)
+                    try:
+                        if self._lease_mgr and hasattr(self._lease_mgr, "release_lease"):
+                            await self._lease_mgr.release_lease(run_id, worker_id="reconciler")
+                        summary["checkpoint_interrupted"] += 1
+                        logger.warning(f"Reconciler: checkpoint interrupted → run={run_id}")
+                    except Exception as e:
+                        summary["errors"].append(f"checkpoint:{run_id}:{e}")
+
+        except Exception as top:
+            summary["errors"].append(f"top-level:{top}")
+            logger.error(f"Reconciler run error: {top}")
+
+        logger.info(
+            f"UnifiedReconciler done: lease_expired={summary['lease_expired']} "
+            f"checkpoint_interrupted={summary['checkpoint_interrupted']} "
+            f"errors={len(summary['errors'])}"
+        )
+        return summary

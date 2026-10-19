@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
+
+
+@dataclass
+class StreamEvent:
+    event_type: str
+    payload: dict
+    seq: int = 0
+    thread_id: str | None = None
+    timestamp: str = field(default_factory=str)
+
+
+@runtime_checkable
+class EventBusPort(Protocol):
+    async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None: ...
+
+    async def subscribe(self, run_id: str, resume_from_seq: int | None = None) -> AsyncIterator[dict]: ...
+
+    async def unsubscribe(self, run_id: str) -> None: ...

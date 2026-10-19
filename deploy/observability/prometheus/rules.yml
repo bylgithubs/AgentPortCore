@@ -31,10 +31,10 @@ groups:
   - name: agentmesh_engine_alerts
     rules:
       - alert: AgentMeshAPIDown
-        expr: up{job="lg-pg-api"} == 0
+        expr: up{job="agentmesh-api"} == 0
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: "AgentMesh API 服务下线"
-          description: "lg-pg-api /metrics 端点无法抓取"
+          description: "agentmesh-api /metrics 端点无法抓取"

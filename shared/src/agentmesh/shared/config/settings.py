@@ -36,14 +36,13 @@ class Settings(BaseSettings):
 
     EVENT_BUS_BACKEND: str = "pg_persist"
 
-    ENGINE_URL: str = "http://localhost:8001"
-    ENGINE_SLUG: str = "langgraph_pg"
+    ENGINE_URL: str = "http://localhost:5050"
+    ENGINE_SLUG: str = "agentmesh"
 
     ENGINES_MAP: dict[str, str] = {
-        "langgraph_pg": "http://localhost:8001",
-        "deepagents": "http://localhost:8003",
+        "agentmesh": "http://localhost:5050",
     }
-    DEFAULT_ENGINE_SLUG: str = "langgraph_pg"
+    DEFAULT_ENGINE_SLUG: str = "agentmesh"
 
 
 _settings: Settings | None = None

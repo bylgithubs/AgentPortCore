@@ -35,18 +35,15 @@ jobs:
 
       - name: Install dependencies
         run: |
-          PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
-          uv pip install -e contracts -e shared -e engines/langgraph_pg -e engines/deepagents -e apps/product_a
+          uv sync --all-packages
           uv pip install pytest pytest-asyncio httpx
 
       - name: Run unit tests
         run: |
-          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
           uv run pytest tests/unit/ -v --tb=short --cov=agentmesh --cov-report=term
 
       - name: Build check
         run: |
-          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
           uv run python -c "from agentmesh.contracts.run import RunRequest; from agentmesh.shared.engine_registry import register_default_engines; register_default_engines(); print('import chain OK')"
 
   frontend-build:
@@ -128,8 +125,7 @@ jobs:
 
       - name: Install Python deps
         run: |
-          PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
-          uv pip install -e contracts -e shared -e engines/langgraph_pg -e engines/deepagents -e apps/product_a
+          uv sync --all-packages
           uv pip install pytest-asyncio httpx
 
       - name: Setup Node
@@ -148,12 +144,11 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install chromium
 
-      - name: Start DeepAgents engine
+      - name: Start AgentMesh engine
         run: |
-          export PYTHONPATH="contracts/src:shared/src:engines/langgraph_pg/src:engines/deepagents/src:apps/product_a/src"
-          cd engines/deepagents/src && nohup uvicorn agentmesh.engines.deepagents.server.main:app --host 0.0.0.0 --port 8003 > /tmp/da.log 2>&1 &
+          uv run uvicorn agentmesh.engine.server.main:app --host 0.0.0.0 --port 5050 > /tmp/engine.log 2>&1 &
           sleep 3
-          curl -sf http://127.0.0.1:8003/health || { cat /tmp/da.log; exit 1; }
+          curl -sf http://127.0.0.1:5050/health || { cat /tmp/engine.log; exit 1; }
 
       - name: Run Playwright E2E
         run: |

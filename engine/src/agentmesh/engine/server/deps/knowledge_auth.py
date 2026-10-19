@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from typing import Iterable
+
+from fastapi import HTTPException, status
+
+
+async def _is_trusted(uid: str) -> bool:
+    try:
+        from agentmesh.engine.config.settings import get_settings
+        return uid in get_settings().knowledge_trusted_uids
+    except Exception:
+        return False
+
+
+async def require_kb_access(kb_id: str, uid: str, *, capability: str = "read") -> None:
+    if await _is_trusted(uid):
+        return
+    from agentmesh.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    ok = await get_acl_adapter().authorize_kb(kb_id, uid, action=capability)
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"insufficient knowledge base permission (need {capability})",
+        )
+
+
+async def filter_kbs_by_access(kb_ids: Iterable[str], uid: str, *, capability: str = "read") -> list[str]:
+    id_list = list(kb_ids)
+    if not id_list:
+        return []
+    if await _is_trusted(uid):
+        return id_list
+    from agentmesh.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    return await get_acl_adapter().filter_readable_kbs(id_list, uid, capability=capability)
+
+
+async def batch_check_kb_access(
+    kb_ids: Iterable[str], uid: str, *, capability: str = "read"
+) -> dict[str, bool]:
+    id_list = list(kb_ids)
+    if not id_list:
+        return {}
+    if await _is_trusted(uid):
+        return {kb_id: True for kb_id in id_list}
+
+    from agentmesh.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    adapter = get_acl_adapter()
+    result: dict[str, bool] = {}
+    for kb_id in id_list:
+        result[kb_id] = await adapter.authorize_kb(kb_id, uid, action=capability)
+    return result

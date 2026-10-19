@@ -1,0 +1,645 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+from loguru import logger
+
+from agentmesh.engine.config.settings import get_settings
+from agentmesh.engine.domain.ports.knowledge_base import SearchResult
+from agentmesh.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve
+from agentmesh.engine.infrastructure.knowledge.graph.retriever import graph_retrieve
+from agentmesh.engine.infrastructure.knowledge.retrieval.rrf_fusion import rrf_fuse
+from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import sparse_retrieve
+from agentmesh.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
+
+
+def _sla_incr(name: str, labels: dict[str, str] | None = None) -> None:
+    try:
+        from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+        _kb_metrics.incr(name, labels=labels)
+    except Exception:
+        pass
+
+
+def _sla_observe(name: str, value: float, labels: dict[str, str] | None = None) -> None:
+    try:
+        from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+        _kb_metrics.observe(name, value, labels=labels)
+    except Exception:
+        pass
+
+
+def _sla_gauge(name: str, value: float, labels: dict[str, str] | None = None) -> None:
+    try:
+        from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+        _kb_metrics.set_gauge(name, value, labels=labels)
+    except Exception:
+        pass
+
+
+def _update_cache_hit_ratio() -> None:
+    try:
+        from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+
+        hits = _kb_metrics.get_counter("knowledge_cache_hit_total")
+        misses = _kb_metrics.get_counter("knowledge_cache_miss_total")
+        total = hits + misses
+        ratio = (hits / total) if total > 0 else 0.0
+        _kb_metrics.set_gauge("knowledge_cache_hit_ratio", ratio)
+    except Exception:
+        pass
+
+
+def _circuit_call(stage: str, coro_factory: Any) -> Any:
+    from agentmesh.engine.config.settings import get_settings as _gs
+
+    s = _gs()
+    if not s.knowledge_circuit_breaker_enabled:
+        return coro_factory()
+
+    try:
+        from agentmesh.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+            CircuitOpenError,
+            CircuitState,
+            get_circuit_breaker,
+        )
+        cb = get_circuit_breaker(
+            stage,
+            failure_threshold=s.knowledge_cb_failure_threshold,
+            recovery_timeout=float(s.knowledge_cb_recovery_seconds),
+        )
+        try:
+            state = cb.state
+            state_val = {CircuitState.CLOSED: 0.0, CircuitState.HALF_OPEN: 0.5, CircuitState.OPEN: 1.0}.get(state, -1.0)
+            _sla_gauge("knowledge_circuit_state", state_val, labels={"stage": stage})
+        except Exception:
+            pass
+        return cb.call(coro_factory)
+    except CircuitOpenError:
+        logger.warning(f"{stage} circuit open, skipping")
+        _sla_incr("knowledge_circuit_breaker_open_total", labels={"stage": stage})
+        return None
+    except Exception:
+        return coro_factory()
+
+
+async def _parallel_recall(
+    *,
+    kb_ids: list[str],
+    query: str,
+    uid: str,
+    use_vector: bool,
+    use_bm25: bool,
+    use_graph: bool,
+    use_trgm: bool,
+    dense_top_k: int,
+    sparse_top_k: int,
+    filters: dict[str, Any] | None,
+    embedding_model: str,
+    embedding_dim: int,
+) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+    s = get_settings()
+    tasks: list[asyncio.Task[Any]] = []
+
+    if use_vector:
+        tasks.append(
+            asyncio.create_task(
+                _timed_recall(
+                    "dense",
+                    _circuit_call(
+                        "dense",
+                        lambda: dense_retrieve(
+                            kb_ids,
+                            query,
+                            uid=uid,
+                            top_k=dense_top_k,
+                            filters=filters,
+                            embedding_model=embedding_model,
+                            embedding_dim=embedding_dim,
+                        ),
+                    ),
+                )
+            )
+        )
+    else:
+        tasks.append(asyncio.create_task(_no_recall("dense")))
+
+    if use_bm25 and s.knowledge_sparse_retriever_enabled:
+        tasks.append(
+            asyncio.create_task(
+                _timed_recall(
+                    "sparse",
+                    _circuit_call(
+                        "sparse",
+                        lambda: sparse_retrieve(
+                            kb_ids,
+                            query,
+                            uid=uid,
+                            top_k=sparse_top_k,
+                            filters=filters,
+                        ),
+                    ),
+                )
+            )
+        )
+    else:
+        tasks.append(asyncio.create_task(_no_recall("sparse")))
+
+    if use_graph and s.knowledge_graph_retriever_enabled:
+        tasks.append(
+            asyncio.create_task(
+                _timed_recall(
+                    "graph",
+                    _circuit_call(
+                        "graph",
+                        lambda: graph_retrieve(
+                            kb_ids,
+                            query,
+                            uid=uid,
+                            top_k=20,
+                        ),
+                    ),
+                )
+            )
+        )
+    else:
+        tasks.append(asyncio.create_task(_no_recall("graph")))
+
+    if use_trgm and s.knowledge_trgm_retriever_enabled:
+        tasks.append(
+            asyncio.create_task(
+                _timed_recall(
+                    "trgm",
+                    _circuit_call(
+                        "trgm",
+                        lambda: trgm_retrieve(
+                            kb_ids,
+                            query,
+                            uid=uid,
+                            top_k=sparse_top_k,
+                            filters=filters,
+                        ),
+                    ),
+                )
+            )
+        )
+    else:
+        tasks.append(asyncio.create_task(_no_recall("trgm")))
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    dense_hits, sparse_hits, graph_hits, trgm_hits = [], [], [], []
+
+    for stage, res in zip(("dense", "sparse", "graph", "trgm"), results):
+        if isinstance(res, Exception):
+            logger.warning(f"{stage} retrieval failed: {res}")
+            _sla_incr("knowledge_search_degraded", labels={"reason": f"{stage}_failed"})
+        elif res is None:
+            _sla_incr("knowledge_search_degraded", labels={"reason": f"{stage}_circuit_open"})
+        else:
+            hits, latency_ms = res
+            _sla_observe(
+                "knowledge_search_latency_ms",
+                latency_ms,
+                labels={"stage": stage},
+            )
+            if stage == "dense":
+                dense_hits = hits
+            elif stage == "sparse":
+                sparse_hits = hits
+            elif stage == "graph":
+                graph_hits = hits
+            else:
+                trgm_hits = hits
+
+    return dense_hits, sparse_hits, graph_hits, trgm_hits
+
+
+async def _timed_recall(stage: str, coro: Any, timeout_s: float = 8.0) -> tuple[list[Any], float]:
+    _t = time.perf_counter()
+    try:
+        hits = await asyncio.wait_for(coro, timeout=timeout_s)
+    except asyncio.TimeoutError:
+        elapsed = (time.perf_counter() - _t) * 1000
+        logger.warning(f"{stage} retrieval timed out after {elapsed:.0f}ms")
+        _sla_incr("knowledge_search_timeout", labels={"stage": stage})
+        return [], elapsed
+    except Exception:
+        elapsed = (time.perf_counter() - _t) * 1000
+        return [], elapsed
+    return hits, (time.perf_counter() - _t) * 1000
+
+
+async def _no_recall(stage: str) -> tuple[list[Any], float]:
+    return [], 0.0
+
+
+def _hit_to_search_result(
+    hit: Any,
+    *,
+    source: str,
+    dense_score: float | None = None,
+    sparse_score: float | None = None,
+    graph_score: float | None = None,
+    trgm_score: float | None = None,
+    rrf_score: float | None = None,
+    final_score: float | None = None,
+) -> SearchResult:
+    return SearchResult(
+        chunk_id=hit.chunk_id,
+        content=hit.content,
+        kb_id=getattr(hit, "kb_id", None),
+        uid=getattr(hit, "uid", None),
+        file_id=getattr(hit, "file_id", None),
+        metadata=getattr(hit, "metadata", None) or {},
+        dense_score=dense_score,
+        sparse_score=sparse_score,
+        graph_score=graph_score,
+        trgm_score=trgm_score,
+        rrf_score=rrf_score,
+        final_score=final_score,
+        source=source,
+    )
+
+
+def _normalize_final_scores(results: list[SearchResult]) -> list[SearchResult]:
+    scores = [r.final_score for r in results if r.final_score is not None]
+    if not scores:
+        return results
+    min_s, max_s = min(scores), max(scores)
+    span = max_s - min_s
+    if span < 1e-9:
+        normalized = 1.0
+    else:
+        normalized = (max_s - min_s) > 0
+    out: list[SearchResult] = []
+    for r in results:
+        if r.final_score is None:
+            out.append(r)
+            continue
+        if span < 1e-9:
+            new_score = 1.0
+        else:
+            new_score = round((r.final_score - min_s) / span, 4)
+        r.final_score = new_score
+        out.append(r)
+    return out
+
+
+async def _resolve_parent_chunks(
+    results: list[SearchResult],
+    *,
+    uid: str,
+) -> list[SearchResult]:
+    from agentmesh.engine.infrastructure.postgres.database import db_manager
+    from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk
+
+    child_chunk_ids = [r.chunk_id for r in results]
+    if not child_chunk_ids:
+        return results
+
+    chunk_id_set = set(child_chunk_ids)
+    results_by_id = {r.chunk_id: r for r in results}
+    parent_content_map: dict[str, str] = {}
+
+    try:
+        async with db_manager.read_session() as db:
+            from sqlalchemy import select
+
+            parent_ids_stmt = select(KnowledgeChunk.id, KnowledgeChunk.parent_chunk_id).where(
+                KnowledgeChunk.id.in_(child_chunk_ids),
+                KnowledgeChunk.parent_chunk_id.isnot(None),
+            )
+            parent_ids_rows = (await db.execute(parent_ids_stmt)).all()
+            parent_ids = list({row[1] for row in parent_ids_rows if row[1]})
+
+            if parent_ids:
+                parents_stmt = select(KnowledgeChunk.id, KnowledgeChunk.content).where(
+                    KnowledgeChunk.id.in_(parent_ids),
+                    KnowledgeChunk.uid == uid,
+                )
+                for pid, pcontent in (await db.execute(parents_stmt)).all():
+                    parent_content_map[pid] = pcontent
+    except Exception as exc:
+        logger.warning(f"parent-child resolution failed: {exc}")
+        return results
+
+    if not parent_content_map:
+        return results
+
+    child_to_parent: dict[str, str] = {}
+    for cid, pid in parent_ids_rows:
+        if pid in parent_content_map:
+            child_to_parent[cid] = pid
+
+    enriched: list[SearchResult] = []
+    for r in results:
+        pcontent = child_to_parent.get(r.chunk_id)
+        if pcontent:
+            enriched.append(
+                SearchResult(
+                    chunk_id=r.chunk_id,
+                    content=parent_content_map[pcontent],
+                    kb_id=r.kb_id,
+                    uid=r.uid,
+                    file_id=r.file_id,
+                    metadata={**r.metadata, "child_chunk_id": r.chunk_id, "parent_expanded": True},
+                    dense_score=r.dense_score,
+                    sparse_score=r.sparse_score,
+                    graph_score=r.graph_score,
+                    trgm_score=r.trgm_score,
+                    rrf_score=r.rrf_score,
+                    final_score=r.final_score,
+                    source=f"{r.source}_parent_expanded",
+                )
+            )
+        else:
+            enriched.append(r)
+    return enriched
+
+
+async def hybrid_search(
+    kb_ids: list[str],
+    query: str,
+    *,
+    uid: str,
+    top_k: int = 10,
+    strategy: str = "hybrid_rerank",
+    reranker_enabled: bool = False,
+    embedding_model: str | None = None,
+    embedding_dim: int | None = None,
+    bm25_weight: float = 0.4,
+    vector_weight: float = 0.6,
+    rrf_k: int = 60,
+    filters: dict[str, Any] | None = None,
+) -> list[SearchResult]:
+    from agentmesh.engine.infrastructure.knowledge.cache import (
+        cache_enabled,
+        get_cache,
+        make_cache_key,
+    )
+
+    from agentmesh.engine.infrastructure.knowledge.retrieval.query_router import apply_router_to_search_params
+
+    settings = get_settings()
+
+    resolved_reranker = reranker_enabled
+
+    if strategy in ("auto", "router"):
+        resolved_strategy, resolved_reranker = apply_router_to_search_params(
+            query,
+            None,
+            reranker_enabled=reranker_enabled,
+            kb_has_graph=settings.knowledge_graph_retriever_enabled,
+            kb_has_parent_child=True,
+        )
+        _sla_incr("knowledge_search_routed", labels={"route": resolved_strategy})
+    else:
+        resolved_strategy = strategy
+
+    sorted_kb_ids = sorted(kb_ids)
+    _kb_tag = sorted_kb_ids[0] if len(sorted_kb_ids) == 1 else ",".join(sorted_kb_ids[:2])
+    _primary_kb = sorted_kb_ids[0] if len(sorted_kb_ids) == 1 else None
+    cache_key = make_cache_key(
+        "kb",
+        _kb_tag,
+        "search",
+        query.lower().strip(),
+        resolved_strategy,
+        top_k,
+        str(filters or {}),
+        kb_id=_primary_kb,
+    )
+
+    if cache_enabled():
+        try:
+            cached = await get_cache().get(cache_key)
+            if cached is not None and isinstance(cached, list):
+                _sla_incr("knowledge_cache_hit_total")
+                _update_cache_hit_ratio()
+                return [SearchResult(**r) if isinstance(r, dict) else r for r in cached]
+            _sla_incr("knowledge_cache_miss_total")
+            _update_cache_hit_ratio()
+        except Exception:
+            pass
+
+    settings = get_settings()
+    resolved_embedding_model = embedding_model or settings.knowledge_default_embedding_model
+    resolved_embedding_dim = embedding_dim or settings.knowledge_default_embedding_dim
+    dense_top_k = settings.knowledge_dense_recall_top_k
+    sparse_top_k = settings.knowledge_sparse_recall_top_k
+    rerank_top_k = settings.knowledge_rerank_top_k
+
+    _sla_incr("knowledge_search_total", labels={"resolved_strategy": resolved_strategy})
+    _total_start = time.perf_counter()
+
+    _kb_span = None
+    try:
+        from agentmesh.engine.infrastructure.observability.otel_tracer import tracer as _kb_tracer
+
+        _kb_span = _kb_tracer.start_span(
+            f"knowledge.search.{resolved_strategy}",
+            attrs={
+                "kb_ids": ",".join(kb_ids[:3]),
+                "uid": uid,
+                "top_k": top_k,
+                "query_len": len(query),
+                "cache_hit": False,
+            },
+        )
+    except Exception:
+        pass
+
+    use_vector = resolved_strategy in ("vector", "hybrid", "hybrid_rerank", "hybrid_graph")
+    use_bm25 = resolved_strategy in ("bm25", "hybrid", "hybrid_rerank", "hybrid_graph")
+    use_graph = resolved_strategy in ("graph", "hybrid_graph")
+    use_trgm = resolved_strategy in ("hybrid", "hybrid_rerank", "hybrid_graph")
+
+    dense_hits, sparse_hits, graph_hits, trgm_hits = await _parallel_recall(
+        kb_ids=kb_ids,
+        query=query,
+        uid=uid,
+        use_vector=use_vector,
+        use_bm25=use_bm25,
+        use_graph=use_graph,
+        use_trgm=use_trgm,
+        dense_top_k=dense_top_k,
+        sparse_top_k=sparse_top_k,
+        filters=filters,
+        embedding_model=resolved_embedding_model,
+    embedding_dim=resolved_embedding_dim,
+    )
+
+    if resolved_strategy == "vector":
+        final_results = [
+            _hit_to_search_result(
+                h, source="dense", dense_score=h.score, final_score=h.score
+            )
+            for h in dense_hits[:top_k]
+        ]
+    elif resolved_strategy == "bm25":
+        final_results = [
+            _hit_to_search_result(
+                h, source="sparse", sparse_score=h.score, final_score=h.score
+            )
+            for h in sparse_hits[:top_k]
+        ]
+    elif resolved_strategy == "graph":
+        final_results = [
+            _hit_to_search_result(
+                h, source="graph", graph_score=h.score, final_score=h.score
+            )
+            for h in graph_hits[:top_k]
+        ]
+    else:
+        fused = rrf_fuse(
+            dense_hits,
+            sparse_hits,
+            graph_hits=graph_hits if use_graph else None,
+            trgm_hits=trgm_hits if use_trgm else None,
+            k=rrf_k,
+            dense_weight=vector_weight,
+            sparse_weight=bm25_weight,
+            graph_weight=0.15 if use_graph else 0.0,
+            trgm_weight=0.15 if use_trgm else 0.0,
+        )
+
+        if resolved_strategy == "hybrid":
+            final_results = [
+                _hit_to_search_result(
+                    h,
+                    source="hybrid_rrf",
+                    dense_score=h.dense_score,
+                    sparse_score=h.sparse_score,
+                    graph_score=h.graph_score,
+                    trgm_score=h.trgm_score,
+                    rrf_score=h.rrf_score,
+                    final_score=h.rrf_score,
+                )
+                for h in fused[:top_k]
+            ]
+        elif resolved_strategy == "hybrid_graph":
+            final_results = [
+                _hit_to_search_result(
+                    h,
+                    source="hybrid_graph_rrf",
+                    dense_score=h.dense_score,
+                    sparse_score=h.sparse_score,
+                    graph_score=h.graph_score,
+                    trgm_score=h.trgm_score,
+                    rrf_score=h.rrf_score,
+                    final_score=h.rrf_score,
+                )
+                for h in fused[:top_k]
+            ]
+        elif resolved_strategy == "hybrid_rerank" and resolved_reranker:
+            from agentmesh.engine.infrastructure.rerankers.factory import get_reranker_backend
+
+            candidates_for_rerank = [
+                {
+                    "chunk_id": h.chunk_id,
+                    "content": h.content,
+                    "metadata": h.metadata,
+                    "dense_score": h.dense_score,
+                    "sparse_score": h.sparse_score,
+                    "graph_score": h.graph_score,
+                    "trgm_score": h.trgm_score,
+                    "rrf_score": h.rrf_score,
+                    "kb_id": h.kb_id,
+                    "uid": h.uid,
+                    "file_id": h.file_id,
+                }
+                for h in fused[:rerank_top_k]
+            ]
+
+            rerank_start = time.perf_counter()
+            try:
+                reranker = get_reranker_backend()
+                reranked = await reranker.rerank(query, candidates_for_rerank, top_k=top_k)
+                _sla_observe(
+                    "knowledge_search_latency_ms",
+                    (time.perf_counter() - rerank_start) * 1000,
+                    labels={"stage": "rerank"},
+                )
+                final_results = [
+                    _hit_to_search_result(
+                        r,
+                        source="hybrid_rerank",
+                        dense_score=r.dense_score,
+                        sparse_score=r.sparse_score,
+                        graph_score=r.graph_score,
+                        trgm_score=r.trgm_score,
+                        rrf_score=r.rrf_score,
+                        final_score=r.final_score,
+                    )
+                    for r in reranked
+                ]
+            except Exception as exc:
+                logger.warning(f"reranking failed, falling back to RRF: {exc}")
+                _sla_incr(
+                    "knowledge_reranker_fallback_total",
+                    labels={"reason": "rerank_failed"},
+                )
+                final_results = [
+                    _hit_to_search_result(
+                        h,
+                        source="hybrid_rrf",
+                        dense_score=h.dense_score,
+                        sparse_score=h.sparse_score,
+                        graph_score=h.graph_score,
+                        trgm_score=h.trgm_score,
+                        rrf_score=h.rrf_score,
+                        final_score=h.rrf_score,
+                    )
+                    for h in fused[:top_k]
+                ]
+        else:
+            final_results = [
+                _hit_to_search_result(
+                    h,
+                    source="hybrid_rrf",
+                    dense_score=h.dense_score,
+                    sparse_score=h.sparse_score,
+                    graph_score=h.graph_score,
+                    trgm_score=h.trgm_score,
+                    rrf_score=h.rrf_score,
+                    final_score=h.rrf_score,
+                )
+                for h in fused[:top_k]
+            ]
+
+    _sla_observe(
+        "knowledge_search_latency_ms",
+        (time.perf_counter() - _total_start) * 1000,
+        labels={"stage": "total", "resolved_strategy": resolved_strategy},
+    )
+    _sla_observe(
+        "knowledge_search_result_count",
+        float(len(final_results)),
+        labels={"resolved_strategy": resolved_strategy},
+    )
+
+    final_results = await _resolve_parent_chunks(final_results, uid=uid)
+    final_results = _normalize_final_scores(final_results)
+
+    if _kb_span is not None:
+        try:
+            _kb_span.set_attr("result_count", len(final_results))
+            _kb_span.set_attr(
+                "latency_ms", (time.perf_counter() - _total_start) * 1000
+            )
+            from agentmesh.engine.infrastructure.observability.otel_tracer import tracer as _kb_tracer
+
+            _kb_tracer.end_span(_kb_span)
+        except Exception:
+            pass
+
+    if cache_enabled() and final_results:
+        try:
+            payload = [r.model_dump() if hasattr(r, "model_dump") else r.__dict__ for r in final_results]
+            await get_cache().set(cache_key, payload, ttl=settings.knowledge_search_cache_ttl)
+        except Exception:
+            pass
+
+    return final_results

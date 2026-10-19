@@ -1,21 +1,19 @@
 from agentmesh.shared.engine_registry import register_default_engines, get_engine_registry
 
 
-def test_register_default_engines():
+def test_register_default_engines_no_hardcoded():
     register_default_engines()
     reg = get_engine_registry()
     slugs = reg.list_slugs()
-    assert "langgraph_pg" in slugs
-    assert "deepagents" in slugs
+    assert isinstance(slugs, list)
 
 
-def test_engine_registry_get():
-    from agentmesh.engines.langgraph_pg.infrastructure.engine_adapter import LangGraphPgEngineAdapter
-    from agentmesh.engines.deepagents.infrastructure.engine_adapter import DeepAgentsAdapter
+def test_engine_registry_register_and_get():
+    class _FakeAdapter:
+        pass
 
-    register_default_engines()
     reg = get_engine_registry()
-    pg = reg.get("langgraph_pg")
-    da = reg.get("deepagents")
-    assert isinstance(pg, LangGraphPgEngineAdapter)
-    assert isinstance(da, DeepAgentsAdapter)
+    reg.register("test_engine", _FakeAdapter())
+    assert reg.get("test_engine") is not None
+    reg.unregister("test_engine")
+    assert reg.get("test_engine") is None

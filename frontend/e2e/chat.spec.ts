@@ -7,7 +7,7 @@ test.describe('Product A - Chat Page', () => {
   });
 
   test('health API available', async ({ request }) => {
-    const resp = await request.get('http://127.0.0.1:8003/health');
+    const resp = await request.get('http://127.0.0.1:5050/health');
     expect(resp.ok()).toBeTruthy();
     const data = await resp.json();
     expect(data.status).toBe('ok');

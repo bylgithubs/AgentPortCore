@@ -49,7 +49,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <el-card v-if="store.error" class="error-card" type="error">
       <template #header>连接错误</template>
       <p>{{ store.error }}</p>
-      <p class="hint">确认引擎服务已启动: <code>docker compose up -d lg-pg-api</code></p>
+      <p class="hint">确认引擎服务已启动: <code>docker compose up -d agentmesh-api</code></p>
     </el-card>
 
     <el-card class="detail-card">

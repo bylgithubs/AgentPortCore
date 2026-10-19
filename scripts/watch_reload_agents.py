@@ -1,4 +1,4 @@
-"""Watch agents/ directories for manifest.py changes and auto-reload_agents.
+"""Watch agent manifest files for changes and auto-trigger reload.
 
 Usage:
     python scripts/watch_reload_agents.py [watch_paths...]
@@ -50,19 +50,15 @@ class AgentManifestHandler(FileSystemEventHandler):
 
 def main():
     agents_paths = [
-        Path(__file__).parent.parent / "engines" / "deepagents" / "src" / "agentmesh" / "engines" / "deepagents" / "agents",
-        Path(__file__).parent.parent / "engines" / "langgraph_pg" / "src" / "agentmesh" / "engines" / "langgraph_pg" / "agents",
+        Path(__file__).parent.parent / "apps" / "product_a" / "agents",
+        Path(__file__).parent.parent / "engine" / "src" / "agentmesh" / "engine" / "agents",
     ]
     if len(sys.argv) > 1:
         agents_paths = [Path(p) for p in sys.argv[1:]]
 
     def reload(path: str):
-        try:
-            from agentmesh.engines.deepagents.agents import reload_agents
-            new_reg = reload_agents()
-            print(f"[watch] agents reloaded ({len(new_reg)} registered) — trigger: {path}")
-        except Exception as e:
-            print(f"[watch] reload failed: {e}")
+        print(f"[watch] agent change detected — trigger: {path}")
+        print("[watch] (reload hook — implement once agent registry wiring is in place)")
 
     observer = Observer()
     for p in agents_paths:
@@ -78,7 +74,6 @@ def main():
             time.sleep(1)
     except KeyboardInterrupt:
         observer.stop()
-    observer.join()
 
 
 if __name__ == "__main__":
