@@ -1,28 +1,18 @@
 {
-  "name": "agentmesh-frontend",
+  "name": "agentmesh-frontend-monorepo",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc -b && vite build",
-    "preview": "vite preview",
-    "type-check": "vue-tsc --noEmit"
-  },
-  "dependencies": {
-    "@element-plus/icons-vue": "^2.3.1",
-    "axios": "^1.7.7",
-    "element-plus": "^2.8.4",
-    "pinia": "^3.0.0",
-    "vue": "^3.5.13",
-    "vue-router": "^4.5.0"
+    "dev": "concurrently -n product-a,admin -c blue,magenta \"pnpm --filter product-a dev\" \"pnpm --filter admin-console dev\"",
+    "dev:product-a": "pnpm --filter product-a dev",
+    "dev:admin": "pnpm --filter admin-console dev",
+    "build": "pnpm -r --parallel build",
+    "build:product-a": "pnpm --filter product-a build",
+    "build:admin": "pnpm --filter admin-console build",
+    "type-check": "pnpm -r type-check"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "@vitejs/plugin-vue": "^5.2.1",
-    "sass": "^1.80.6",
-    "typescript": "^5.6.3",
-    "vite": "^6.0.0",
-    "vue-tsc": "^2.1.10"
+    "concurrently": "^10.0.6",
+    "typescript": "^5.6.3"
   }
 }

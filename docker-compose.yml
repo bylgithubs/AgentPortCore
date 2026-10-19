@@ -77,9 +77,9 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      dockerfile: deploy/Dockerfile
     ports:
-      - "5173:5173"
+      - "80:80"
     depends_on:
       - lg-pg-api
       - product-a

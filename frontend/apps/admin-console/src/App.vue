@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+
+const route = useRoute()
+const currentTitle = computed(() => route.meta.title || '引擎管理')
+</script>
+
+<template>
+  <el-container class="admin-shell">
+    <el-aside width="220px" class="a-sidebar">
+      <div class="logo">
+        <el-icon size="20" color="#909399"><Connection /></el-icon>
+        <span class="logo-text">Engine Console</span>
+      </div>
+      <el-menu
+        :default-active="route.path"
+        router
+        class="menu"
+        background-color="#ffffff"
+        text-color="#606266"
+        active-text-color="#409eff"
+      >
+        <el-menu-item index="/admin/dashboard">
+          <el-icon><Monitor /></el-icon><span>引擎状态</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/runs">
+          <el-icon><Tickets /></el-icon><span>Run 监控</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/agents">
+          <el-icon><Cpu /></el-icon><span>Agent 列表</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/metrics">
+          <el-icon><DataAnalysis /></el-icon><span>Metrics</span>
+        </el-menu-item>
+      </el-menu>
+    </el-aside>
+    <el-container>
+      <el-header class="a-header">
+        <span class="a-title">{{ currentTitle }}</span>
+        <el-tag type="info" effect="plain" size="small">运维视图</el-tag>
+      </el-header>
+      <el-main class="a-main">
+        <router-view v-slot="{ Component }">
+          <transition name="fade" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<style lang="scss" scoped>
+.admin-shell { height: 100%; }
+.a-sidebar {
+  background: #fff; border-right: 1px solid #ebeef5;
+  .logo {
+    height: 56px; display: flex; align-items: center; gap: 8px;
+    border-bottom: 1px solid #ebeef5; padding: 0 16px;
+    .logo-text { font-size: 14px; font-weight: 600; color: #303133; }
+  }
+  .menu { border-right: none; }
+}
+.a-header {
+  background: #fff; border-bottom: 1px solid #ebeef5;
+  display: flex; align-items: center; justify-content: space-between;
+  .a-title { font-size: 16px; font-weight: 500; }
+}
+.a-main { background: #f5f7fa; padding: 0; }
+.fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+</style>
