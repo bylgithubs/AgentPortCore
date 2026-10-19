@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
+import contextlib
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.agents.base import BaseAgent
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.agents.base import BaseAgent
 
 
 def create_handoff_tool(*, agent_name: str, description: str | None = None):
@@ -31,10 +34,8 @@ def create_handoff_tool(*, agent_name: str, description: str | None = None):
             import asyncio
             import json
 
-            try:
+            with contextlib.suppress(RuntimeError):
                 asyncio.get_event_loop()
-            except RuntimeError:
-                pass
 
             payload = json.dumps(
                 {

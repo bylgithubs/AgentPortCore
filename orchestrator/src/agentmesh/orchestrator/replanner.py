@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.entities.dag import DagNode, DagPlan
-from agentmesh.engine.domain.entities.dag_session import DagSession
+from agentmesh.orchestrator.entities import DagNode, DagPlan, DagSession
 from loguru import logger
 
 
@@ -74,6 +73,7 @@ class Replanner:
             if not wave:
                 break
             waves.append(wave)
+
             for n_id in wave:
                 del remaining[n_id]
                 for neighbor in adjacency.get(n_id, []):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +184,7 @@ async def list_file_chunks(kb_id: str, file_id: str, uid: str = "default-user") 
                 KnowledgeChunk.kb_id == kb_id,
                 KnowledgeChunk.file_id == file_id,
                 KnowledgeChunk.uid == uid,
-                KnowledgeChunk.is_deleted == False,
+                not KnowledgeChunk.is_deleted,
             )
             .order_by(KnowledgeChunk.chunk_index)
         )
@@ -538,7 +539,7 @@ async def delete_folder(
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk, KnowledgeFile
     from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
-    from sqlalchemy import delete
+    from sqlalchemy import delete, select
 
     await require_kb_access(kb_id, uid, capability="write")
 
@@ -708,10 +709,8 @@ async def upload_file(
             "staged_path": tmp_path,
         }
     except Exception:
-        try:
+        with contextlib.suppress(Exception):
             Path(tmp_path).unlink(missing_ok=True)
-        except Exception:
-            pass
         raise
 
 

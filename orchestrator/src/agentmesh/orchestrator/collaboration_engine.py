@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from agentmesh.contracts.collaboration import CollaborationPort
+from typing import TYPE_CHECKING
+
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.contracts.collaboration import CollaborationPort
 
 
 class CollaborationEngine:

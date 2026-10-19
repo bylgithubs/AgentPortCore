@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports import LLMGatewayPort, SandboxPort
-from agentmesh.engine.domain.ports.logger import LoggerPort
 from agentmesh.engine.domain.ports.null_logger import NullLogger
 from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
 from agentmesh.engine.domain.value_objects.agent_capability import ComplexityLevel
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports import LLMGatewayPort, SandboxPort
+    from agentmesh.engine.domain.ports.logger import LoggerPort
 
 
 class Verdict:

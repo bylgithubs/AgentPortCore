@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from agentmesh.engine.server.schemas import RegisteredTool
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.server.schemas import RegisteredTool
 
 
 class ToolRegistry:

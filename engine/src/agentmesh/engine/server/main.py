@@ -6,7 +6,6 @@ load_dotenv()
 
 import time
 import uuid
-from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -15,6 +14,8 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 AGENTMESH_VERSION = "0.2.0"
+from typing import TYPE_CHECKING
+
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.observability.metrics import metrics
 from agentmesh.engine.server.constants import SERVER_START_TIME as START_TIME
@@ -34,6 +35,9 @@ from agentmesh.engine.server.startup import (
     register_builtin_tools,
     shutdown_all,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 @asynccontextmanager

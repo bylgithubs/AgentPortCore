@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
@@ -14,6 +14,11 @@ from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeChunkVersion as ChunkVersionModel,
 )
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.knowledge_base import ChunkInput
+
+from agentmesh.engine.domain.ports.knowledge_base import QuotaExceeded
 from sqlalchemy import select, update
 
 
@@ -30,7 +35,7 @@ class KnowledgeChunkService:
 
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
             )
             kb_model = result.scalar_one_or_none()
             if kb_model is None:
@@ -62,7 +67,7 @@ class KnowledgeChunkService:
             kb_ref = (
                 await db.execute(select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid))
             ).scalar_one_or_none()
-            for i, (chunk, emb) in enumerate(zip(chunks, embeddings)):
+            for _i, (chunk, emb) in enumerate(zip(chunks, embeddings, strict=False)):
                 new_id = uuid.uuid4().hex
                 file_id_val = chunk.metadata.get("file_id") if chunk.metadata else None
                 token_count_val = chunk.metadata.get("token_count", 0) if chunk.metadata else 0
@@ -125,7 +130,7 @@ class KnowledgeChunkService:
                     ChunkModel.id == chunk_id,
                     ChunkModel.kb_id == kb_id,
                     ChunkModel.uid == uid,
-                    ChunkModel.is_deleted == False,
+                    not ChunkModel.is_deleted,
                 )
             )
             model = result.scalar_one_or_none()

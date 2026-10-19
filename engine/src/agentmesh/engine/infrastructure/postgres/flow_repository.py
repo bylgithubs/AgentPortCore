@@ -115,7 +115,7 @@ class InMemoryFlowRepository:
 
     async def list_all(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
-        for fid, versions in self._flows.items():
+        for _fid, versions in self._flows.items():
             for ver in sorted(versions.keys(), reverse=True):
                 result.append(versions[ver])
         return result

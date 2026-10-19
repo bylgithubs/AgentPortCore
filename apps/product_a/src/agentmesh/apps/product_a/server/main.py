@@ -23,7 +23,7 @@ async def health():
     client = get_engine_client()
     engines = client.list_engines()
     engine_health = None
-    for e in engines:
+    for _e in engines:
         try:
             eng_health = await client.health()
             engine_health = eng_health.model_dump()

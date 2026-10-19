@@ -1,13 +1,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.knowledge_base import (
-    KnowledgeBase,
-    KnowledgeBaseSpec,
-)
-from agentmesh.engine.infrastructure.knowledge.mappers import kb_model_to_domain
+from agentmesh.engine.infrastructure.knowledge.mappers import file_model_to_domain, kb_model_to_domain
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,
@@ -20,6 +16,13 @@ from agentmesh.engine.infrastructure.postgres.models import (
 )
 from loguru import logger
 from sqlalchemy import func, select
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.knowledge_base import (
+        KnowledgeBase,
+        KnowledgeBaseSpec,
+        KnowledgeFile,
+    )
 
 
 class KnowledgeBaseService:
@@ -60,7 +63,7 @@ class KnowledgeBaseService:
     async def get_kb(self, kb_id: str, *, uid: str) -> KnowledgeBase | None:
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             return kb_model_to_domain(model) if model else None
@@ -72,7 +75,7 @@ class KnowledgeBaseService:
         project_id: int | None = None,
     ) -> list[KnowledgeBase]:
         async with db_manager.read_session(uid=uid) as db:
-            stmt = select(KBModel).where(KBModel.uid == uid, KBModel.is_deleted == False)
+            stmt = select(KBModel).where(KBModel.uid == uid, not KBModel.is_deleted)
             if project_id is not None:
                 stmt = stmt.where(KBModel.project_id == project_id)
             result = await db.execute(stmt)
@@ -110,7 +113,7 @@ class KnowledgeBaseService:
 
         async with db_manager.session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             if model is None:
@@ -148,7 +151,7 @@ class KnowledgeBaseService:
     async def delete_kb(self, kb_id: str, *, uid: str, hard: bool = False) -> None:
         async with db_manager.session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             if model is None:
@@ -189,12 +192,12 @@ class KnowledgeBaseService:
 
         async with db_manager.read_session(uid=uid) as db:
             kb_result = await db.execute(
-                select(func.count(KBModel.id)).where(KBModel.uid == uid, KBModel.is_deleted == False)
+                select(func.count(KBModel.id)).where(KBModel.uid == uid, not KBModel.is_deleted)
             )
             kb_count = kb_result.scalar() or 0
 
             chunk_result = await db.execute(
-                select(func.count(ChunkModel.id)).where(ChunkModel.uid == uid, ChunkModel.is_deleted == False)
+                select(func.count(ChunkModel.id)).where(ChunkModel.uid == uid, not ChunkModel.is_deleted)
             )
             total_chunks = chunk_result.scalar() or 0
 
@@ -260,7 +263,7 @@ class KnowledgeBaseService:
             embeddings = [None] * len(texts)
 
         async with db_manager.session(uid=uid) as db:
-            for chunk, emb in zip(chunks, embeddings):
+            for chunk, emb in zip(chunks, embeddings, strict=False):
                 chunk_id = chunk.get("chunk_id")
                 if not chunk_id:
                     continue

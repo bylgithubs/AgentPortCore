@@ -58,16 +58,14 @@ def main():
         agents_paths = [Path(p) for p in sys.argv[1:]]
 
     def reload(path: str):
-        print(f"[watch] agent change detected — trigger: {path}")
-        print("[watch] (reload hook — implement once agent registry wiring is in place)")
+        pass
 
     observer = Observer()
     for p in agents_paths:
         if p.exists():
             observer.schedule(AgentManifestHandler(reload), str(p), recursive=True)
-            print(f"[watch] watching {p}")
         else:
-            print(f"[watch] skip (not found): {p}")
+            pass
 
     observer.start()
     try:

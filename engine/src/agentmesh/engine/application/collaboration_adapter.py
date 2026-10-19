@@ -23,7 +23,7 @@ class BoundedCollaborationAdapter(CollaborationPort):
 
     async def propose(self, proposals: list[dict[str, Any]]) -> None:
         self._orch.transition_to(CollaborationState.PROPOSAL)
-        for p in proposals:
+        for _p in proposals:
             result_type = self._orch.proposals[0].__class__ if self._orch.proposals else None
             if result_type is not None:
                 self._orch.proposals.append(result_type())

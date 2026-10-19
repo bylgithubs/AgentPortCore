@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from loguru import logger
 
@@ -74,31 +75,25 @@ async def init_knowledge_extensions() -> None:
         except Exception as exc:
             logger.info(f"pg_trgm GIN index skipped: {exc}")
 
-        try:
+        with contextlib.suppress(Exception):
             await db.execute(
                 text(
                     "CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_kb_uid_deleted "
                     "ON knowledge_chunks (kb_id, uid, is_deleted)"
                 )
             )
-        except Exception:
-            pass
 
-        try:
+        with contextlib.suppress(Exception):
             await db.execute(
                 text("CREATE INDEX IF NOT EXISTS idx_knowledge_files_kb_status ON knowledge_files (kb_id, status)")
             )
-        except Exception:
-            pass
 
-        try:
+        with contextlib.suppress(Exception):
             await db.execute(
                 text("CREATE UNIQUE INDEX IF NOT EXISTS uq_kge_uid_name ON knowledge_graph_entities (uid, name)")
             )
-        except Exception:
-            pass
 
-        try:
+        with contextlib.suppress(Exception):
             await db.execute(
                 text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS uq_kgr_composite "
@@ -106,8 +101,6 @@ async def init_knowledge_extensions() -> None:
                     "(uid, source_entity_id, target_entity_id, relation_type)"
                 )
             )
-        except Exception:
-            pass
 
         for _col, _ddl in [
             ("max_chunks", "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS max_chunks INTEGER"),
@@ -120,10 +113,8 @@ async def init_knowledge_extensions() -> None:
                 "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS file_count INTEGER NOT NULL DEFAULT 0",
             ),
         ]:
-            try:
+            with contextlib.suppress(Exception):
                 await db.execute(text(_ddl))
-            except Exception:
-                pass
 
         for _col, _ddl in [
             ("version", "ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"),
@@ -132,10 +123,8 @@ async def init_knowledge_extensions() -> None:
                 "ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS graph_built BOOLEAN NOT NULL DEFAULT FALSE",
             ),
         ]:
-            try:
+            with contextlib.suppress(Exception):
                 await db.execute(text(_ddl))
-            except Exception:
-                pass
 
         try:
             await db.execute(

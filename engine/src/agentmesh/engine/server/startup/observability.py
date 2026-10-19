@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from agentmesh.engine.config.settings import Settings
+from typing import TYPE_CHECKING
+
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.config.settings import Settings
 
 
 def init_observability(settings: Settings) -> None:

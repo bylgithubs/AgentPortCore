@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
-class FlowNodeType(str, Enum):
+class FlowNodeType(StrEnum):
     START = "start"
     END = "end"
     AGENT = "agent"

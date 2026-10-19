@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from agentmesh.engine.config.settings import get_settings
-from agentmesh.engine.infrastructure.object_store.base import ObjectStorePort
 from agentmesh.engine.infrastructure.object_store.local_store import LocalObjectStore
 from agentmesh.engine.infrastructure.object_store.minio_store import MinioObjectStore
+
+if TYPE_CHECKING:
+    from agentmesh.engine.infrastructure.object_store.base import ObjectStorePort
 
 _store: ObjectStorePort | None = None
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+
 from loguru import logger
 
 
@@ -53,10 +55,8 @@ class MinioObjectStore:
 
     async def delete(self, key: str) -> None:
         client = self._get_client()
-        try:
+        with contextlib.suppress(Exception):
             client.remove_object(self._bucket, key)
-        except Exception:
-            pass
 
     async def exists(self, key: str) -> bool:
         client = self._get_client()

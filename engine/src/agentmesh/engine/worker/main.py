@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from loguru import logger
 
 AGENTMESH_VERSION = "0.2.0"
+from typing import TYPE_CHECKING
+
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.observability.metrics import metrics
 from agentmesh.engine.server.schemas import HealthResponse
@@ -19,6 +20,9 @@ from agentmesh.engine.server.startup import (
     init_runtime,
     shutdown_all,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 START_TIME = time.time()
 

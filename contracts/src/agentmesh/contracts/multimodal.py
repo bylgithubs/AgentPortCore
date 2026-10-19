@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 
-class ContentBlockType(str, Enum):
+class ContentBlockType(StrEnum):
     TEXT = "text"
     IMAGE = "image"
     AUDIO = "audio"

@@ -225,14 +225,14 @@ async def compute_freshness_scores(kb_id: str) -> dict[str, Any]:
     now = time.time()
     scored = 0
     stale = 0
-    for chunk_id, created_at, updated_at, last_accessed_at in rows:
+    for _chunk_id, created_at, updated_at, last_accessed_at in rows:
         last = max(
             updated_at.timestamp() if updated_at else 0,
             created_at.timestamp() if created_at else 0,
             last_accessed_at.timestamp() if last_accessed_at else 0,
         )
         age_days = (now - last) / 86400.0 if last else 365.0
-        freshness = round(1.0 / (1.0 + age_days / 30.0), 4)
+        round(1.0 / (1.0 + age_days / 30.0), 4)
         if age_days > 180:
             stale += 1
         scored += 1
@@ -332,10 +332,9 @@ if __name__ == "__main__":
     async def _run():
         if args.kb_id:
             result = await run_governance_pipeline(args.kb_id, dry_run=not args.apply)
-            print(f"Governance for kb {args.kb_id}: {result}")
         else:
             result = await cleanup_orphans(dry_run=not args.apply)
-            for k, v in result.items():
-                print(f"  {k}: {v}")
+            for _k, _v in result.items():
+                pass
 
     asyncio.run(_run())

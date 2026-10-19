@@ -3,8 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.application.deps import (
     dag_state_repository,
@@ -13,12 +12,16 @@ from agentmesh.engine.application.deps import (
     step_tracer,
 )
 from agentmesh.engine.application.use_cases.hitl_service import ApprovalStatus, hitl_service
-from agentmesh.engine.domain.entities.run import Run
 from agentmesh.engine.domain.services.governance import governance
 from agentmesh.engine.domain.value_objects.step import StepType
 from langchain_core.messages import AIMessage, HumanMessage
 
 from .run_support import _load_messages, _persist_assistant_message, get_checkpointer, get_store
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from agentmesh.engine.domain.entities.run import Run
 
 
 async def build_langchain_messages(run: Run) -> list:
@@ -182,10 +185,8 @@ async def stream_agent_with_cancel(
                 continue
             if ctx.is_cancelled():
                 for span in active_spans.values():
-                    try:
+                    with contextlib.suppress(Exception):
                         span.end()
-                    except Exception:
-                        pass
                 return
             event_type, payload, thread_id, output_snippet = event
             if event_type is None:

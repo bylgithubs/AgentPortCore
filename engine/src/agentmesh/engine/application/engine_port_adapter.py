@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
-
-from loguru import logger
 
 from agentmesh.contracts.engine import EnginePort
 from agentmesh.contracts.exceptions import RunNotFoundError
@@ -14,8 +11,11 @@ from agentmesh.contracts.run import (
     RunStatus,
     RunSummary,
 )
+from loguru import logger
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from agentmesh.contracts.event import StreamEvent
 
 
@@ -97,7 +97,7 @@ class EnginePortAdapter(EnginePort):
 
     def stream_run(
         self, run_id: str, resume_from_seq: int | None = None
-    ) -> AsyncIterator["StreamEvent"]:
+    ) -> AsyncIterator[StreamEvent]:
         from agentmesh.engine.application.use_cases.agent_stream import stream_agent_with_cancel
 
         return stream_agent_with_cancel(run_id=run_id)

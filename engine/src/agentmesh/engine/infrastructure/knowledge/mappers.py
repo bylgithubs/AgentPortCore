@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from agentmesh.engine.domain.ports.knowledge_base import (
     KnowledgeBase,
@@ -8,9 +8,11 @@ from agentmesh.engine.domain.ports.knowledge_base import (
     KnowledgeFileVersion,
     RetrievalStrategy,
 )
-from agentmesh.engine.infrastructure.postgres.models import KnowledgeBase as KBModel
-from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile as FileModel
-from agentmesh.engine.infrastructure.postgres.models import KnowledgeFileVersion as FileVersionModel
+
+if TYPE_CHECKING:
+    from agentmesh.engine.infrastructure.postgres.models import KnowledgeBase as KBModel
+    from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile as FileModel
+    from agentmesh.engine.infrastructure.postgres.models import KnowledgeFileVersion as FileVersionModel
 
 
 def kb_model_to_domain(m: KBModel) -> KnowledgeBase:

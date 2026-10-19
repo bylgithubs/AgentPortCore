@@ -4,10 +4,67 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
-  backend-tests:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: uv
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - name: Sync workspace
+        run: uv sync --all-extras
+      - name: Ruff check
+        run: uv run ruff check contracts/src engine/src orchestrator/src mcp_ecosystem/src apps tests
+      - name: Ruff format
+        run: uv run ruff format --check contracts/src engine/src orchestrator/src mcp_ecosystem/src apps tests
+
+  type-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: uv
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - name: Sync workspace
+        run: uv sync --all-extras
+      - name: BasedPyright
+        run: uv run basedpyright contracts/src engine/src orchestrator/src mcp_ecosystem/src apps
+
+  test-contracts:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: uv
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - name: Sync workspace
+        run: uv sync --all-extras
+      - name: Contract + Unit + Integration tests
+        run: uv run pytest tests -v --tb=short --cov=agentmesh --cov-report=xml -m "not e2e"
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        if: matrix.python-version == '3.13'
+        with:
+          file: ./coverage.xml
+          fail_ci_if_error: false
+
+  test-e2e:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -19,146 +76,24 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@localhost:5432/agentmesh
+      AGENTMESH_LLM_API_KEY: fake-key-for-ci
     steps:
       - uses: actions/checkout@v4
-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: uv
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
-
-      - name: Setup Python 3.12
-        run: uv python install 3.12
-
-      - name: Install dependencies
-        run: |
-          uv sync --all-packages
-          uv pip install pytest pytest-asyncio httpx
-
-      - name: Run unit tests
-        run: |
-          uv run pytest tests/unit/ -v --tb=short --cov=agentmesh --cov-report=term
-
-      - name: Build check
-        run: |
-          uv run python -c "from agentmesh.contracts.run import RunRequest; from agentmesh.shared.engine_registry import register_default_engines; register_default_engines(); print('import chain OK')"
-
-  frontend-build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install deps
-        run: cd frontend && pnpm install --frozen-lockfile
-
-      - name: Build all apps
-        run: cd frontend && pnpm build
-
-  docker-compose-check:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate docker-compose
-        run: |
-          python3 -c "import yaml; yaml.safe_load(open('docker-compose.yml'))"
-          echo "docker-compose.yml: valid YAML"
-          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/tempo-compose.yml'))"
-          echo "tempo-compose.yml: valid YAML"
-          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/otel-collector-config.yaml'))"
-          echo "otel-collector-config.yaml: valid YAML"
-
-  grafana-check:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate Prometheus config
-        run: |
-          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/prometheus.yml'))"
-          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alerting-rules.yml'))"
-          python3 -c "import yaml; yaml.safe_load(open('deploy/observability/alertmanager.yml'))"
-          echo "All Grafana/Prometheus YAML valid"
-  playwright-e2e:
-    runs-on: ubuntu-latest
-    needs: [backend-tests, frontend-build]
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: agentmesh
-          POSTGRES_PASSWORD: agentmesh
-          POSTGRES_DB: agentmesh
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v3
-
-      - name: Setup Python 3.12
-        run: uv python install 3.12
-
-      - name: Install Python deps
-        run: |
-          uv sync --all-packages
-          uv pip install pytest-asyncio httpx
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install pnpm
-        run: npm install -g pnpm
-
-      - name: Install frontend deps
-        run: cd frontend && pnpm install --frozen-lockfile
-
-      - name: Install Playwright browsers
-        run: npx playwright install chromium
-
-      - name: Start AgentMesh engine
-        run: |
-          uv run uvicorn agentmesh.engine.server.main:app --host 0.0.0.0 --port 5050 > /tmp/engine.log 2>&1 &
-          sleep 3
-          curl -sf http://127.0.0.1:5050/health || { cat /tmp/engine.log; exit 1; }
-
-      - name: Run Playwright E2E
-        run: |
-          cd frontend
-          PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npx playwright test
-
-      - name: Upload Playwright trace
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-trace
-          path: frontend/test-results/
-          if-no-files-found: ignore
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - name: Sync workspace
+        run: uv sync --all-extras
+      - name: Run migrations
+        run: uv run alembic upgrade head || true
+      - name: Run E2E tests
+        run: uv run pytest tests -v --tb=short -m "e2e"

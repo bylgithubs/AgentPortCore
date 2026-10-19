@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.application import deps
 from agentmesh.engine.application.use_cases import run_service
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 class AgentMeshClient:

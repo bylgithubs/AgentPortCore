@@ -64,7 +64,7 @@ class MetaAgentRouterV2:
         if texts:
             try:
                 embs = await embeddings.embed(texts)
-                for aid, emb in zip(agent_ids, embs):
+                for aid, emb in zip(agent_ids, embs, strict=False):
                     self._agent_embeddings[aid] = emb
                 logger.info(f"precomputed embeddings for {len(texts)} agents")
             except Exception as exc:
@@ -243,7 +243,7 @@ class MetaAgentRouterV2:
     def _cosine_similarity(a: list[float], b: list[float]) -> float:
         import math
 
-        dot = sum(x * y for x, y in zip(a, b))
+        dot = sum(x * y for x, y in zip(a, b, strict=False))
         norm_a = math.sqrt(sum(x * x for x in a))
         norm_b = math.sqrt(sum(x * x for x in b))
         if norm_a == 0 or norm_b == 0:

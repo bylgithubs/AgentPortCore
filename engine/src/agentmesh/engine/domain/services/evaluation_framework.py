@@ -4,23 +4,26 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.logger import LoggerPort
 from agentmesh.engine.domain.ports.null_logger import NullLogger
 from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
-class EvaluationLevel(str, Enum):
+    from agentmesh.engine.domain.ports.logger import LoggerPort
+
+
+class EvaluationLevel(StrEnum):
     L1_RULE = "l1_rule"
     L2_LLM_JUDGE = "l2_llm_judge"
     L3_HUMAN = "l3_human"
 
 
-class EvaluationStatus(str, Enum):
+class EvaluationStatus(StrEnum):
     PENDING = "pending"
     PASSED = "passed"
     FAILED = "failed"
@@ -319,7 +322,7 @@ class HumanReviewQueue:
 # ═══════════════════════════════════════════════════════════
 
 
-class EvalLevel(str, Enum):
+class EvalLevel(StrEnum):
     L1_RULE_BASED = "L1"
     L2_LLM_JUDGE = "L2"
     L3_HITL_REVIEW = "L3"

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -72,10 +72,7 @@ def get_embeddings_cache() -> EmbeddingsCachePort:
             from agentmesh.engine.infrastructure.knowledge.cache import get_redis_client
 
             s = get_settings()
-            if s.redis_url:
-                _cache_instance = RedisEmbeddingsCache(get_redis_client())
-            else:
-                _cache_instance = InMemoryEmbeddingsCache()
+            _cache_instance = RedisEmbeddingsCache(get_redis_client()) if s.redis_url else InMemoryEmbeddingsCache()
         except Exception:
             _cache_instance = InMemoryEmbeddingsCache()
     return _cache_instance

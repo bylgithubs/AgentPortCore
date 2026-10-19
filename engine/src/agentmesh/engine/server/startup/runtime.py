@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from agentmesh.engine.config.settings import Settings
+from typing import TYPE_CHECKING
+
 from loguru import logger
 from sqlalchemy import select
+
+if TYPE_CHECKING:
+    from agentmesh.engine.config.settings import Settings
 
 
 async def _recover_running_dags() -> None:

@@ -3,9 +3,14 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.infrastructure.postgres.models import KnowledgeReindexTask
+
+
 
 
 async def _persist_task(task_id: str, **updates: Any) -> None:
@@ -111,7 +116,7 @@ async def _run_reindex(task_id: str, kb_id: str, uid: str, target_model: str, ol
     async with db_manager.read_session() as db:
         result = await db.execute(
             select(KnowledgeChunk.id, KnowledgeChunk.content).where(
-                KnowledgeChunk.kb_id == kb_id, KnowledgeChunk.is_deleted == False
+                KnowledgeChunk.kb_id == kb_id, not KnowledgeChunk.is_deleted
             )
         )
         rows = list(result.all())

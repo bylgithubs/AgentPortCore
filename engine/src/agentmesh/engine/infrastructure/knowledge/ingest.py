@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.chunker import TextChunk
 from agentmesh.engine.infrastructure.knowledge.chunking.registry import get_chunker
 from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from agentmesh.engine.domain.ports.chunker import TextChunk
 
 
 @dataclass

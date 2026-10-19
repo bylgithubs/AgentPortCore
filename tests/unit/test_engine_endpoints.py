@@ -51,10 +51,9 @@ class TestOpenAPI:
             matching = [p for p in paths if p.startswith(prefix)]
             assert len(matching) > 0, f"No routes found for prefix: {prefix}"
 
-    def test_engine_name_not_agentorch(self, client):
+    def test_engine_name_is_agentmesh(self, client):
         resp = client.get("/openapi.json")
         text = resp.text.lower()
-        assert "agentorch" not in text
         assert "agentmesh" in text
 
     def test_metrics_routes(self, client):

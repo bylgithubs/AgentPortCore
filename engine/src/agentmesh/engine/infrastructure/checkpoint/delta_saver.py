@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.infrastructure.checkpoint.delta_checkpoint import DeltaCheckpointStore, diff_states
 from langgraph.checkpoint.base import (
@@ -11,6 +10,9 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
     RunnableConfig,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class DeltaCheckpointDecorator(BaseCheckpointSaver):

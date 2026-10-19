@@ -64,10 +64,7 @@ class EvalService:
             dimensions["similarity_to_expected"] = similarity
             quality_score = similarity
 
-        if dimensions:
-            quality_score = sum(dimensions.values()) / len(dimensions)
-        else:
-            quality_score = 0.5
+        quality_score = sum(dimensions.values()) / len(dimensions) if dimensions else 0.5
 
         return EvalReport(
             run_id=run_id,

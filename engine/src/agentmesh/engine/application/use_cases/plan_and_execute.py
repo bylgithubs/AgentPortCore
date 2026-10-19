@@ -106,7 +106,7 @@ class AdaptiveDagExecutor:
             result.total_latency_ms += wave_latency
 
             any_failure = False
-            for node, nr in zip(batch, node_results):
+            for node, nr in zip(batch, node_results, strict=False):
                 if isinstance(nr, Exception):
                     node_result = NodeResult(
                         node_id=node.node_id,

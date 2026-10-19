@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.ports.event_bus import StreamEvent
 from agentmesh.engine.infrastructure.asyncio_utils import safe_create_task
 from loguru import logger
 from sqlalchemy import text
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
 
 _TERMINAL_EVENTS = frozenset(("run_completed", "run_failed", "run_cancelled", "run_interrupted"))
 

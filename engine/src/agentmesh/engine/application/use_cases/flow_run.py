@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.domain.entities.flow import (
     FlowDefinition,
@@ -10,6 +9,9 @@ from agentmesh.engine.domain.entities.flow import (
     FlowNode,
     FlowNodeType,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass

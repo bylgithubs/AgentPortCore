@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -8,6 +7,8 @@ from agentmesh.engine.domain.entities.tenant import Tenant
 from agentmesh.engine.domain.ports.logger import LoggerPort
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agentmesh.engine.domain.ports.tenant_repository import TenantRepositoryPort
 
 
@@ -67,11 +68,10 @@ class TenantResolver:
                 if tenant:
                     return tenant
 
-        if tenant_id:
-            if repo is not None:
-                tenant = await repo.get_by_id(tenant_id)
-                if tenant:
-                    return tenant
+        if tenant_id and repo is not None:
+            tenant = await repo.get_by_id(tenant_id)
+            if tenant:
+                return tenant
 
         if repo is not None:
             default = await repo.get_by_id("default")

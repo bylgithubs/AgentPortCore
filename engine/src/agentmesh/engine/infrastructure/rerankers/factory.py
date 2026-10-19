@@ -94,7 +94,7 @@ class LocalBgeReranker(RerankerPort):
                 )
             return self._fallback(candidates, top_k)
 
-        ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)
+        ranked = sorted(zip(candidates, scores, strict=False), key=lambda x: x[1], reverse=True)
 
         results: list[RerankHit] = []
         for c, score in ranked[:top_k]:

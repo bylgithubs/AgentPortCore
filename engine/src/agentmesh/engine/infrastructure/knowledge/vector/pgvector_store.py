@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from agentmesh.engine.domain.ports.vector_store import VectorHit, VectorStorePort
@@ -86,13 +87,11 @@ class PgVectorStore(VectorStorePort):
                 logger.warning("pgvector upsert ON CONFLICT failed, falling back to update-only")
                 for row in rows:
                     if row.get("embedding") is not None:
-                        try:
+                        with contextlib.suppress(Exception):
                             await db.execute(
                                 text(f"UPDATE {table_name} SET embedding = :emb WHERE id = :id"),
                                 {"emb": str(row["embedding"]), "id": row["id"]},
                             )
-                        except Exception:
-                            pass
 
     async def search(
         self,

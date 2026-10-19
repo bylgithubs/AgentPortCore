@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.infrastructure.llm_gateway.model_factory import create_llm
 from agentmesh.engine.infrastructure.observability.otel_tracer import tracer
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 @dataclass

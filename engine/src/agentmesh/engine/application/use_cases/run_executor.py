@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.application.deps import (
     dag_state_repository,
@@ -31,9 +31,11 @@ from agentmesh.engine.application.use_cases.run_support import (
     _load_run,
     _persist_manifest,
 )
-from agentmesh.engine.domain.value_objects.run_context import RunContext
 from agentmesh.engine.domain.value_objects.step import StepType
 from agentmesh.engine.infrastructure.observability.otel_tracer import tracer
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.value_objects.run_context import RunContext
 
 
 async def execute_run(run_id: str) -> None:

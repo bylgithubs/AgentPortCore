@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
-from agentmesh.engine.domain.entities.tenant import Tenant
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.entities.tenant import Tenant
 
 
 class TenantRepositoryPort(ABC):

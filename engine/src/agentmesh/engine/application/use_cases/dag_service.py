@@ -18,7 +18,7 @@ def topological_sort(nodes: list[DagNode]) -> list[list[str]]:
                 indegree[node.node_id] += 1
 
     waves: list[list[str]] = []
-    remaining = set(n.node_id for n in nodes)
+    remaining = {n.node_id for n in nodes}
 
     while remaining:
         current_wave = sorted([nid for nid in remaining if indegree[nid] == 0])
@@ -67,7 +67,7 @@ async def execute_dag(
             wave_tasks.append(_execute_single_node(node, results, run_handler))
 
         wave_results = await asyncio.gather(*wave_tasks, return_exceptions=True)
-        for node_id, result in zip(wave, wave_results):
+        for node_id, result in zip(wave, wave_results, strict=False):
             node = node_map[node_id]
             if isinstance(result, Exception):
                 node.status = "failed"

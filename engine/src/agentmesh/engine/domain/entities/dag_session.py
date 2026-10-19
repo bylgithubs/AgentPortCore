@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from agentmesh.engine.domain.entities.dag import DagPlan
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.entities.dag import DagPlan
 
 
 @dataclass
@@ -23,4 +25,4 @@ class DagSession:
         return self.status == "dag_failed"
 
     def all_waves_done(self, completed_node_ids: set[str]) -> bool:
-        return set(n.node_id for n in self.dag_plan.nodes).issubset(completed_node_ids)
+        return {n.node_id for n in self.dag_plan.nodes}.issubset(completed_node_ids)

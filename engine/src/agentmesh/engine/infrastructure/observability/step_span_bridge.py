@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import contextvars
 from typing import Any
 
@@ -81,10 +82,8 @@ class StepSpanBridge:
 
         if output_data:
             for k, v in output_data.items():
-                try:
+                with contextlib.suppress(Exception):
                     span.set_attribute(f"agentmesh.output.{k}", str(v)[:1000])
-                except Exception:
-                    pass
 
         if error:
             span.record_exception(error)

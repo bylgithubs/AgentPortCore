@@ -8,10 +8,13 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from agentmesh.engine.config.settings import get_settings
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass
@@ -184,7 +187,6 @@ class DockerSandboxSession(SandboxSession):
 
         stdout_parts: list[str] = []
         stderr_parts: list[str] = []
-        stdout_done = stderr_done = False
         exit_code_received = False
         timed_out = False
 
@@ -196,10 +198,8 @@ class DockerSandboxSession(SandboxSession):
                     exit_code_received = True
                     break
                 if not data:
-                    if stream_name == "stdout":
-                        stdout_done = True
-                    elif stream_name == "stderr":
-                        stderr_done = True
+                    if stream_name == "stdout" or stream_name == "stderr":
+                        pass
                     continue
                 text = data.decode(errors="replace") if isinstance(data, bytes) else str(data)
                 if stream_name == "stdout":
@@ -218,10 +218,8 @@ class DockerSandboxSession(SandboxSession):
             exit_code = -1
             exec_cancelled.set()
             if exec_id is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._client.api._post_json(f"/exec/{exec_id}/kill")
-                except Exception:
-                    pass
             loop.call_soon_threadsafe(queue.put_nowait, ("__exit_code__", -1))
             logger.warning(f"docker sandbox command timed out after {timeout}s: {command[:80]}")
 
@@ -262,12 +260,10 @@ class DockerSandboxSession(SandboxSession):
     def get_status(self) -> dict[str, Any]:
         disk_usage = 0
         try:
-            for root, dirs, files in os.walk(self.workdir):
+            for root, _dirs, files in os.walk(self.workdir):
                 for f in files:
-                    try:
+                    with contextlib.suppress(OSError):
                         disk_usage += os.path.getsize(os.path.join(root, f))
-                    except OSError:
-                        pass
         except OSError:
             pass
         return {

@@ -42,7 +42,8 @@ PG_CONTAINER := agentmesh-postgres
 .DEFAULT_GOAL := help
 .PHONY: help init init-backend init-frontend postgres-up postgres-down \
         postgres-nuke migrate backend-api backend-worker backend-all \
-        backend-kill frontend frontend-gateway frontend-build dev \
+        backend-kill mcp-server-start mcp-tools-list \
+        frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean
 
@@ -131,7 +132,14 @@ backend-all: ## 后台并行启动 api + worker + producta
 backend-kill: ## 停止所有后端进程
 	-@pkill -f "uvicorn.*agentmesh" 2>/dev/null || true
 	-@pkill -f "agentmesh.engine.worker" 2>/dev/null || true
+	-@pkill -f "agentmesh.mcp_ecosystem" 2>/dev/null || true
 	@echo "$(GREEN)✔ 所有后端进程已终止$(RESET)"
+
+mcp-server-start: ## 启动 Layer5 MCP 外置服务 (stdio)
+	$(PYTHON) -c "import asyncio; from agentmesh.mcp_ecosystem import MCPServerRunner, echo_tool, health_tool, OCRTool, VisionTool, ImageGenTool; async def m():\n    r = MCPServerRunner(); r.register_tool('echo', echo_tool); r.register_tool('health', health_tool); r.register_tool('ocr', OCRTool().execute); r.register_tool('vision_analyze', VisionTool().analyze); r.register_tool('image_generate', ImageGenTool().generate); await r.start(); print(f'MCP Server ready: tools={r.list_tools()}');\n    while True: await asyncio.sleep(3600)\nasyncio.run(m())"
+
+mcp-tools-list: ## 列出 MCP 已注册工具
+	$(PYTHON) -c "from agentmesh.mcp_ecosystem import OCRTool, VisionTool, ImageGenTool; print('Layer5 MCP Ecosystem Tools:'); print('  echo / health (system)'); print('  ocr             - RapidOCR/MinerU/PaddleOCR-VL'); print('  vision_analyze  - GPT-4o/Claude Vision/Qwen-VL'); print('  image_generate  - Qwen-Image/DALL-E/Stable Diffusion')"
 
 # ═══════════════════════════════════════════════════════════════════════
 #  四、前端

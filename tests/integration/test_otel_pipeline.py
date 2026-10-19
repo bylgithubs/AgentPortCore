@@ -31,7 +31,7 @@ def test_otel_receivers_otlp():
         cfg = yaml.safe_load(f)
 
     receivers = cfg.get("receivers", {})
-    assert any("otlp" in k for k in receivers.keys()), "should have otlp receiver"
+    assert any("otlp" in k for k in receivers), "should have otlp receiver"
 
 
 def test_tempo_compose_profile():
@@ -45,4 +45,4 @@ def test_tempo_compose_profile():
         cfg = yaml.safe_load(f)
 
     services = cfg.get("services", {})
-    assert any("tempo" in k for k in services.keys()), "should have tempo service"
+    assert any("tempo" in k for k in services), "should have tempo service"

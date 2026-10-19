@@ -16,7 +16,7 @@ class PostgresACLAdapter(ACLPort):
                 KnowledgeBaseACL.grantee_uid == uid,
             )
             result = await db.execute(owner_stmt)
-            rows = result.fetchall()
+            result.fetchall()
 
             owner_kb_stmt = select(
                 KnowledgeBaseACL.kb_id,
@@ -96,7 +96,7 @@ class PostgresACLAdapter(ACLPort):
                 owner_stmt = select(KnowledgeBase.id).where(
                     KnowledgeBase.id.in_(kb_ids),
                     KnowledgeBase.uid == uid,
-                    KnowledgeBase.is_deleted == False,
+                    not KnowledgeBase.is_deleted,
                 )
                 owner_result = await db.execute(owner_stmt)
                 owner_rows = owner_result.scalars().all()
@@ -117,6 +117,8 @@ async def grant_kb_permission(
     grantee_uid: str,
     role: str = "viewer",
 ) -> None:
+    from sqlalchemy import select
+
     async with db_manager.session() as db:
         existing = (
             await db.execute(

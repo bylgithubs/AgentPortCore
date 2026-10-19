@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.ports.chunker import ChunkerPort
+from typing import TYPE_CHECKING
+
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.chunker import ChunkerPort
 
 _STRATEGY_MAP: dict[str, ChunkerPort] | None = None
 

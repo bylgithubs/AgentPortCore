@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.agent_registry import AgentRegistryPort
-from agentmesh.engine.domain.ports.agent_stats_repository import AgentStatsRepositoryPort
-from agentmesh.engine.domain.ports.logger import LoggerPort
 from agentmesh.engine.domain.ports.null_logger import NullLogger
 from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from agentmesh.engine.domain.ports.agent_registry import AgentRegistryPort
+    from agentmesh.engine.domain.ports.agent_stats_repository import AgentStatsRepositoryPort
+    from agentmesh.engine.domain.ports.logger import LoggerPort
 
 
 class AgentMarketCandidate:

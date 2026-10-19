@@ -1,57 +1,37 @@
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports import (
-    A2ATaskRepositoryPort,
-    AgentManifestRepositoryPort,
-    AgentRegistryPort,
-    DAGStateRepositoryPort,
-    EmbeddingsPort,
-    EventBusPort,
-    KnowledgeBasePort,
-    LeaseManagerPort,
-    LLMFactoryPort,
-    LLMGatewayPort,
-    LoggerPort,
-    MetricsPort,
-    RunRepositoryPort,
-    SandboxPort,
-    SchedulerPort,
-    SecurityGatewayPort,
-    SkillRepositoryPort,
-    StepTracerPort,
-)
 from agentmesh.engine.domain.ports.event_bus import StreamEvent
-from agentmesh.engine.domain.ports.message_repository import ConversationRepositoryPort, MessageRepositoryPort
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports import (
+        A2ATaskRepositoryPort,
+        AgentManifestRepositoryPort,
+        AgentRegistryPort,
+        DAGStateRepositoryPort,
+        EmbeddingsPort,
+        EventBusPort,
+        KnowledgeBasePort,
+        LeaseManagerPort,
+        LLMFactoryPort,
+        LLMGatewayPort,
+        LoggerPort,
+        MetricsPort,
+        RunRepositoryPort,
+        SandboxPort,
+        SchedulerPort,
+        SecurityGatewayPort,
+        SkillRepositoryPort,
+        StepTracerPort,
+    )
+    from agentmesh.engine.domain.ports.message_repository import ConversationRepositoryPort, MessageRepositoryPort
 
 __all__ = [
     "StreamEvent",
-    "a2a_task_repository",
-    "agent_registry",
-    "conversation_repository",
-    "dag_state_repository",
-    "db_manager",
-    "embeddings",
-    "event_bus",
     "init_deps",
-    "knowledge_base",
-    "lease_manager",
-    "llm_factory",
-    "llm_gateway",
-    "logger",
-    "manifest_repository",
-    "message_repository",
-    "metrics",
     "reset_deps",
-    "run_repository",
-    "sandbox",
-    "scheduler",
-    "security_gateway",
-    "skill_repository",
-    "step_span_bridge",
-    "step_tracer",
 ]
 
 _initialized = False

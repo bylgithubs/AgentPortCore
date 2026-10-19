@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
+from typing import TYPE_CHECKING
 
-from agentmesh.engine.domain.ports.knowledge_base import KnowledgeFile
+from agentmesh.engine.domain.ports.knowledge_base import QuotaExceeded
 from agentmesh.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
@@ -19,6 +21,9 @@ from agentmesh.engine.infrastructure.postgres.models import (
 )
 from loguru import logger
 from sqlalchemy import select, update
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.knowledge_base import KnowledgeFile, KnowledgeFileVersion
 
 
 class KnowledgeFileService:
@@ -58,7 +63,7 @@ class KnowledgeFileService:
 
         async with db_manager.session(uid=uid) as db:
             kb_result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, KBModel.is_deleted == False)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
             )
             kb_model = kb_result.scalar_one_or_none()
             if kb_model is None:
@@ -133,7 +138,7 @@ class KnowledgeFileService:
                         select(ChunkModel2.id).where(
                             ChunkModel2.file_id == file_id,
                             ChunkModel2.uid == uid,
-                            ChunkModel2.is_deleted == False,
+                            not ChunkModel2.is_deleted,
                         )
                     )
                 ).all()
@@ -193,7 +198,7 @@ class KnowledgeFileService:
             chunk_result = await db.execute(
                 select(ChunkModel.id).where(
                     ChunkModel.file_id == file_id,
-                    ChunkModel.is_deleted == False,
+                    not ChunkModel.is_deleted,
                 )
             )
             current_chunk_ids = [r[0] for r in chunk_result.all()]
@@ -301,7 +306,7 @@ class KnowledgeFileService:
                                 select(ChunkModel.id).where(
                                     ChunkModel.file_id == file_id,
                                     ChunkModel.uid == uid,
-                                    ChunkModel.is_deleted == False,
+                                    not ChunkModel.is_deleted,
                                 )
                             )
                         ).all()
@@ -328,7 +333,7 @@ class KnowledgeFileService:
                     update(ChunkModel)
                     .where(ChunkModel.file_id == file_id)
                     .where(ChunkModel.uid == uid)
-                    .where(ChunkModel.is_deleted == False)
+                    .where(not ChunkModel.is_deleted)
                     .values(is_deleted=True)
                 )
                 await db.execute(
@@ -362,10 +367,8 @@ class KnowledgeFileService:
 
             from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
 
-            try:
+            with contextlib.suppress(Exception):
                 await invalidate_kb_cache(kb_id)
-            except Exception:
-                pass
 
             logger.info(f"rolled back file {file_id} to version {target_version} (new version={file_model.version})")
             return file_model_to_domain(file_model)

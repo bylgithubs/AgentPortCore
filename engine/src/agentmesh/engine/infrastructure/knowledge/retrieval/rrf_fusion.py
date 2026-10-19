@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.vector_store import VectorHit
-from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.vector_store import VectorHit
+    from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
 
 
 @dataclass

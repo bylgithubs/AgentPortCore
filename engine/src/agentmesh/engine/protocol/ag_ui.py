@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class AGUITaskStatus(str, Enum):
+class AGUITaskStatus(StrEnum):
     PENDING = "pending"
     WORKING = "working"
     INPUT_REQUIRED = "input-required"
@@ -39,14 +39,14 @@ class AGUITaskStatus(str, Enum):
     CANCELED = "canceled"
 
 
-class AGUIToolStatus(str, Enum):
+class AGUIToolStatus(StrEnum):
     PENDING = "pending"
     INVOKING = "invoking"
     DONE = "done"
     FAILED = "failed"
 
 
-class AGUIPlanStepStatus(str, Enum):
+class AGUIPlanStepStatus(StrEnum):
     PENDING = "pending"
     WORKING = "working"
     COMPLETED = "completed"

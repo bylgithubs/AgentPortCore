@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -73,10 +74,8 @@ async def get_checkpointer():
             await saver.setup()
         except Exception as exc:
             logger.warning(f"Postgres checkpointer init failed, falling back to InMemorySaver: {exc}")
-            try:
+            with contextlib.suppress(Exception):
                 conn.close()
-            except Exception:
-                pass
 
     if saver is None:
         try:

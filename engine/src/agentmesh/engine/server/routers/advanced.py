@@ -7,6 +7,7 @@ from agentmesh.engine.server.schemas import (
     AgentRegisterRequest,
     EvaluateRunRequest,
     EvaluateRunResponse,
+    EvaluationResultSchema,
     HumanReviewRejectRequest,
     HumanReviewResolveRequest,
 )
@@ -113,6 +114,8 @@ async def agent_market_match(req: AgentMatchRequest):
 # v1.1.0 新增：评估框架 + L3 人工评审端点
 # ═══════════════════════════════════════════════════════════
 
+import contextlib
+
 from agentmesh.engine.domain.services.evaluation_framework import (
     EvaluationSuite,
     HumanReviewQueue,
@@ -142,10 +145,8 @@ async def evaluate_run(req: EvaluateRunRequest) -> EvaluateRunResponse:
 
     l2_results = []
     if req.llm_judge:
-        try:
+        with contextlib.suppress(Exception):
             l2_results = await suite.evaluate_l2(req.run_output)
-        except Exception:
-            pass
 
     all_results = l1_results + l2_results
     pending_l3 = suite.pending_l3()

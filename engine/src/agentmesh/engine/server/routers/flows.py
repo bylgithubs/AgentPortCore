@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from agentmesh.engine.domain.services.bounded_collaboration import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
@@ -21,10 +23,14 @@ from agentmesh.engine.server.schemas.flow_schemas import FlowEdgeSchema, FlowNod
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.entities.flow import FlowDefinition
+
 router = APIRouter(tags=["flows"])
 
 _flow_instances: dict[str, dict] = {}
 
+_collaborations: dict[str, BoundedCollaborationOrchestrator] = {}
 
 @router.post("/flows", response_model=FlowCreateResponse)
 async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
@@ -210,10 +216,9 @@ async def delete_flow(flow_id: str, version: str | None = None):
     keys_to_del = []
     for key in list(_flow_instances.keys()):
         finstance = _flow_instances[key]
-        if finstance.flow_id == flow_id:
-            if version is None or finstance.version == version:
-                keys_to_del.append(key)
-                removed = True
+        if finstance.flow_id == flow_id and (version is None or finstance.version == version):
+            keys_to_del.append(key)
+            removed = True
     for key in keys_to_del:
         del _flow_instances[key]
     if not removed:
@@ -224,7 +229,6 @@ async def delete_flow(flow_id: str, version: str | None = None):
 @router.post("/flows/{flow_id}/run", response_model=FlowRunResponse)
 async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
     from agentmesh.engine.application.use_cases.flow_run import FlowRunState, FlowRunUseCase
-    from agentmesh.engine.domain.entities.flow import FlowDefinition
 
     flow_key = f"{flow_id}@{req.version}" if req.version else None
     flow: FlowDefinition | None = None

@@ -194,7 +194,7 @@ async def _parallel_recall(
     results = await asyncio.gather(*tasks, return_exceptions=True)
     dense_hits, sparse_hits, graph_hits, trgm_hits = [], [], [], []
 
-    for stage, res in zip(("dense", "sparse", "graph", "trgm"), results):
+    for stage, res in zip(("dense", "sparse", "graph", "trgm"), results, strict=False):
         if isinstance(res, Exception):
             logger.warning(f"{stage} retrieval failed: {res}")
             _sla_incr("knowledge_search_degraded", labels={"reason": f"{stage}_failed"})
@@ -272,19 +272,13 @@ def _normalize_final_scores(results: list[SearchResult]) -> list[SearchResult]:
         return results
     min_s, max_s = min(scores), max(scores)
     span = max_s - min_s
-    if span < 1e-9:
-        normalized = 1.0
-    else:
-        normalized = (max_s - min_s) > 0
+    1.0 if span < 1e-09 else max_s - min_s > 0
     out: list[SearchResult] = []
     for r in results:
         if r.final_score is None:
             out.append(r)
             continue
-        if span < 1e-9:
-            new_score = 1.0
-        else:
-            new_score = round((r.final_score - min_s) / span, 4)
+        new_score = 1.0 if span < 1e-09 else round((r.final_score - min_s) / span, 4)
         r.final_score = new_score
         out.append(r)
     return out
@@ -302,8 +296,8 @@ async def _resolve_parent_chunks(
     if not child_chunk_ids:
         return results
 
-    chunk_id_set = set(child_chunk_ids)
-    results_by_id = {r.chunk_id: r for r in results}
+    set(child_chunk_ids)
+    {r.chunk_id: r for r in results}
     parent_content_map: dict[str, str] = {}
 
     try:

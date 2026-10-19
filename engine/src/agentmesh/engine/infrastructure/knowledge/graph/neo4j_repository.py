@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from loguru import logger
@@ -204,8 +205,6 @@ class Neo4jGraphRepository:
 
     def close(self) -> None:
         if self._driver is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._driver.close()
-            except Exception:
-                pass
             self._driver = None

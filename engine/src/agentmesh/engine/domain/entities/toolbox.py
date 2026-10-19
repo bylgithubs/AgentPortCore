@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class AuthType(str, Enum):
+class AuthType(StrEnum):
     NONE = "none"
     API_KEY = "api_key"
     OAUTH2 = "oauth2"
@@ -80,7 +80,7 @@ class ToolboxRegistry:
 
     def list_all(self) -> list[Toolbox]:
         result: list[Toolbox] = []
-        for tb_id, versions in self._registry.items():
+        for _tb_id, versions in self._registry.items():
             for ver in sorted(versions.keys(), key=_semver_tuple, reverse=True):
                 result.append(versions[ver])
         result.sort(key=lambda tb: (tb.toolbox_id, _semver_tuple(tb.version)))

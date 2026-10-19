@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.entities.dag_session import DagSession
-from agentmesh.engine.domain.entities.run import Run
-from agentmesh.engine.domain.services.dag_plan_builder import DagPlanBuilder
+from typing import TYPE_CHECKING
+
+from agentmesh.orchestrator.builder import DagPlanBuilder
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.orchestrator.entities import DagSession
 
 
 class DagExecutor:
@@ -29,8 +32,8 @@ class DagExecutor:
     def mark_failed(self, node_id: str, dag_session: DagSession) -> None:
         dag_session.status = "dag_failed"
 
-    async def execute_wave(self, dag_session: DagSession, wave_node_ids: list[str], run_factory) -> list[Run | None]:
-        results: list[Run | None] = []
+    async def execute_wave(self, dag_session: DagSession, wave_node_ids: list[str], run_factory) -> list[dict | None]:
+        results: list[dict | None] = []
         for node_id in wave_node_ids:
             node_map = {n.node_id: n for n in dag_session.dag_plan.nodes}
             node = node_map[node_id]
@@ -53,4 +56,8 @@ class DagExecutor:
         return results
 
     def _parent_results(self, node, dag_session: DagSession) -> dict:
-        return {dep_id: dag_session.dag_plan.nodes[0].result for dep_id in node.depends_on if dep_id in self._completed}
+        return {
+            dep_id: dag_session.dag_plan.nodes[0].result
+            for dep_id in node.depends_on
+            if dep_id in self._completed
+        }

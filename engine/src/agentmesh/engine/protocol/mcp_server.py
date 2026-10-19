@@ -24,13 +24,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass

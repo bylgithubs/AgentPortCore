@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import mimetypes
 import os
+from typing import TYPE_CHECKING
 
-from agentmesh.engine.domain.ports.doc_parser import DocParserPort
-from agentmesh.engine.infrastructure.knowledge.parsers.base import BaseDocParser
 from loguru import logger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.doc_parser import DocParserPort
+    from agentmesh.engine.infrastructure.knowledge.parsers.base import BaseDocParser
 
 _MIME_TO_EXT: dict[str, str] = {
     "application/pdf": ".pdf",

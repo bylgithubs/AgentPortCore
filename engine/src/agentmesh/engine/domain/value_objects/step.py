@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class StepType(str, Enum):
+class StepType(StrEnum):
     AGENT_START = "agent_start"
     LLM_CALL = "llm_call"
     TOOL_START = "tool_start"

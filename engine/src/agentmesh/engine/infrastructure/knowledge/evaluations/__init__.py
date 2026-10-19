@@ -86,7 +86,7 @@ async def evaluate_strategy(
 
         if expected:
             first_hit_pos = -1
-            for idx, eid in enumerate(tc.expected_chunk_ids):
+            for _idx, eid in enumerate(tc.expected_chunk_ids):
                 if eid in returned_ids:
                     first_hit_pos = returned_ids.index(eid)
                     break

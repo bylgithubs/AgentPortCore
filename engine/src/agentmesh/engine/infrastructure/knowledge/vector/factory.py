@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from typing import TYPE_CHECKING
 
-from agentmesh.engine.domain.ports.vector_store import VectorStorePort
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from agentmesh.engine.domain.ports.vector_store import VectorStorePort
 
 
 class VectorStoreRegistry:

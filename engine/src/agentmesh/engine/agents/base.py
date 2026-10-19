@@ -4,11 +4,14 @@ import asyncio
 import hashlib
 import json
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langgraph.graph.state import CompiledStateGraph
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from langgraph.graph.state import CompiledStateGraph
 
 
 async def _compute_config_hash(context: dict) -> str:

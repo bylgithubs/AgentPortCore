@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from agentmesh.engine.domain.ports.run_service import RunServicePort
 
 
-class A2ATaskStatus(str, Enum):
+class A2ATaskStatus(StrEnum):
     SUBMITTED = "submitted"
     WORKING = "working"
     INPUT_REQUIRED = "input-required"
@@ -304,10 +305,8 @@ class A2AService:
             await self._persist_task(task)
             await self._notify_subscribers(task_id, task)
 
-            try:
+            with contextlib.suppress(Exception):
                 await self._event_bus.publish(task_id, "a2a_task_canceled", {"task_id": task_id})
-            except Exception:
-                pass
         return {"jsonrpc": "2.0", "id": req_id, "result": {"canceled": True}}
 
     async def _handle_task_artifacts(self, params: dict[str, Any], req_id: Any) -> dict[str, Any]:
@@ -394,10 +393,8 @@ class A2AService:
     async def _notify_subscribers(self, task_id: str, task: A2ATask) -> None:
         subs = self._subscribers.get(task_id, [])
         for q in subs:
-            try:
+            with contextlib.suppress(Exception):
                 q.put_nowait(task)
-            except Exception:
-                pass
 
     async def subscribe_task(self, task_id: str) -> asyncio.Queue[A2ATask]:
         q: asyncio.Queue[A2ATask] = asyncio.Queue()

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 async def _is_trusted(uid: str) -> bool:

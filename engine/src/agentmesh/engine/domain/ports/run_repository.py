@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from agentmesh.engine.domain.entities.run import Run
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.entities.run import Run
 
 
 @runtime_checkable

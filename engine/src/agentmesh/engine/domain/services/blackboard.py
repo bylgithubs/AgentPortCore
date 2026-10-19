@@ -4,10 +4,12 @@ import asyncio
 import inspect
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.logger import LoggerPort
 from agentmesh.engine.domain.ports.null_logger import NullLogger
+
+if TYPE_CHECKING:
+    from agentmesh.engine.domain.ports.logger import LoggerPort
 
 
 @dataclass
