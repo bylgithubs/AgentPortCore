@@ -60,6 +60,9 @@ importers:
 
   apps/product-a:
     dependencies:
+      '@agentmesh/engine-ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/engine-ui-kit
       '@agentmesh/shared-lib':
         specifier: workspace:*
         version: link:../../packages/shared-lib

@@ -6,12 +6,15 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
+import { installErrorHandler } from '@agentmesh/engine-ui-kit'
 
 const app = createApp(App)
 
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component)
 }
+
+installErrorHandler(app)
 
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })

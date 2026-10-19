@@ -22,6 +22,7 @@ from agentmesh.engines.langgraph_pg.domain.entities.run import (
 from agentmesh.engines.langgraph_pg.infrastructure.execution.graph_builder import ManifestGraphBuilder
 from agentmesh.engines.langgraph_pg.infrastructure.observability import prometheus_metrics as pm
 from agentmesh.shared.config.settings import get_settings
+from agentmesh.shared.observability.tracer import start_span
 from loguru import logger
 
 if TYPE_CHECKING:
@@ -46,24 +47,51 @@ class RunExecutor:
         worker_id = self.settings.WORKER_ID
         run_context = await self.lease_manager.create_run_context(run_id)
 
-        try:
-            run = await self.repo.get_run(run_id)
-            if not run:
-                logger.error(f"Run not found: {run_id}")
-                return
+        run = await self.repo.get_run(run_id)
+        if not run:
+            logger.error(f"Run not found: {run_id}")
+            return
 
-            # Step 1: CAS acquire lease
+        with start_span(
+            "run_executor.execute",
+            attributes={
+                "run_id": run_id,
+                "agent_slug": run["agent_slug"],
+                "worker_id": worker_id,
+                "thread_id": run["conversation_thread_id"],
+            },
+        ):
+            try:
+                await self._execute_inner(run_id, run_context, worker_id, run)
+            except RuntimeCleanupPendingError as e:
+                logger.warning(f"Runtime cleanup pending for {run_id}: {e}")
+                await self._handle_cleanup_pending(run_id, run_context)
+            except RetryableRunError as e:
+                logger.warning(f"Retryable error for {run_id}: {e}")
+                await self._handle_retry(run_id, str(e))
+            except NonRetryableRunError as e:
+                logger.error(f"Non-retryable error for {run_id}: {e}")
+                await self._fail_run(run_id, "NonRetryableError", str(e))
+            except Exception as e:
+                logger.error(f"Unexpected error for {run_id}: {e}")
+                await self._handle_error(run_id, e)
+
+    async def _execute_inner(self, run_id: str, run_context: RunContext, worker_id: str, run: dict) -> None:
+        with start_span("run_executor.acquire_lease", attributes={"run_id": run_id}):
             acquired = await self.lease_manager.acquire_lease(run_id, worker_id)
             if not acquired:
                 logger.debug(f"Lease not acquired for {run_id}, skipping")
                 return
 
-            # Step 2: 更新状态
+        with start_span("run_executor.mark_running", attributes={"run_id": run_id}):
             await self.repo.mark_running(run_id, worker_id)
             run_context = await self.lease_manager.create_run_context(run_id)
             pm.emit_created(agent_slug=run["agent_slug"])
 
-            # Step 3: 安全闸门（四层校验）
+        with start_span(
+            "run_executor.security_gate",
+            attributes={"run_id": run_id, "uid": run["uid"]},
+        ):
             try:
                 passed = await self.security_gateway.verify_four_layer_gate(
                     uid=run["uid"],
@@ -78,19 +106,20 @@ class RunExecutor:
                 await self._fail_run(run_id, "SecurityGateError", str(e))
                 return
 
-            # Step 4: 启动心跳协程
-            heartbeat_task = asyncio.create_task(self._heartbeat_loop(run_id, worker_id, run_context))
+        heartbeat_task = asyncio.create_task(self._heartbeat_loop(run_id, worker_id, run_context))
 
-            # Step 5: 发布 run_started 事件
-            await self.event_bus.publish(
-                run_id=run_id,
-                event_type="run_started",
-                payload={"worker_id": worker_id},
-                thread_id=run["conversation_thread_id"],
-            )
+        await self.event_bus.publish(
+            run_id=run_id,
+            event_type="run_started",
+            payload={"worker_id": worker_id},
+            thread_id=run["conversation_thread_id"],
+        )
 
-            # Step 6: 执行（带取消监控 + metrics 时长追踪）
-            with pm.track_run_duration(agent_slug=run["agent_slug"]):
+        try:
+            with start_span(
+                "run_executor.execute_graph",
+                attributes={"run_id": run_id, "agent_slug": run["agent_slug"]},
+            ), pm.track_run_duration(agent_slug=run["agent_slug"]):
                 try:
                     result = await asyncio.wait_for(
                         self._execute_with_cancel(run_id, run, run_context),
@@ -100,46 +129,31 @@ class RunExecutor:
                     raise RetryableRunError("Run exceeded timeout of 3600s") from None
                 except asyncio.CancelledError:
                     raise RuntimeCleanupPendingError("Run was cancelled") from None
-
-            # Step 7: 停止心跳
+        finally:
             heartbeat_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await heartbeat_task
 
-            if run_context.is_lease_lost:
-                logger.warning(f"Lease lost during execution for {run_id}")
-                return
+        if run_context.is_lease_lost:
+            logger.warning(f"Lease lost during execution for {run_id}")
+            return
 
-            if run_context.is_cancelled:
-                await self.repo.mark_terminal(run_id, "cancelled")
-                await self.event_bus.publish(
-                    run_id=run_id, event_type="run_cancelled", thread_id=run["conversation_thread_id"]
-                )
-                pm.emit_cancelled(agent_slug=run["agent_slug"])
-                return
-
-            # Step 8: 完成
-            await self.repo.mark_terminal(run_id, "completed")
+        if run_context.is_cancelled:
+            await self.repo.mark_terminal(run_id, "cancelled")
             await self.event_bus.publish(
-                run_id=run_id,
-                event_type="run_completed",
-                payload=result if isinstance(result, dict) else {"result": str(result)},
-                thread_id=run["conversation_thread_id"],
+                run_id=run_id, event_type="run_cancelled", thread_id=run["conversation_thread_id"]
             )
-            pm.emit_completed(agent_slug=run["agent_slug"])
+            pm.emit_cancelled(agent_slug=run["agent_slug"])
+            return
 
-        except RuntimeCleanupPendingError as e:
-            logger.warning(f"Runtime cleanup pending for {run_id}: {e}")
-            await self._handle_cleanup_pending(run_id, run_context)
-        except RetryableRunError as e:
-            logger.warning(f"Retryable error for {run_id}: {e}")
-            await self._handle_retry(run_id, str(e))
-        except NonRetryableRunError as e:
-            logger.error(f"Non-retryable error for {run_id}: {e}")
-            await self._fail_run(run_id, "NonRetryableError", str(e))
-        except Exception as e:
-            logger.error(f"Unexpected error for {run_id}: {e}")
-            await self._handle_error(run_id, e)
+        await self.repo.mark_terminal(run_id, "completed")
+        await self.event_bus.publish(
+            run_id=run_id,
+            event_type="run_completed",
+            payload=result if isinstance(result, dict) else {"result": str(result)},
+            thread_id=run["conversation_thread_id"],
+        )
+        pm.emit_completed(agent_slug=run["agent_slug"])
 
     async def _heartbeat_loop(self, run_id: str, worker_id: str, ctx: RunContext) -> None:
         interval = self.settings.HEARTBEAT_INTERVAL_SECONDS
@@ -237,7 +251,9 @@ class RunExecutor:
             return
 
         strategy = RetryStrategy(max_retries=run.get("max_retries", 2))
-        should_retry = strategy.should_retry(type("Entity", (), {"attempt_count": run.get("attempt_count", 0)})(), exc)
+        should_retry = strategy.should_retry(
+            type("Entity", (), {"attempt_count": run.get("attempt_count", 0)})(), exc
+        )
 
         if should_retry:
             await self._handle_retry(run_id, str(exc))
