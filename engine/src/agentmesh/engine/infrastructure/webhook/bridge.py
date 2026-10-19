@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.event_bus import event_bus
 from agentmesh.engine.infrastructure.webhook.dispatcher import dispatch_event
+from loguru import logger
 
 _webhook_bridge_registered = False
 

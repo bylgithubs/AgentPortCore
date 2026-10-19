@@ -11,8 +11,8 @@ from agentmesh.engine.domain.ports.graph_extractor import GraphExtractionResult,
 from agentmesh.engine.domain.ports.graph_repository import GraphRepositoryPort
 from agentmesh.engine.domain.ports.knowledge_base import (
     ChunkInput,
-    KBVersionPort,
     KBSearchPort,
+    KBVersionPort,
     KnowledgeBase,
     KnowledgeBasePort,
     KnowledgeBaseSpec,
@@ -38,8 +38,8 @@ from agentmesh.engine.domain.ports.skill_repository import SkillRepositoryPort
 from agentmesh.engine.domain.ports.vector_store import (
     VectorFilter,
     VectorFilterOp,
-    VectorStorePort,
     VectorHit,
+    VectorStorePort,
     validate_filters,
 )
 

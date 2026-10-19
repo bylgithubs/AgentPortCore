@@ -60,9 +60,9 @@ async def evaluate_strategy(
         return report
 
     mrr_accum = 0.0
-    hits_at_k_sum: dict[int, int] = {k: 0 for k in (1, 3, 5, 10)}
-    recall_at_k_sum: dict[int, float] = {k: 0.0 for k in (1, 3, 5, 10)}
-    ndcg_sum: dict[int, float] = {k: 0.0 for k in (1, 3, 5, 10)}
+    hits_at_k_sum: dict[int, int] = dict.fromkeys((1, 3, 5, 10), 0)
+    recall_at_k_sum: dict[int, float] = dict.fromkeys((1, 3, 5, 10), 0.0)
+    ndcg_sum: dict[int, float] = dict.fromkeys((1, 3, 5, 10), 0.0)
     keyword_hits = 0
     keyword_total = 0
     latency_sum = 0.0
@@ -137,6 +137,7 @@ async def run_strategy_comparison(
 ) -> list[EvaluationReport]:
     if strategies is None:
         from agentmesh.engine.config.settings import get_settings
+
         default = get_settings().knowledge_default_strategy
         strategies = [default, "hybrid", "vector", "bm25", "graph"]
 
@@ -146,9 +147,7 @@ async def run_strategy_comparison(
             r = await evaluate_strategy(adapter, test_cases, strategy=s, top_k=top_k)
             reports.append(r)
         except Exception as exc:
-            reports.append(
-                EvaluationReport(strategy=s, total_queries=len(test_cases), notes=[f"eval failed: {exc}"])
-            )
+            reports.append(EvaluationReport(strategy=s, total_queries=len(test_cases), notes=[f"eval failed: {exc}"]))
     return reports
 
 

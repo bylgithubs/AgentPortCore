@@ -29,15 +29,12 @@ class DagExecutor:
     def mark_failed(self, node_id: str, dag_session: DagSession) -> None:
         dag_session.status = "dag_failed"
 
-    async def execute_wave(self, dag_session: DagSession, wave_node_ids: list[str],
-                           run_factory) -> list[Run | None]:
+    async def execute_wave(self, dag_session: DagSession, wave_node_ids: list[str], run_factory) -> list[Run | None]:
         results: list[Run | None] = []
         for node_id in wave_node_ids:
             node_map = {n.node_id: n for n in dag_session.dag_plan.nodes}
             node = node_map[node_id]
-            thread_id = dag_session.node_thread_ids.get(
-                node_id, f"{dag_session.dag_thread_id}_{node_id}"
-            )
+            thread_id = dag_session.node_thread_ids.get(node_id, f"{dag_session.dag_thread_id}_{node_id}")
             dag_session.node_thread_ids[node_id] = thread_id
             dag_session.status = "dag_running"
             try:
@@ -56,8 +53,4 @@ class DagExecutor:
         return results
 
     def _parent_results(self, node, dag_session: DagSession) -> dict:
-        return {
-            dep_id: dag_session.dag_plan.nodes[0].result
-            for dep_id in node.depends_on
-            if dep_id in self._completed
-        }
+        return {dep_id: dag_session.dag_plan.nodes[0].result for dep_id in node.depends_on if dep_id in self._completed}

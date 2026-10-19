@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import Settings
+from loguru import logger
 
 
 async def init_protocol_stack(settings: Settings) -> None:

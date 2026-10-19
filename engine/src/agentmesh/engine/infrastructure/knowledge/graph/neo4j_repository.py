@@ -30,9 +30,7 @@ class Neo4jGraphRepository:
             self._driver = GraphDatabase.driver(self._uri, auth=(self._user, self._password or ""))
         return self._driver
 
-    async def save_entities(
-        self, uid: str, entities: list[dict[str, Any]], kb_id: str | None = None
-    ) -> list[str]:
+    async def save_entities(self, uid: str, entities: list[dict[str, Any]], kb_id: str | None = None) -> list[str]:
         driver = self._get_driver()
         if driver is None or not entities:
             return []
@@ -43,6 +41,7 @@ class Neo4jGraphRepository:
             return []
 
         import uuid
+
         ids: list[str] = []
         with driver.session(database=self._database) as session:
             for name in names:
@@ -63,9 +62,7 @@ class Neo4jGraphRepository:
                 ids.append(eid)
         return ids
 
-    async def save_relations(
-        self, uid: str, relations: list[dict[str, Any]], kb_id: str | None = None
-    ) -> None:
+    async def save_relations(self, uid: str, relations: list[dict[str, Any]], kb_id: str | None = None) -> None:
         driver = self._get_driver()
         if driver is None or not relations:
             return
@@ -168,7 +165,9 @@ class Neo4jGraphRepository:
                         {
                             "id": eid,
                             "name": node.get("name", ""),
-                            "entity_type": list(node.labels)[0] if hasattr(node, "labels") else node.get("entity_type", "ENTITY"),
+                            "entity_type": list(node.labels)[0]
+                            if hasattr(node, "labels")
+                            else node.get("entity_type", "ENTITY"),
                             "metadata": dict(node) if not hasattr(node, "labels") else {},
                         }
                     )
@@ -180,8 +179,16 @@ class Neo4jGraphRepository:
                     relations_out.append(
                         {
                             "id": rid,
-                            "source_entity_id": rel.start_node.get("id", rel.start_node.element_id if hasattr(rel.start_node, "element_id") else str(rel.start_node)),
-                            "target_entity_id": rel.end_node.get("id", rel.end_node.element_id if hasattr(rel.end_node, "element_id") else str(rel.end_node)),
+                            "source_entity_id": rel.start_node.get(
+                                "id",
+                                rel.start_node.element_id
+                                if hasattr(rel.start_node, "element_id")
+                                else str(rel.start_node),
+                            ),
+                            "target_entity_id": rel.end_node.get(
+                                "id",
+                                rel.end_node.element_id if hasattr(rel.end_node, "element_id") else str(rel.end_node),
+                            ),
                             "relation_type": rel.type,
                             "metadata": dict(rel),
                         }

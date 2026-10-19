@@ -6,9 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
+from loguru import logger
 
 
 @dataclass
@@ -43,7 +42,9 @@ class RemoteAgentRegistry:
         self._lock = asyncio.Lock()
         self._runtime_nodes: dict[str, dict[str, Any]] = {}
 
-    def add_node(self, node_id: str, endpoint: str, name: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+    def add_node(
+        self, node_id: str, endpoint: str, name: str | None = None, api_key: str | None = None
+    ) -> dict[str, Any]:
         node = {
             "node_id": node_id,
             "name": name or node_id.split("//")[-1].split("/")[0],
@@ -129,9 +130,7 @@ class RemoteAgentRegistry:
                 }
             seen_endpoints[ep]["online"] = seen_endpoints[ep]["online"] or agent.is_available
             seen_endpoints[ep]["agent_count"] += 1
-            seen_endpoints[ep]["last_seen_at"] = max(
-                seen_endpoints[ep]["last_seen_at"] or 0, agent.last_seen_at
-            )
+            seen_endpoints[ep]["last_seen_at"] = max(seen_endpoints[ep]["last_seen_at"] or 0, agent.last_seen_at)
 
         result = list(seen_endpoints.values())
         for n in result:

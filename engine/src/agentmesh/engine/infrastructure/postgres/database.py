@@ -5,11 +5,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+from agentmesh.engine.config.settings import get_settings
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
-
-from agentmesh.engine.config.settings import get_settings
 
 
 def utc_now() -> datetime:
@@ -60,7 +59,6 @@ class DatabaseManager:
 
             try:
                 import agentmesh.engine.infrastructure.postgres.models  # noqa: F401
-                import sqlalchemy as _sa
                 from loguru import logger as _logger
 
                 async with self._engine.begin() as conn:
@@ -68,6 +66,7 @@ class DatabaseManager:
                 _logger.info("Database schema auto-created via SQLAlchemy create_all()")
             except Exception as _exc:
                 from loguru import logger as _logger
+
                 _logger.warning(f"Schema auto-create skipped (may already exist): {_exc}")
 
     @asynccontextmanager

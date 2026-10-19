@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.agents.middlewares.base_chain import BaseMiddleware
+from loguru import logger
 
 
 class MemoryMiddleware(BaseMiddleware):

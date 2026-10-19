@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import AsyncIterator
 
 from loguru import logger
 
@@ -11,11 +11,13 @@ class TokenBudget:
     total: int
     used: int = 0
     category_used: dict[str, int] = field(default_factory=dict)
-    category_ratios: dict[str, float] = field(default_factory=lambda: {
-        "llm_call": 0.7,
-        "knowledge_retrieve": 0.15,
-        "mcp_tool": 0.15,
-    })
+    category_ratios: dict[str, float] = field(
+        default_factory=lambda: {
+            "llm_call": 0.7,
+            "knowledge_retrieve": 0.15,
+            "mcp_tool": 0.15,
+        }
+    )
 
     def category_budget(self, category: str) -> int:
         ratio = self.category_ratios.get(category, 0.1)
@@ -43,11 +45,12 @@ class TokenGovernor:
         self._budgets: dict[str, TokenBudget] = {}
         self._default_budget = default_budget
 
-    def create_budget(self, run_id: str, total: int | None = None,
-                      category_ratios: dict[str, float] | None = None) -> TokenBudget:
+    def create_budget(
+        self, run_id: str, total: int | None = None, category_ratios: dict[str, float] | None = None
+    ) -> TokenBudget:
         budget = TokenBudget(
             total=total or self._default_budget,
-            category_ratios=category_ratios or TokenBudget().category_ratios,
+            category_ratios=category_ratios or TokenBudget(total=1).category_ratios,
         )
         self._budgets[run_id] = budget
         return budget
@@ -55,8 +58,7 @@ class TokenGovernor:
     def get_budget(self, run_id: str) -> TokenBudget | None:
         return self._budgets.get(run_id)
 
-    async def check_and_consume(self, run_id: str, category: str,
-                                estimated_tokens: int) -> tuple[bool, int]:
+    async def check_and_consume(self, run_id: str, category: str, estimated_tokens: int) -> tuple[bool, int]:
         budget = self._budgets.get(run_id)
         if budget is None:
             budget = self.create_budget(run_id)
@@ -72,8 +74,7 @@ class TokenGovernor:
         actual = budget.consume(category, estimated_tokens)
         return True, actual
 
-    async def stream_checked(self, run_id: str, category: str,
-                             token_iter: AsyncIterator[str]) -> AsyncIterator[str]:
+    async def stream_checked(self, run_id: str, category: str, token_iter: AsyncIterator[str]) -> AsyncIterator[str]:
         budget = self._budgets.get(run_id)
         if budget is None:
             budget = self.create_budget(run_id)

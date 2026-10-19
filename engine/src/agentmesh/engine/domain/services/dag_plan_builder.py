@@ -94,7 +94,7 @@ class DagPlanBuilder:
 
     def _compute_waves(self, nodes: list[DagNode]) -> list[list[str]]:
         node_map = {n.node_id: n for n in nodes}
-        in_degree: dict[str, int] = {n_id: 0 for n_id in node_map}
+        in_degree: dict[str, int] = dict.fromkeys(node_map, 0)
         adjacency: dict[str, list[str]] = {n_id: [] for n_id in node_map}
 
         for node in nodes:

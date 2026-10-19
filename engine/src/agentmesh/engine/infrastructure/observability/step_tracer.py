@@ -5,12 +5,11 @@ import json
 import uuid
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import select
-
 from agentmesh.engine.domain.value_objects.step import StepRecord, StepType
 from agentmesh.engine.infrastructure.postgres.database import db_manager, utc_now
 from agentmesh.engine.infrastructure.postgres.models import AgentRunStep
+from loguru import logger
+from sqlalchemy import select
 
 
 async def create_step(

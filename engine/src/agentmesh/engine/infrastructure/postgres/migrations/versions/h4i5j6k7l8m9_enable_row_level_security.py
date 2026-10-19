@@ -5,9 +5,6 @@ Revises: g2h3i4j5k6l7
 Create Date: 2026-10-17 19:30:00.000000
 
 """
-from alembic import op
-import sqlalchemy as sa
-
 
 revision = "h4i5j6k7l8m9"
 down_revision = "g2h3i4j5k6l7"

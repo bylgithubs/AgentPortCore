@@ -3,7 +3,6 @@ from __future__ import annotations
 from agentmesh.engine.domain.ports.graph_repository import GraphRepositoryPort
 from agentmesh.engine.infrastructure.knowledge.graph.pg_repository import PgGraphRepository
 
-
 _backend_factory: dict[str, GraphRepositoryPort] = {}
 
 

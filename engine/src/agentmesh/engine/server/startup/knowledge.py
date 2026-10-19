@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+
 from loguru import logger
 
 
@@ -33,6 +34,7 @@ async def init_knowledge_extensions() -> None:
 
         try:
             from agentmesh.engine.infrastructure.knowledge.vector.pgvector_store import PgVectorStore
+
             store = PgVectorStore()
             await store.ensure_index("knowledge_chunks", index_type="hnsw")
             logger.info("pgvector HNSW index ensured")
@@ -84,20 +86,14 @@ async def init_knowledge_extensions() -> None:
 
         try:
             await db.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS idx_knowledge_files_kb_status "
-                    "ON knowledge_files (kb_id, status)"
-                )
+                text("CREATE INDEX IF NOT EXISTS idx_knowledge_files_kb_status ON knowledge_files (kb_id, status)")
             )
         except Exception:
             pass
 
         try:
             await db.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_kge_uid_name "
-                    "ON knowledge_graph_entities (uid, name)"
-                )
+                text("CREATE UNIQUE INDEX IF NOT EXISTS uq_kge_uid_name ON knowledge_graph_entities (uid, name)")
             )
         except Exception:
             pass
@@ -115,8 +111,14 @@ async def init_knowledge_extensions() -> None:
 
         for _col, _ddl in [
             ("max_chunks", "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS max_chunks INTEGER"),
-            ("chunk_count", "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS chunk_count INTEGER NOT NULL DEFAULT 0"),
-            ("file_count", "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS file_count INTEGER NOT NULL DEFAULT 0"),
+            (
+                "chunk_count",
+                "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS chunk_count INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "file_count",
+                "ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS file_count INTEGER NOT NULL DEFAULT 0",
+            ),
         ]:
             try:
                 await db.execute(text(_ddl))
@@ -125,7 +127,10 @@ async def init_knowledge_extensions() -> None:
 
         for _col, _ddl in [
             ("version", "ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"),
-            ("graph_built", "ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS graph_built BOOLEAN NOT NULL DEFAULT FALSE"),
+            (
+                "graph_built",
+                "ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS graph_built BOOLEAN NOT NULL DEFAULT FALSE",
+            ),
         ]:
             try:
                 await db.execute(text(_ddl))
@@ -133,8 +138,9 @@ async def init_knowledge_extensions() -> None:
                 pass
 
         try:
-            await db.execute(text(
-                """
+            await db.execute(
+                text(
+                    """
                 CREATE TABLE IF NOT EXISTS knowledge_file_versions (
                     id VARCHAR(64) PRIMARY KEY,
                     file_id VARCHAR(64) NOT NULL,
@@ -149,15 +155,19 @@ async def init_knowledge_extensions() -> None:
                     created_at TIMESTAMPTZ DEFAULT NOW()
                 )
                 """
-            ))
-            await db.execute(text(
-                "CREATE INDEX IF NOT EXISTS ix_knowledge_file_versions_file ON knowledge_file_versions (file_id, version)"
-            ))
+                )
+            )
+            await db.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_knowledge_file_versions_file ON knowledge_file_versions (file_id, version)"
+                )
+            )
         except Exception:
             pass
 
     try:
         from agentmesh.engine.config.settings import get_settings as _gs
+
         if _gs().knowledge_reranker_backend != "none":
             asyncio.create_task(_warmup_reranker())
     except Exception:
@@ -173,6 +183,7 @@ async def init_knowledge_extensions() -> None:
 
     try:
         from agentmesh.engine.config.settings import get_settings
+
         s = get_settings()
         if s.auto_knowledge_graph_build:
             asyncio.create_task(_graph_build_dispatcher())
@@ -187,41 +198,47 @@ async def _ingest_queue_worker() -> None:
 
     while True:
         try:
-            from sqlalchemy import select
-
             from agentmesh.engine.infrastructure.knowledge.ingest_queue import _run_task
             from agentmesh.engine.infrastructure.postgres.database import db_manager
             from agentmesh.engine.infrastructure.postgres.models import KnowledgeIngestTask
+            from sqlalchemy import select
 
             async with db_manager.session() as db:
                 now = datetime.now(UTC).replace(tzinfo=None)
 
                 running_rows = (
-                    await db.execute(
-                        select(KnowledgeIngestTask).where(
-                            KnowledgeIngestTask.status == "running",
-                            (KnowledgeIngestTask.lock_expires_at < now)
-                            | (KnowledgeIngestTask.lock_expires_at.is_(None)),
+                    (
+                        await db.execute(
+                            select(KnowledgeIngestTask).where(
+                                KnowledgeIngestTask.status == "running",
+                                (KnowledgeIngestTask.lock_expires_at < now)
+                                | (KnowledgeIngestTask.lock_expires_at.is_(None)),
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for row in running_rows:
                     row.status = "pending"
                     row.lock_owner = None
                     row.lock_expires_at = None
                     row.error_message = (
-                        f"Task recovered from crash (stuck in running). "
-                        f"Previous error: {row.error_message or 'n/a'}"
+                        f"Task recovered from crash (stuck in running). Previous error: {row.error_message or 'n/a'}"
                     )
 
                 pending_rows = (
-                    await db.execute(
-                        select(KnowledgeIngestTask)
-                        .where(KnowledgeIngestTask.status == "pending")
-                        .order_by(KnowledgeIngestTask.created_at.asc())
-                        .limit(5)
+                    (
+                        await db.execute(
+                            select(KnowledgeIngestTask)
+                            .where(KnowledgeIngestTask.status == "pending")
+                            .order_by(KnowledgeIngestTask.created_at.asc())
+                            .limit(5)
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
 
                 await db.flush()
 
@@ -239,6 +256,7 @@ async def _ingest_queue_worker() -> None:
 
 async def _graph_build_dispatcher() -> None:
     import asyncio as _aio
+
     while True:
         try:
             from agentmesh.engine.infrastructure.postgres.database import db_manager
@@ -271,8 +289,8 @@ async def _graph_build_dispatcher() -> None:
 
 
 async def _process_graph_for_file(uid: str, kb_id: str, file_id: str, file_path: str) -> None:
-    from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
     from agentmesh.engine.infrastructure.knowledge.graph.retriever import extract_and_store_graph
+    from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from sqlalchemy import text
 
@@ -308,9 +326,7 @@ async def _process_graph_for_file(uid: str, kb_id: str, file_id: str, file_path:
         from sqlalchemy import select
 
         if entity_ids:
-            chunks_result = await db.execute(
-                select(ChunkModel).where(ChunkModel.file_id == file_id)
-            )
+            chunks_result = await db.execute(select(ChunkModel).where(ChunkModel.file_id == file_id))
             for chunk in chunks_result.scalars().all():
                 meta = chunk.extra_metadata or {}
                 existing = set(meta.get("graph_entity_ids", []) or [])

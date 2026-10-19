@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 from agentmesh.engine.domain.ports.knowledge_base import (
@@ -10,13 +9,12 @@ from agentmesh.engine.domain.ports.knowledge_base import (
     KnowledgeBaseSpec,
     KnowledgeFile,
     KnowledgeFileVersion,
-    QuotaExceeded,
     RetrievalStrategy,
     SearchResult,
 )
-from agentmesh.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
-from agentmesh.engine.infrastructure.knowledge.services.file_service import KnowledgeFileService
 from agentmesh.engine.infrastructure.knowledge.services.chunk_service import KnowledgeChunkService
+from agentmesh.engine.infrastructure.knowledge.services.file_service import KnowledgeFileService
+from agentmesh.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
 
 
 class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
@@ -62,7 +60,9 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         token_count: int = 0,
     ) -> KnowledgeFile:
         return await self._file.add_file(
-            kb_id, file_path, uid=uid,
+            kb_id,
+            file_path,
+            uid=uid,
             content_type=content_type,
             parent_id=parent_id,
             token_count=token_count,
@@ -114,8 +114,12 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         skip_acl_check: bool = False,
     ) -> list[SearchResult]:
         from agentmesh.engine.infrastructure.knowledge.retrieval.engine import hybrid_search
+
         return await hybrid_search(
-            kb_ids, query, uid=uid, top_k=top_k,
+            kb_ids,
+            query,
+            uid=uid,
+            top_k=top_k,
             strategy=retrieval_strategy or "hybrid_rerank",
             filters=filters,
         )
@@ -139,7 +143,11 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         metadata: dict[str, Any] | None = None,
     ) -> None:
         return await self._chunk.update_chunk(
-            kb_id, chunk_id, uid=uid, content=content, metadata=metadata,
+            kb_id,
+            chunk_id,
+            uid=uid,
+            content=content,
+            metadata=metadata,
         )
 
     async def delete_chunk(self, kb_id: str, chunk_id: str, *, uid: str) -> None:
@@ -176,7 +184,10 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         embedding_model: str,
     ) -> list[str]:
         return await self._kb.reembed_batch(
-            kb_id, chunks, uid=uid, embedding_model=embedding_model,
+            kb_id,
+            chunks,
+            uid=uid,
+            embedding_model=embedding_model,
         )
 
     async def find_file_by_hash(

@@ -3,9 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.entities.dag import DagNode, DagPlan
+from loguru import logger
 
 
 def topological_sort(nodes: list[DagNode]) -> list[list[str]]:

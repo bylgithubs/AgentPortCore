@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     default_llm_fallback_chain: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _inject_provider_api_keys_from_env(self) -> "Settings":
+    def _inject_provider_api_keys_from_env(self) -> Settings:
         env_map = {
             "dashscope": "DASHSCOPE_API_KEY",
             "openai": "OPENAI_API_KEY",
@@ -175,7 +175,9 @@ class Settings(BaseSettings):
     knowledge_sparse_recall_top_k: int = Field(default=50)
     knowledge_rerank_top_k: int = Field(default=30)
     knowledge_default_parser: str = Field(default="auto")
-    knowledge_default_chunker: Literal["recursive", "semantic", "separator", "parent_child"] = Field(default="recursive")
+    knowledge_default_chunker: Literal["recursive", "semantic", "separator", "parent_child"] = Field(
+        default="recursive"
+    )
 
     knowledge_max_chunks_per_kb: int = Field(default=100_000)
     knowledge_max_files_per_kb: int = Field(default=1_000)
@@ -303,9 +305,9 @@ class Settings(BaseSettings):
             "chown -R",
             "rm -rf /",
             "curl | bash",
-        "wget | bash",
-    ]
-)
+            "wget | bash",
+        ]
+    )
     sandbox_chunk_debounce_ms: int = Field(
         default=30,
         description="Debounce window (ms) for combining sandbox command output chunks before publishing SSE events.",

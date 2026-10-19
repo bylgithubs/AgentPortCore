@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
-
 _counters: dict[str, int] = {}
 _histograms: dict[str, list[float]] = {}
 _gauges: dict[str, float] = {}

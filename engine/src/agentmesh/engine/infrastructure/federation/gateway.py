@@ -3,9 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.federation.remote_registry import DiscoveredAgent, RemoteAgentRegistry, registry
+from loguru import logger
 
 
 @dataclass
@@ -52,7 +51,9 @@ class FederationGateway:
     def list_nodes(self) -> list[dict[str, Any]]:
         return self._registry.list_nodes()
 
-    def add_node(self, node_id: str, endpoint: str, name: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+    def add_node(
+        self, node_id: str, endpoint: str, name: str | None = None, api_key: str | None = None
+    ) -> dict[str, Any]:
         return self._registry.add_node(node_id, endpoint, name=name, api_key=api_key)
 
     def remove_node(self, node_id: str) -> bool:

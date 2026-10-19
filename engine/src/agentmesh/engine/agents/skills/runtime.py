@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.agents.skills.base import skill_registry
 from agentmesh.engine.domain.value_objects.tool_security_gateway import ToolSecurityGateway
+from loguru import logger
 
 
 def register_skill_tools_to_gateway() -> int:

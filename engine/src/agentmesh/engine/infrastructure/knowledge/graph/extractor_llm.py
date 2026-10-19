@@ -3,10 +3,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.ports.graph_extractor import GraphExtractionResult, GraphExtractorPort
+from loguru import logger
 
 _SYSTEM_PROMPT = """You are an expert at extracting entities and relations from text.
 Return ONLY a valid JSON object with this exact structure:
@@ -48,6 +47,7 @@ class LlmGraphExtractor(GraphExtractorPort):
     def _get_gateway(self):
         if self._gateway is None:
             from agentmesh.engine.infrastructure.llm_gateway.provider_gateway import LLMProviderGateway
+
             self._gateway = LLMProviderGateway()
         return self._gateway
 
@@ -73,19 +73,15 @@ class LlmGraphExtractor(GraphExtractorPort):
                     )
                 raw = getattr(response, "content", str(response))
                 return self._parse(raw)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    f"LlmGraphExtractor timeout (attempt {attempt + 1}/{self._max_retry})"
-                )
+            except TimeoutError:
+                logger.warning(f"LlmGraphExtractor timeout (attempt {attempt + 1}/{self._max_retry})")
                 last_exc = TimeoutError("graph extractor LLM call timed out")
             except Exception as exc:
-                logger.warning(
-                    f"LlmGraphExtractor LLM call failed (attempt {attempt + 1}/{self._max_retry}): {exc}"
-                )
+                logger.warning(f"LlmGraphExtractor LLM call failed (attempt {attempt + 1}/{self._max_retry}): {exc}")
                 last_exc = exc
 
             if attempt < self._max_retry - 1:
-                await asyncio.sleep(min(2 ** attempt, 10))
+                await asyncio.sleep(min(2**attempt, 10))
 
         logger.error(f"LlmGraphExtractor exhausted retries: {last_exc}")
         return GraphExtractionResult()

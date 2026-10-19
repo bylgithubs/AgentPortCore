@@ -5,17 +5,11 @@ from typing import Any, Protocol, runtime_checkable
 
 @runtime_checkable
 class GraphRepositoryPort(Protocol):
-    async def save_entities(
-        self, uid: str, entities: list[dict[str, Any]]
-    ) -> list[str]: ...
+    async def save_entities(self, uid: str, entities: list[dict[str, Any]]) -> list[str]: ...
 
-    async def save_relations(
-        self, uid: str, relations: list[dict[str, Any]]
-    ) -> None: ...
+    async def save_relations(self, uid: str, relations: list[dict[str, Any]]) -> None: ...
 
-    async def find_entities(
-        self, uid: str, keyword: str, limit: int = 20
-    ) -> list[dict[str, Any]]: ...
+    async def find_entities(self, uid: str, keyword: str, limit: int = 20) -> list[dict[str, Any]]: ...
 
     async def traverse(
         self,

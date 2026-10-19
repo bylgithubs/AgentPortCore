@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.chunker import ChunkerPort, TextChunk
+from loguru import logger
 
 
 class SemanticChunker(ChunkerPort):
@@ -13,15 +12,13 @@ class SemanticChunker(ChunkerPort):
             "breakpoint_percentile_threshold": breakpoint_percentile_threshold,
         }
 
-    async def chunk(
-        self, text: str, *, config: dict[str, Any] | None = None
-    ) -> list[TextChunk]:
+    async def chunk(self, text: str, *, config: dict[str, Any] | None = None) -> list[TextChunk]:
         cfg = {**self._default_config, **(config or {})}
         threshold = int(cfg.get("breakpoint_percentile_threshold", 95))
 
         try:
-            from langchain_text_splitters.semantic_splitter import SemanticChunker
             from agentmesh.engine.infrastructure.embeddings.adapter import EmbeddingsAdapter
+            from langchain_text_splitters.semantic_splitter import SemanticChunker
 
             adapter = EmbeddingsAdapter()
 

@@ -6,10 +6,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.value_objects.approval import ApprovalStatus
+from loguru import logger
 
 
 @dataclass

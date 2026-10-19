@@ -6,12 +6,11 @@ import json
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import text
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.ports.event_bus import StreamEvent
 from agentmesh.engine.infrastructure.asyncio_utils import safe_create_task
+from loguru import logger
+from sqlalchemy import text
 
 _TERMINAL_EVENTS = frozenset(("run_completed", "run_failed", "run_cancelled", "run_interrupted"))
 
@@ -168,9 +167,8 @@ class PgPersistentEventBus:
 
     async def _replay_from_db(self, run_id: str, from_seq: int) -> AsyncIterator[dict]:
         try:
-            from sqlalchemy import text
-
             from agentmesh.engine.infrastructure.postgres.database import db_manager
+            from sqlalchemy import text
 
             async with db_manager.read_session() as db:
                 result = await db.execute(

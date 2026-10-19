@@ -5,10 +5,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.llm_gateway.model_factory import create_llm
 from agentmesh.engine.infrastructure.observability.otel_tracer import tracer
+from loguru import logger
 
 
 @dataclass

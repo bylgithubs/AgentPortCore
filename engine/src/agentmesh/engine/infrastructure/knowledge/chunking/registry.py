@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-from typing import Any
-
-from loguru import logger
-
 from agentmesh.engine.domain.ports.chunker import ChunkerPort
-
+from loguru import logger
 
 _STRATEGY_MAP: dict[str, ChunkerPort] | None = None
 
@@ -13,6 +9,7 @@ _STRATEGY_MAP: dict[str, ChunkerPort] | None = None
 def _load_settings_extensions() -> dict[str, ChunkerPort]:
     try:
         from agentmesh.engine.config.settings import get_settings
+
         s = get_settings()
         ext_paths = s.knowledge_chunker_extensions or []
     except Exception:
@@ -33,7 +30,9 @@ def _load_settings_extensions() -> dict[str, ChunkerPort]:
                 logger.info(f"Chunker registry: loaded extension '{name}' from {entry}")
             elif isinstance(entry, dict):
                 mod_path = entry["module"]
-                cls_name = entry.get("class") or mod_path.rsplit(".", 1)[-1].replace("chunker", "").capitalize() + "Chunker"
+                cls_name = (
+                    entry.get("class") or mod_path.rsplit(".", 1)[-1].replace("chunker", "").capitalize() + "Chunker"
+                )
                 name = entry.get("name") or cls_name.lower().replace("chunker", "")
                 import importlib
 
@@ -52,10 +51,10 @@ def _build_map() -> dict[str, ChunkerPort]:
     if _STRATEGY_MAP is not None:
         return _STRATEGY_MAP
 
+    from agentmesh.engine.infrastructure.knowledge.chunking.parent_child import ParentChildChunker
     from agentmesh.engine.infrastructure.knowledge.chunking.recursive import RecursiveChunker
     from agentmesh.engine.infrastructure.knowledge.chunking.semantic import SemanticChunker
     from agentmesh.engine.infrastructure.knowledge.chunking.separator import SeparatorChunker
-    from agentmesh.engine.infrastructure.knowledge.chunking.parent_child import ParentChildChunker
 
     _STRATEGY_MAP = {
         "recursive": RecursiveChunker(),

@@ -3,14 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
-
 from agentmesh.engine.application.deps import metrics
 from agentmesh.engine.domain.ports.knowledge_base import ChunkInput, KnowledgeBaseSpec
 from agentmesh.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
-from agentmesh.engine.server.routers._shared import _err
 from agentmesh.engine.server.schemas.knowledge_schemas import (
-    ChunkAddRequest,
     KnowledgeACLGrantRequest,
     KnowledgeACLResponse,
     KnowledgeBaseCreateRequest,
@@ -26,6 +22,7 @@ from agentmesh.engine.server.schemas.knowledge_schemas import (
     KnowledgeStatsResponse,
     SearchResultItem,
 )
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 router = APIRouter(tags=["knowledge"], prefix="/knowledge")
 
@@ -181,23 +178,29 @@ async def list_file_chunks(kb_id: str, file_id: str, uid: str = "default-user") 
 
     async with async_session() as session:
         result = await session.execute(
-            select(KnowledgeChunk).where(
+            select(KnowledgeChunk)
+            .where(
                 KnowledgeChunk.kb_id == kb_id,
                 KnowledgeChunk.file_id == file_id,
                 KnowledgeChunk.uid == uid,
                 KnowledgeChunk.is_deleted == False,
-            ).order_by(KnowledgeChunk.chunk_index)
+            )
+            .order_by(KnowledgeChunk.chunk_index)
         )
         chunks = result.scalars().all()
-        return [
-            {
-                "chunk_id": c.id,
-                "chunk_index": c.chunk_index,
-                "content": c.content,
-                "token_count": c.token_count,
-            }
-            for c in chunks
-        ] if chunks else []
+        return (
+            [
+                {
+                    "chunk_id": c.id,
+                    "chunk_index": c.chunk_index,
+                    "content": c.content,
+                    "token_count": c.token_count,
+                }
+                for c in chunks
+            ]
+            if chunks
+            else []
+        )
 
 
 @router.post("/kbs/{kb_id}/chunks", response_model=list[str])
@@ -205,8 +208,7 @@ async def add_chunks(kb_id: str, req: KnowledgeChunksAddRequest) -> list[str]:
     adapter = get_knowledge_base_adapter()
     try:
         chunk_inputs = [
-            ChunkInput(content=c.content, metadata=c.metadata, chunk_index=c.chunk_index)
-            for c in req.chunks
+            ChunkInput(content=c.content, metadata=c.metadata, chunk_index=c.chunk_index) for c in req.chunks
         ]
         ids = await adapter.add_chunks(kb_id, chunk_inputs, uid=req.uid)
     except ValueError as exc:
@@ -309,12 +311,10 @@ async def get_kb_graph(kb_id: str, uid: str = "default-user", depth: int = 3, li
         if not entities:
             from agentmesh.engine.infrastructure.postgres.database import db_manager
             from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk
-            from sqlalchemy import select, func
+            from sqlalchemy import select
 
             async with db_manager.session() as session:
-                result = await session.execute(
-                    select(KnowledgeChunk).where(KnowledgeChunk.kb_id == kb_id).limit(10)
-                )
+                result = await session.execute(select(KnowledgeChunk).where(KnowledgeChunk.kb_id == kb_id).limit(10))
                 chunks = result.scalars().all()
                 entities = [
                     {
@@ -380,9 +380,9 @@ async def graph_extract(
     file_path: str | None = None,
     text: str | None = None,
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.graph.retriever import extract_and_store_graph
     from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     if kb_id:
         await require_kb_access(kb_id, uid, capability="write")
@@ -413,6 +413,7 @@ async def grant_acl(
     uid: str = "default-user",
 ) -> KnowledgeACLResponse:
     from agentmesh.engine.infrastructure.knowledge.acl_adapter import grant_kb_permission
+
     await grant_kb_permission(kb_id, uid, req.grantee_uid, req.role)
     metrics.incr("knowledge_acl_granted")
     return KnowledgeACLResponse(
@@ -425,14 +426,12 @@ async def grant_acl(
 
 @router.get("/kbs/{kb_id}/acls", response_model=list[KnowledgeACLResponse])
 async def list_acls(kb_id: str, uid: str = "default-user") -> list[KnowledgeACLResponse]:
-    from sqlalchemy import select
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeBaseACL
+    from sqlalchemy import select
 
     async with db_manager.read_session(uid=uid) as db:
-        rows = (await db.execute(
-            select(KnowledgeBaseACL).where(KnowledgeBaseACL.kb_id == kb_id)
-        )).scalars().all()
+        rows = (await db.execute(select(KnowledgeBaseACL).where(KnowledgeBaseACL.kb_id == kb_id))).scalars().all()
     return [
         KnowledgeACLResponse(
             kb_id=r.kb_id,
@@ -447,6 +446,7 @@ async def list_acls(kb_id: str, uid: str = "default-user") -> list[KnowledgeACLR
 @router.delete("/kbs/{kb_id}/acls/{grantee_uid}")
 async def revoke_acl(kb_id: str, grantee_uid: str, uid: str = "default-user"):
     from agentmesh.engine.infrastructure.knowledge.acl_adapter import revoke_kb_permission
+
     await revoke_kb_permission(kb_id, grantee_uid)
     metrics.incr("knowledge_acl_revoked")
     return {"revoked": True, "grantee_uid": grantee_uid}
@@ -458,9 +458,9 @@ async def create_folder(
     req: KnowledgeFolderCreateRequest,
     uid: str = "default-user",
 ) -> KnowledgeFileResponse:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
 
@@ -489,10 +489,10 @@ async def list_folder_children(
     parent_id: str | None = None,
     uid: str = "default-user",
 ) -> list[KnowledgeFileResponse]:
-    from sqlalchemy import select
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
+    from sqlalchemy import select
 
     await require_kb_access(kb_id, uid, capability="read")
 
@@ -514,9 +514,9 @@ async def move_folder(
     target_parent_id: str | None = None,
     uid: str = "default-user",
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
 
@@ -535,10 +535,10 @@ async def delete_folder(
     folder_id: str,
     uid: str = "default-user",
 ) -> dict:
-    from sqlalchemy import delete
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk, KnowledgeFile
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
+    from sqlalchemy import delete
 
     await require_kb_access(kb_id, uid, capability="write")
 
@@ -558,9 +558,7 @@ async def delete_folder(
 
         await db.execute(delete(KnowledgeFile).where(KnowledgeFile.id.in_(child_ids)))
         await db.execute(
-            KnowledgeChunk.__table__.update()
-            .where(KnowledgeChunk.file_id.in_(child_ids))
-            .values(is_deleted=True)
+            KnowledgeChunk.__table__.update().where(KnowledgeChunk.file_id.in_(child_ids)).values(is_deleted=True)
         )
     metrics.incr("knowledge_folder_deleted")
     return {"deleted": True, "folder_id": folder_id, "children_removed": len(child_ids) - 1}
@@ -572,8 +570,8 @@ async def list_chunk_versions(
     chunk_id: str,
     uid: str = "default-user",
 ) -> list[dict]:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="read")
     adapter = get_knowledge_base_adapter()
@@ -587,8 +585,8 @@ async def restore_chunk_version(
     version_id: str,
     uid: str = "default-user",
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
     adapter = get_knowledge_base_adapter()
@@ -606,8 +604,8 @@ async def reindex_kb(
     new_embedding_model: str | None = None,
     uid: str = "default-user",
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.reindex import submit_reindex
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
     try:
@@ -622,8 +620,8 @@ async def get_reindex_task(
     task_id: str,
     uid: str = "default-user",
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.reindex import get_reindex_status
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="read")
     status = await get_reindex_status(task_id)
@@ -638,18 +636,22 @@ async def list_reindex_tasks(
     uid: str = "default-user",
     limit: int = 20,
 ) -> dict:
-    from sqlalchemy import select
-
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeReindexTask
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
+    from sqlalchemy import select
 
     await require_kb_access(kb_id, uid, capability="read")
 
     async with db_manager.read_session() as db:
-        stmt = select(KnowledgeReindexTask).where(
-            KnowledgeReindexTask.kb_id == kb_id,
-        ).order_by(KnowledgeReindexTask.created_at.desc()).limit(limit)
+        stmt = (
+            select(KnowledgeReindexTask)
+            .where(
+                KnowledgeReindexTask.kb_id == kb_id,
+            )
+            .order_by(KnowledgeReindexTask.created_at.desc())
+            .limit(limit)
+        )
         rows = (await db.execute(stmt)).scalars().all()
 
     return {
@@ -678,8 +680,8 @@ async def upload_file(
 ) -> dict:
     import tempfile
 
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.ingest_queue import submit_ingest
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
 
@@ -721,8 +723,8 @@ async def queue_ingest(
     parent_id: str | None = None,
     uid: str = "default-user",
 ) -> dict:
-    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
     from agentmesh.engine.infrastructure.knowledge.ingest_queue import submit_ingest
+    from agentmesh.engine.server.deps.knowledge_auth import require_kb_access
 
     await require_kb_access(kb_id, uid, capability="write")
     task = await submit_ingest(

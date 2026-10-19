@@ -78,9 +78,10 @@ class HttpEngineClient:
             client = self._resolve_client()
             url = f"{client.base_url}/api/v1/runs/{run_id}/stream"
             params = {"resume_from_seq": resume_from_seq} if resume_from_seq else None
-            async with httpx.AsyncClient(timeout=None) as sse_client, sse_client.stream(
-                "GET", url, params=params
-            ) as resp:
+            async with (
+                httpx.AsyncClient(timeout=None) as sse_client,
+                sse_client.stream("GET", url, params=params) as resp,
+            ):
                 async for line in resp.aiter_lines():
                     if line.startswith("data:"):
                         data_str = line[5:].strip()

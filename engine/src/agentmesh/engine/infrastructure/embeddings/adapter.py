@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.embeddings import EmbeddingsPort
+from loguru import logger
 
 
 class OpenAIEmbeddingsAdapter(EmbeddingsPort):
@@ -24,6 +23,7 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
         if model not in self._client_instances:
             try:
                 from langchain_openai import OpenAIEmbeddings
+
                 kwargs: dict[str, Any] = {"model": model}
                 if self._api_key:
                     kwargs["api_key"] = self._api_key
@@ -69,6 +69,7 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
 
         if not self._api_key:
             import os
+
             self._api_key = os.environ.get("DASHSCOPE_API_KEY")
 
         if not self._api_key:
@@ -78,7 +79,7 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
         async with httpx.AsyncClient(timeout=60.0) as client:
             batch_size = 25
             for i in range(0, len(texts), batch_size):
-                batch = texts[i:i + batch_size]
+                batch = texts[i : i + batch_size]
                 resp = await client.post(
                     self._API_URL,
                     headers={
@@ -153,6 +154,7 @@ def _create_backend(backend_name: str) -> EmbeddingsPort:
                 api_key = provider_cfg.get("api_key") if hasattr(provider_cfg, "get") else None
         if not api_key:
             import os
+
             api_key = os.environ.get("DASHSCOPE_API_KEY")
         return DashScopeEmbeddingsAdapter(
             api_key=api_key,

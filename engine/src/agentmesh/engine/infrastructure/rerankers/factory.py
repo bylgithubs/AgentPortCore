@@ -4,10 +4,8 @@ import asyncio
 import time
 from typing import Any
 
+from agentmesh.engine.domain.ports.reranker import RerankerPort, RerankHit
 from loguru import logger
-
-from agentmesh.engine.domain.ports.reranker import RerankHit, RerankerPort
-
 
 _RERANKER_MAX_CONCURRENCY = 4
 _RERANKER_MAX_LATENCY_MS = 1000
@@ -227,11 +225,7 @@ def _create_reranker_backend(name: str) -> RerankerPort:
         return FallbackReranker()
 
     if name == "cohere":
-        cohere_key = (
-            s.llm_providers.get("cohere")
-            if hasattr(s, "llm_providers")
-            else None
-        )
+        cohere_key = s.llm_providers.get("cohere") if hasattr(s, "llm_providers") else None
         api_key = None
         if hasattr(cohere_key, "api_key"):
             api_key = cohere_key.api_key

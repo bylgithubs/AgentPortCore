@@ -20,9 +20,10 @@ class UnifiedReconciler:
                     run_id = run.get("id") if isinstance(run, dict) else str(run.id)
                     try:
                         await self._run_repo.mark_terminal(
-                            run_id, status="failed",
+                            run_id,
+                            status="failed",
                             error_type="lease_expired",
-                            error_message="CAS lease expired, reconciler force-terminated"
+                            error_message="CAS lease expired, reconciler force-terminated",
                         )
                         summary["lease_expired"] += 1
                         logger.warning(f"Reconciler: lease expired → force-terminated run={run_id}")

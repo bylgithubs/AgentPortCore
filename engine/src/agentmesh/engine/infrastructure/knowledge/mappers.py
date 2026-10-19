@@ -25,7 +25,7 @@ def kb_model_to_domain(m: KBModel) -> KnowledgeBase:
         chunking_strategy=m.chunking_strategy or "recursive",
         embedding_model=m.embedding_model or "text-embedding-3-small",
         embedding_dim=m.embedding_dim or 1536,
-        retrieval_strategy=cast(RetrievalStrategy, m.retrieval_strategy or "hybrid_rerank"),
+        retrieval_strategy=cast("RetrievalStrategy", m.retrieval_strategy or "hybrid_rerank"),
         reranker_enabled=bool(m.reranker_enabled),
         reranker_model=m.reranker_model or "bge-reranker-v2-m3",
         bm25_weight=m.bm25_weight or 0.4,

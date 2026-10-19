@@ -4,11 +4,10 @@ import inspect
 import time
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.agents.base import BaseAgent
 from agentmesh.engine.domain.entities.agent import AgentManifest
 from agentmesh.engine.domain.ports.agent_registry import AgentRegistryPort
+from loguru import logger
 
 
 class AgentRegistry(AgentRegistryPort):

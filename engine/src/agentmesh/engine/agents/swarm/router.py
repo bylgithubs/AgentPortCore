@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.agents.base import BaseAgent
+from loguru import logger
 
 
 def create_handoff_tool(*, agent_name: str, description: str | None = None):

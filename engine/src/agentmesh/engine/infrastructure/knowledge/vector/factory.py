@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Callable
-
-from loguru import logger
+from collections.abc import Callable
 
 from agentmesh.engine.domain.ports.vector_store import VectorStorePort
+from loguru import logger
 
 
 class VectorStoreRegistry:
@@ -24,9 +23,7 @@ class VectorStoreRegistry:
     def get(cls, backend: str) -> VectorStorePort:
         if backend not in cls._factories:
             available = ", ".join(cls._factories.keys())
-            raise ValueError(
-                f"Unknown vector backend '{backend}'. Available: {available}"
-            )
+            raise ValueError(f"Unknown vector backend '{backend}'. Available: {available}")
         if backend not in cls._instances:
             cls._instances[backend] = cls._factories[backend]()
         return cls._instances[backend]
@@ -42,6 +39,7 @@ def _register_builtin_backends() -> None:
 
     def _pgvector() -> VectorStorePort:
         from agentmesh.engine.infrastructure.knowledge.vector.pgvector_store import PgVectorStore
+
         return PgVectorStore()
 
     VectorStoreRegistry.register("pgvector", _pgvector)
@@ -49,6 +47,7 @@ def _register_builtin_backends() -> None:
     def _qdrant() -> VectorStorePort:
         from agentmesh.engine.config.settings import get_settings
         from agentmesh.engine.infrastructure.knowledge.vector.qdrant_store import QdrantVectorStore
+
         s = get_settings()
         url = getattr(s, "knowledge_qdrant_url", "http://localhost:6333")
         return QdrantVectorStore(url=url)
@@ -58,6 +57,7 @@ def _register_builtin_backends() -> None:
     def _milvus() -> VectorStorePort:
         from agentmesh.engine.config.settings import get_settings
         from agentmesh.engine.infrastructure.knowledge.vector.milvus_store import MilvusVectorStore
+
         s = get_settings()
         return MilvusVectorStore(
             host=getattr(s, "knowledge_milvus_host", "localhost"),
@@ -71,13 +71,12 @@ def get_vector_store() -> VectorStorePort:
     _register_builtin_backends()
 
     from agentmesh.engine.config.settings import get_settings
+
     s = get_settings()
     backend = s.knowledge_vector_backend
 
     try:
         return VectorStoreRegistry.get(backend)
     except ValueError:
-        logger.warning(
-            f"Vector backend '{backend}' unavailable, falling back to pgvector"
-        )
+        logger.warning(f"Vector backend '{backend}' unavailable, falling back to pgvector")
         return VectorStoreRegistry.get("pgvector")

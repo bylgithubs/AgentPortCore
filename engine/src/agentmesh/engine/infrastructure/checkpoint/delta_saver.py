@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from agentmesh.engine.infrastructure.checkpoint.delta_checkpoint import DeltaCheckpointStore, diff_states
 from langgraph.checkpoint.base import (
     BaseCheckpointSaver,
     Checkpoint,
@@ -10,8 +11,6 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
     RunnableConfig,
 )
-
-from agentmesh.engine.infrastructure.checkpoint.delta_checkpoint import DeltaCheckpointStore, diff_states
 
 
 class DeltaCheckpointDecorator(BaseCheckpointSaver):

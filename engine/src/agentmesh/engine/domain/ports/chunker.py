@@ -13,6 +13,4 @@ class TextChunk:
 
 @runtime_checkable
 class ChunkerPort(Protocol):
-    async def chunk(
-        self, text: str, *, config: dict[str, Any] | None = None
-    ) -> list[TextChunk]: ...
+    async def chunk(self, text: str, *, config: dict[str, Any] | None = None) -> list[TextChunk]: ...

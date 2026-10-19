@@ -1,4 +1,4 @@
-from agentmesh.shared.engine_registry import register_default_engines, get_engine_registry
+from agentmesh.shared.engine_registry import get_engine_registry, register_default_engines
 
 
 def test_register_default_engines_no_hardcoded():

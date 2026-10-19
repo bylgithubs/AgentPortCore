@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
-
-from agentmesh.engine.domain.services.bounded_collaboration import BoundedCollaborationConfig, BoundedCollaborationOrchestrator
+from agentmesh.engine.domain.services.bounded_collaboration import (
+    BoundedCollaborationConfig,
+    BoundedCollaborationOrchestrator,
+)
 from agentmesh.engine.infrastructure.observability.metrics import metrics
 from agentmesh.engine.server.schemas import (
     CheckpointSaveRequest,
@@ -18,6 +18,8 @@ from agentmesh.engine.server.schemas import (
     FlowRunResponse,
 )
 from agentmesh.engine.server.schemas.flow_schemas import FlowEdgeSchema, FlowNodeSchema
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["flows"])
 

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.vector_store import VectorHit, VectorStorePort
+from loguru import logger
 
 
 class QdrantVectorStore(VectorStorePort):
@@ -141,9 +140,7 @@ class QdrantVectorStore(VectorStorePort):
 
         points = client.scroll(
             collection_name=table_name,
-            scroll_filter=Filter(
-                must=[FieldCondition(key="kb_id", match=MatchValue(value=kb_id))]
-            ),
+            scroll_filter=Filter(must=[FieldCondition(key="kb_id", match=MatchValue(value=kb_id))]),
             limit=1000,
         )
         point_ids = [p.id for p in points[0]]

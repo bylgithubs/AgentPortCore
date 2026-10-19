@@ -2,11 +2,6 @@ from __future__ import annotations
 
 from time import time
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
-from loguru import logger
-from sqlalchemy import func, select
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.asyncio_scheduler.scheduler import scheduler
 from agentmesh.engine.infrastructure.audit import audit_logger
@@ -15,14 +10,22 @@ from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.lease_manager import reconcile_expired_run_leases
 from agentmesh.engine.server.constants import SERVER_START_TIME as START_TIME
 from agentmesh.engine.server.schemas import AdminStatsResponse, GraphStatsResponse, SecurityHealthResponse
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from loguru import logger
+from sqlalchemy import func, select
 
 _token_budget_mgr = None
+
+
 def _get_token_budget_mgr():
     global _token_budget_mgr
     if _token_budget_mgr is None:
         from agentmesh.engine.infrastructure.audit.token_budget import TokenBudgetManager
+
         _token_budget_mgr = TokenBudgetManager()
     return _token_budget_mgr
+
 
 router = APIRouter(tags=["platform"])
 

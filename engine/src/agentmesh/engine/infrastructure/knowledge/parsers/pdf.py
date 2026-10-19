@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.knowledge.parsers.base import BaseDocParser
+from loguru import logger
 
 
 class PdfParser(BaseDocParser):
@@ -33,6 +32,7 @@ class PdfParser(BaseDocParser):
 
 async def _fallback_pdf_text(file_path: str) -> str:
     import re
+
     import aiofiles
 
     async with aiofiles.open(file_path, mode="rb") as f:

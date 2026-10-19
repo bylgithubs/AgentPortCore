@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+
 import pytest
 
 
 def test_otel_collector_config_parses():
     import yaml
+
     config_path = os.path.join("deploy", "observability", "otel-collector-config.yaml")
     if not os.path.exists(config_path):
         pytest.skip(f"otel config not found: {config_path}")
@@ -20,6 +22,7 @@ def test_otel_collector_config_parses():
 
 def test_otel_receivers_otlp():
     import yaml
+
     config_path = os.path.join("deploy", "observability", "otel-collector-config.yaml")
     if not os.path.exists(config_path):
         pytest.skip(f"otel config not found: {config_path}")
@@ -37,6 +40,7 @@ def test_tempo_compose_profile():
         pytest.skip(f"tempo compose not found: {compose_path}")
 
     import yaml
+
     with open(compose_path) as f:
         cfg = yaml.safe_load(f)
 

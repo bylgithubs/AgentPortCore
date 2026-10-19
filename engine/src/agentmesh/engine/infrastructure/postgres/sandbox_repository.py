@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 
 class PostgresSandboxSessionRepository:
     """Sandbox 会话持久化仓储（PostgreSQL / SQLAlchemy）。
@@ -24,9 +22,8 @@ class PostgresSandboxSessionRepository:
             self._db = _global
 
     async def save_session(self, session_id: str, data: dict[str, Any]) -> None:
-        from sqlalchemy.dialects.postgresql import insert
-
         from agentmesh.engine.infrastructure.postgres.models import SandboxSessionRecord
+        from sqlalchemy.dialects.postgresql import insert
 
         record = {
             "session_id": session_id,
@@ -36,21 +33,26 @@ class PostgresSandboxSessionRepository:
             "mode": data.get("mode", "local"),
             "workdir": data.get("workdir"),
             "is_active": True,
-            "extra_metadata": {k: v for k, v in data.items() if k not in {
-                "session_id", "tenant_id", "uid", "thread_id", "mode", "workdir"
-            }},
+            "extra_metadata": {
+                k: v
+                for k, v in data.items()
+                if k not in {"session_id", "tenant_id", "uid", "thread_id", "mode", "workdir"}
+            },
         }
         async with self._db.session() as db:
-            stmt = insert(SandboxSessionRecord).values(**record).on_conflict_do_update(
-                index_elements=["session_id"],
-                set_={k: v for k, v in record.items() if k != "session_id"},
+            stmt = (
+                insert(SandboxSessionRecord)
+                .values(**record)
+                .on_conflict_do_update(
+                    index_elements=["session_id"],
+                    set_={k: v for k, v in record.items() if k != "session_id"},
+                )
             )
             await db.execute(stmt)
 
     async def mark_destroyed(self, session_id: str, tenant_id: str | None = None) -> None:
-        from sqlalchemy import update
-
         from agentmesh.engine.infrastructure.postgres.models import SandboxSessionRecord
+        from sqlalchemy import update
 
         async with self._db.session() as db:
             stmt = (
@@ -64,21 +66,22 @@ class PostgresSandboxSessionRepository:
         from agentmesh.engine.infrastructure.postgres.models import SandboxCommandHistory
 
         async with self._db.session() as db:
-            db.add(SandboxCommandHistory(
-                session_id=session_id,
-                tenant_id=tenant_id or "default",
-                command=data.get("command", "")[:2000],
-                exit_code=data.get("exit_code"),
-                stdout=data.get("stdout", "")[:4000],
-                stderr=data.get("stderr", "")[:1000],
-                execution_time_ms=data.get("execution_time_ms"),
-            ))
+            db.add(
+                SandboxCommandHistory(
+                    session_id=session_id,
+                    tenant_id=tenant_id or "default",
+                    command=data.get("command", "")[:2000],
+                    exit_code=data.get("exit_code"),
+                    stdout=data.get("stdout", "")[:4000],
+                    stderr=data.get("stderr", "")[:1000],
+                    execution_time_ms=data.get("execution_time_ms"),
+                )
+            )
             await db.flush()
 
     async def list_by_tenant(self, tenant_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import SandboxSessionRecord
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(
@@ -102,12 +105,9 @@ class PostgresSandboxSessionRepository:
                 for r in rows
             ]
 
-    async def get_history(
-        self, session_id: str, offset: int = 0, limit: int = 50
-    ) -> list[dict[str, Any]]:
-        from sqlalchemy import select
-
+    async def get_history(self, session_id: str, offset: int = 0, limit: int = 50) -> list[dict[str, Any]]:
         from agentmesh.engine.infrastructure.postgres.models import SandboxCommandHistory
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(

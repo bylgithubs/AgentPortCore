@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import AsyncIterator
+from dataclasses import dataclass
 
 from loguru import logger
 
@@ -39,9 +38,7 @@ class FederationRouter:
 
     def release(self, engine_id: str) -> None:
         if engine_id in self._endpoints:
-            self._endpoints[engine_id].concurrency = max(
-                0, self._endpoints[engine_id].concurrency - 1
-            )
+            self._endpoints[engine_id].concurrency = max(0, self._endpoints[engine_id].concurrency - 1)
 
     def mark_unhealthy(self, engine_id: str) -> None:
         if engine_id in self._endpoints:

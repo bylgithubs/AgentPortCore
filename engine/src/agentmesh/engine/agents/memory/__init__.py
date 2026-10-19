@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from agentmesh.engine.agents.memory.poisoning_guard import PoisoningCheckResult, check_poisoning_risk
-from agentmesh.engine.agents.memory.procedural_store import ProceduralMemoryEntry, ProceduralMemoryStore, procedural_store
+from agentmesh.engine.agents.memory.procedural_store import (
+    ProceduralMemoryEntry,
+    ProceduralMemoryStore,
+    procedural_store,
+)
 from agentmesh.engine.agents.memory.semantic_store import SemanticMemoryEntry, SemanticMemoryStore, semantic_store
 
 __all__ = [

@@ -3,24 +3,21 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select, update
-from loguru import logger
-
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,
-    KnowledgeChunk as ChunkModel,
-    KnowledgeChunkVersion as ChunkVersionModel,
-    KnowledgeFile as FileModel,
 )
-
+from agentmesh.engine.infrastructure.postgres.models import (
+    KnowledgeChunk as ChunkModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
+    KnowledgeChunkVersion as ChunkVersionModel,
+)
 from loguru import logger
-
+from sqlalchemy import select, update
 
 
 class KnowledgeChunkService:
-
-
     async def add_chunks(
         self,
         kb_id: str,
@@ -62,9 +59,9 @@ class KnowledgeChunkService:
         chunk_ids: list[str] = []
         file_totals: dict[str, int] = {}
         async with db_manager.session(uid=uid) as db:
-            kb_ref = (await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid)
-            )).scalar_one_or_none()
+            kb_ref = (
+                await db.execute(select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid))
+            ).scalar_one_or_none()
             for i, (chunk, emb) in enumerate(zip(chunks, embeddings)):
                 new_id = uuid.uuid4().hex
                 file_id_val = chunk.metadata.get("file_id") if chunk.metadata else None
@@ -136,7 +133,7 @@ class KnowledgeChunkService:
                 raise ValueError(f"chunk {chunk_id} not found")
 
             if content is not None:
-                old_version = (model.version or 1)
+                old_version = model.version or 1
                 version_row = ChunkVersionModel(
                     id=uuid.uuid4().hex,
                     chunk_id=chunk_id,
@@ -158,7 +155,6 @@ class KnowledgeChunkService:
     async def delete_chunk(self, kb_id: str, chunk_id: str, *, uid: str) -> None:
         from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
         from agentmesh.engine.infrastructure.postgres.models import KnowledgeFile
-        from sqlalchemy import update
 
         async with db_manager.session(uid=uid) as db:
             chunk_result = await db.execute(
@@ -182,9 +178,7 @@ class KnowledgeChunkService:
                 .values(is_deleted=True)
             )
 
-            kb_result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid)
-            )
+            kb_result = await db.execute(select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid))
             kb_ref = kb_result.scalar_one_or_none()
             if kb_ref is not None and (kb_ref.chunk_count or 0) > 0:
                 kb_ref.chunk_count = (kb_ref.chunk_count or 0) - 1

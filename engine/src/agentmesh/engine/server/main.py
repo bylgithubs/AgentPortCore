@@ -36,7 +36,6 @@ from agentmesh.engine.server.startup import (
 )
 
 
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()

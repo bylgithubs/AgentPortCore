@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
-
 from agentmesh.engine.application.deps import logger, manifest_repository
 from agentmesh.engine.domain.ports.manifest_repository import ManifestConfig, ManifestRecord
 

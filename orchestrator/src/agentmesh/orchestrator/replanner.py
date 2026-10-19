@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.entities.dag import DagPlan, DagNode
+from agentmesh.engine.domain.entities.dag import DagNode, DagPlan
 from agentmesh.engine.domain.entities.dag_session import DagSession
 from loguru import logger
 
@@ -10,17 +10,19 @@ class Replanner:
         self._max_replans = max_replans
         self._attempts: dict[str, int] = {}
 
-    async def replan_on_failure(self, dag_session: DagSession,
-                                failed_node_id: str,
-                                reason: str) -> DagPlan | None:
+    async def replan_on_failure(self, dag_session: DagSession, failed_node_id: str, reason: str) -> DagPlan | None:
         attempt = self._attempts.get(dag_session.dag_thread_id, 0)
         if attempt >= self._max_replans:
-            logger.warning(f"Replanner: max replans ({self._max_replans}) reached for session={dag_session.dag_thread_id}")
+            logger.warning(
+                f"Replanner: max replans ({self._max_replans}) reached for session={dag_session.dag_thread_id}"
+            )
             return None
 
         self._attempts[dag_session.dag_thread_id] = attempt + 1
-        logger.info(f"Replanner: attempt={attempt + 1} session={dag_session.dag_thread_id} "
-                    f"failed_node={failed_node_id} reason={reason}")
+        logger.info(
+            f"Replanner: attempt={attempt + 1} session={dag_session.dag_thread_id} "
+            f"failed_node={failed_node_id} reason={reason}"
+        )
 
         new_plan = self._build_alternative_plan(dag_session.dag_plan, failed_node_id)
         if new_plan is None:
@@ -34,12 +36,14 @@ class Replanner:
         alt_nodes: list[DagNode] = []
         for node in original.nodes:
             if node.node_id == failed_node_id:
-                alt_nodes.append(DagNode(
-                    node_id=f"{node.node_id}_retry_{self._attempts.get(node.node_id, 0) + 1}",
-                    agent_slug=node.agent_slug,
-                    description=f"重试: {node.description[:100]}",
-                    depends_on=[d for d in node.depends_on if d != failed_node_id],
-                ))
+                alt_nodes.append(
+                    DagNode(
+                        node_id=f"{node.node_id}_retry_{self._attempts.get(node.node_id, 0) + 1}",
+                        agent_slug=node.agent_slug,
+                        description=f"重试: {node.description[:100]}",
+                        depends_on=[d for d in node.depends_on if d != failed_node_id],
+                    )
+                )
             else:
                 alt_nodes.append(node)
 
@@ -56,7 +60,7 @@ class Replanner:
     @staticmethod
     def _compute_waves(nodes: list[DagNode]) -> list[list[str]]:
         node_map = {n.node_id: n for n in nodes}
-        in_degree: dict[str, int] = {n_id: 0 for n_id in node_map}
+        in_degree: dict[str, int] = dict.fromkeys(node_map, 0)
         adjacency: dict[str, list[str]] = {n_id: [] for n_id in node_map}
         for node in nodes:
             for dep_id in node.depends_on:

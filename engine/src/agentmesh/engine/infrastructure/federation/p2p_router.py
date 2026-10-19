@@ -56,7 +56,9 @@ class P2PRouter:
             from agentmesh.engine.config.settings import get_settings
 
             s = get_settings()
-            self._enabled = getattr(s, "federation_delegation_enabled", False) and getattr(s, "federation_enabled", False)
+            self._enabled = getattr(s, "federation_delegation_enabled", False) and getattr(
+                s, "federation_enabled", False
+            )
         except Exception:
             self._enabled = False
 

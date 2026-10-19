@@ -65,10 +65,14 @@ async def create_chat_run(
             existing = await conversation_repository.get(thread_id)
             if existing is None:
                 await conversation_repository.create(
-                    thread_id=thread_id, uid=uid, project_id=project_id or 1,
+                    thread_id=thread_id,
+                    uid=uid,
+                    project_id=project_id or 1,
                 )
 
-        gate = await security_gateway.verify_four_layer_gate(uid=uid, project_id=project_id, thread_id=thread_id, run_id=None)
+        gate = await security_gateway.verify_four_layer_gate(
+            uid=uid, project_id=project_id, thread_id=thread_id, run_id=None
+        )
         if not gate.passed:
             span.record_exception(PermissionError(f"Security gate failed at level {gate.level}"))
             raise PermissionError(f"Security gate failed at level {gate.level}: {gate.details}")

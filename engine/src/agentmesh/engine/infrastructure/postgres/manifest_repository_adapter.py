@@ -11,10 +11,9 @@ class PostgresAgentManifestRepository(AgentManifestRepositoryPort):
     async def save(self, config: ManifestConfig) -> str:
         import uuid
 
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager, utc_now
         from agentmesh.engine.infrastructure.postgres.models import AgentManifest
+        from sqlalchemy import select
 
         manifest_id = uuid.uuid4().hex
         async with db_manager.session() as db:
@@ -58,10 +57,9 @@ class PostgresAgentManifestRepository(AgentManifestRepositoryPort):
         return manifest_id
 
     async def get(self, agent_id: str, uid: str = "platform") -> ManifestRecord | None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentManifest
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             result = await db.execute(
@@ -92,10 +90,9 @@ class PostgresAgentManifestRepository(AgentManifestRepositoryPort):
             )
 
     async def list_all(self, uid: str | None = None) -> list[ManifestRecord]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentManifest
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             stmt = select(AgentManifest).where(AgentManifest.is_active.is_(True))

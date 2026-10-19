@@ -47,9 +47,8 @@ class RunResumeUseCase:
         if not checkpoint_ref or not checkpoint_thread_id:
             return None
         try:
-            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
             from agentmesh.engine.config.settings import get_settings
+            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
             settings = get_settings()
             db_url = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")

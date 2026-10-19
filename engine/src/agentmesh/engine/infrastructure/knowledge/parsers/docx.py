@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.knowledge.parsers.base import BaseDocParser
+from loguru import logger
 
 
 class DocxParser(BaseDocParser):

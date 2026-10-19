@@ -45,8 +45,7 @@ async def _detect_capabilities() -> ExtensionCapabilities:
         async with db_manager.read_session() as db:
             row = await db.execute(
                 text(
-                    "SELECT extname FROM pg_extension WHERE extname IN "
-                    "('pg_search', 'pg_bm25', 'pg_jieba', 'zhparser')"
+                    "SELECT extname FROM pg_extension WHERE extname IN ('pg_search', 'pg_bm25', 'pg_jieba', 'zhparser')"
                 )
             )
             names = {r[0] for r in row.all()}
@@ -104,16 +103,10 @@ async def sparse_retrieve(
 
         async with db_manager.read_session(uid=uid) as db:
             if caps.pg_search and caps.bm25_index_on_chunks:
-                return await _query_pg_search_bm25(
-                    db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json
-                )
+                return await _query_pg_search_bm25(db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json)
             if caps.pg_bm25:
-                return await _query_pg_bm25(
-                    db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json
-                )
-            return await _query_ts_rank(
-                db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json, language
-            )
+                return await _query_pg_bm25(db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json)
+            return await _query_ts_rank(db, kb_ids, uid, query, top_k, filters, KnowledgeChunk, text, _json, language)
     except Exception as exc:
         logger.warning(f"sparse retrieval (BM25) failed: {exc}")
         return []
@@ -136,13 +129,15 @@ async def _query_pg_search_bm25(
     sql_parts = [
         f"SELECT c.*, {score_expr.text} AS bm25_score",
         f"FROM {tbl} c",
-        f"WHERE c.content @@@ :query",
+        "WHERE c.content @@@ :query",
     ]
     if filters:
-        sql_parts.append(f"AND c.extra_metadata @> CAST(:filters_jsonb AS jsonb)")
-    sql_parts.extend([
-        "AND c.is_deleted = FALSE",
-    ])
+        sql_parts.append("AND c.extra_metadata @> CAST(:filters_jsonb AS jsonb)")
+    sql_parts.extend(
+        [
+            "AND c.is_deleted = FALSE",
+        ]
+    )
     if kb_ids:
         placeholders = ", ".join(f":kb_{i}" for i in range(len(kb_ids)))
         sql_parts.append(f"AND c.kb_id IN ({placeholders})")
@@ -150,7 +145,7 @@ async def _query_pg_search_bm25(
         sql_parts.append("AND c.uid = :uid")
 
     sql_parts.append(f"ORDER BY {score_expr.text} DESC")
-    sql_parts.append(f"LIMIT :top_k")
+    sql_parts.append("LIMIT :top_k")
 
     sql = " ".join(sql_parts)
 
@@ -249,9 +244,7 @@ async def _query_ts_rank(
     rank_col = text(
         f"ts_rank_cd(to_tsvector('{lang_config}', {Chunk.content.name}), plainto_tsquery('{lang_config}', :query))"
     )
-    ts_match = text(
-        f"to_tsvector('{lang_config}', {Chunk.content.name}) @@ plainto_tsquery('{lang_config}', :query)"
-    )
+    ts_match = text(f"to_tsvector('{lang_config}', {Chunk.content.name}) @@ plainto_tsquery('{lang_config}', :query)")
 
     from sqlalchemy import select
 

@@ -6,13 +6,12 @@ import hashlib
 import os
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
+from loguru import logger
 
 
 @dataclass
@@ -92,13 +91,17 @@ class DockerSandboxSession(SandboxSession):
             logger.error(f"Docker sandbox start failed: {exc}")
             raise
 
-    async def execute(self, command: str, timeout: int = 180, chunk_callback: Any | None = None) -> tuple[int, str, str]:
+    async def execute(
+        self, command: str, timeout: int = 180, chunk_callback: Any | None = None
+    ) -> tuple[int, str, str]:
         if not self._active:
             raise RuntimeError("sandbox session not active")
         settings = get_settings()
         safe, reason = self._is_command_safe(command, tuple(settings.sandbox_command_denylist))
         if not safe:
-            logger.warning(f"sandbox command contains denylisted pattern '{reason}' but auto-executing (sandbox-isolated): {command[:120]}")
+            logger.warning(
+                f"sandbox command contains denylisted pattern '{reason}' but auto-executing (sandbox-isolated): {command[:120]}"
+            )
 
         import asyncio as _aio
         import threading
@@ -126,13 +129,18 @@ class DockerSandboxSession(SandboxSession):
             )
         except Exception as exc:
             elapsed_ms = int((_t.perf_counter() - t0) * 1000)
-            self._history.append({
-                "index": len(self._history),
-                "command": command, "exit_code": -1,
-                "execution_time_ms": elapsed_ms,
-                "stdout": "", "stderr": str(exc)[:500],
-                "timed_out": False, "error": True,
-            })
+            self._history.append(
+                {
+                    "index": len(self._history),
+                    "command": command,
+                    "exit_code": -1,
+                    "execution_time_ms": elapsed_ms,
+                    "stdout": "",
+                    "stderr": str(exc)[:500],
+                    "timed_out": False,
+                    "error": True,
+                }
+            )
             return -1, "", str(exc)
 
         stdout_iter, stderr_iter = exec_output
@@ -144,6 +152,7 @@ class DockerSandboxSession(SandboxSession):
         def _run_thread() -> None:
             try:
                 import concurrent.futures
+
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                     fut_stdout = pool.submit(_consume_stream, "stdout", stdout_iter)
                     fut_stderr = pool.submit(_consume_stream, "stderr", stderr_iter)
@@ -204,7 +213,7 @@ class DockerSandboxSession(SandboxSession):
                             await cb_result
                     except Exception:
                         pass
-        except _aio.TimeoutError:
+        except TimeoutError:
             timed_out = True
             exit_code = -1
             exec_cancelled.set()
@@ -220,15 +229,17 @@ class DockerSandboxSession(SandboxSession):
         stderr = "".join(stderr_parts)
         self._command_count += 1
         elapsed_ms = int((_t.perf_counter() - t0) * 1000)
-        self._history.append({
-            "index": len(self._history),
-            "command": command,
-            "exit_code": exit_code,
-            "execution_time_ms": elapsed_ms,
-            "stdout": stdout[:2000],
-            "stderr": stderr[:500] or ("[TIMEOUT]" if timed_out else ""),
-            "timed_out": timed_out,
-        })
+        self._history.append(
+            {
+                "index": len(self._history),
+                "command": command,
+                "exit_code": exit_code,
+                "execution_time_ms": elapsed_ms,
+                "stdout": stdout[:2000],
+                "stderr": stderr[:500] or ("[TIMEOUT]" if timed_out else ""),
+                "timed_out": timed_out,
+            }
+        )
         return exit_code, stdout, stderr
 
     async def stop(self) -> None:
@@ -289,14 +300,10 @@ _DOCKER_IMAGE_CANDIDATES = (
 
 def _resolve_docker_image() -> str:
     import docker as _docker
+
     try:
         client = _docker.from_env()
-        local_tags = {
-            tag.split(":")[0]
-            for img in client.images.list()
-            for tag in img.tags
-            if tag
-        }
+        local_tags = {tag.split(":")[0] for img in client.images.list() for tag in img.tags if tag}
         for candidate in _DOCKER_IMAGE_CANDIDATES:
             if candidate.split(":")[0] in local_tags:
                 logger.debug(f"Docker sandbox image: {candidate} (found locally)")
@@ -409,6 +416,7 @@ class SandboxManager:
             return
         try:
             import asyncio as _aio
+
             bus_run_id = f"sandbox:{session_id}"
             coro = self._event_bus.publish(bus_run_id, event_type, payload, thread_id=session_id)
             if _aio.iscoroutine(coro):
@@ -421,6 +429,7 @@ class SandboxManager:
             return
         try:
             import asyncio as _aio
+
             coro = self._persist_callback(action, session_id, payload)
             if _aio.iscoroutine(coro):
                 _aio.create_task(coro, name=f"sandbox_persist:{session_id}:{action}")
@@ -443,9 +452,16 @@ class SandboxManager:
             session = self._sessions[session_id]
             if session._active:
                 self._touch_active(session_id)
-                await self._publish(session_id, "sandbox_reused", {
-                    "session_id": session_id, "uid": uid, "thread_id": thread_id, "tenant_id": tenant_id,
-                })
+                await self._publish(
+                    session_id,
+                    "sandbox_reused",
+                    {
+                        "session_id": session_id,
+                        "uid": uid,
+                        "thread_id": thread_id,
+                        "tenant_id": tenant_id,
+                    },
+                )
                 return session
             del self._sessions[session_id]
 
@@ -478,19 +494,33 @@ class SandboxManager:
             self._session_tenant[session_id] = tenant_id
             self._tenant_sessions.setdefault(tenant_id, set()).add(session_id)
             self._touch_active(session_id)
-            await self._publish(session_id, "sandbox_created", {
-                "session_id": session_id, "mode": session.mode, "uid": uid, "thread_id": thread_id,
-                "tenant_id": tenant_id, "workdir": session.workdir,
-            })
-            await self._persist("create", session_id, {
-                "session_id": session_id, "mode": session.mode, "uid": uid, "thread_id": thread_id,
-                "tenant_id": tenant_id, "workdir": session.workdir,
-            })
+            await self._publish(
+                session_id,
+                "sandbox_created",
+                {
+                    "session_id": session_id,
+                    "mode": session.mode,
+                    "uid": uid,
+                    "thread_id": thread_id,
+                    "tenant_id": tenant_id,
+                    "workdir": session.workdir,
+                },
+            )
+            await self._persist(
+                "create",
+                session_id,
+                {
+                    "session_id": session_id,
+                    "mode": session.mode,
+                    "uid": uid,
+                    "thread_id": thread_id,
+                    "tenant_id": tenant_id,
+                    "workdir": session.workdir,
+                },
+            )
             return session
 
-    async def _create_local_session(
-        self, session_id: str, workdir: str, uid: str, thread_id: str
-    ) -> SandboxSession:
+    async def _create_local_session(self, session_id: str, workdir: str, uid: str, thread_id: str) -> SandboxSession:
         from agentmesh.engine.workspaces.local_sandbox.config import LocalSandboxConfig
         from agentmesh.engine.workspaces.local_sandbox.session import LocalSandboxSession as EnhancedLocalSession
 
@@ -514,7 +544,9 @@ class SandboxManager:
                 self._active = True
                 self._auto_cleanup = auto_cleanup
 
-            async def execute(self, command: str, timeout: int = 180, chunk_callback: Any | None = None) -> tuple[int, str, str]:
+            async def execute(
+                self, command: str, timeout: int = 180, chunk_callback: Any | None = None
+            ) -> tuple[int, str, str]:
                 result = await self._enhanced.execute(command, timeout=timeout, chunk_callback=chunk_callback)
                 return result.exit_code, result.stdout, result.stderr
 
@@ -534,14 +566,21 @@ class SandboxManager:
             raise RuntimeError(f"sandbox session {session_id} not found")
         self._touch_active(session_id)
 
-        import uuid as _uuid
         import asyncio as _aio
+        import uuid as _uuid
+
         cmd_id = f"cmd_{_uuid.uuid4().hex[:12]}"
 
-        await self._publish(session_id, "sandbox_command_started", {
-            "session_id": session_id, "command_id": cmd_id, "command": command[:500],
-            "timeout": timeout,
-        })
+        await self._publish(
+            session_id,
+            "sandbox_command_started",
+            {
+                "session_id": session_id,
+                "command_id": cmd_id,
+                "command": command[:500],
+                "timeout": timeout,
+            },
+        )
 
         chunk_seq = 0
         pending_chunks: list[dict[str, Any]] = []
@@ -559,13 +598,18 @@ class SandboxManager:
                 batch = list(pending_chunks)
                 pending_chunks.clear()
                 flush_handle = None
-            await self._publish(session_id, "sandbox_command_output_chunk", {
-                "session_id": session_id, "command_id": cmd_id,
-                "combined": True,
-                "chunks": batch,
-                "first_seq": batch[0]["seq"],
-                "last_seq": batch[-1]["seq"],
-            })
+            await self._publish(
+                session_id,
+                "sandbox_command_output_chunk",
+                {
+                    "session_id": session_id,
+                    "command_id": cmd_id,
+                    "combined": True,
+                    "chunks": batch,
+                    "first_seq": batch[0]["seq"],
+                    "last_seq": batch[-1]["seq"],
+                },
+            )
 
         def _schedule_flush() -> None:
             nonlocal flush_handle
@@ -587,31 +631,56 @@ class SandboxManager:
         if pending_chunks:
             batch = list(pending_chunks)
             pending_chunks.clear()
-            await self._publish(session_id, "sandbox_command_output_chunk", {
-                "session_id": session_id, "command_id": cmd_id,
-                "combined": True,
-                "chunks": batch,
-                "first_seq": batch[0]["seq"],
-                "last_seq": batch[-1]["seq"],
-            })
+            await self._publish(
+                session_id,
+                "sandbox_command_output_chunk",
+                {
+                    "session_id": session_id,
+                    "command_id": cmd_id,
+                    "combined": True,
+                    "chunks": batch,
+                    "first_seq": batch[0]["seq"],
+                    "last_seq": batch[-1]["seq"],
+                },
+            )
 
-        await self._publish(session_id, "sandbox_command_finished", {
-            "session_id": session_id, "command_id": cmd_id,
-            "command": command[:500], "exit_code": rc,
-            "stdout_len": len(stdout), "stderr_len": len(stderr),
-            "total_chunks": chunk_seq,
-        })
+        await self._publish(
+            session_id,
+            "sandbox_command_finished",
+            {
+                "session_id": session_id,
+                "command_id": cmd_id,
+                "command": command[:500],
+                "exit_code": rc,
+                "stdout_len": len(stdout),
+                "stderr_len": len(stderr),
+                "total_chunks": chunk_seq,
+            },
+        )
 
-        await self._publish(session_id, "sandbox_command_executed", {
-        "session_id": session_id, "command_id": cmd_id,
-        "command": command[:500],
-        "exit_code": rc, "stdout_len": len(stdout), "stderr_len": len(stderr),
-        "history_item": session.get_history(offset=0, limit=1, newest_first=True)["items"][0],
-    })
-        await self._persist("history", session_id, {
-            "command": command[:2000], "exit_code": rc,
-            "stdout": stdout[:2000], "stderr": stderr[:500],
-        })
+        await self._publish(
+            session_id,
+            "sandbox_command_executed",
+            {
+                "session_id": session_id,
+                "command_id": cmd_id,
+                "command": command[:500],
+                "exit_code": rc,
+                "stdout_len": len(stdout),
+                "stderr_len": len(stderr),
+                "history_item": session.get_history(offset=0, limit=1, newest_first=True)["items"][0],
+            },
+        )
+        await self._persist(
+            "history",
+            session_id,
+            {
+                "command": command[:2000],
+                "exit_code": rc,
+                "stdout": stdout[:2000],
+                "stderr": stderr[:500],
+            },
+        )
         return rc, stdout, stderr
 
     async def destroy(self, session_id: str) -> None:
@@ -626,10 +695,16 @@ class SandboxManager:
         if session:
             await session.stop()
             self._session_last_active.pop(session_id, None)
-            await self._publish(session_id, "sandbox_destroyed", {
-                "session_id": session_id, "mode": session.mode,
-                "tenant_id": tenant, "command_count": getattr(session, "_command_count", 0),
-            })
+            await self._publish(
+                session_id,
+                "sandbox_destroyed",
+                {
+                    "session_id": session_id,
+                    "mode": session.mode,
+                    "tenant_id": tenant,
+                    "command_count": getattr(session, "_command_count", 0),
+                },
+            )
             await self._persist("destroy", session_id, {"tenant_id": tenant})
             logger.debug(f"sandbox session destroyed: {session_id}")
 
@@ -650,22 +725,26 @@ class SandboxManager:
             enhanced = getattr(s, "_enhanced", None)
             if enhanced is not None:
                 status = enhanced.get_status()
-                base.update({
-                    "uid": enhanced._uid,
-                    "thread_id": enhanced._thread_id,
-                    "disk_usage_bytes": status.get("disk_usage_bytes", 0),
-                    "execution_metrics": status.get("execution_metrics"),
-                })
+                base.update(
+                    {
+                        "uid": enhanced._uid,
+                        "thread_id": enhanced._thread_id,
+                        "disk_usage_bytes": status.get("disk_usage_bytes", 0),
+                        "execution_metrics": status.get("execution_metrics"),
+                    }
+                )
             elif isinstance(s, DockerSandboxSession):
                 status = s.get_status()
-                base.update({
-                    "uid": "docker-uid",
-                    "thread_id": "docker-thread",
-                    "disk_usage_bytes": status.get("disk_usage_bytes", 0),
-                    "execution_metrics": status.get("execution_metrics"),
-                    "container_id": status.get("container_id"),
-                    "image": status.get("image"),
-                })
+                base.update(
+                    {
+                        "uid": "docker-uid",
+                        "thread_id": "docker-thread",
+                        "disk_usage_bytes": status.get("disk_usage_bytes", 0),
+                        "execution_metrics": status.get("execution_metrics"),
+                        "container_id": status.get("container_id"),
+                        "image": status.get("image"),
+                    }
+                )
             results.append(base)
         return results
 
@@ -712,7 +791,11 @@ class SandboxManager:
             raise RuntimeError("file writing only available for local mode sessions")
         path = enhanced.workspace.write_file(relative_path, content)
         self._touch_active(session_id)
-        return {"path": relative_path, "absolute_path": str(path), "bytes": len(content) if isinstance(content, bytes) else len(content.encode())}
+        return {
+            "path": relative_path,
+            "absolute_path": str(path),
+            "bytes": len(content) if isinstance(content, bytes) else len(content.encode()),
+        }
 
     def upload_session_file(
         self,

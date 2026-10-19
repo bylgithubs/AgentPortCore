@@ -6,8 +6,6 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage
-
 from agentmesh.engine.application.deps import (
     dag_state_repository,
     event_bus,
@@ -18,6 +16,7 @@ from agentmesh.engine.application.use_cases.hitl_service import ApprovalStatus, 
 from agentmesh.engine.domain.entities.run import Run
 from agentmesh.engine.domain.services.governance import governance
 from agentmesh.engine.domain.value_objects.step import StepType
+from langchain_core.messages import AIMessage, HumanMessage
 
 from .run_support import _load_messages, _persist_assistant_message, get_checkpointer, get_store
 
@@ -349,9 +348,7 @@ async def run_dag_node(
     async def _flush_batch():
         nonlocal _pending_batch
         if _pending_batch:
-            await event_bus.publish(
-                run_id, "loading", {"content": _pending_batch}, thread_id=thread_id
-            )
+            await event_bus.publish(run_id, "loading", {"content": _pending_batch}, thread_id=thread_id)
             _pending_batch = ""
 
     async for event_type, data, _ in _iter_graph_events(graph, [node_input], dag_config):
@@ -364,13 +361,12 @@ async def run_dag_node(
             _pending_batch += data["content"]
         elif event_type == "tool_start":
             await _flush_batch()
-            await event_bus.publish(
-                run_id, "tool_start", data, thread_id=thread_id
-            )
+            await event_bus.publish(run_id, "tool_start", data, thread_id=thread_id)
         elif event_type == "tool_end":
             await _flush_batch()
             await event_bus.publish(
-                run_id, "tool_end",
+                run_id,
+                "tool_end",
                 {**data, "output": str(data.get("output", ""))[:500]},
                 thread_id=thread_id,
             )

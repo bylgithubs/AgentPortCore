@@ -43,10 +43,7 @@ def load_agent_manifest_yaml(yaml_path: str | Path) -> AgentManifest:
         raise ValueError(f"Invalid YAML format in {path}")
 
     raw_caps = data.get("capabilities", [])
-    capabilities = [
-        AgentCapability.from_string(c) if isinstance(c, str) else c
-        for c in raw_caps
-    ]
+    capabilities = [AgentCapability.from_string(c) if isinstance(c, str) else c for c in raw_caps]
 
     raw_tools = data.get("tools", [])
     if not raw_tools and data.get("required_tools"):
@@ -54,13 +51,15 @@ def load_agent_manifest_yaml(yaml_path: str | Path) -> AgentManifest:
     tools: list[ToolManifest] = []
     for t in raw_tools:
         if isinstance(t, dict):
-            tools.append(ToolManifest(
-                name=t.get("name", ""),
-                description=t.get("description", ""),
-                input_schema=t.get("input_schema", {}),
-                output_schema=t.get("output_schema", {}),
-                side_effect=t.get("side_effect", "read_only"),
-            ))
+            tools.append(
+                ToolManifest(
+                    name=t.get("name", ""),
+                    description=t.get("description", ""),
+                    input_schema=t.get("input_schema", {}),
+                    output_schema=t.get("output_schema", {}),
+                    side_effect=t.get("side_effect", "read_only"),
+                )
+            )
         elif isinstance(t, str):
             tools.append(ToolManifest(name=t))
 

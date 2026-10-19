@@ -26,10 +26,9 @@ import os
 import signal
 import sys
 
-from loguru import logger
-
-from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
 from agentmesh.engine.protocol.mcp_server import handle_mcp_jsonrpc, mcp_server_manager
+from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
+from loguru import logger
 
 
 async def _init_tools() -> None:

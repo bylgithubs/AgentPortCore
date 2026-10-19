@@ -3,15 +3,13 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from loguru import logger
-from sqlalchemy import select, text
-
 from agentmesh.engine.domain.ports.graph_repository import GraphRepositoryPort
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeGraphEntity,
     KnowledgeGraphRelation,
 )
+from sqlalchemy import select, text
 
 
 class PgGraphRepository(GraphRepositoryPort):
@@ -22,9 +20,7 @@ class PgGraphRepository(GraphRepositoryPort):
     def _eid() -> str:
         return uuid4().hex[:32]
 
-    async def save_entities(
-        self, uid: str, entities: list[dict[str, Any]], kb_id: str | None = None
-    ) -> list[str]:
+    async def save_entities(self, uid: str, entities: list[dict[str, Any]], kb_id: str | None = None) -> list[str]:
         if not entities:
             return []
 
@@ -70,9 +66,7 @@ class PgGraphRepository(GraphRepositoryPort):
 
         return [name_to_id[n] for n in names]
 
-    async def save_relations(
-        self, uid: str, relations: list[dict[str, Any]], kb_id: str | None = None
-    ) -> None:
+    async def save_relations(self, uid: str, relations: list[dict[str, Any]], kb_id: str | None = None) -> None:
         if not relations:
             return
 

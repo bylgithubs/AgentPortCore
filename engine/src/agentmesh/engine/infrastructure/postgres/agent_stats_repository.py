@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from loguru import logger
-from sqlalchemy import select
-
 from agentmesh.engine.domain.ports.agent_stats_repository import AgentStatsRepositoryPort
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import AgentMarketStats
+from loguru import logger
+from sqlalchemy import select
 
 
 def _utcnow() -> datetime:

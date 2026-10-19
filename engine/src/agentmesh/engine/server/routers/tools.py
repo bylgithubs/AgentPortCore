@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
-from loguru import logger
-
-from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.entities.toolbox import AuthType, McpTool, RateLimit, Toolbox, ToolboxRegistry
 from agentmesh.engine.infrastructure.observability.metrics import metrics
 from agentmesh.engine.interfaces.tool_registry import tool_registry
@@ -30,6 +25,8 @@ from agentmesh.engine.server.schemas import (
     ToolsListResponse,
 )
 from agentmesh.engine.server.schemas.protocol_schemas import McpToolSchema
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["tools"])
 _toolbox_registry = ToolboxRegistry()
@@ -68,10 +65,7 @@ async def add_knowledge_chunks(req: KnowledgeAddRequest) -> KnowledgeAddResponse
     from agentmesh.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
 
     adapter = get_knowledge_base_adapter()
-    chunk_inputs = [
-        ChunkInput(content=c["content"], metadata=c.get("metadata", {}))
-        for c in req.chunks
-    ]
+    chunk_inputs = [ChunkInput(content=c["content"], metadata=c.get("metadata", {})) for c in req.chunks]
     await adapter.add_chunks(req.kb_id, chunk_inputs, uid=req.uid)
     metrics.incr("kb_chunks_added")
     return KnowledgeAddResponse(kb_id=req.kb_id, added=len(req.chunks))

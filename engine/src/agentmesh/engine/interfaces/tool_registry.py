@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from loguru import logger
-
 from agentmesh.engine.server.schemas import RegisteredTool
+from loguru import logger
 
 
 class ToolRegistry:

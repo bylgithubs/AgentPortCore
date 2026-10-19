@@ -5,7 +5,6 @@ from agentmesh.engine.infrastructure.object_store.base import ObjectStorePort
 from agentmesh.engine.infrastructure.object_store.local_store import LocalObjectStore
 from agentmesh.engine.infrastructure.object_store.minio_store import MinioObjectStore
 
-
 _store: ObjectStorePort | None = None
 
 

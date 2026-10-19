@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from sqlalchemy import select
-
 from agentmesh.engine.domain.ports.a2a_task_repository import A2ATaskRepositoryPort
+from sqlalchemy import select
 
 
 class PostgresA2ATaskRepository(A2ATaskRepositoryPort):

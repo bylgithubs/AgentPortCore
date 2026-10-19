@@ -31,16 +31,19 @@ class IngestTask:
 
 def _get_concurrency() -> int:
     from agentmesh.engine.config.settings import get_settings
+
     return get_settings().knowledge_ingest_concurrency
 
 
 def _get_max_retry() -> int:
     from agentmesh.engine.config.settings import get_settings
+
     return get_settings().knowledge_ingest_max_retry
 
 
 def _get_lock_timeout_seconds() -> int:
     from agentmesh.engine.config.settings import get_settings
+
     return get_settings().knowledge_ingest_lock_timeout_seconds
 
 
@@ -125,10 +128,9 @@ async def list_ingest_tasks(
     status: str | None = None,
     limit: int = 50,
 ) -> list[IngestTask]:
-    from sqlalchemy import select
-
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeIngestTask
+    from sqlalchemy import select
 
     stmt = select(KnowledgeIngestTask)
     if kb_id:
@@ -188,6 +190,7 @@ async def _redis_lock_acquire(task_id: str, worker_id: str, timeout_seconds: int
     try:
         from agentmesh.engine.config.settings import get_settings
         from agentmesh.engine.infrastructure.knowledge.cache import get_cache
+
         s = get_settings()
         if not s.redis_url or not s.knowledge_ingest_use_redis_lock:
             return False
@@ -203,6 +206,7 @@ async def _redis_lock_release(task_id: str, worker_id: str) -> bool:
     try:
         from agentmesh.engine.config.settings import get_settings
         from agentmesh.engine.infrastructure.knowledge.cache import get_cache
+
         s = get_settings()
         if not s.redis_url or not s.knowledge_ingest_use_redis_lock:
             return False
@@ -219,17 +223,17 @@ async def _redis_lock_release(task_id: str, worker_id: str) -> bool:
 
 async def _try_acquire_lock(task_id: str, worker_id: str, timeout_seconds: int) -> bool:
     from agentmesh.engine.config.settings import get_settings
+
     s = get_settings()
 
     if s.knowledge_ingest_use_redis_lock and await _redis_lock_acquire(task_id, worker_id, timeout_seconds):
         return True
 
-    from datetime import UTC, datetime, timedelta
-
-    from sqlalchemy import select, update
+    from datetime import datetime, timedelta
 
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeIngestTask
+    from sqlalchemy import update
 
     now = datetime.now(UTC).replace(tzinfo=None)
     expires_at = now + timedelta(seconds=timeout_seconds)
@@ -243,10 +247,7 @@ async def _try_acquire_lock(task_id: str, worker_id: str, timeout_seconds: int) 
         stmt = (
             update(KnowledgeIngestTask)
             .where(KnowledgeIngestTask.id == task_id)
-            .where(
-                (KnowledgeIngestTask.lock_owner.is_(None))
-                | (KnowledgeIngestTask.lock_expires_at < now)
-            )
+            .where((KnowledgeIngestTask.lock_owner.is_(None)) | (KnowledgeIngestTask.lock_expires_at < now))
             .values(lock_owner=worker_id, lock_expires_at=expires_at)
         )
         result = await db.execute(stmt)
@@ -262,12 +263,11 @@ async def execute_ingest_task(task_id: str) -> IngestTask | None:
 
 
 async def recover_pending_tasks() -> int:
-    from datetime import UTC, datetime
-
-    from sqlalchemy import select
+    from datetime import datetime
 
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeIngestTask
+    from sqlalchemy import select
 
     recovered = 0
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -301,11 +301,15 @@ async def recover_pending_tasks() -> int:
 
         await db.flush()
 
-        pending_stmt = select(KnowledgeIngestTask).where(
-            KnowledgeIngestTask.status.in_(["pending", "failed"]),
-        ).order_by(
-            KnowledgeIngestTask.priority.desc(),
-            KnowledgeIngestTask.created_at.asc(),
+        pending_stmt = (
+            select(KnowledgeIngestTask)
+            .where(
+                KnowledgeIngestTask.status.in_(["pending", "failed"]),
+            )
+            .order_by(
+                KnowledgeIngestTask.priority.desc(),
+                KnowledgeIngestTask.created_at.asc(),
+            )
         )
         pending_rows = (await db.execute(pending_stmt)).scalars().all()
 

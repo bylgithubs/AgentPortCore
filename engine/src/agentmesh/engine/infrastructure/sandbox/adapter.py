@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import shlex
-from typing import Any
 
 from agentmesh.engine.domain.ports.sandbox import SandboxPort
 
@@ -37,6 +36,7 @@ class SandboxAdapter(SandboxPort):
 
     def _session_id(self, uid: str, thread_id: str) -> str:
         import hashlib
+
         raw = f"{uid}:{thread_id}"
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
 

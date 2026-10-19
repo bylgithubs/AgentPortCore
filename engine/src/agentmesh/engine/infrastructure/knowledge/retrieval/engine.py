@@ -4,20 +4,20 @@ import asyncio
 import time
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.ports.knowledge_base import SearchResult
-from agentmesh.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve
 from agentmesh.engine.infrastructure.knowledge.graph.retriever import graph_retrieve
+from agentmesh.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve
 from agentmesh.engine.infrastructure.knowledge.retrieval.rrf_fusion import rrf_fuse
 from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import sparse_retrieve
 from agentmesh.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
+from loguru import logger
 
 
 def _sla_incr(name: str, labels: dict[str, str] | None = None) -> None:
     try:
         from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+
         _kb_metrics.incr(name, labels=labels)
     except Exception:
         pass
@@ -26,6 +26,7 @@ def _sla_incr(name: str, labels: dict[str, str] | None = None) -> None:
 def _sla_observe(name: str, value: float, labels: dict[str, str] | None = None) -> None:
     try:
         from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+
         _kb_metrics.observe(name, value, labels=labels)
     except Exception:
         pass
@@ -34,6 +35,7 @@ def _sla_observe(name: str, value: float, labels: dict[str, str] | None = None) 
 def _sla_gauge(name: str, value: float, labels: dict[str, str] | None = None) -> None:
     try:
         from agentmesh.engine.infrastructure.knowledge import metrics as _kb_metrics
+
         _kb_metrics.set_gauge(name, value, labels=labels)
     except Exception:
         pass
@@ -65,6 +67,7 @@ def _circuit_call(stage: str, coro_factory: Any) -> Any:
             CircuitState,
             get_circuit_breaker,
         )
+
         cb = get_circuit_breaker(
             stage,
             failure_threshold=s.knowledge_cb_failure_threshold,
@@ -220,7 +223,7 @@ async def _timed_recall(stage: str, coro: Any, timeout_s: float = 8.0) -> tuple[
     _t = time.perf_counter()
     try:
         hits = await asyncio.wait_for(coro, timeout=timeout_s)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         elapsed = (time.perf_counter() - _t) * 1000
         logger.warning(f"{stage} retrieval timed out after {elapsed:.0f}ms")
         _sla_incr("knowledge_search_timeout", labels={"stage": stage})
@@ -379,7 +382,6 @@ async def hybrid_search(
         get_cache,
         make_cache_key,
     )
-
     from agentmesh.engine.infrastructure.knowledge.retrieval.query_router import apply_router_to_search_params
 
     settings = get_settings()
@@ -468,28 +470,22 @@ async def hybrid_search(
         sparse_top_k=sparse_top_k,
         filters=filters,
         embedding_model=resolved_embedding_model,
-    embedding_dim=resolved_embedding_dim,
+        embedding_dim=resolved_embedding_dim,
     )
 
     if resolved_strategy == "vector":
         final_results = [
-            _hit_to_search_result(
-                h, source="dense", dense_score=h.score, final_score=h.score
-            )
+            _hit_to_search_result(h, source="dense", dense_score=h.score, final_score=h.score)
             for h in dense_hits[:top_k]
         ]
     elif resolved_strategy == "bm25":
         final_results = [
-            _hit_to_search_result(
-                h, source="sparse", sparse_score=h.score, final_score=h.score
-            )
+            _hit_to_search_result(h, source="sparse", sparse_score=h.score, final_score=h.score)
             for h in sparse_hits[:top_k]
         ]
     elif resolved_strategy == "graph":
         final_results = [
-            _hit_to_search_result(
-                h, source="graph", graph_score=h.score, final_score=h.score
-            )
+            _hit_to_search_result(h, source="graph", graph_score=h.score, final_score=h.score)
             for h in graph_hits[:top_k]
         ]
     else:
@@ -626,9 +622,7 @@ async def hybrid_search(
     if _kb_span is not None:
         try:
             _kb_span.set_attr("result_count", len(final_results))
-            _kb_span.set_attr(
-                "latency_ms", (time.perf_counter() - _total_start) * 1000
-            )
+            _kb_span.set_attr("latency_ms", (time.perf_counter() - _total_start) * 1000)
             from agentmesh.engine.infrastructure.observability.otel_tracer import tracer as _kb_tracer
 
             _kb_tracer.end_span(_kb_span)

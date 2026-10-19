@@ -3,29 +3,26 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select, func, update
-from loguru import logger
-
 from agentmesh.engine.domain.ports.knowledge_base import (
     KnowledgeBase,
     KnowledgeBaseSpec,
-    RetrievalStrategy,
 )
+from agentmesh.engine.infrastructure.knowledge.mappers import kb_model_to_domain
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeChunk as ChunkModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeFile as FileModel,
 )
-from agentmesh.engine.infrastructure.knowledge.mappers import kb_model_to_domain
-
 from loguru import logger
-
+from sqlalchemy import func, select
 
 
 class KnowledgeBaseService:
-
-
     async def create_kb(self, spec: KnowledgeBaseSpec, *, uid: str) -> KnowledgeBase:
         from agentmesh.engine.config.settings import get_settings
 
@@ -167,15 +164,12 @@ class KnowledgeBaseService:
                 from sqlalchemy import update
 
                 model.is_deleted = True
-                await db.execute(
-                    update(ChunkModel).where(ChunkModel.kb_id == kb_id).values(is_deleted=True)
-                )
-                await db.execute(
-                    update(FileModel).where(FileModel.kb_id == kb_id).values(status="deleted")
-                )
+                await db.execute(update(ChunkModel).where(ChunkModel.kb_id == kb_id).values(is_deleted=True))
+                await db.execute(update(FileModel).where(FileModel.kb_id == kb_id).values(status="deleted"))
 
         try:
             from agentmesh.engine.infrastructure.knowledge.vector.factory import get_vector_store
+
             store = get_vector_store()
             if hard:
                 await store.soft_delete_by_kb("knowledge_chunks", kb_id)
@@ -186,12 +180,12 @@ class KnowledgeBaseService:
 
         try:
             from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
             await invalidate_kb_cache(kb_id)
         except Exception:
             pass
 
     async def get_stats(self, *, uid: str) -> dict[str, int]:
-        from sqlalchemy import func
 
         async with db_manager.read_session(uid=uid) as db:
             kb_result = await db.execute(
@@ -204,9 +198,7 @@ class KnowledgeBaseService:
             )
             total_chunks = chunk_result.scalar() or 0
 
-            file_result = await db.execute(
-                select(func.count(FileModel.id)).where(FileModel.uid == uid)
-            )
+            file_result = await db.execute(select(func.count(FileModel.id)).where(FileModel.uid == uid))
             total_files = file_result.scalar() or 0
 
         return {

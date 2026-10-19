@@ -7,13 +7,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from loguru import logger
-from sqlalchemy import select, update
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.value_objects.run_context import RunContext as _RunContextBase
 from agentmesh.engine.infrastructure.postgres.database import db_manager, utc_now
 from agentmesh.engine.infrastructure.postgres.models import TERMINAL_RUN_STATUSES, AgentRun
+from loguru import logger
+from sqlalchemy import select, update
 
 WORKER_ID = f"worker-{uuid.uuid4().hex}"
 

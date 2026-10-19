@@ -32,9 +32,7 @@ class EngineRegistry:
     def list_slugs(self) -> list[str]:
         return list(self._adapters.keys())
 
-    async def create_run_via_engine(
-        self, engine_slug: str, request: "RunRequest"
-    ):
+    async def create_run_via_engine(self, engine_slug: str, request: RunRequest):
         adapter = self.get(engine_slug)
         if adapter is None:
             raise ValueError(

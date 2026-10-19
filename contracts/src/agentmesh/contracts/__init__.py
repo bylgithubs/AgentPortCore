@@ -10,6 +10,10 @@ from agentmesh.contracts.exceptions import (
     RunFailedError,
     RunNotFoundError,
 )
+from agentmesh.contracts.ingestion import IngestionPort
+from agentmesh.contracts.knowledge import KnowledgePort
+from agentmesh.contracts.multimodal import ContentBlock, ContentBlockType, MultimodalPort
+from agentmesh.contracts.orchestration import OrchestrationPort
 from agentmesh.contracts.reconciler import ReconcilerPort
 from agentmesh.contracts.run import (
     EngineHealth,
@@ -23,11 +27,17 @@ from agentmesh.contracts.token_governor import TokenGovernorPort
 __all__ = [
     "AgentManifest",
     "CollaborationPort",
+    "ContentBlock",
+    "ContentBlockType",
     "DagSessionPort",
     "EngineError",
     "EnginePort",
     "EngineUnavailableError",
     "EngineHealth",
+    "IngestionPort",
+    "KnowledgePort",
+    "MultimodalPort",
+    "OrchestrationPort",
     "ReconcilerPort",
     "RunCancelledError",
     "RunFailedError",

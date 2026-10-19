@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.chunker import ChunkerPort, TextChunk
+from loguru import logger
 
 
 class ParentChildChunker(ChunkerPort):
@@ -16,9 +15,7 @@ class ParentChildChunker(ChunkerPort):
             "parent_separators": ["\n\n", "\n", ""],
         }
 
-    async def chunk(
-        self, text: str, *, config: dict[str, Any] | None = None
-    ) -> list[TextChunk]:
+    async def chunk(self, text: str, *, config: dict[str, Any] | None = None) -> list[TextChunk]:
         cfg = {**self._default_config, **(config or {})}
         parent_size = int(cfg.get("parent_chunk_size", 1000))
         child_size = int(cfg.get("child_chunk_size", 250))

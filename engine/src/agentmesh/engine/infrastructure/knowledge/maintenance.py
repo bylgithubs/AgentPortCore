@@ -187,6 +187,7 @@ async def merge_duplicate_chunks(kb_id: str, *, dry_run: bool = True) -> dict[st
         return report
 
     from agentmesh.engine.infrastructure.postgres.database import db_manager
+
     merged = 0
     async with db_manager.session() as db:
         for grp in report["duplicate_groups"]:
@@ -195,10 +196,7 @@ async def merge_duplicate_chunks(kb_id: str, *, dry_run: bool = True) -> dict[st
             if not dupes:
                 continue
             await db.execute(
-                text(
-                    "UPDATE knowledge_chunks SET is_deleted = TRUE "
-                    "WHERE id = ANY(:ids)"
-                ),
+                text("UPDATE knowledge_chunks SET is_deleted = TRUE WHERE id = ANY(:ids)"),
                 {"ids": dupes},
             )
             merged += len(dupes)

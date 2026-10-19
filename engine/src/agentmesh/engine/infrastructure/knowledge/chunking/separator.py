@@ -13,9 +13,7 @@ class SeparatorChunker(ChunkerPort):
             "min_chunk_size": 50,
         }
 
-    async def chunk(
-        self, text: str, *, config: dict[str, Any] | None = None
-    ) -> list[TextChunk]:
+    async def chunk(self, text: str, *, config: dict[str, Any] | None = None) -> list[TextChunk]:
         cfg = {**self._default_config, **(config or {})}
         separator = cfg.get("separator", "\n\n")
         max_size = int(cfg.get("max_chunk_size", 1500))

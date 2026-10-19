@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.vector_store import VectorHit, VectorStorePort
+from loguru import logger
 
 
 class PgVectorStore(VectorStorePort):
@@ -17,15 +16,11 @@ class PgVectorStore(VectorStorePort):
         async with db_manager.session() as db:
             from sqlalchemy import text
 
-            count_row = await db.execute(
-                text("SELECT reltuples FROM pg_class WHERE relname = 'knowledge_chunks'")
-            )
+            count_row = await db.execute(text("SELECT reltuples FROM pg_class WHERE relname = 'knowledge_chunks'"))
             est_count = float(count_row.scalar() or 0)
 
             if est_count < 1000:
-                logger.info(
-                    f"pgvector index skipped: estimated {est_count:.0f} rows < 1000 threshold"
-                )
+                logger.info(f"pgvector index skipped: estimated {est_count:.0f} rows < 1000 threshold")
                 return
 
             if index_type == "hnsw":
@@ -68,10 +63,7 @@ class PgVectorStore(VectorStorePort):
         if not rows:
             return
 
-        values_clause = ", ".join(
-            f"(:id_{i}, :kb_id_{i}, :uid_{i}, :embedding_{i})"
-            for i in range(len(rows))
-        )
+        values_clause = ", ".join(f"(:id_{i}, :kb_id_{i}, :uid_{i}, :embedding_{i})" for i in range(len(rows)))
         params: dict[str, Any] = {}
         for i, row in enumerate(rows):
             params[f"id_{i}"] = row["id"]
@@ -96,9 +88,7 @@ class PgVectorStore(VectorStorePort):
                     if row.get("embedding") is not None:
                         try:
                             await db.execute(
-                                text(
-                                    f"UPDATE {table_name} SET embedding = :emb WHERE id = :id"
-                                ),
+                                text(f"UPDATE {table_name} SET embedding = :emb WHERE id = :id"),
                                 {"emb": str(row["embedding"]), "id": row["id"]},
                             )
                         except Exception:
@@ -123,6 +113,7 @@ class PgVectorStore(VectorStorePort):
 
         async with db_manager.read_session(uid=uid) as db:
             import json as _json
+
             from sqlalchemy import text as _text
 
             sql_parts = [
@@ -183,11 +174,7 @@ class PgVectorStore(VectorStorePort):
         async with db_manager.session() as db:
             from sqlalchemy import update
 
-            await db.execute(
-                update(KnowledgeChunk)
-                .where(KnowledgeChunk.id.in_(ids))
-                .values(is_deleted=True)
-            )
+            await db.execute(update(KnowledgeChunk).where(KnowledgeChunk.id.in_(ids)).values(is_deleted=True))
 
     async def soft_delete_by_kb(self, table_name: str, kb_id: str) -> None:
         from agentmesh.engine.infrastructure.postgres.database import db_manager
@@ -196,13 +183,10 @@ class PgVectorStore(VectorStorePort):
         async with db_manager.session() as db:
             from sqlalchemy import update
 
-            await db.execute(
-                update(KnowledgeChunk)
-                .where(KnowledgeChunk.kb_id == kb_id)
-                .values(is_deleted=True)
-            )
+            await db.execute(update(KnowledgeChunk).where(KnowledgeChunk.kb_id == kb_id).values(is_deleted=True))
 
 
 def get_vector_store() -> VectorStorePort:
     from agentmesh.engine.infrastructure.knowledge.vector.factory import get_vector_store as _get_factory_store
+
     return _get_factory_store()

@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import mimetypes
 import os
-from typing import Type
-
-from loguru import logger
 
 from agentmesh.engine.domain.ports.doc_parser import DocParserPort
 from agentmesh.engine.infrastructure.knowledge.parsers.base import BaseDocParser
-
+from loguru import logger
 
 _MIME_TO_EXT: dict[str, str] = {
     "application/pdf": ".pdf",
@@ -61,6 +58,7 @@ class ParserRegistry:
     def _register_extensions(self) -> None:
         try:
             from agentmesh.engine.config.settings import get_settings
+
             s = get_settings()
             ext_paths = s.knowledge_parser_extensions or []
         except Exception:
@@ -84,7 +82,9 @@ class ParserRegistry:
                     instance = cls()
                     self.register(instance)
                     if mime:
-                        self._mime_overrides[mime] = instance.supported_extensions[0] if instance.supported_extensions else mime
+                        self._mime_overrides[mime] = (
+                            instance.supported_extensions[0] if instance.supported_extensions else mime
+                        )
             except Exception as exc:
                 logger.warning(f"ParserRegistry: failed to load extension {entry}: {exc}")
 

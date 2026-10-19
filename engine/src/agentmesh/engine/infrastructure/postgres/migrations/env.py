@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from sqlalchemy import create_engine, engine_from_config, pool, text
-
-from alembic import context
-
+import agentmesh.engine.infrastructure.postgres.models  # noqa: F401
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.postgres.database import Base
-import agentmesh.engine.infrastructure.postgres.models  # noqa: F401
+from alembic import context
+from sqlalchemy import create_engine, engine_from_config, pool, text
 
 config = context.config
 
@@ -66,9 +64,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

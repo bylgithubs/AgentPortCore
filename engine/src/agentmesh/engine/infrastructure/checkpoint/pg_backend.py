@@ -7,12 +7,11 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.checkpoint.delta_checkpoint import (
     DeltaCheckpointStore,
     _hash_state,
 )
+from loguru import logger
 
 
 @dataclass

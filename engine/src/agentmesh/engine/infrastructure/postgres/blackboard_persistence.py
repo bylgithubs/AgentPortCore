@@ -3,9 +3,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.services.blackboard import execution_blackboard
+from loguru import logger
 
 
 class BlackboardPersistenceService:

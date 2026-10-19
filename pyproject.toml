@@ -5,6 +5,7 @@ members = [
     "engine",
     "orchestrator",
     "apps/product_a",
+    "mcp_ecosystem",
 ]
 
 [tool.uv]
@@ -17,10 +18,14 @@ description = "AgentMesh: Multi-Engine × Multi-Product Agent Orchestration Plat
 requires-python = ">=3.13"
 readme = "README.md"
 license = { text = "MIT" }
+dependencies = [
+    "langchain-community>=0.4.2",
+]
 
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "pip>=26.2.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]

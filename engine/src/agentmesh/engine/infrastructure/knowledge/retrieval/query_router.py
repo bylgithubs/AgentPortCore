@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
 
 
 @dataclass
@@ -89,14 +88,14 @@ def route_query(
     if kb_has_graph and ("entity-rich" in signals or "factual" in signals):
         return RouterDecision(
             strategy="hybrid_graph",
-            reason=f"entity/factual query with graph KB → hybrid_graph",
+            reason="entity/factual query with graph KB → hybrid_graph",
         )
 
     if kb_has_parent_child and char_len > _SHORT_QUERY_THRESHOLD:
         return RouterDecision(
             strategy="hybrid_rerank",
             reranker_enabled=True,
-            reason=f"parent-child KB with substantive query → hybrid_rerank",
+            reason="parent-child KB with substantive query → hybrid_rerank",
         )
 
     if "long" in signals or word_count > 15:

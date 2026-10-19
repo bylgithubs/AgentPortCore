@@ -18,11 +18,10 @@ from __future__ import annotations
 from datetime import UTC
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import select, text
-
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import AgentRun
+from loguru import logger
+from sqlalchemy import select, text
 
 
 async def persist_dag_node_state(

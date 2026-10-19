@@ -9,9 +9,7 @@ class QuotaExceeded(Exception):
         self.resource = resource
         self.current = current
         self.limit = limit
-        super().__init__(
-            f"Quota exceeded for {resource}: {current}/{limit}"
-        )
+        super().__init__(f"Quota exceeded for {resource}: {current}/{limit}")
 
 
 RetrievalStrategy = Literal[

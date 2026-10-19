@@ -1,29 +1,27 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
-
-from sqlalchemy import select, update
-from loguru import logger
 
 from agentmesh.engine.domain.ports.knowledge_base import KnowledgeFile
+from agentmesh.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeChunk as ChunkModel,
-    KnowledgeChunkVersion as ChunkVersionModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeFile as FileModel,
+)
+from agentmesh.engine.infrastructure.postgres.models import (
     KnowledgeFileVersion as FileVersionModel,
 )
-from agentmesh.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
-
 from loguru import logger
-
+from sqlalchemy import select, update
 
 
 class KnowledgeFileService:
-
-
     async def add_file(
         self,
         kb_id: str,
@@ -97,7 +95,9 @@ class KnowledgeFileService:
     async def list_files(self, kb_id: str, *, uid: str) -> list[KnowledgeFile]:
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
-                select(FileModel).where(FileModel.kb_id == kb_id, FileModel.uid == uid).order_by(FileModel.created_at.desc())
+                select(FileModel)
+                .where(FileModel.kb_id == kb_id, FileModel.uid == uid)
+                .order_by(FileModel.created_at.desc())
             )
             return [file_model_to_domain(m) for m in result.scalars().all()]
 
@@ -142,25 +142,24 @@ class KnowledgeFileService:
             file_model.status = "deleted"
 
             await db.execute(
-                update(ChunkModel).where(
+                update(ChunkModel)
+                .where(
                     ChunkModel.file_id == file_id,
                     ChunkModel.uid == uid,
-                ).values(is_deleted=True)
+                )
+                .values(is_deleted=True)
             )
 
-            kb_result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid)
-            )
+            kb_result = await db.execute(select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid))
             kb_ref = kb_result.scalar_one_or_none()
             if kb_ref is not None:
                 if all_file_chunk_ids:
-                    kb_ref.chunk_count = max(
-                        (kb_ref.chunk_count or 0) - len(all_file_chunk_ids), 0
-                    )
+                    kb_ref.chunk_count = max((kb_ref.chunk_count or 0) - len(all_file_chunk_ids), 0)
                 kb_ref.file_count = max((kb_ref.file_count or 0) - 1, 0)
 
         try:
             from agentmesh.engine.infrastructure.knowledge.vector.factory import get_vector_store
+
             store = get_vector_store()
             if active_chunk_ids:
                 await store.delete_by_ids("knowledge_chunks", active_chunk_ids)
@@ -169,6 +168,7 @@ class KnowledgeFileService:
 
         try:
             from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
             await invalidate_kb_cache(kb_id)
         except Exception:
             pass
@@ -201,6 +201,7 @@ class KnowledgeFileService:
             version = file_model.version or 1
 
             from agentmesh.engine.config.settings import get_settings
+
             _s = get_settings()
 
             snapshot = FileVersionModel(
@@ -238,7 +239,9 @@ class KnowledgeFileService:
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
                 select(FileVersionModel)
-                .where(FileVersionModel.file_id == file_id, FileVersionModel.kb_id == kb_id, FileVersionModel.uid == uid)
+                .where(
+                    FileVersionModel.file_id == file_id, FileVersionModel.kb_id == kb_id, FileVersionModel.uid == uid
+                )
                 .order_by(FileVersionModel.version.desc())
             )
             return [file_version_model_to_domain(m) for m in result.scalars().all()]
@@ -329,32 +332,27 @@ class KnowledgeFileService:
                     .values(is_deleted=True)
                 )
                 await db.execute(
-                    update(ChunkModel)
-                    .where(ChunkModel.id.in_(chunk_ids_to_restore))
-                    .values(is_deleted=False)
+                    update(ChunkModel).where(ChunkModel.id.in_(chunk_ids_to_restore)).values(is_deleted=False)
                 )
                 file_model.chunk_count = len(chunk_ids_to_restore)
             else:
-                await db.execute(
-                    update(ChunkModel)
-                    .where(ChunkModel.file_id == file_id)
-                    .values(is_deleted=True)
-                )
+                await db.execute(update(ChunkModel).where(ChunkModel.file_id == file_id).values(is_deleted=True))
                 file_model.chunk_count = 0
 
             await db.flush()
 
             from agentmesh.engine.config.settings import get_settings
+
             _s = get_settings()
             snap_embedding_model = snap_data.get("embedding_model", _s.knowledge_default_embedding_model)
             current_embedding_model = _s.knowledge_default_embedding_model
             if snap_embedding_model != current_embedding_model:
                 try:
                     import asyncio as _aio
+
                     from agentmesh.engine.infrastructure.knowledge.reindex import submit_reindex
-                    _aio.create_task(
-                        submit_reindex(kb_id=kb_id, uid=uid, new_embedding_model=None)
-                    )
+
+                    _aio.create_task(submit_reindex(kb_id=kb_id, uid=uid, new_embedding_model=None))
                     logger.info(
                         f"rollback file {file_id}: embedding model changed from "
                         f"{snap_embedding_model} to {current_embedding_model}, reindex queued"
@@ -363,6 +361,7 @@ class KnowledgeFileService:
                     logger.warning(f"rollback reindex deferred for {file_id}: {exc}")
 
             from agentmesh.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
             try:
                 await invalidate_kb_cache(kb_id)
             except Exception:

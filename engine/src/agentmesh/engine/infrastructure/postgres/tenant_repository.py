@@ -3,14 +3,13 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 
-from loguru import logger
-from sqlalchemy import select
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.domain.entities.tenant import Quota, Tenant, UsageBucket
 from agentmesh.engine.domain.ports.tenant_repository import TenantRepositoryPort
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import TenantRecord
+from loguru import logger
+from sqlalchemy import select
 
 
 def _tenant_from_record(row: TenantRecord) -> Tenant:
@@ -101,9 +100,7 @@ class InMemoryTenantRepository(TenantRepositoryPort):
 class PostgresTenantRepository(TenantRepositoryPort):
     async def get_by_id(self, tenant_id: str) -> Tenant | None:
         async with db_manager.read_session() as session:
-            row = await session.execute(
-                select(TenantRecord).where(TenantRecord.tenant_id == tenant_id)
-            )
+            row = await session.execute(select(TenantRecord).where(TenantRecord.tenant_id == tenant_id))
             record = row.scalar_one_or_none()
             if record is None:
                 return None
@@ -111,9 +108,7 @@ class PostgresTenantRepository(TenantRepositoryPort):
 
     async def get_by_api_key(self, api_key_hash: str) -> Tenant | None:
         async with db_manager.read_session() as session:
-            row = await session.execute(
-                select(TenantRecord).where(TenantRecord.api_key_hash == api_key_hash)
-            )
+            row = await session.execute(select(TenantRecord).where(TenantRecord.api_key_hash == api_key_hash))
             record = row.scalar_one_or_none()
             if record is None:
                 return None
@@ -122,9 +117,7 @@ class PostgresTenantRepository(TenantRepositoryPort):
     async def save(self, tenant: Tenant) -> None:
         data = _tenant_to_record(tenant)
         async with db_manager.session() as session:
-            existing = await session.execute(
-                select(TenantRecord).where(TenantRecord.tenant_id == tenant.tenant_id)
-            )
+            existing = await session.execute(select(TenantRecord).where(TenantRecord.tenant_id == tenant.tenant_id))
             record = existing.scalar_one_or_none()
             if record:
                 for k, v in data.items():
@@ -141,9 +134,7 @@ class PostgresTenantRepository(TenantRepositoryPort):
         llm_calls: int = 0,
     ) -> None:
         async with db_manager.session() as session:
-            row = await session.execute(
-                select(TenantRecord).where(TenantRecord.tenant_id == tenant_id)
-            )
+            row = await session.execute(select(TenantRecord).where(TenantRecord.tenant_id == tenant_id))
             record = row.scalar_one_or_none()
             if record is None:
                 return

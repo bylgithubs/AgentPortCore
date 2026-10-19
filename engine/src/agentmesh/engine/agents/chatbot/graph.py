@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from agentmesh.engine.agents.base import BaseAgent
 from langgraph.prebuilt import create_react_agent
 from loguru import logger
-
-from agentmesh.engine.agents.base import BaseAgent
 
 DEFAULT_PROMPT = """你是一个智能对话助手，名叫AgentMesh。
 你可以使用工具来帮助解决用户的问题。
@@ -36,7 +35,7 @@ class ChatbotAgent(BaseAgent):
             prompt=system_prompt,
         )
 
-        logger.debug(f"ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")
+        logger.debug("ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")
         return graph
 
     def _default_tools(self) -> list:
@@ -120,6 +119,11 @@ class ChatbotAgent(BaseAgent):
                 return f"kb_search error: {exc}"
 
         return [
-            sandbox_execute, sandbox_python, sandbox_ls, sandbox_read_file, sandbox_write_file, sandbox_rm,
+            sandbox_execute,
+            sandbox_python,
+            sandbox_ls,
+            sandbox_read_file,
+            sandbox_write_file,
+            sandbox_rm,
             kb_search,
         ]

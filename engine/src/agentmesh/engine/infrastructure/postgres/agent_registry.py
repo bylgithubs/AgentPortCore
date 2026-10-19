@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.domain.entities.agent import AgentManifest
 from agentmesh.engine.domain.ports.agent_registry import AgentRegistryPort
+from loguru import logger
 
 
 class PostgresAgentRegistry(AgentRegistryPort):

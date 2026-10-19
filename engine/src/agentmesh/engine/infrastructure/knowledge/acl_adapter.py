@@ -1,20 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
-from loguru import logger
-
-from agentmesh.engine.domain.ports.acl import ACLPort, KBAccess, PermissionDenied
+from agentmesh.engine.domain.ports.acl import ACLPort, KBAccess
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import KnowledgeBaseACL
 
 
 class PostgresACLAdapter(ACLPort):
-    async def get_user_kb_access(
-        self, uid: str, tenant_id: str | None = None
-    ) -> list[KBAccess]:
-        from sqlalchemy import select, union
+    async def get_user_kb_access(self, uid: str, tenant_id: str | None = None) -> list[KBAccess]:
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             owner_stmt = select(KnowledgeBaseACL.kb_id, KnowledgeBaseACL.role).where(
@@ -37,9 +32,7 @@ class PostgresACLAdapter(ACLPort):
 
             return access_list
 
-    async def authorize_kb(
-        self, kb_id: str, uid: str, action: str = "read"
-    ) -> bool:
+    async def authorize_kb(self, kb_id: str, uid: str, action: str = "read") -> bool:
         from sqlalchemy import select
 
         async with db_manager.read_session() as db:
@@ -53,6 +46,7 @@ class PostgresACLAdapter(ACLPort):
             if row is None:
                 try:
                     from agentmesh.engine.infrastructure.postgres.models import KnowledgeBase
+
                     kb_stmt = select(KnowledgeBase).where(KnowledgeBase.id == kb_id, KnowledgeBase.uid == uid)
                     own_result = await db.execute(kb_stmt)
                     if own_result.scalar_one_or_none() is not None:
@@ -70,9 +64,7 @@ class PostgresACLAdapter(ACLPort):
             allowed = permissions.get(role, set())
             return action in allowed
 
-    async def filter_readable_kbs(
-        self, kb_ids: list[str], uid: str, *, capability: str = "read"
-    ) -> list[str]:
+    async def filter_readable_kbs(self, kb_ids: list[str], uid: str, *, capability: str = "read") -> list[str]:
         if not kb_ids:
             return []
 
@@ -85,9 +77,7 @@ class PostgresACLAdapter(ACLPort):
         }
 
         async with db_manager.read_session() as db:
-            acl_stmt = select(
-                KnowledgeBaseACL.kb_id, KnowledgeBaseACL.role
-            ).where(
+            acl_stmt = select(KnowledgeBaseACL.kb_id, KnowledgeBaseACL.role).where(
                 KnowledgeBaseACL.kb_id.in_(kb_ids),
                 KnowledgeBaseACL.grantee_uid == uid,
             )
@@ -102,6 +92,7 @@ class PostgresACLAdapter(ACLPort):
 
             try:
                 from agentmesh.engine.infrastructure.postgres.models import KnowledgeBase
+
                 owner_stmt = select(KnowledgeBase.id).where(
                     KnowledgeBase.id.in_(kb_ids),
                     KnowledgeBase.uid == uid,
@@ -151,9 +142,7 @@ async def grant_kb_permission(
         await db.flush()
 
 
-async def revoke_kb_permission(
-    kb_id: str, grantee_uid: str
-) -> None:
+async def revoke_kb_permission(kb_id: str, grantee_uid: str) -> None:
     from sqlalchemy import delete
 
     async with db_manager.session() as db:

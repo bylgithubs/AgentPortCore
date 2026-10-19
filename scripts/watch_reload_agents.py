@@ -5,6 +5,7 @@ Usage:
 
 Requires: pip install watchdog
 """
+
 from __future__ import annotations
 
 import sys

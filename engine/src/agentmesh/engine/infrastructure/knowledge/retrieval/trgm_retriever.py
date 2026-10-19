@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
+from loguru import logger
 
 
 async def _pg_trgm_available() -> bool:
@@ -14,9 +13,7 @@ async def _pg_trgm_available() -> bool:
         from sqlalchemy import text
 
         async with db_manager.read_session() as db:
-            result = await db.execute(
-                text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm' LIMIT 1")
-            )
+            result = await db.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm' LIMIT 1"))
             return result.scalar() is not None
     except Exception:
         return False
@@ -34,7 +31,6 @@ async def trgm_retrieve(
     import json as _json
 
     from agentmesh.engine.infrastructure.postgres.database import db_manager
-    from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk
 
     if not query or len(query.strip()) < 2:
         return []
@@ -45,6 +41,7 @@ async def trgm_retrieve(
 
     try:
         import json as _json
+
         from sqlalchemy import text as _text
 
         sql_parts = [

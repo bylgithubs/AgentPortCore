@@ -19,9 +19,8 @@ class PostgresRunRepository(RunRepositoryPort):
         self._db = db_manager
 
     async def get(self, run_id: str) -> Run | None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
@@ -37,9 +36,8 @@ class PostgresRunRepository(RunRepositoryPort):
             await db.flush()
 
     async def update_status(self, run_id: str, status: str, **fields: Any) -> None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.session() as db:
             result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
@@ -78,9 +76,8 @@ class PostgresRunRepository(RunRepositoryPort):
             )
 
     async def find_queued(self, limit: int) -> list[Run]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(
@@ -89,9 +86,8 @@ class PostgresRunRepository(RunRepositoryPort):
             return [self._to_entity(r) for r in result.scalars().all()]
 
     async def list_by_thread(self, thread_id: str) -> list[Run]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(
@@ -100,9 +96,8 @@ class PostgresRunRepository(RunRepositoryPort):
             return [self._to_entity(r) for r in result.scalars().all()]
 
     async def update_manifest(self, run_id: str, manifest: dict, fingerprint: str) -> None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.session() as db:
             result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
@@ -112,10 +107,9 @@ class PostgresRunRepository(RunRepositoryPort):
                 run.manifest_fingerprint = fingerprint
 
     async def cancel_run(self, run_id: str) -> bool:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import utc_now
         from agentmesh.engine.infrastructure.postgres.models import TERMINAL_RUN_STATUSES, AgentRun
+        from sqlalchemy import select
 
         async with self._db.session() as db:
             result = await db.execute(select(AgentRun).where(AgentRun.id == run_id).with_for_update())
@@ -135,9 +129,8 @@ class PostgresRunRepository(RunRepositoryPort):
             return True
 
     async def update_checkpoint_thread_id(self, run_id: str, checkpoint_thread_id: str) -> None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
 
         async with self._db.session() as db:
             result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
@@ -168,9 +161,7 @@ class PostgresRunRepository(RunRepositoryPort):
                 id=run_id,
                 uid=getattr(model, "uid", "") or "",
                 project_id=getattr(model, "project_id", None),
-                conversation_thread_id=(
-                    str(model.conversation_thread_id) if model.conversation_thread_id else None
-                ),
+                conversation_thread_id=(str(model.conversation_thread_id) if model.conversation_thread_id else None),
                 agent_slug=getattr(model, "agent_slug", "") or "",
                 status=RunStatus(model.status) if getattr(model, "status", None) else RunStatus.QUEUED,
                 run_type=RunType(model.run_type) if getattr(model, "run_type", None) else RunType.CHAT,

@@ -5,7 +5,6 @@ from agentmesh.engine.infrastructure.knowledge.vector.milvus_store import Milvus
 from agentmesh.engine.infrastructure.knowledge.vector.pgvector_store import PgVectorStore
 from agentmesh.engine.infrastructure.knowledge.vector.qdrant_store import QdrantVectorStore
 
-
 _backend_factory: dict[str, VectorStorePort] = {}
 
 

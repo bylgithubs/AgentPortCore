@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
-
-from loguru import logger
+from typing import Any
 
 from agentmesh.engine.domain.ports.chunker import TextChunk
 from agentmesh.engine.infrastructure.knowledge.chunking.registry import get_chunker
 from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
+from loguru import logger
 
 
 @dataclass
@@ -121,9 +121,7 @@ class FileIngestor:
             if progress_callback:
                 await progress_callback(60)
 
-            written_chunk_ids = await kb_adapter.add_chunks(
-                kb_id=kb_id, chunks=chunk_inputs, uid=uid
-            )
+            written_chunk_ids = await kb_adapter.add_chunks(kb_id=kb_id, chunks=chunk_inputs, uid=uid)
             result.chunks_written = len(written_chunk_ids)
             result.file_status = "indexed"
             result.extra_metadata = {

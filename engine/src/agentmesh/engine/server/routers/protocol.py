@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import asyncio
 
+from agentmesh.engine.config.settings import get_settings
+from agentmesh.engine.server.routers._shared import _err
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
-
-from agentmesh.engine.config.settings import get_settings
-from agentmesh.engine.server.routers._shared import _err
 
 router = APIRouter(tags=["protocol"])
 

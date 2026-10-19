@@ -5,9 +5,8 @@ import hmac
 import time
 from dataclasses import dataclass
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
+from loguru import logger
 
 
 @dataclass

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from agentmesh.engine.infrastructure.postgres.database import Base, utc_now
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     Column,
@@ -8,15 +10,10 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
-    UniqueConstraint,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-
-from pgvector.sqlalchemy import Vector
-
-
-from agentmesh.engine.infrastructure.postgres.database import Base, utc_now
 
 
 class AppUser(Base):
@@ -220,9 +217,7 @@ class KnowledgeFileVersion(Base):
 
     created_at = Column(DateTime, default=utc_now)
 
-    __table_args__ = (
-        Index("ix_knowledge_file_versions_file", "file_id", "version"),
-    )
+    __table_args__ = (Index("ix_knowledge_file_versions_file", "file_id", "version"),)
 
 
 class KnowledgeChunk(Base):
@@ -265,9 +260,7 @@ class KnowledgeBaseACL(Base):
     role = Column(String(16), default="viewer", nullable=False)
     created_at = Column(DateTime, default=utc_now)
 
-    __table_args__ = (
-        Index("ix_knowledge_base_acls_kb_grantee", "kb_id", "grantee_uid", unique=True),
-    )
+    __table_args__ = (Index("ix_knowledge_base_acls_kb_grantee", "kb_id", "grantee_uid", unique=True),)
 
 
 class KnowledgeChunkVersion(Base):
@@ -330,9 +323,7 @@ class KnowledgeReindexTask(Base):
 
 class KnowledgeGraphEntity(Base):
     __tablename__ = "knowledge_graph_entities"
-    __table_args__ = (
-        UniqueConstraint("uid", "kb_id", "name", name="uq_kge_uid_kb_name"),
-    )
+    __table_args__ = (UniqueConstraint("uid", "kb_id", "name", name="uq_kge_uid_kb_name"),)
 
     id = Column(String(64), primary_key=True)
     uid = Column(String(64), index=True, nullable=False)

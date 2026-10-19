@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.vector_store import VectorHit, VectorStorePort
+from loguru import logger
 
 
 class MilvusVectorStore(VectorStorePort):
@@ -61,7 +60,11 @@ class MilvusVectorStore(VectorStorePort):
             client.create_index(
                 collection_name=table_name,
                 vector_field_name="embedding",
-                index_params={"index_type": index_type, "metric_type": "COSINE", "params": {"M": 16, "efConstruction": 256}},
+                index_params={
+                    "index_type": index_type,
+                    "metric_type": "COSINE",
+                    "params": {"M": 16, "efConstruction": 256},
+                },
             )
         except Exception as exc:
             logger.debug(f"Milvus index creation skipped: {exc}")
@@ -110,10 +113,10 @@ class MilvusVectorStore(VectorStorePort):
         if client is None:
             return []
         self._collection_name = table_name
-        expr_parts = ['is_deleted == False']
+        expr_parts = ["is_deleted == False"]
         if kb_ids:
             kb_list = ", ".join(f'"{k}"' for k in kb_ids)
-            expr_parts.append(f'kb_id in [{kb_list}]')
+            expr_parts.append(f"kb_id in [{kb_list}]")
         if uid:
             expr_parts.append(f'uid == "{uid}"')
         expr = " && ".join(expr_parts)

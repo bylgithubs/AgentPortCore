@@ -26,10 +26,9 @@ class PostgresSkillRepository(SkillRepositoryPort):
         return skill_id
 
     async def get(self, skill_id: str) -> SkillRecord | None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentSkill
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             result = await db.execute(
@@ -50,10 +49,9 @@ class PostgresSkillRepository(SkillRepositoryPort):
             )
 
     async def list_all(self, source: str | None = None, include_inactive: bool = False) -> list[SkillRecord]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentSkill
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             stmt = select(AgentSkill)
@@ -79,10 +77,9 @@ class PostgresSkillRepository(SkillRepositoryPort):
             return records
 
     async def unregister(self, skill_id: str) -> bool:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentSkill
+        from sqlalchemy import select
 
         async with db_manager.session() as db:
             result = await db.execute(select(AgentSkill).where(AgentSkill.skill_id == skill_id))
@@ -93,10 +90,9 @@ class PostgresSkillRepository(SkillRepositoryPort):
             return True
 
     async def toggle_active(self, skill_id: str, is_active: bool) -> SkillRecord | None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.database import db_manager
         from agentmesh.engine.infrastructure.postgres.models import AgentSkill
+        from sqlalchemy import select
 
         async with db_manager.session() as db:
             result = await db.execute(select(AgentSkill).where(AgentSkill.skill_id == skill_id))

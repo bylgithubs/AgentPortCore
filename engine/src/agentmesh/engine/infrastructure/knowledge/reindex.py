@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from loguru import logger
@@ -64,7 +64,7 @@ async def submit_reindex(
             kb.embedding_model = new_embedding_model
 
         task_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         task_row = KnowledgeReindexTask(
             id=task_id,
             kb_id=kb_id,
@@ -92,17 +92,13 @@ async def get_reindex_status(task_id: str) -> dict[str, Any] | None:
         return None
     result = await _row_to_dict(row)
     if result["total_chunks"] > 0:
-        result["progress_pct"] = round(
-            result["processed_chunks"] / result["total_chunks"] * 100, 1
-        )
+        result["progress_pct"] = round(result["processed_chunks"] / result["total_chunks"] * 100, 1)
     else:
         result["progress_pct"] = 0.0
     return result
 
 
-async def _run_reindex(
-    task_id: str, kb_id: str, uid: str, target_model: str, old_model: str
-) -> None:
+async def _run_reindex(task_id: str, kb_id: str, uid: str, target_model: str, old_model: str) -> None:
     from agentmesh.engine.config.settings import get_settings
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeChunk
@@ -126,7 +122,7 @@ async def _run_reindex(
             status="SUCCESS",
             total_chunks=0,
             processed_chunks=0,
-            finished_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(UTC),
         )
         logger.info(f"No chunks to reindex for kb {kb_id}")
         return
@@ -149,9 +145,7 @@ async def _run_reindex(
                 }
                 for _, content in batch
             ]
-            await adapter.reembed_batch(
-                kb_id, chunk_inputs, uid=uid, embedding_model=target_model
-            )
+            await adapter.reembed_batch(kb_id, chunk_inputs, uid=uid, embedding_model=target_model)
 
             ids_in_batch = [cid for cid, _ in batch]
             async with db_manager.session() as db2:
@@ -160,8 +154,7 @@ async def _run_reindex(
                     .where(KnowledgeChunk.id.in_(ids_in_batch))
                     .values(
                         embedding_model=target_model,
-                        embedding_version=(KnowledgeChunk.embedding_version or 1)
-                        + 1,
+                        embedding_version=(KnowledgeChunk.embedding_version or 1) + 1,
                     )
                 )
         except Exception as exc:
@@ -179,17 +172,14 @@ async def _run_reindex(
             failed_chunks=failed,
         )
 
-    final_status = (
-        "SUCCESS" if failed == 0 else ("PARTIAL" if failed < len(rows) else "FAILED")
-    )
+    final_status = "SUCCESS" if failed == 0 else ("PARTIAL" if failed < len(rows) else "FAILED")
     logger.info(
-        f"Reindex complete for kb {kb_id}: {len(rows) - failed}/{len(rows)} chunks, "
-        f"model {old_model} -> {target_model}"
+        f"Reindex complete for kb {kb_id}: {len(rows) - failed}/{len(rows)} chunks, model {old_model} -> {target_model}"
     )
     await _persist_task(
         task_id,
         status=final_status,
-        finished_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(UTC),
     )
 
     try:

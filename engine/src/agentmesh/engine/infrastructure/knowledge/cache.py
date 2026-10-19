@@ -12,7 +12,7 @@ class _MemoryLock:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
 
-    async def __aenter__(self) -> "_MemoryLock":
+    async def __aenter__(self) -> _MemoryLock:
         await self._lock.acquire()
         return self
 

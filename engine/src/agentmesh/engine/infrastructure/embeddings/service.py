@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentmesh.engine.infrastructure.embeddings.adapter import get_embeddings_backend
 from agentmesh.engine.infrastructure.embeddings.cache import get_embeddings_cache
 
@@ -34,4 +32,5 @@ async def get_embeddings(
 
 def invalidate_client_cache() -> None:
     from agentmesh.engine.infrastructure.embeddings.adapter import invalidate_embeddings_backends
+
     invalidate_embeddings_backends()

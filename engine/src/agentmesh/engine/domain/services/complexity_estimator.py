@@ -152,7 +152,7 @@ class ComplexityEstimator:
             )
 
         query_lower = query.lower()
-        scores: dict[ComplexityLevel, int] = {level: 0 for level in ComplexityLevel}
+        scores: dict[ComplexityLevel, int] = dict.fromkeys(ComplexityLevel, 0)
         matched_reasons: list[str] = []
 
         for level, patterns in _COMPLEXITY_KEYWORDS.items():

@@ -99,8 +99,6 @@ def init_deps() -> None:
         if _initialized:
             return
 
-        from loguru import logger
-
         from agentmesh.engine.agents.registry import agent_registry as _unified_agent_registry
         from agentmesh.engine.config.settings import get_settings as _get_settings
         from agentmesh.engine.domain.ports.runtime_config import set_runtime_config as _set_runtime_config
@@ -127,6 +125,7 @@ def init_deps() -> None:
         from agentmesh.engine.infrastructure.postgres.security_gateway_adapter import PostgresSecurityGateway
         from agentmesh.engine.infrastructure.postgres.skill_repository_adapter import PostgresSkillRepository
         from agentmesh.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
+        from loguru import logger
 
         class _SettingsRuntimeConfigAdapter:
             def __init__(self) -> None:
@@ -212,11 +211,15 @@ def init_deps() -> None:
         _event_bus = _inf_event_bus
         try:
             from agentmesh.engine.infrastructure.sandbox.manager import sandbox_manager as _sm
+
             _sm._event_bus = _event_bus
 
             async def _sandbox_persist(action: str, session_id: str, payload: dict) -> None:
                 try:
-                    from agentmesh.engine.infrastructure.postgres.sandbox_repository import PostgresSandboxSessionRepository
+                    from agentmesh.engine.infrastructure.postgres.sandbox_repository import (
+                        PostgresSandboxSessionRepository,
+                    )
+
                     repo = PostgresSandboxSessionRepository()
                     tenant_id = payload.get("tenant_id", "default")
                     if action == "create":
@@ -236,9 +239,9 @@ def init_deps() -> None:
 
         _initialized = True
         logger.info(
-            "Application deps initialized: 21 ports wired "
-            "(repositories, gateways, adapters, schedulers, event_bus)"
+            "Application deps initialized: 21 ports wired (repositories, gateways, adapters, schedulers, event_bus)"
         )
+
 
 def reset_deps() -> None:
     global _initialized

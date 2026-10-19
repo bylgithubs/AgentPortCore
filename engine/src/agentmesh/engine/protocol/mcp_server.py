@@ -29,9 +29,8 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
+from loguru import logger
 
 
 @dataclass
@@ -642,10 +641,7 @@ async def _kb_search_via_mcp(query: str, kb_id: str = "default", top_k: int = 10
             strategy="hybrid",
         )
         return json.dumps(
-            [
-                {"chunk_id": r.chunk_id, "content": r.content, "score": r.final_score or 0.0}
-                for r in results
-            ],
+            [{"chunk_id": r.chunk_id, "content": r.content, "score": r.final_score or 0.0} for r in results],
             ensure_ascii=False,
             default=str,
         )

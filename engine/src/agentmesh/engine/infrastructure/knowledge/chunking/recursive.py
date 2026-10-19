@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.chunker import ChunkerPort, TextChunk
+from loguru import logger
 
 
 class RecursiveChunker(ChunkerPort):
@@ -15,9 +14,7 @@ class RecursiveChunker(ChunkerPort):
             "separators": ["\n\n", "\n", " ", ""],
         }
 
-    async def chunk(
-        self, text: str, *, config: dict[str, Any] | None = None
-    ) -> list[TextChunk]:
+    async def chunk(self, text: str, *, config: dict[str, Any] | None = None) -> list[TextChunk]:
         cfg = {**self._default_config, **(config or {})}
         chunk_size = int(cfg.get("chunk_size", 1000))
         chunk_overlap = int(cfg.get("chunk_overlap", 200))

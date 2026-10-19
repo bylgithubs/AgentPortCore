@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import select, text
-
 from agentmesh.engine.domain.ports.security_gateway import SecurityGatewayPort, SecurityResult
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.models import AgentRun, AppUser, Conversation, Project
+from loguru import logger
+from sqlalchemy import select, text
 
 
 class SecurityViolation(Exception):
@@ -35,7 +34,9 @@ async def verify_user_access(uid: str) -> SecurityResult:
 async def verify_project_access(uid: str, project_id: int | None) -> SecurityResult:
     if project_id is None:
         async with db_manager.session() as db:
-            default_proj = await db.execute(select(Project).where(Project.uid == uid, Project.is_deleted == False).limit(1))
+            default_proj = await db.execute(
+                select(Project).where(Project.uid == uid, Project.is_deleted == False).limit(1)
+            )
             existing = default_proj.scalar_one_or_none()
             if existing:
                 return SecurityResult(passed=True, level="project", details={"project_id": existing.id})

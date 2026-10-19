@@ -124,7 +124,7 @@ class FlowDefinition:
 
     def topological_order(self) -> list[str]:
         node_ids = [n.node_id for n in self.nodes]
-        in_degree: dict[str, int] = {nid: 0 for nid in node_ids}
+        in_degree: dict[str, int] = dict.fromkeys(node_ids, 0)
         adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
 
         for edge in self.edges:

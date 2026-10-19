@@ -5,9 +5,6 @@ Revises: f1a2b3c4d5e6
 Create Date: 2026-10-17 18:00:00.000000
 
 """
-from alembic import op
-import sqlalchemy as sa
-
 
 revision = "g2h3i4j5k6l7"
 down_revision = "f1a2b3c4d5e6"

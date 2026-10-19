@@ -319,7 +319,6 @@ class HumanReviewQueue:
 # ═══════════════════════════════════════════════════════════
 
 
-
 class EvalLevel(str, Enum):
     L1_RULE_BASED = "L1"
     L2_LLM_JUDGE = "L2"

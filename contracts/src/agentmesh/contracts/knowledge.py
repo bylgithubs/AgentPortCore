@@ -1,0 +1,16 @@
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+
+@runtime_checkable
+class KnowledgePort(Protocol):
+    async def list_kbs(self) -> list[dict]: ...
+
+    async def create_kb(self, name: str, description: str | None = None) -> str: ...
+
+    async def get_kb(self, kb_id: str) -> dict | None: ...
+
+    async def delete_kb(self, kb_id: str) -> bool: ...
+
+    async def query(self, kb_id: str, query: str, top_k: int = 5) -> list[dict]: ...

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable, Coroutine
 from enum import Enum
-from typing import Any, Callable, Coroutine
+from typing import Any
 
 from loguru import logger
 
@@ -74,9 +75,7 @@ class RetrieverCircuitBreaker:
             if self._state in (CircuitState.CLOSED, CircuitState.HALF_OPEN):
                 if self._failure_count >= self._failure_threshold:
                     self._state = CircuitState.OPEN
-                    logger.warning(
-                        f"circuit {self.name} OPEN after {self._failure_count} failures"
-                    )
+                    logger.warning(f"circuit {self.name} OPEN after {self._failure_count} failures")
 
     async def _on_success(self) -> None:
         async with self._lock:

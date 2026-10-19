@@ -5,16 +5,15 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
-
 from agentmesh.engine.domain.entities.tenant import Tenant
 from agentmesh.engine.infrastructure.postgres.tenant_repository import (
     hash_api_key,
     tenant_repository,
 )
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 
 current_tenant: ContextVar[Tenant] = ContextVar("current_tenant")
 

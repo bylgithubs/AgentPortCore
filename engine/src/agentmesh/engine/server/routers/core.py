@@ -1,12 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
-
-from fastapi import APIRouter, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
-from loguru import logger
-from sqlalchemy import Integer, func, select
 
 from agentmesh.engine.agents.registry import agent_registry
 from agentmesh.engine.agents.router import router as meta_router
@@ -33,6 +28,10 @@ from agentmesh.engine.server.schemas import (
     SandboxSessionsResponse,
 )
 from agentmesh.engine.server.schemas.health_schemas import StandardError
+from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from loguru import logger
+from sqlalchemy import Integer, func, select
 
 router = APIRouter(tags=["core"])
 
@@ -104,9 +103,8 @@ async def route_intent(req: RouteIntentRequest, request: Request) -> RouteDecisi
 
 @router.get("/threads")
 async def list_threads(uid: str | None = None, limit: int = 50, offset: int = 0):
-    from sqlalchemy import func as sa_func
-
     from agentmesh.engine.infrastructure.postgres.models import AgentRun, Conversation, Message
+    from sqlalchemy import func as sa_func
 
     try:
         async with db_manager.session() as session:
@@ -223,7 +221,8 @@ async def list_runs(uid: str | None = None, status: str | None = None, limit: in
                     "started_at": r.started_at.isoformat() if r.started_at else None,
                     "finished_at": r.finished_at.isoformat() if r.finished_at else None,
                     "duration_ms": round((r.finished_at - r.started_at).total_seconds() * 1000, 2)
-                    if r.started_at and r.finished_at else None,
+                    if r.started_at and r.finished_at
+                    else None,
                     "total_tokens": (r.token_usage or {}).get("total") if isinstance(r.token_usage, dict) else None,
                     "error_type": r.error_type,
                     "error_message": r.error_message,
@@ -242,7 +241,7 @@ async def run_trend(days: int = 14):
 
     try:
         async with db_manager.session() as session:
-            since = datetime.now(timezone.utc) - timedelta(days=days)
+            since = datetime.now(UTC) - timedelta(days=days)
             stmt = (
                 select(
                     func.date_trunc("day", AgentRun.created_at).label("day"),
@@ -264,7 +263,7 @@ async def run_trend(days: int = 14):
             totals = []
             errors = []
             for i in range(days - 1, -1, -1):
-                d = datetime.now(timezone.utc) - timedelta(days=i)
+                d = datetime.now(UTC) - timedelta(days=i)
                 key = d.strftime("%m-%d")
                 labels.append(key)
                 entry = day_map.get(key, {"total": 0, "errors": 0})
@@ -276,7 +275,7 @@ async def run_trend(days: int = 14):
         logger.warning(f"run_trend fallback: {e}")
         labels = []
         for i in range(days - 1, -1, -1):
-            d = datetime.now(timezone.utc) - timedelta(days=i)
+            d = datetime.now(UTC) - timedelta(days=i)
             labels.append(d.strftime("%m-%d"))
         return JSONResponse(content={"labels": labels, "totals": [0] * days, "errors": [0] * days})
 
@@ -578,9 +577,7 @@ async def get_sandbox_session_history(
     from agentmesh.engine.infrastructure.sandbox.manager import sandbox_manager
 
     try:
-        return sandbox_manager.get_session_history(
-            session_id, offset=offset, limit=limit, newest_first=newest_first
-        )
+        return sandbox_manager.get_session_history(session_id, offset=offset, limit=limit, newest_first=newest_first)
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -599,7 +596,13 @@ async def execute_sandbox_command(session_id: str, body: dict) -> dict:
 
     try:
         rc, stdout, stderr = await sandbox_manager.execute(session_id, command, timeout=timeout)
-        return {"exit_code": rc, "stdout": stdout, "stderr": stderr, "stdout_len": len(stdout), "stderr_len": len(stderr)}
+        return {
+            "exit_code": rc,
+            "stdout": stdout,
+            "stderr": stderr,
+            "stdout_len": len(stdout),
+            "stderr_len": len(stderr),
+        }
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -608,6 +611,7 @@ async def execute_sandbox_command(session_id: str, body: dict) -> dict:
 async def stream_sandbox_events(session_id: str) -> StreamingResponse:
     """SSE 推送：订阅单个 sandbox 会话的实时事件。"""
     import json as _json
+
     from agentmesh.engine.application.deps import event_bus
     from agentmesh.engine.infrastructure.sandbox.manager import sandbox_manager
 
@@ -620,7 +624,11 @@ async def stream_sandbox_events(session_id: str) -> StreamingResponse:
             yield f"event: connected\ndata: {_json.dumps({'session_id': session_id, 'type': 'sandbox_events_connected'})}\n\n"
             while True:
                 event = await queue.get()
-                payload_json = _json.dumps(event.payload, ensure_ascii=False) if isinstance(event.payload, dict) else str(event.payload)
+                payload_json = (
+                    _json.dumps(event.payload, ensure_ascii=False)
+                    if isinstance(event.payload, dict)
+                    else str(event.payload)
+                )
                 yield f"event: {event.event_type}\nseq: {event.seq}\ndata: {payload_json}\n\n"
         finally:
             await event_bus.unsubscribe(f"sandbox:{session_id}", queue)

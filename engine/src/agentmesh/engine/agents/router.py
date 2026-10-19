@@ -3,9 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
+from loguru import logger
 
 
 @dataclass

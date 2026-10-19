@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.domain.ports.vector_store import VectorHit
+from loguru import logger
 
 
 async def dense_retrieve(

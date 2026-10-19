@@ -10,9 +10,8 @@ class PostgresMessageRepository(MessageRepositoryPort):
         self._db = db_manager
 
     async def list_by_thread(self, thread_id: str) -> list[dict]:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import Message
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(
@@ -65,9 +64,8 @@ class PostgresConversationRepository(ConversationRepositoryPort):
             db.add(conv)
 
     async def get(self, thread_id: str) -> dict | None:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import Conversation
+        from sqlalchemy import select
 
         async with self._db.read_session() as db:
             result = await db.execute(select(Conversation).where(Conversation.conversation_thread_id == thread_id))
@@ -83,9 +81,8 @@ class PostgresConversationRepository(ConversationRepositoryPort):
             }
 
     async def update_title(self, thread_id: str, title: str) -> bool:
-        from sqlalchemy import select
-
         from agentmesh.engine.infrastructure.postgres.models import Conversation
+        from sqlalchemy import select
 
         async with self._db.session() as db:
             result = await db.execute(select(Conversation).where(Conversation.conversation_thread_id == thread_id))

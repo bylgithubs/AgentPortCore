@@ -65,18 +65,19 @@ async def llm_judge(
 ) -> LlmJudgeResult | None:
     try:
         from agentmesh.engine.config.settings import get_settings
+
         s = get_settings()
         model = model or s.graph_extractor_model or "gpt-4o-mini"
 
         if gateway is None:
             from agentmesh.engine.infrastructure.llm_gateway.provider_gateway import LLMProviderGateway
+
             gateway = LLMProviderGateway()
     except Exception:
         return None
 
     context_text = "\n\n---\n\n".join(
-        f"[Chunk {i+1}]\n{getattr(c, 'content', str(c))[:800]}"
-        for i, c in enumerate(context_chunks[:8])
+        f"[Chunk {i + 1}]\n{getattr(c, 'content', str(c))[:800]}" for i, c in enumerate(context_chunks[:8])
     )
 
     messages = [
@@ -89,6 +90,7 @@ async def llm_judge(
         raw = getattr(response, "content", str(response))
     except Exception as exc:
         from loguru import logger
+
         logger.warning(f"LLM judge call failed: {exc}")
         return None
 
@@ -98,6 +100,7 @@ async def llm_judge(
         except json.JSONDecodeError:
             try:
                 import json_repair
+
                 data = json_repair.repair_json(raw, return_objects=True) or {}
             except Exception:
                 return None
@@ -121,9 +124,12 @@ async def llm_judge(
             expected_str = "; ".join(expected_points)
             msg2 = [
                 {"role": "system", "content": "Return ONLY valid JSON."},
-                {"role": "user", "content": _COMPLETENESS_PROMPT.format(
-                    query=query, context=context_text, expected_points=expected_str
-                )},
+                {
+                    "role": "user",
+                    "content": _COMPLETENESS_PROMPT.format(
+                        query=query, context=context_text, expected_points=expected_str
+                    ),
+                },
             ]
             try:
                 resp2 = await gateway.chat(msg2, model=model, temperature=temperature, max_tokens=512)
@@ -132,6 +138,7 @@ async def llm_judge(
                     data2 = json.loads(raw2)
                 except Exception:
                     import json_repair
+
                     data2 = json_repair.repair_json(raw2, return_objects=True) or {}
                 result.per_criterion["coverage_judge"] = {
                     "coverage": float(data2.get("coverage", 0)) / 5.0,
@@ -153,6 +160,7 @@ async def batch_llm_judge(
     model: str | None = None,
 ) -> list[LlmJudgeResult]:
     import asyncio
+
     sem = asyncio.Semaphore(3)
 
     async def _judge_one(case: dict[str, Any]) -> LlmJudgeResult | None:

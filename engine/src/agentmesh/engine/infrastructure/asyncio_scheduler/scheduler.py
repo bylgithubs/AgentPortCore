@@ -5,8 +5,6 @@ import contextlib
 import json
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.postgres.database import db_manager
 from agentmesh.engine.infrastructure.postgres.lease_manager import (
@@ -18,6 +16,7 @@ from agentmesh.engine.infrastructure.postgres.lease_manager import (
     mark_run_running as _mark,
 )
 from agentmesh.engine.infrastructure.postgres.models import AgentRun
+from loguru import logger
 
 
 class AsyncioTaskScheduler:

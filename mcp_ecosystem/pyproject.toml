@@ -1,0 +1,21 @@
+[project]
+name = "agentmesh-mcp-ecosystem"
+version = "0.1.0"
+description = "AgentMesh Layer5: External MCP Servers (OCR / Vision LLM / Image Gen / Custom)"
+requires-python = ">=3.13"
+dependencies = [
+    "agentmesh-contracts",
+    "mcp>=1.0",
+    "loguru>=0.7",
+    "pydantic>=2.9",
+]
+
+[tool.uv.sources]
+agentmesh-contracts = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentmesh"]

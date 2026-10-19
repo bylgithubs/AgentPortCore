@@ -15,7 +15,7 @@ from agentmesh.engine.infrastructure.knowledge.graph.retriever import (
     traverse_recursive,
 )
 from agentmesh.engine.infrastructure.knowledge.ingest import FileIngestor, IngestResult
-from agentmesh.engine.infrastructure.knowledge.ingest_queue import submit_ingest, recover_pending_tasks
+from agentmesh.engine.infrastructure.knowledge.ingest_queue import recover_pending_tasks, submit_ingest
 from agentmesh.engine.infrastructure.knowledge.retrieval.engine import hybrid_search
 from agentmesh.engine.infrastructure.knowledge.vector.pgvector_store import PgVectorStore
 

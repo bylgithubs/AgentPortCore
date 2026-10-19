@@ -64,8 +64,12 @@ class GraphIngestResponse(BaseModel):
 
 
 _RETRIEVAL_STRATEGY = Literal[
-    "vector", "bm25", "hybrid", "hybrid_rerank",
-    "graph", "hybrid_graph",
+    "vector",
+    "bm25",
+    "hybrid",
+    "hybrid_rerank",
+    "graph",
+    "hybrid_graph",
 ]
 
 

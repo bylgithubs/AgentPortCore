@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentmesh.engine.agents.memory.poisoning_guard import check_poisoning_risk
 from agentmesh.engine.agents.memory.procedural_store import ProceduralMemoryStore
 from agentmesh.engine.agents.memory.semantic_store import SemanticMemoryStore
+from loguru import logger
 
 
 async def pre_run_memory_boost(run_id: str, query: str, memory_scope: str = "semantic") -> dict[str, Any]:
