@@ -9,7 +9,7 @@ COPY shared/pyproject.toml shared/
 COPY engines/langgraph_pg/pyproject.toml engines/langgraph_pg/
 
 COPY pyproject.toml uv.lock ./ || true
-RUN if [ -f uv.lock ]; then uv sync --extra worker --no-dev; else uv sync --extra worker --no-dev --no-lock; fi
+RUN uv sync --no-dev
 
 COPY contracts/src/ contracts/src/
 COPY shared/src/ shared/src/

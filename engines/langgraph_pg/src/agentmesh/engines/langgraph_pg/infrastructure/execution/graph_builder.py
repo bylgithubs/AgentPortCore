@@ -56,13 +56,24 @@ class ManifestGraphBuilder:
         node_type = node_def.get("type", "llm")
 
         if node_type == "llm":
-            model_name = node_def.get("model", "gpt-4o-mini")
+            from agentmesh.shared.config.settings import get_settings
+
+            settings = get_settings()
+            model_name = node_def.get("model") or settings.LLM_MODEL or "gpt-4o-mini"
+            api_key = settings.LLM_API_KEY
+            base_url = settings.LLM_BASE_URL or None
 
             async def llm_node(state: dict) -> dict:
                 try:
                     from langchain_openai import ChatOpenAI
 
-                    llm = ChatOpenAI(model=model_name)
+                    llm_kwargs: dict[str, Any] = {"model": model_name}
+                    if api_key:
+                        llm_kwargs["api_key"] = api_key
+                    if base_url:
+                        llm_kwargs["base_url"] = base_url
+
+                    llm = ChatOpenAI(**llm_kwargs)
                     messages = []
                     if system_prompt:
                         from langchain_core.messages import SystemMessage
@@ -84,6 +95,9 @@ class ManifestGraphBuilder:
                 except ImportError:
                     logger.warning("langchain_openai not available, using mock LLM")
                     return {"messages": [*state.get("messages", []), {"content": "mock response"}]}
+                except Exception as e:
+                    logger.error(f"LLM node error: {e}")
+                    return {"messages": [*state.get("messages", []), {"content": f"LLM error: {e}"}]}
 
             return llm_node
 

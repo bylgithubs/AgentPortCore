@@ -23,7 +23,7 @@ async function startRun() {
       agent_slug: agentSlug.value,
       conversation_thread_id: threadId.value,
       uid: uid.value,
-      input: { messages: [{ role: 'user', content: inputText.value }] },
+      input: { user_input: inputText.value },
     })
     currentRun.value = resp
     messages.value.push({ role: 'assistant', content: `Run ${resp.id} 已提交，状态：${resp.status}` })

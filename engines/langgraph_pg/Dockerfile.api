@@ -9,13 +9,15 @@ COPY shared/pyproject.toml shared/
 COPY engines/langgraph_pg/pyproject.toml engines/langgraph_pg/
 
 COPY pyproject.toml uv.lock ./ || true
-RUN if [ -f uv.lock ]; then uv sync --extra api --no-dev; else uv sync --extra api --no-dev --no-lock; fi
+RUN uv sync --no-dev
 
 COPY contracts/src/ contracts/src/
 COPY shared/src/ shared/src/
 COPY engines/langgraph_pg/src/ engines/langgraph_pg/src/
+COPY engines/langgraph_pg/alembic.ini alembic.ini
+COPY engines/langgraph_pg/alembic alembic
 
 ENV AGENTMESH_PROCESS_ROLE=api
 EXPOSE 8001
 
-CMD ["uvicorn", "agentmesh.engines.langgraph_pg.server.main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn agentmesh.engines.langgraph_pg.server.main:app --host 0.0.0.0 --port 8001"]

@@ -26,6 +26,10 @@ services:
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: api-1
+      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
+      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
+      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
+      AGENTMESH_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     ports:
       - "8001:8001"
     depends_on:
@@ -42,9 +46,15 @@ services:
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: worker-1
+      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
+      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
+      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
+      AGENTMESH_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     depends_on:
       postgres:
         condition: service_healthy
+      lg-pg-api:
+        condition: service_started
 
   product-a:
     build:

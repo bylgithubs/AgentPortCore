@@ -70,7 +70,7 @@ export interface AgentInfo {
   system_prompt: string
   tools: any[]
   memory_scope: string
-  risk_level: number
+  risk_level: string
   version: string
   is_active: boolean
 }
