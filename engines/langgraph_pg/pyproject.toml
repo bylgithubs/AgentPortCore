@@ -5,7 +5,7 @@ description = "AgentMesh Engine: LangGraph + Postgres Scheduler"
 requires-python = ">=3.13"
 dependencies = [
     "agentmesh-contracts",
-    "agentmesh-shared",
+    "agentmesh-shared[observe]",
     # Web
     "fastapi>=0.115",
     "sse-starlette>=2.2",
@@ -33,13 +33,6 @@ dependencies = [
 [project.optional-dependencies]
 api = ["fastapi", "uvicorn[standard]"]
 worker = ["langgraph", "langgraph-checkpoint-postgres", "pgvector"]
-observe = [
-    "opentelemetry-api>=1.25",
-    "opentelemetry-sdk>=1.25",
-    "opentelemetry-instrumentation-fastapi>=0.46b0",
-    "opentelemetry-instrumentation-sqlalchemy>=0.46b0",
-    "prometheus-client>=0.20",
-]
 
 [tool.uv.sources]
 agentmesh-contracts = { workspace = true }

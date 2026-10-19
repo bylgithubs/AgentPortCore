@@ -1,31 +1,248 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { engineApi } from '@agentmesh/shared-lib'
+import { engineApi, type RunResponse } from '@agentmesh/shared-lib'
 
-const status = ref('loading')
-const version = ref('')
+const agentSlug = ref('data-analyst')
+const uid = ref('product-b-user')
+const prompt = ref('')
+const threadId = ref('thread-' + Math.random().toString(36).slice(2, 12))
+const sending = ref(false)
+const analysis = ref<string>('')
+const runStatus = ref<string>('')
+const engineOk = ref(false)
+const runHistory = ref<Array<{ id: string; agent_slug: string; status: string; created_at: string }>>([])
+
+const agentSlugs = ['data-analyst', 'report-writer', 'code-reviewer']
 
 onMounted(async () => {
   try {
     const h = await engineApi.health()
-    status.value = h.status
-    version.value = h.version
+    engineOk.value = h.status === 'ok'
   } catch {
-    status.value = 'engine-offline'
+    engineOk.value = false
   }
+  try {
+    const runs = await engineApi.listRuns(threadId.value, 20)
+    runHistory.value = runs
+  } catch {}
 })
+
+async function analyze() {
+  const text = prompt.value.trim()
+  if (!text || sending.value) return
+
+  sending.value = true
+  analysis.value = ''
+  runStatus.value = 'queued'
+
+  try {
+    const resp: RunResponse = await engineApi.createRun({
+      agent_slug: agentSlug.value,
+      conversation_thread_id: threadId.value,
+      uid: uid.value,
+      input: { query: text },
+    })
+
+    runStatus.value = resp.status
+
+    let run = resp
+    while (run.status === 'queued') {
+      await new Promise((r) => setTimeout(r, 1000))
+      run = await engineApi.getRun(resp.id)
+      runStatus.value = run.status
+    }
+
+    while (run.status === 'running') {
+      await new Promise((r) => setTimeout(r, 1500))
+      run = await engineApi.getRun(resp.id)
+      runStatus.value = run.status
+    }
+
+    if (run.status === 'completed') {
+      const events = await engineApi.listRunEvents(resp.id, 100)
+      const completed = events.find((e) => e.event_type === 'run_completed')
+      if (completed?.payload) {
+        if (typeof completed.payload.result === 'string') {
+          analysis.value = completed.payload.result
+        } else if (typeof completed.payload === 'string') {
+          analysis.value = completed.payload
+        } else {
+          analysis.value = JSON.stringify(completed.payload, null, 2)
+        }
+      } else {
+        analysis.value = '✅ 分析完成（无输出内容）'
+      }
+    } else if (run.status === 'failed') {
+      analysis.value = `❌ 分析失败: ${run.error_message || 'unknown error'}`
+    }
+
+    const runs = await engineApi.listRuns(threadId.value, 20)
+    runHistory.value = runs
+  } catch (e: any) {
+    analysis.value = `❌ 请求失败: ${e?.message || e}`
+  } finally {
+    sending.value = false
+  }
+}
+
+function newSession() {
+  threadId.value = 'thread-' + Math.random().toString(36).slice(2, 12)
+  analysis.value = ''
+  runStatus.value = ''
+  prompt.value = ''
+  runHistory.value = []
+}
+
+const statusTag = (s: string) => {
+  if (s === 'completed') return { type: 'success' as const, text: '已完成' }
+  if (s === 'failed') return { type: 'danger' as const, text: '失败' }
+  if (s === 'running') return { type: 'warning' as const, text: '执行中' }
+  if (s === 'queued') return { type: 'info' as const, text: '排队中' }
+  return { type: '' as const, text: s }
+}
 </script>
 
 <template>
-  <div class="pb-root">
-    <h1>Product B · 子应用演示</h1>
-    <p>引擎状态: <code>{{ status }}</code> v{{ version }}</p>
-    <p class="hint">这是通过 Monorepo 零改动新增的第三个子应用。<br/>base=/product-b/ 独立路由，独立 build 产物。</p>
+  <div class="pb-app">
+    <header class="pb-header">
+      <div class="pb-logo">
+        <el-icon :size="24"><DataAnalysis /></el-icon>
+        <span>Product B · 数据分析助手</span>
+      </div>
+      <div class="pb-status">
+        <el-tag v-if="engineOk" type="success" size="small">引擎在线</el-tag>
+        <el-tag v-else type="danger" size="small">引擎离线</el-tag>
+        <el-button size="small" text @click="newSession">
+          <el-icon><RefreshLeft /></el-icon> 新会话
+        </el-button>
+      </div>
+    </header>
+
+    <main class="pb-main">
+      <section class="pb-input">
+        <div class="pb-toolbar">
+          <span>选择 Agent:</span>
+          <el-select v-model="agentSlug" size="default" style="width: 180px">
+            <el-option v-for="a in agentSlugs" :key="a" :label="a" :value="a" />
+          </el-select>
+        </div>
+        <div class="pb-textarea">
+          <el-input
+            v-model="prompt"
+            type="textarea"
+            :rows="4"
+            :autosize="{ minRows: 4, maxRows: 8 }"
+            :disabled="sending"
+            placeholder="请输入要分析的数据描述或问题…"
+            resize="none"
+          />
+        </div>
+        <div class="pb-actions">
+          <el-button
+            type="primary"
+            size="large"
+            :loading="sending"
+            :disabled="!prompt.trim() || !engineOk"
+            @click="analyze"
+          >
+            <el-icon><Promotion /></el-icon> 开始分析
+          </el-button>
+          <span v-if="runStatus" class="pb-run-status">
+            状态: <el-tag :type="statusTag(runStatus).type" size="small">{{ statusTag(runStatus).text }}</el-tag>
+          </span>
+        </div>
+      </section>
+
+      <section class="pb-output">
+        <div v-if="analysis" class="pb-analysis-result">
+          <h3><el-icon><Document /></el-icon> 分析结果</h3>
+          <pre>{{ analysis }}</pre>
+        </div>
+        <div v-else class="pb-empty">
+          <el-icon :size="48" color="#c0c4cc"><DataLine /></el-icon>
+          <p>输入分析问题，让 AI 助手帮你处理</p>
+        </div>
+      </section>
+
+      <section class="pb-history" v-if="runHistory.length > 0">
+        <h3><el-icon><Clock /></el-icon> 历史记录 ({{ runHistory.length }})</h3>
+        <el-table :data="runHistory" size="small" stripe>
+          <el-table-column prop="id" label="Run ID" width="180">
+            <template #default="{ row }">
+              <code>{{ row.id.slice(0, 16) }}…</code>
+            </template>
+          </el-table-column>
+          <el-table-column prop="agent_slug" label="Agent" width="140" />
+          <el-table-column prop="status" label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag :type="statusTag(row.status).type" size="small">{{ statusTag(row.status).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="created_at" label="创建时间" />
+        </el-table>
+      </section>
+    </main>
+
+    <footer class="pb-footer">
+      <span>AgentMesh · 多产品共享同一 LangGraph 引擎</span>
+    </footer>
   </div>
 </template>
 
-<style scoped>
-.pb-root { padding: 48px; font-family: -apple-system, sans-serif; }
-code { background: #f4f4f5; padding: 2px 8px; border-radius: 4px; }
-.hint { color: #6b7280; font-size: 14px; margin-top: 16px; }
+<style lang="scss" scoped>
+.pb-app {
+  display: flex; flex-direction: column; height: 100vh; background: #f8f9fb;
+}
+.pb-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 32px; background: #fff; border-bottom: 1px solid #ebeef5;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+
+  .pb-logo { display: flex; gap: 10px; align-items: center; font-size: 18px; font-weight: 600; color: #303133; }
+  .pb-status { display: flex; gap: 16px; align-items: center; }
+}
+
+.pb-main {
+  flex: 1; overflow-y: auto; padding: 24px 32px; display: flex; flex-direction: column; gap: 24px;
+}
+
+.pb-input {
+  background: #fff; padding: 20px; border-radius: 12px; border: 1px solid #ebeef5;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+
+  .pb-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; color: #606266; font-size: 14px; }
+  .pb-textarea { margin-bottom: 12px; }
+  .pb-actions { display: flex; gap: 16px; align-items: center; }
+  .pb-run-status { margin-left: auto; font-size: 13px; color: #909399; }
+}
+
+.pb-output {
+  background: #fff; padding: 20px; border-radius: 12px; border: 1px solid #ebeef5;
+  min-height: 200px;
+
+  .pb-analysis-result h3 {
+    display: flex; gap: 8px; align-items: center; margin: 0 0 12px;
+    font-size: 15px; color: #303133;
+  }
+  pre {
+    white-space: pre-wrap; word-break: break-word; background: #f5f7fa;
+    padding: 16px; border-radius: 8px; font-size: 13px; line-height: 1.7;
+    margin: 0; color: #606266;
+  }
+  .pb-empty {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 200px; color: #909399; gap: 12px;
+  }
+}
+
+.pb-history {
+  background: #fff; padding: 20px; border-radius: 12px; border: 1px solid #ebeef5;
+
+  h3 { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 15px; color: #303133; }
+}
+
+.pb-footer {
+  padding: 12px 32px; text-align: center; color: #c0c4cc; font-size: 12px; background: #fff;
+  border-top: 1px solid #ebeef5;
+}
 </style>

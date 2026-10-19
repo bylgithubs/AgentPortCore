@@ -7,6 +7,7 @@ members = [
     "agentmesh",
     "agentmesh-apps-product-a",
     "agentmesh-contracts",
+    "agentmesh-engines-deepagents",
     "agentmesh-engines-langgraph-pg",
     "agentmesh-shared",
 ]
@@ -65,12 +66,45 @@ requires-dist = [
 ]
 
 [[package]]
+name = "agentmesh-engines-deepagents"
+version = "0.1.0"
+source = { editable = "engines/deepagents" }
+dependencies = [
+    { name = "agentmesh-contracts" },
+    { name = "agentmesh-shared", extra = ["observe"] },
+    { name = "fastapi" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "loguru" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "sse-starlette" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentmesh-contracts", editable = "contracts" },
+    { name = "agentmesh-shared", extras = ["observe"], editable = "shared" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "langchain", specifier = ">=1.3" },
+    { name = "langchain-core", specifier = ">=1.6" },
+    { name = "langchain-openai", specifier = ">=1.7.2" },
+    { name = "loguru", specifier = ">=0.7" },
+    { name = "pydantic", specifier = ">=2.9" },
+    { name = "pydantic-settings", specifier = ">=2.5" },
+    { name = "sse-starlette", specifier = ">=2.2" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
+]
+
+[[package]]
 name = "agentmesh-engines-langgraph-pg"
 version = "0.1.0"
 source = { editable = "engines/langgraph_pg" }
 dependencies = [
     { name = "agentmesh-contracts" },
-    { name = "agentmesh-shared" },
+    { name = "agentmesh-shared", extra = ["observe"] },
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "fastapi" },
@@ -96,13 +130,6 @@ api = [
     { name = "fastapi" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-observe = [
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-instrumentation-fastapi" },
-    { name = "opentelemetry-instrumentation-sqlalchemy" },
-    { name = "opentelemetry-sdk" },
-    { name = "prometheus-client" },
-]
 worker = [
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
@@ -112,7 +139,7 @@ worker = [
 [package.metadata]
 requires-dist = [
     { name = "agentmesh-contracts", editable = "contracts" },
-    { name = "agentmesh-shared", editable = "shared" },
+    { name = "agentmesh-shared", extras = ["observe"], editable = "shared" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
@@ -126,13 +153,8 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", specifier = ">=2.0" },
     { name = "langgraph-checkpoint-postgres", marker = "extra == 'worker'" },
     { name = "loguru", specifier = ">=0.7" },
-    { name = "opentelemetry-api", marker = "extra == 'observe'", specifier = ">=1.25" },
-    { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'observe'", specifier = ">=0.46b0" },
-    { name = "opentelemetry-instrumentation-sqlalchemy", marker = "extra == 'observe'", specifier = ">=0.46b0" },
-    { name = "opentelemetry-sdk", marker = "extra == 'observe'", specifier = ">=1.25" },
     { name = "pgvector", specifier = ">=0.3" },
     { name = "pgvector", marker = "extra == 'worker'" },
-    { name = "prometheus-client", marker = "extra == 'observe'", specifier = ">=0.20" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.5" },
@@ -142,7 +164,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'api'" },
 ]
-provides-extras = ["api", "worker", "observe"]
+provides-extras = ["api", "worker"]
 
 [[package]]
 name = "agentmesh-shared"

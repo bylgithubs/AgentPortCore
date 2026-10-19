@@ -3,6 +3,7 @@ members = [
     "contracts",
     "shared",
     "engines/langgraph_pg",
+    "engines/deepagents",
     "apps/product_a",
 ]
 

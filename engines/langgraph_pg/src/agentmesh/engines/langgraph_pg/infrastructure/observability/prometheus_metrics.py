@@ -78,6 +78,9 @@ else:  # pragma: no cover
         inc = staticmethod(_noop)
         dec = staticmethod(_noop)
         observe = staticmethod(_noop)
+        @staticmethod
+        def labels(*args, **kwargs):
+            return _Noop()
 
     run_created = run_completed = run_failed = run_retrying = run_cancelled = _Noop()
     run_duration = _Noop()
