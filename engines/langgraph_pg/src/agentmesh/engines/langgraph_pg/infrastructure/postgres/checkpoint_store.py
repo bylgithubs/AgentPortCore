@@ -14,30 +14,41 @@ class AsyncPostgresCheckpointStore:
 
     def __init__(self):
         self._saver: Any = None
+        self._conn: Any = None
 
     async def setup(self) -> None:
         """Initialize checkpoint tables in PG if not exist."""
         await self._ensure_saver()
 
     async def _ensure_saver(self) -> Any:
-        if self._saver is not None:
-            return self._saver
+        if self._saver is not None and self._conn is not None:
+            try:
+                if not self._conn.is_closed():
+                    return self._saver
+            except Exception:
+                self._saver = None
+                self._conn = None
         try:
             from agentmesh.shared.config.settings import get_settings
+            from langgraph.checkpoint.postgres._ainternal import AsyncConnection
             from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
             s = get_settings()
             conn_string = s.DB_URL.replace("+asyncpg", "")
-            async with AsyncPostgresSaver.from_conn_string(conn_string) as saver:
-                await saver.setup()
-                self._saver = saver
-            logger.info("AsyncPostgresCheckpointStore initialized")
+            self._conn = await AsyncConnection.connect(
+                conn_string, autocommit=True, prepare_threshold=0
+            )
+            self._saver = AsyncPostgresSaver(conn=self._conn)
+            await self._saver.setup()
+            logger.info("AsyncPostgresCheckpointStore initialized (persistent psycopg)")
         except ImportError:
             logger.warning("langgraph-checkpoint-postgres not available, checkpoint store disabled")
             self._saver = None
+            self._conn = None
         except Exception as e:
             logger.warning(f"AsyncPostgresCheckpointStore init failed: {e}")
             self._saver = None
+            self._conn = None
         return self._saver
 
     async def save(self, thread_id: str, checkpoint: Any, metadata: dict[str, Any] | None = None) -> str:

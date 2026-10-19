@@ -2,7 +2,9 @@ from agentmesh.contracts.run import RunRequest, RunResponse, RunSummary
 from agentmesh.engines.langgraph_pg.application.deps import get_event_bus, get_run_repository
 from agentmesh.engines.langgraph_pg.application.use_cases.cancel_run import CancelRunUseCase
 from agentmesh.engines.langgraph_pg.application.use_cases.create_run import CreateRunUseCase
+from agentmesh.engines.langgraph_pg.infrastructure.postgres.models import RunEvent
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
 from sse_starlette.sse import EventSourceResponse
 
 router = APIRouter()
@@ -60,3 +62,27 @@ async def stream_run(run_id: str, resume_from_seq: int | None = None):
             yield {"event": event.get("event_type", "event"), "data": str(event)}
 
     return EventSourceResponse(generate())
+
+
+@router.get("/runs/{run_id}/events")
+async def list_run_events(run_id: str, limit: int = 100):
+    repo = get_run_repository()
+    async with repo.factory() as session:
+        result = await session.execute(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id)
+            .order_by(RunEvent.seq)
+            .limit(limit)
+        )
+        rows = result.scalars().all()
+        return [
+            {
+                "seq": e.seq,
+                "event_type": e.event_type,
+                "payload": e.payload,
+                "run_id": e.run_id,
+                "thread_id": e.thread_id,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+            }
+            for e in rows
+        ]

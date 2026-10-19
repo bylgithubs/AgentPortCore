@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     LLM_PROVIDER: str = "openai"
     LLM_API_KEY: str = ""
-    LLM_MODEL: str = "gpt-4o"
+    LLM_MODEL: str = "deepseek-v4.1-flash"
     LLM_BASE_URL: str = ""
 
     LOG_LEVEL: str = "INFO"
