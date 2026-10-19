@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+from agentmesh.shared.config.settings import get_settings
+
+_tracer = None
+
+
+def get_tracer():
+    global _tracer
+    if _tracer is None:
+        s = get_settings()
+        if s.OTEL_ENABLED:
+            try:
+                from opentelemetry import trace
+                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+                from opentelemetry.sdk.resources import Resource
+                from opentelemetry.sdk.trace import TracerProvider
+                from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+                resource = Resource.create({"service.name": "agentmesh"})
+                provider = TracerProvider(resource=resource)
+                provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=s.OTEL_ENDPOINT)))
+                trace.set_tracer_provider(provider)
+                _tracer = trace.get_tracer("agentmesh")
+            except ImportError:
+                _tracer = _NoOpTracer()
+        else:
+            _tracer = _NoOpTracer()
+    return _tracer
+
+
+def start_span(name: str, attributes: dict | None = None):
+    return get_tracer().start_span(name, attributes)
+
+
+class _NoOpSpan:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def set_attribute(self, key: str, value):
+        pass
+
+
+class _NoOpTracer:
+    def start_span(self, name: str, attributes: dict | None = None) -> _NoOpSpan:
+        return _NoOpSpan()

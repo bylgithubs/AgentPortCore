@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: agentmesh
+      POSTGRES_USER: agentmesh
+      POSTGRES_PASSWORD: agentmesh
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentmesh"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  lg-pg-api:
+    build:
+      context: .
+      dockerfile: engines/langgraph_pg/Dockerfile.api
+    environment:
+      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_PROCESS_ROLE: api
+      AGENTMESH_SCHEDULER_MODE: distributed
+      AGENTMESH_EVENT_BUS_BACKEND: pg_persist
+      AGENTMESH_WORKER_ID: api-1
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  lg-pg-worker:
+    build:
+      context: .
+      dockerfile: engines/langgraph_pg/Dockerfile.worker
+    environment:
+      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_PROCESS_ROLE: worker
+      AGENTMESH_SCHEDULER_MODE: distributed
+      AGENTMESH_EVENT_BUS_BACKEND: pg_persist
+      AGENTMESH_WORKER_ID: worker-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  product-a:
+    build:
+      context: .
+      dockerfile: apps/product_a/Dockerfile
+    environment:
+      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_ENGINE_URL: http://lg-pg-api:8001
+      AGENTMESH_PROCESS_ROLE: api
+      AGENTMESH_SCHEDULER_MODE: local
+      AGENTMESH_EVENT_BUS_BACKEND: memory
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      lg-pg-api:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    depends_on:
+      - lg-pg-api
+      - product-a
+
+volumes:
+  pgdata:

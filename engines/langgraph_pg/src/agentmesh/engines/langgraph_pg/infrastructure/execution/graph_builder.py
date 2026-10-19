@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from typing import Any
+
+from loguru import logger
+
+
+class ManifestGraphBuilder:
+    """从 Agent manifest 构建并编译 LangGraph StateGraph。"""
+
+    def build(self, manifest: dict[str, Any]) -> Any:
+        try:
+            from langgraph.graph import END, START, StateGraph
+        except ImportError:
+            logger.warning("LangGraph not installed, build returns None")
+            return None
+
+        nodes = manifest.get("nodes", [])
+        edges = manifest.get("edges", [])
+        system_prompt = manifest.get("system_prompt", "")
+
+        try:
+            state_schema = self._resolve_state_schema(manifest)
+            graph = StateGraph(state_schema)
+        except Exception as e:
+            logger.error(f"Failed to create StateGraph: {e}")
+            return None
+
+        for node_def in nodes:
+            node_name = node_def["name"]
+            handler = self._make_node_handler(node_def, system_prompt)
+            graph.add_node(node_name, handler)
+
+        for edge in edges:
+            src = edge["from"]
+            dst = edge["to"]
+            norm_src = START if src in ("__start__", "start", START) else src
+            norm_dst = END if dst in ("__end__", "end", END) else dst
+            graph.add_edge(norm_src, norm_dst)
+
+        return graph.compile()
+
+    def _resolve_state_schema(self, manifest: dict[str, Any]) -> type | dict:
+        schema = manifest.get("state_schema")
+        if schema is None or isinstance(schema, str):
+            from typing import TypedDict
+
+            class DefaultState(TypedDict, total=False):
+                messages: list
+                user_input: str
+
+            return DefaultState
+        return schema
+
+    def _make_node_handler(self, node_def: dict[str, Any], system_prompt: str) -> Any:
+        node_type = node_def.get("type", "llm")
+
+        if node_type == "llm":
+            model_name = node_def.get("model", "gpt-4o-mini")
+
+            async def llm_node(state: dict) -> dict:
+                try:
+                    from langchain_openai import ChatOpenAI
+
+                    llm = ChatOpenAI(model=model_name)
+                    messages = []
+                    if system_prompt:
+                        from langchain_core.messages import SystemMessage
+
+                        messages.append(SystemMessage(content=system_prompt))
+
+                    existing = state.get("messages", [])
+                    if not existing:
+                        user_input = state.get("user_input", "")
+                        if user_input:
+                            from langchain_core.messages import HumanMessage
+
+                            messages.append(HumanMessage(content=user_input))
+                    else:
+                        messages.extend(existing)
+
+                    response = await llm.ainvoke(messages)
+                    return {"messages": [*existing, response]}
+                except ImportError:
+                    logger.warning("langchain_openai not available, using mock LLM")
+                    return {"messages": [*state.get("messages", []), {"content": "mock response"}]}
+
+            return llm_node
+
+        if node_type == "passthrough":
+
+            async def pass_node(state: dict) -> dict:
+                return state
+
+            return pass_node
+
+        async def unknown_node(state: dict) -> dict:
+            logger.warning(f"Unknown node type: {node_type}")
+            return state
+
+        return unknown_node

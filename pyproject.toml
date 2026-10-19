@@ -1,0 +1,35 @@
+[tool.uv.workspace]
+members = [
+    "contracts",
+    "shared",
+    "engines/langgraph_pg",
+    "apps/product_a",
+]
+
+[tool.uv]
+package = false
+
+[project]
+name = "agentmesh"
+version = "0.1.0"
+description = "AgentMesh: Multi-Engine × Multi-Product Agent Orchestration Platform"
+requires-python = ">=3.13"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "N", "W",
+    "UP", "B", "A", "C4",
+    "PT", "S", "TCH", "PTH",
+    "SIM", "T20",
+]
+ignore = ["E501", "B008"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

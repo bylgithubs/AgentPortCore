@@ -1,0 +1,17 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #app {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+:root {
+  --agentmesh-primary: #409eff;
+  --agentmesh-bg: #f5f7fa;
+  --agentmesh-sidebar-width: 220px;
+  --agentmesh-header-height: 56px;
+}
