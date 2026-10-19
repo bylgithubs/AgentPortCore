@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "concurrently -n product-a,admin -c blue,magenta \"pnpm --filter product-a dev\" \"pnpm --filter admin-console dev\"",
+    "dev:gateway": "concurrently -n product-a,admin,gw -c blue,magenta,yellow \"pnpm --filter product-a dev\" \"pnpm --filter admin-console dev\" \"pnpm exec vite --config dev-gateway.vite.config.ts\"",
     "dev:product-a": "pnpm --filter product-a dev",
     "dev:admin": "pnpm --filter admin-console dev",
     "build": "pnpm -r --parallel build",

@@ -78,6 +78,9 @@ services:
     build:
       context: ./frontend
       dockerfile: deploy/Dockerfile
+    environment:
+      ENGINE_UPSTREAM: lg-pg-api:8001
+      PRODUCT_UPSTREAM: product-a:8080
     ports:
       - "80:80"
     depends_on:

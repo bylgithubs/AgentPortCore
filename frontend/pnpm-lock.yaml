@@ -95,6 +95,43 @@ importers:
         specifier: ^2.1.10
         version: 2.2.12(typescript@5.9.3)
 
+  apps/product-b:
+    dependencies:
+      '@agentmesh/engine-ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/engine-ui-kit
+      '@agentmesh/shared-lib':
+        specifier: workspace:*
+        version: link:../../packages/shared-lib
+      element-plus:
+        specifier: ^2.8.4
+        version: 2.14.7(vue@3.5.44(typescript@5.9.3))
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.44(typescript@5.9.3)
+      vue-router:
+        specifier: ^4.5.0
+        version: 4.6.4(vue@3.5.44(typescript@5.9.3))
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      '@vitejs/plugin-vue':
+        specifier: ^5.2.1
+        version: 5.2.4(vite@6.4.4(@types/node@26.6.5)(sass@1.105.2))(vue@3.5.44(typescript@5.9.3))
+      sass:
+        specifier: ^1.80.6
+        version: 1.105.2
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.0
+        version: 6.4.4(@types/node@26.6.5)(sass@1.105.2)
+      vue-tsc:
+        specifier: ^2.1.10
+        version: 2.2.12(typescript@5.9.3)
+
   packages/engine-ui-kit:
     dependencies:
       '@agentmesh/shared-lib':

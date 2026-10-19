@@ -22,5 +22,20 @@ export default defineConfig({
     build: {
         outDir: path.resolve(__dirname, '../../deploy/dist/admin-console'),
         emptyOutDir: true,
+        rollupOptions: {
+            output: {
+                manualChunks: function (id) {
+                    if (id.includes('node_modules')) {
+                        if (id.includes('element-plus') || id.includes('@element-plus'))
+                            return 'element-plus';
+                        if (id.includes('vue-') || id.includes('/pinia'))
+                            return 'vue-vendor';
+                        if (id.includes('@agentmesh'))
+                            return 'shared-lib';
+                        return 'vendor';
+                    }
+                },
+            },
+        },
     },
 });

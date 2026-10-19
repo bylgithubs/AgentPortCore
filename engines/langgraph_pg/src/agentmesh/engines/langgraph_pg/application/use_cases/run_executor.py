@@ -20,6 +20,7 @@ from agentmesh.engines.langgraph_pg.domain.entities.run import (
     RuntimeCleanupPendingError,
 )
 from agentmesh.engines.langgraph_pg.infrastructure.execution.graph_builder import ManifestGraphBuilder
+from agentmesh.engines.langgraph_pg.infrastructure.observability import prometheus_metrics as pm
 from agentmesh.shared.config.settings import get_settings
 from loguru import logger
 
@@ -60,6 +61,7 @@ class RunExecutor:
             # Step 2: 更新状态
             await self.repo.mark_running(run_id, worker_id)
             run_context = await self.lease_manager.create_run_context(run_id)
+            pm.emit_created(agent_slug=run["agent_slug"])
 
             # Step 3: 安全闸门（四层校验）
             try:
@@ -87,16 +89,17 @@ class RunExecutor:
                 thread_id=run["conversation_thread_id"],
             )
 
-            # Step 6: 执行（带取消监控）
-            try:
-                result = await asyncio.wait_for(
-                    self._execute_with_cancel(run_id, run, run_context),
-                    timeout=3600,
-                )
-            except TimeoutError:
-                raise RetryableRunError("Run exceeded timeout of 3600s") from None
-            except asyncio.CancelledError:
-                raise RuntimeCleanupPendingError("Run was cancelled") from None
+            # Step 6: 执行（带取消监控 + metrics 时长追踪）
+            with pm.track_run_duration(agent_slug=run["agent_slug"]):
+                try:
+                    result = await asyncio.wait_for(
+                        self._execute_with_cancel(run_id, run, run_context),
+                        timeout=3600,
+                    )
+                except TimeoutError:
+                    raise RetryableRunError("Run exceeded timeout of 3600s") from None
+                except asyncio.CancelledError:
+                    raise RuntimeCleanupPendingError("Run was cancelled") from None
 
             # Step 7: 停止心跳
             heartbeat_task.cancel()
@@ -112,6 +115,7 @@ class RunExecutor:
                 await self.event_bus.publish(
                     run_id=run_id, event_type="run_cancelled", thread_id=run["conversation_thread_id"]
                 )
+                pm.emit_cancelled(agent_slug=run["agent_slug"])
                 return
 
             # Step 8: 完成
@@ -122,6 +126,7 @@ class RunExecutor:
                 payload=result if isinstance(result, dict) else {"result": str(result)},
                 thread_id=run["conversation_thread_id"],
             )
+            pm.emit_completed(agent_slug=run["agent_slug"])
 
         except RuntimeCleanupPendingError as e:
             logger.warning(f"Runtime cleanup pending for {run_id}: {e}")
@@ -217,6 +222,9 @@ class RunExecutor:
             event_type="run_retrying",
             payload={"error": error_msg},
         )
+        run = await self.repo.get_run(run_id)
+        if run:
+            pm.emit_retrying(agent_slug=run["agent_slug"])
 
     async def _handle_cleanup_pending(self, run_id: str, ctx: RunContext) -> None:
         await self._release_and_mark(run_id, is_retryable=True)
@@ -243,6 +251,9 @@ class RunExecutor:
             event_type="run_failed",
             payload={"error_type": error_type, "error_message": error_message},
         )
+        run = await self.repo.get_run(run_id)
+        if run:
+            pm.emit_failed(agent_slug=run["agent_slug"], error_type=error_type)
 
     async def _release_and_mark(self, run_id: str, is_retryable: bool) -> None:
         await self.lease_manager.release_lease(run_id, self.settings.WORKER_ID)
