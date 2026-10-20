@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from agentmesh.engine.application.use_cases.hitl_service import (
+from agenthexcore.engine.application.use_cases.hitl_service import (
     ApprovalStatus,
     HITLApprovalService,
     hitl_service,

@@ -13,16 +13,16 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from agentmesh.contracts.collaboration import CollaborationPort
-from agentmesh.contracts.dag_session import DagSessionPort
-from agentmesh.contracts.engine import EnginePort
-from agentmesh.contracts.reconciler import ReconcilerPort
-from agentmesh.contracts.token_governor import TokenGovernorPort
-from agentmesh.engine.application.collaboration_adapter import BoundedCollaborationAdapter
-from agentmesh.engine.application.dag_session_adapter import DagSessionAdapter
-from agentmesh.engine.application.engine_port_adapter import EnginePortAdapter
-from agentmesh.engine.application.reconciler_adapter import ReconcilerAdapter
-from agentmesh.engine.application.token_governor_adapter import TokenGovernorAdapter
+from agenthexcore.contracts.collaboration import CollaborationPort
+from agenthexcore.contracts.dag_session import DagSessionPort
+from agenthexcore.contracts.engine import EnginePort
+from agenthexcore.contracts.reconciler import ReconcilerPort
+from agenthexcore.contracts.token_governor import TokenGovernorPort
+from agenthexcore.engine.application.collaboration_adapter import BoundedCollaborationAdapter
+from agenthexcore.engine.application.dag_session_adapter import DagSessionAdapter
+from agenthexcore.engine.application.engine_port_adapter import EnginePortAdapter
+from agenthexcore.engine.application.reconciler_adapter import ReconcilerAdapter
+from agenthexcore.engine.application.token_governor_adapter import TokenGovernorAdapter
 
 ADAPTER_PORT_MAP: list[tuple[type, type]] = [
     (EnginePortAdapter, EnginePort),

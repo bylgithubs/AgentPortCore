@@ -1,6 +1,6 @@
 import pytest
-from agentmesh.engine.domain.services.complexity_estimator import ComplexityEstimator
-from agentmesh.engine.domain.value_objects.agent_capability import ComplexityLevel
+from agenthexcore.engine.domain.services.complexity_estimator import ComplexityEstimator
+from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 
 @pytest.fixture

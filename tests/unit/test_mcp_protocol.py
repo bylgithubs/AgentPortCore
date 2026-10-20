@@ -7,7 +7,7 @@ import os
 import sys
 
 import pytest
-from agentmesh.engine.protocol.mcp_server import (
+from agenthexcore.engine.protocol.mcp_server import (
     MCPResource,
     MCPServerManager,
     MCPTool,
@@ -54,7 +54,7 @@ class TestMCP2026Initialize:
     async def test_initialize_returns_server_meta(self) -> None:
         resp = await handle_mcp_jsonrpc({"method": "initialize", "id": 1, "params": {}})
         assert "_meta" in resp["result"]
-        assert resp["result"]["_meta"]["_server"] == "AgentMesh"
+        assert resp["result"]["_meta"]["_server"] == "AgentHexCore"
         assert resp["result"]["_meta"]["protocolVersion"] == "2026-07-28"
         assert "latencyMs" in resp["result"]["_meta"]
 
@@ -77,7 +77,7 @@ class TestMCP2026Initialize:
             {"method": "tasks/list", "id": 5, "params": {}},
             {"method": "ping", "id": 6, "params": {}},
         ]
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         original = mcp_mod.mcp_server_manager
         mcp_mod.mcp_server_manager = manager
@@ -85,7 +85,7 @@ class TestMCP2026Initialize:
             for req in reqs:
                 resp = await handle_mcp_jsonrpc(req)
                 assert "_meta" in resp["result"], f"{req['method']} missing _meta"
-                assert resp["result"]["_meta"]["_server"] == "AgentMesh"
+                assert resp["result"]["_meta"]["_server"] == "AgentHexCore"
         finally:
             mcp_mod.mcp_server_manager = original
 
@@ -100,7 +100,7 @@ class TestMCP2026Initialize:
                 handler=lambda **kw: "ok",
             )
         )
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         original = mcp_mod.mcp_server_manager
         mcp_mod.mcp_server_manager = manager
@@ -449,7 +449,7 @@ class TestTasksProtocol:
     async def test_tasks_update_via_jsonrpc(self) -> None:
         manager = _fresh_manager()
         manager.register_task("task-rpc", {"run_id": "run-rpc"})
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         original = mcp_mod.mcp_server_manager
         mcp_mod.mcp_server_manager = manager
@@ -503,7 +503,7 @@ class TestTasksProtocol:
         manager = _fresh_manager()
         task = manager.register_task("task-rpc-prog", {"run_id": "run-rpcp"})
         token = task["progressToken"]
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         original = mcp_mod.mcp_server_manager
         mcp_mod.mcp_server_manager = manager
@@ -531,7 +531,7 @@ class TestTasksProtocol:
     @pytest.mark.asyncio
     async def test_notification_methods_return_none_no_id(self) -> None:
         manager = _fresh_manager()
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         original = mcp_mod.mcp_server_manager
         mcp_mod.mcp_server_manager = manager
@@ -573,7 +573,7 @@ class TestErrorHandling:
     @pytest.mark.asyncio
     async def test_ping_returns_empty_result_with_meta(self) -> None:
         resp = await handle_mcp_jsonrpc({"method": "ping", "id": 99, "params": {}})
-        assert resp["result"]["_meta"]["_server"] == "AgentMesh"
+        assert resp["result"]["_meta"]["_server"] == "AgentHexCore"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -608,7 +608,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -621,7 +621,7 @@ class TestMCPStdioTransport:
             resp = responses[0]
             assert resp["id"] == 1
             assert resp["result"]["protocolVersion"] == "2026-07-28"
-            assert resp["result"]["serverInfo"]["name"] == "AgentMesh"
+            assert resp["result"]["serverInfo"]["name"] == "AgentHexCore"
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -646,7 +646,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -671,7 +671,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -710,7 +710,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -725,7 +725,7 @@ class TestMCPStdioTransport:
             resp = responses[0]
             assert resp.get("id") == 1
             assert "result" in resp
-            assert resp["result"]["serverInfo"]["name"] == "AgentMesh"
+            assert resp["result"]["serverInfo"]["name"] == "AgentHexCore"
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -741,7 +741,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -796,7 +796,7 @@ class TestMCPStdioTransport:
                         responses.append(json.loads(line))
 
             by_id = {r["id"]: r for r in responses}
-            assert by_id[1]["result"]["serverInfo"]["name"] == "AgentMesh"
+            assert by_id[1]["result"]["serverInfo"]["name"] == "AgentHexCore"
             assert "resources" in by_id[2]["result"]
             assert "prompts" in by_id[3]["result"]
         finally:
@@ -809,7 +809,7 @@ class TestMCPStdioTransport:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
-            "agentmesh.engine.protocol.mcp_stdio",
+            "agenthexcore.engine.protocol.mcp_stdio",
             stdout=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -837,7 +837,7 @@ class TestMCPSSEEvents:
     @pytest.mark.asyncio
     async def test_sse_stream_returns_connected_event(self) -> None:
         """SSE 端点建立连接时立即发 connected event"""
-        from agentmesh.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+        from agenthexcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
 
         bus = MemoryEventBus()
 
@@ -845,7 +845,7 @@ class TestMCPSSEEvents:
             _queue = await bus.subscribe_queue("run-test")
             yield "event: connected\ndata: run-test\n\n"
 
-        from agentmesh.engine.server.routers.protocol import mcp_events_stream
+        from agenthexcore.engine.server.routers.protocol import mcp_events_stream
 
         resp = await mcp_events_stream("run-test")
         assert resp.media_type == "text/event-stream"
@@ -855,8 +855,8 @@ class TestMCPSSEEvents:
     async def test_event_bus_publish_becomes_sse(self) -> None:
         """event_bus publish → SSE stream 正确事件"""
 
-        from agentmesh.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
-        from agentmesh.engine.protocol.ag_ui import to_agui_event
+        from agenthexcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+        from agenthexcore.engine.protocol.ag_ui import to_agui_event
 
         bus = MemoryEventBus()
         run_id = "run-sse-test"
@@ -877,7 +877,7 @@ class TestMCPSSEEvents:
     @pytest.mark.asyncio
     async def test_sse_terminal_event_closes_stream(self) -> None:
         """run_completed → 发 run.terminal → 消费者 break"""
-        from agentmesh.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+        from agenthexcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
 
         bus = MemoryEventBus()
         run_id = "run-sse-terminal"
@@ -896,7 +896,7 @@ class TestMCPSSEEvents:
     @pytest.mark.asyncio
     async def test_mcp_events_stream_uses_agui_mapping(self) -> None:
         """完整链路：MCP event → AG-UI 事件 → SSE 格式"""
-        from agentmesh.engine.protocol.ag_ui import to_agui_event
+        from agenthexcore.engine.protocol.ag_ui import to_agui_event
 
         agui = to_agui_event(
             "tool_start",
@@ -913,7 +913,7 @@ class TestMCPSSEEvents:
     @pytest.mark.asyncio
     async def test_mcp_events_stream_cancel_marks_terminal(self) -> None:
         """run_cancelled → AG-UI task.status-update canceled"""
-        from agentmesh.engine.protocol.ag_ui import to_agui_event
+        from agenthexcore.engine.protocol.ag_ui import to_agui_event
 
         agui = to_agui_event("run_cancelled", {}, run_id="run-cancel-test")
 
@@ -1078,7 +1078,7 @@ class TestSupportsProgressTool:
 
     @pytest.mark.asyncio
     async def test_progress_tool_via_jsonrpc_call_tool(self) -> None:
-        import agentmesh.engine.protocol.mcp_server as mcp_mod
+        import agenthexcore.engine.protocol.mcp_server as mcp_mod
 
         manager = _fresh_manager()
 

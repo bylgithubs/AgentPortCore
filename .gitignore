@@ -69,10 +69,10 @@ frontend/packages/*/dist/
 
 # Alembic
 alembic/versions/__pycache__/
-engine/src/agentmesh/engine/infrastructure/postgres/migrations/versions/__pycache__/
+engine/src/agenthexcore/engine/infrastructure/postgres/migrations/versions/__pycache__/
 
 # uv
 uv.lock.bak
 
 # Workspace apps temp
-engine/src/agentmesh/engine/workspaces/local_sandbox/
+engine/src/agenthexcore/engine/workspaces/local_sandbox/

@@ -1,66 +1,66 @@
 groups:
-  - name: agentmesh-engine
+  - name: agenthexcore-engine
     interval: 30s
     rules:
       - alert: EngineDown
-        expr: up{job=~"agentmesh-engine|agentmesh-api"} == 0
+        expr: up{job=~"agenthexcore-engine|agenthexcore-api"} == 0
         for: 1m
         labels:
           severity: critical
-          team: agentmesh
+          team: agenthexcore
         annotations:
-          summary: "AgentMesh Engine {{ $labels.job }} is down"
+          summary: "AgentHexCore Engine {{ $labels.job }} is down"
           description: "{{ $labels.job }} has been unreachable for more than 1 minute — all endpoints impacted."
 
       - alert: HighRunFailureRate
         expr: |
-          sum(rate(agentmesh_run_result_total{result=~"failed|security_blocked|lease_lost"}[5m])) /
-          sum(rate(agentmesh_run_result_total[5m])) > 0.1
+          sum(rate(agenthexcore_run_result_total{result=~"failed|security_blocked|lease_lost"}[5m])) /
+          sum(rate(agenthexcore_run_result_total[5m])) > 0.1
         for: 3m
         labels:
           severity: warning
-          team: agentmesh
+          team: agenthexcore
         annotations:
-          summary: "AgentMesh run failure rate > 10%"
+          summary: "AgentHexCore run failure rate > 10%"
           description: "Failure rate is {{ $value | humanizePercentage }} over last 5m — possible worker or LLM issue."
 
       - alert: HighRunLatency
         expr: |
-          histogram_quantile(0.95, sum(rate(agentmesh_run_duration_seconds_bucket[5m])) by (le)) > 30
+          histogram_quantile(0.95, sum(rate(agenthexcore_run_duration_seconds_bucket[5m])) by (le)) > 30
         for: 5m
         labels:
           severity: warning
-          team: agentmesh
+          team: agenthexcore
         annotations:
-          summary: "AgentMesh P95 latency exceeds 30s"
+          summary: "AgentHexCore P95 latency exceeds 30s"
           description: "P95 run duration is {{ $value }}s — investigate slow agents or sandbox startup."
 
       - alert: WorkerCrashLoop
-        expr: rate(kube_pod_container_status_restarts_total{container="agentmesh-worker"}[15m]) > 0
+        expr: rate(kube_pod_container_status_restarts_total{container="agenthexcore-worker"}[15m]) > 0
         for: 5m
         labels:
           severity: critical
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "Worker crash loop detected"
           description: "Worker pod {{ $labels.pod }} is restarting — check CAS lease / memory / Postgres connection."
 
       - alert: CasLeaseConflictRate
-        expr: rate(agentmesh_lease_conflict_total[5m]) > 0.5
+        expr: rate(agenthexcore_lease_conflict_total[5m]) > 0.5
         for: 5m
         labels:
           severity: info
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "High CAS lease conflict rate"
           description: "{{ $value | humanize }} conflicts/s — indicates worker count exceeding queue depth."
 
       - alert: RlsPolicyViolation
-        expr: agentmesh_rls_violation_total > 0
+        expr: agenthexcore_rls_violation_total > 0
         for: 1m
         labels:
           severity: critical
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "RLS policy violation detected"
           description: "Postgres Row-Level Security violation counter incremented — possible tenant isolation breach."
@@ -70,27 +70,27 @@ groups:
         for: 3m
         labels:
           severity: warning
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "Postgres connection pool > 90%"
           description: "{{ $value | humanizePercentage }} of max_connections in use — increase pool or scale API."
 
       - alert: MemoryPressure
-        expr: container_memory_working_set_bytes{container=~"agentmesh-.*"} / container_spec_memory_limit_bytes > 0.9
+        expr: container_memory_working_set_bytes{container=~"agenthexcore-.*"} / container_spec_memory_limit_bytes > 0.9
         for: 5m
         labels:
           severity: warning
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "{{ $labels.container }} memory > 90%"
           description: "{{ $labels.container }} using {{ $value | humanizePercentage }} of limit — investigate leak or increase limits."
 
       - alert: SandboxIdleTimeout
-        expr: agentmesh_sandbox_idle_seconds > 1800
+        expr: agenthexcore_sandbox_idle_seconds > 1800
         for: 10m
         labels:
           severity: info
-          team: agentmesh
+          team: agenthexcore
         annotations:
           summary: "Sandbox idle > 30 min"
           description: "Sandbox {{ $labels.sandbox_id }} idle for {{ $value | humanizeDuration }} — GC should clean up."

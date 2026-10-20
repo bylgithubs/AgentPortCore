@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { engineApi } from '@agentmesh/shared-lib'
-import type { RunSummary } from '@agentmesh/shared-lib'
+import { engineApi } from '@agenthexcore/shared-lib'
+import type { RunSummary } from '@agenthexcore/shared-lib'
 
 const router = useRouter()
 const threadId = ref('thread-product-a-demo')

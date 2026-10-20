@@ -1,5 +1,5 @@
 import pytest
-from agentmesh.engine.domain.services.manifest import ManifestComputer
+from agenthexcore.engine.domain.services.manifest import ManifestComputer
 
 
 @pytest.fixture

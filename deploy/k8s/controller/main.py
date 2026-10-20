@@ -12,7 +12,7 @@ from kubernetes.client.rest import ApiException
 
 logger = logging.getLogger(__name__)
 
-GROUP = "agentmesh.io"
+GROUP = "agenthexcore.io"
 VERSION = "v1alpha1"
 PLURAL_AGENTRUNS = "agentruns"
 PLURAL_AGENTFLOWS = "agentflows"
@@ -21,27 +21,27 @@ PLURAL_AGENTTENANTS = "agenttenants"
 _API_POLL_INTERVAL = 15
 
 
-class AgentMeshController:
-    """Kubernetes Operator controller for AgentMesh CRDs.
+class AgentHexCoreController:
+    """Kubernetes Operator controller for AgentHexCore CRDs.
 
-    Reconciles AgentRun / AgentFlow / AgentTenant CRDs against the AgentMesh API:
+    Reconciles AgentRun / AgentFlow / AgentTenant CRDs against the AgentHexCore API:
       - AgentRun ADDED → POST /runs → write run_id back to CRD status
       - AgentRun MODIFIED → poll GET /runs/{id} → sync phase/status
       - AgentRun DELETED → POST /runs/{id}/cancel
 
     Usage:
-        controller = AgentMeshController(namespace="agentmesh", api_base="http://agentmesh-api:5050")
+        controller = AgentHexCoreController(namespace="agenthexcore", api_base="http://agenthexcore-api:5050")
         asyncio.run(controller.run())
     """
 
     def __init__(
         self,
-        namespace: str = "agentmesh",
+        namespace: str = "agenthexcore",
         api_base: str | None = None,
         poll_interval: int = _API_POLL_INTERVAL,
     ) -> None:
         self.namespace = namespace
-        self.api_base = (api_base or os.environ.get("AGENTMESH_API", "http://agentmesh-api:5050")).rstrip("/")
+        self.api_base = (api_base or os.environ.get("AGENTMESH_API", "http://agenthexcore-api:5050")).rstrip("/")
         self.poll_interval = poll_interval
         self._stop_event = asyncio.Event()
         self._active_runs: dict[str, asyncio.Task] = {}
@@ -259,13 +259,13 @@ class AgentMeshController:
         quota = spec.get("quota", {})
 
         labels = {
-            "app.kubernetes.io/name": "agentmesh",
+            "app.kubernetes.io/name": "agenthexcore",
             "app.kubernetes.io/component": "tenant",
-            "agentmesh.io/tenant": tenant_id,
-            "agentmesh.io/plan": plan,
+            "agenthexcore.io/tenant": tenant_id,
+            "agenthexcore.io/plan": plan,
         }
 
-        configmap_name = f"agentmesh-tenant-{tenant_id}"
+        configmap_name = f"agenthexcore-tenant-{tenant_id}"
         configmap_body = client.V1ConfigMap(
             metadata=client.V1ObjectMeta(name=configmap_name, labels=labels),
             data={
@@ -277,7 +277,7 @@ class AgentMeshController:
                     },
                     indent=2,
                 ),
-                "created_by": "agentmesh-controller",
+                "created_by": "agenthexcore-controller",
             },
         )
 
@@ -289,7 +289,7 @@ class AgentMeshController:
                 logger.warning(f"[AgentTenant:{name}] ConfigMap create failed: {exc}")
 
         api_key_hash = f"placeholder-{tenant_id}-{os.urandom(4).hex()}"
-        secret_name = f"agentmesh-tenant-{tenant_id}-api-key"
+        secret_name = f"agenthexcore-tenant-{tenant_id}-api-key"
         secret_body = client.V1Secret(
             metadata=client.V1ObjectMeta(name=secret_name, labels=labels),
             string_data={"api_key_hash": api_key_hash, "tenant_id": tenant_id},
@@ -320,8 +320,8 @@ class AgentMeshController:
         tenant_id = name
 
         for kind, ref in [
-            ("configmap", f"agentmesh-tenant-{tenant_id}"),
-            ("secret", f"agentmesh-tenant-{tenant_id}-api-key"),
+            ("configmap", f"agenthexcore-tenant-{tenant_id}"),
+            ("secret", f"agenthexcore-tenant-{tenant_id}-api-key"),
         ]:
             try:
                 if kind == "configmap":
@@ -453,9 +453,9 @@ def main() -> None:
         level=os.environ.get("LOG_LEVEL", "INFO"),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    controller = AgentMeshController(
-        namespace=os.environ.get("WATCH_NAMESPACE", "agentmesh"),
-        api_base=os.environ.get("AGENTMESH_API", "http://agentmesh-api:5050"),
+    controller = AgentHexCoreController(
+        namespace=os.environ.get("WATCH_NAMESPACE", "agenthexcore"),
+        api_base=os.environ.get("AGENTMESH_API", "http://agenthexcore-api:5050"),
     )
     try:
         asyncio.run(controller.run())

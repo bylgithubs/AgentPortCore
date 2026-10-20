@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 
-from agentmesh.engine.infrastructure.checkpoint.delta_checkpoint import (
+from agenthexcore.engine.infrastructure.checkpoint.delta_checkpoint import (
     DeltaCheckpointStore,
     diff_states,
     patch_state,

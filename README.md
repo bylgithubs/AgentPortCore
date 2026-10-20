@@ -1,11 +1,11 @@
-# AgentMesh
+# AgentHexCore
 
 > 分布式多 Agent 编排平台 — 四层架构（contracts/shared → engine → orchestrator → apps），六边形领域内核（domain/ports + services + application/use_cases + infrastructure），PostgreSQL 单库同时承担持久化 + CAS Lease 原子抢占 + LISTEN/NOTIFY 事件流，零额外基础设施依赖。
 
 ## 架构
 
 ```
-AgentMesh/
+AgentHexCore/
 ├── contracts/                     # 协议层: 纯 Protocol 定义
 │   ├── engine.py                  #   EnginePort (create_run / stream_run / cancel / resume ...)
 │   ├── dag_session.py              #   DagSessionPort (DAG 并行会话管理)
@@ -19,7 +19,7 @@ AgentMesh/
 │   ├── engine_registry.py         #   entry_points 自动发现注册
 │   └── observability/             #   OTel / Prometheus 管道
 ├── engine/                         # 执行引擎 (六边形架构)
-│   ├── src/agentmesh/engine/
+│   ├── src/agenthexcore/engine/
 │   │   ├── domain/
 │   │   │   ├── entities/          #   DagPlan / DagSession / Run / ContentBlock / AgentManifest ...
 │   │   │   ├── ports/             #   LeaseManagerPort / RunRepositoryPort / EventBusPort / KnowledgeBasePort ...
@@ -43,7 +43,7 @@ AgentMesh/
 │   │   └── config/                #   Settings
 │   └── pyproject.toml
 ├── orchestrator/                   # 编排层
-│   ├── src/agentmesh/orchestrator/
+│   ├── src/agenthexcore/orchestrator/
 │   │   ├── dag_executor.py        #   Wave 并行分组执行
 │   │   ├── collaboration_engine.py #   BoundedCollaboration 加权共识
 │   │   ├── replanner.py           #   失败自动重规划
@@ -87,7 +87,7 @@ docker compose ps
 ## 开发约定
 
 1. **六边形架构**：domain 层零外部依赖；infrastructure 适配器必须实现 domain ports 接口
-2. **Schema 物理隔离**：引擎表在 `agentmesh`，产品表在 `product_a`
+2. **Schema 物理隔离**：引擎表在 `agenthexcore`，产品表在 `product_a`
 3. **独立进程**：API（Control Plane）与 Worker（Data Plane）进程分离，通过 PostgreSQL 协调
 4. **依赖倒置**：Layer4 只依赖 `contracts.EnginePort`，禁止 import 引擎具体实现
 5. **零额外基础设施**：Redis / Kafka 均为可选，默认只用 PostgreSQL

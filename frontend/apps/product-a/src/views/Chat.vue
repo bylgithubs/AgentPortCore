@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { engineApi } from '@agentmesh/shared-lib'
-import type { RunResponse, RunEventItem } from '@agentmesh/shared-lib'
+import { engineApi } from '@agenthexcore/shared-lib'
+import type { RunResponse, RunEventItem } from '@agenthexcore/shared-lib'
 
 interface ChatMessage {
   role: 'user' | 'assistant'

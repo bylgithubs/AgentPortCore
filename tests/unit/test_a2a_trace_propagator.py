@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agentmesh.engine.protocol.a2a_trace import (
+from agenthexcore.engine.protocol.a2a_trace import (
     A2ATracePropagator,
     TraceContext,
     _current_trace,
@@ -38,8 +38,8 @@ class TestTraceContext:
         ctx = TraceContext(trace_id="trace123", root_run_id="run_abc")
         headers = ctx.to_headers()
         assert "traceparent" in headers
-        assert "x-agentmesh-root-run" in headers
-        assert headers["x-agentmesh-root-run"] == "run_abc"
+        assert "x-agenthexcore-root-run" in headers
+        assert headers["x-agenthexcore-root-run"] == "run_abc"
 
     def test_child_creates_new_span(self):
         ctx = TraceContext(trace_id="same_trace", root_run_id="root")

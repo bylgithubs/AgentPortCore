@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agentmesh.engine.domain.value_objects.tool_security_gateway import ToolCallDecision, tool_security_gateway
+from agenthexcore.engine.domain.value_objects.tool_security_gateway import ToolCallDecision, tool_security_gateway
 
 
 @pytest.mark.asyncio

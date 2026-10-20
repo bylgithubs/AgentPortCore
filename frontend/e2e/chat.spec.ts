@@ -5,7 +5,7 @@ const API_BASE = 'http://127.0.0.1:5050';
 test.describe('Product A - Chat Page', () => {
   test('loads chat page with health check', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle(/AgentMesh|Product A/);
+    await expect(page).toHaveTitle(/AgentHexCore|Product A/);
   });
 
   test('health API available', async ({ request }) => {

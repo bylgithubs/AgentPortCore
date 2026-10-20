@@ -87,7 +87,7 @@ class TestCasConcurrentWorkers:
 class TestDagSessionPortIntegration:
     @pytest.mark.asyncio
     async def test_lifecycle(self) -> None:
-        from agentmesh.orchestrator import DagNode, DagPlan
+        from agenthexcore.orchestrator import DagNode, DagPlan
 
         from .fakes import DictDagSessionStore
 

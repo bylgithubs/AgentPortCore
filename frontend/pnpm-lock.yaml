@@ -23,10 +23,10 @@ importers:
 
   apps/admin-console:
     dependencies:
-      '@agentmesh/engine-ui-kit':
+      '@agenthexcore/engine-ui-kit':
         specifier: workspace:*
         version: link:../../packages/engine-ui-kit
-      '@agentmesh/shared-lib':
+      '@agenthexcore/shared-lib':
         specifier: workspace:*
         version: link:../../packages/shared-lib
       '@element-plus/icons-vue':
@@ -66,10 +66,10 @@ importers:
 
   apps/product-a:
     dependencies:
-      '@agentmesh/engine-ui-kit':
+      '@agenthexcore/engine-ui-kit':
         specifier: workspace:*
         version: link:../../packages/engine-ui-kit
-      '@agentmesh/shared-lib':
+      '@agenthexcore/shared-lib':
         specifier: workspace:*
         version: link:../../packages/shared-lib
       '@element-plus/icons-vue':
@@ -106,10 +106,10 @@ importers:
 
   apps/product-b:
     dependencies:
-      '@agentmesh/engine-ui-kit':
+      '@agenthexcore/engine-ui-kit':
         specifier: workspace:*
         version: link:../../packages/engine-ui-kit
-      '@agentmesh/shared-lib':
+      '@agenthexcore/shared-lib':
         specifier: workspace:*
         version: link:../../packages/shared-lib
       '@element-plus/icons-vue':
@@ -143,7 +143,7 @@ importers:
 
   packages/engine-ui-kit:
     dependencies:
-      '@agentmesh/shared-lib':
+      '@agenthexcore/shared-lib':
         specifier: workspace:*
         version: link:../shared-lib
       element-plus:

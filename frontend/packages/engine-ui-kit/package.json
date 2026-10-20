@@ -1,5 +1,5 @@
 {
-  "name": "@agentmesh/engine-ui-kit",
+  "name": "@agenthexcore/engine-ui-kit",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
   "dependencies": {
     "vue": "^3.5.13",
     "element-plus": "^2.8.4",
-    "@agentmesh/shared-lib": "workspace:*"
+    "@agenthexcore/shared-lib": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

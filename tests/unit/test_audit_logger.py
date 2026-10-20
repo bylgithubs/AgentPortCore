@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.infrastructure.audit.audit_logger import AuditLogger
+from agenthexcore.engine.infrastructure.audit.audit_logger import AuditLogger
 
 
 def _fresh_logger() -> AuditLogger:

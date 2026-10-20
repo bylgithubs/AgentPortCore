@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    mig_dir = Path("engine/src/agentmesh/engine/infrastructure/postgres/migrations/versions")
+    mig_dir = Path("engine/src/agenthexcore/engine/infrastructure/postgres/migrations/versions")
     if not mig_dir.exists():
         print(f"[SKIP] No migrations dir at {mig_dir}")
         return 0

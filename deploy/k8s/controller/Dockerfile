@@ -16,8 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 1000 agentmesh \
-    && useradd --system --uid 1000 --gid agentmesh --shell /usr/sbin/nologin --create-home agentmesh
+    && groupadd --system --gid 1000 agenthexcore \
+    && useradd --system --uid 1000 --gid agenthexcore --shell /usr/sbin/nologin --create-home agenthexcore
 
 COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
@@ -25,9 +25,9 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 WORKDIR /controller
 COPY deploy/k8s/controller/main.py ./main.py
 
-RUN chown -R agentmesh:agentmesh /controller
+RUN chown -R agenthexcore:agenthexcore /controller
 
-USER agentmesh
+USER agenthexcore
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "-m", "main"]

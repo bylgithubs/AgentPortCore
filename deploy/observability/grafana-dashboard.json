@@ -9,7 +9,7 @@
   "liveNow": false,
   "panels": [
     {
-      "title": "AgentMesh Multi-Engine Overview",
+      "title": "AgentHexCore Multi-Engine Overview",
       "type": "row",
       "panels": [],
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
@@ -21,12 +21,12 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "agentmesh_runs_created_total",
-          "legendFormat": "agentmesh {{agent_slug}}"
+          "expr": "agenthexcore_runs_created_total",
+          "legendFormat": "agenthexcore {{agent_slug}}"
         },
         {
-          "expr": "agentmesh_runs_created_total",
-          "legendFormat": "agentmesh {{agent_slug}}"
+          "expr": "agenthexcore_runs_created_total",
+          "legendFormat": "agenthexcore {{agent_slug}}"
         }
       ],
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 }
@@ -37,7 +37,7 @@
       "type": "gauge",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "agentmesh_runs_active", "legendFormat": "agentmesh" }
+        { "expr": "agenthexcore_runs_active", "legendFormat": "agenthexcore" }
       ],
       "gridPos": { "h": 8, "w": 6, "x": 12, "y": 1 }
     },
@@ -48,18 +48,18 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(agentmesh_run_duration_seconds_bucket[5m]))",
-          "legendFormat": "agentmesh P95"
+          "expr": "histogram_quantile(0.95, rate(agenthexcore_run_duration_seconds_bucket[5m]))",
+          "legendFormat": "agenthexcore P95"
         }
       ],
       "gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 }
     }
   ],
   "schemaVersion": 39,
-  "tags": ["agentmesh", "multi-engine"],
+  "tags": ["agenthexcore", "multi-engine"],
   "templating": { "list": [] },
   "time": { "from": "now-1h", "to": "now" },
-  "title": "AgentMesh Multi-Engine Dashboard",
-  "uid": "agentmesh-overview",
+  "title": "AgentHexCore Multi-Engine Dashboard",
+  "uid": "agenthexcore-overview",
   "version": 1
 }

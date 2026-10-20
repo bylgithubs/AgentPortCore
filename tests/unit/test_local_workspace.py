@@ -4,7 +4,7 @@ import os
 import tempfile
 
 import pytest
-from agentmesh.engine.workspaces.local_sandbox.workspace import (
+from agenthexcore.engine.workspaces.local_sandbox.workspace import (
     LocalWorkspace,
     WorkspaceSecurityError,
     async_list_files,

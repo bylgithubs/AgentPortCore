@@ -1,4 +1,4 @@
-# AgentMesh 变更日志
+# AgentHexCore 变更日志
 
 所有重要变更记录在此文件中，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
@@ -13,7 +13,7 @@
 
 - **四层架构固化**: contracts → engine → orchestrator → apps 分层清晰
 - **六边形领域内核**: domain(纯 Protocol) / infrastructure(适配器) 严格分离
-- **Schema 物理隔离**: agentmesh(引擎) / product_a(产品) 独立 schema
+- **Schema 物理隔离**: agenthexcore(引擎) / product_a(产品) 独立 schema
 
 ### ⚡ 核心机制
 
@@ -39,7 +39,7 @@
 ### 📦 依赖管理
 
 - **pyproject.toml 分层依赖优化**: engine 核心 / optional-dependencies dev 组
-- **新增 agentmesh CLI 入口**: `[project.scripts] agentmesh`
+- **新增 agenthexcore CLI 入口**: `[project.scripts] agenthexcore`
 - **uv workspace 多包管理**: contracts/shared/engine/orchestrator/mcp_ecosystem/apps
 
 ### 🎨 前端 monorepo

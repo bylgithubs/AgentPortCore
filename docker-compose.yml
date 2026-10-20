@@ -2,16 +2,16 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: agentmesh
-      POSTGRES_USER: agentmesh
-      POSTGRES_PASSWORD: agentmesh
+      POSTGRES_DB: agenthexcore
+      POSTGRES_USER: agenthexcore
+      POSTGRES_PASSWORD: agenthexcore
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agentmesh"]
+      test: ["CMD-SHELL", "pg_isready -U agenthexcore"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -22,13 +22,13 @@ services:
       context: .
       dockerfile: engine/Dockerfile.api
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
     command:
       - python
       - -c
       - |
         import asyncio
-        from agentmesh.engine.infrastructure.postgres.database import Database
+        from agenthexcore.engine.infrastructure.postgres.database import Database
         asyncio.run(Database.run_migrations_up())
         print("=== ALL MIGRATIONS APPLIED SUCCESSFULLY ===")
     depends_on:
@@ -36,14 +36,14 @@ services:
         condition: service_healthy
     restart: "no"
 
-  agentmesh-api:
+  agenthexcore-api:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
     env_file:
       - .env
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
       AGENTMESH_PROCESS_ROLE: api
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
@@ -63,14 +63,14 @@ services:
       start_period: 20s
     restart: on-failure:3
 
-  agentmesh-worker:
+  agenthexcore-worker:
     build:
       context: .
       dockerfile: engine/Dockerfile.worker
     env_file:
       - .env
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
       AGENTMESH_PROCESS_ROLE: worker
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
@@ -80,7 +80,7 @@ services:
         condition: service_healthy
       migration-runner:
         condition: service_completed_successfully
-      agentmesh-api:
+      agenthexcore-api:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:5051/health || exit 1"]
@@ -95,18 +95,18 @@ services:
       context: .
       dockerfile: apps/product_a/Dockerfile
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
       AGENTMESH_PROCESS_ROLE: api
       AGENTMESH_SCHEDULER_MODE: local
       AGENTMESH_EVENT_BUS_BACKEND: memory
-      AGENTMESH_ENGINES_MAP: '{"agentmesh":"http://agentmesh-api:5050"}'
-      AGENTMESH_DEFAULT_ENGINE_SLUG: agentmesh
+      AGENTMESH_ENGINES_MAP: '{"agenthexcore":"http://agenthexcore-api:5050"}'
+      AGENTMESH_DEFAULT_ENGINE_SLUG: agenthexcore
     ports:
       - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
-      agentmesh-api:
+      agenthexcore-api:
         condition: service_healthy
     restart: on-failure:3
 
@@ -115,12 +115,12 @@ services:
       context: ./frontend
       dockerfile: deploy/Dockerfile
     environment:
-      ENGINE_UPSTREAM: agentmesh-api:5050
+      ENGINE_UPSTREAM: agenthexcore-api:5050
       PRODUCT_UPSTREAM: product-a:8080
     ports:
       - "80:80"
     depends_on:
-      agentmesh-api:
+      agenthexcore-api:
         condition: service_healthy
       product-a:
         condition: service_healthy
@@ -139,7 +139,7 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--web.enable-lifecycle"
     depends_on:
-      agentmesh-api:
+      agenthexcore-api:
         condition: service_healthy
     restart: always
 
@@ -149,7 +149,7 @@ services:
       - "3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: agentmesh
+      GF_SECURITY_ADMIN_PASSWORD: agenthexcore
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:

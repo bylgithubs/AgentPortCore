@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+from typing import Any
+
+from agenthexcore.engine.domain.ports.security_gateway import SecurityGatewayPort, SecurityResult
+from agenthexcore.engine.infrastructure.postgres.database import db_manager
+from agenthexcore.engine.infrastructure.postgres.models import AgentRun, AppUser, Conversation, Project
+from loguru import logger
+from sqlalchemy import select, text
+
+
+class SecurityViolation(Exception):
+    pass
+
+
+async def _ensure_user_exists(uid: str) -> None:
+    async with db_manager.session() as db:
+        result = await db.execute(select(AppUser).where(AppUser.uid == uid))
+        if result.scalar_one_or_none() is None:
+            user = AppUser(uid=uid, username=f"user-{uid[:8]}")
+            db.add(user)
+            await db.commit()
+
+
+async def verify_user_access(uid: str) -> SecurityResult:
+    await _ensure_user_exists(uid)
+    async with db_manager.read_session() as db:
+        result = await db.execute(select(AppUser).where(AppUser.uid == uid, not AppUser.is_deleted))
+        if result.scalar_one_or_none() is None:
+            return SecurityResult(passed=False, level="user", details={"uid": uid, "reason": "user_not_found"})
+    return SecurityResult(passed=True, level="user")
+
+
+async def verify_project_access(uid: str, project_id: int | None) -> SecurityResult:
+    if project_id is None:
+        async with db_manager.session() as db:
+            default_proj = await db.execute(select(Project).where(Project.uid == uid, not Project.is_deleted).limit(1))
+            existing = default_proj.scalar_one_or_none()
+            if existing:
+                return SecurityResult(passed=True, level="project", details={"project_id": existing.id})
+            proj = Project(uid=uid, name=f"Default Project ({uid[:8]})")
+            db.add(proj)
+            await db.flush()
+            return SecurityResult(passed=True, level="project", details={"project_id": proj.id})
+
+    async with db_manager.read_session() as db:
+        result = await db.execute(
+            select(Project).where(Project.id == project_id, Project.uid == uid, not Project.is_deleted)
+        )
+        if result.scalar_one_or_none() is None:
+            return SecurityResult(
+                passed=False,
+                level="project",
+                details={"project_id": project_id, "uid": uid, "reason": "project_not_found_or_forbidden"},
+            )
+    return SecurityResult(passed=True, level="project")
+
+
+async def verify_conversation_access(uid: str, thread_id: str) -> SecurityResult:
+    async with db_manager.read_session() as db:
+        result = await db.execute(
+            select(Conversation).where(Conversation.conversation_thread_id == thread_id, Conversation.uid == uid)
+        )
+        conv = result.scalar_one_or_none()
+        if conv is None:
+            return SecurityResult(
+                passed=False,
+                level="conversation",
+                details={"thread_id": thread_id, "uid": uid, "reason": "conversation_not_found_or_forbidden"},
+            )
+    return SecurityResult(passed=True, level="conversation")
+
+
+async def verify_run_access(uid: str, run_id: str) -> SecurityResult:
+    run_id_norm = run_id.replace("-", "") if run_id else run_id
+    async with db_manager.read_session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == run_id_norm, AgentRun.uid == uid))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return SecurityResult(
+                passed=False,
+                level="run",
+                details={"run_id": run_id, "uid": uid, "reason": "run_not_found_or_forbidden"},
+            )
+    return SecurityResult(passed=True, level="run")
+
+
+async def verify_four_layer_gate(
+    uid: str, *, project_id: int | None = None, thread_id: str | None = None, run_id: str | None = None
+) -> SecurityResult:
+    if not uid:
+        logger.warning("security gate BLOCKED: empty uid")
+        return SecurityResult(passed=False, level="user", details={"reason": "empty_uid"})
+
+    layers: list[tuple[str, Any]] = [
+        ("user", lambda: verify_user_access(uid)),
+        ("project", lambda: verify_project_access(uid, project_id)),
+    ]
+    if thread_id:
+        layers.append(("conversation", lambda: verify_conversation_access(uid, thread_id)))
+    if run_id:
+        layers.append(("run", lambda: verify_run_access(uid, run_id)))
+
+    for level_name, checker in layers:
+        result = await checker()
+        if not result.passed:
+            logger.warning(
+                f"security gate BLOCKED uid={uid} level={level_name} "
+                f"project_id={project_id} thread_id={thread_id} run_id={run_id}: {result.details}"
+            )
+            return result
+
+    logger.info(
+        f"security gate PASSED uid={uid} layers={[l[0] for l in layers]} "
+        f"project_id={project_id} thread_id={thread_id} run_id={run_id}"
+    )
+    return SecurityResult(passed=True, level="all")
+
+
+async def ensure_rls_policies() -> None:
+    async with db_manager.session() as db:
+        for table in (
+            "agent_runs",
+            "messages",
+            "conversations",
+            "knowledge_chunks",
+            "knowledge_bases",
+            "knowledge_graph_entities",
+            "knowledge_graph_relations",
+        ):
+            policy_name = f"orchestr_{table}_uid_isolation"
+            check = await db.execute(
+                text("SELECT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = :table AND policyname = :policy)"),
+                {"table": table, "policy": policy_name},
+            )
+            exists = check.scalar()
+            if not exists:
+                try:
+                    await db.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+                    if table == "messages":
+                        await db.execute(
+                            text(
+                                f"CREATE POLICY {policy_name} ON {table} "
+                                f"USING (conversation_thread_id IN (SELECT conversation_thread_id FROM conversations WHERE uid = current_setting('app.current_user', true)))"
+                            )
+                        )
+                    elif table == "conversations":
+                        await db.execute(
+                            text(
+                                f"CREATE POLICY {policy_name} ON {table} "
+                                f"USING (uid = current_setting('app.current_user', true))"
+                            )
+                        )
+                    else:
+                        await db.execute(
+                            text(
+                                f"CREATE POLICY {policy_name} ON {table} "
+                                f"USING (uid = current_setting('app.current_user', true))"
+                            )
+                        )
+                    logger.info(f"RLS policy created: {policy_name} on {table}")
+                except Exception as exc:
+                    logger.debug(f"RLS policy skipped (may need superuser): {exc}")
+
+
+async def set_rls_user(uid: str) -> None:
+    async with db_manager.session() as db:
+        await db.execute(text("SELECT set_config('app.current_user', :uid, true)"), {"uid": uid})
+
+
+class PostgresSecurityGateway(SecurityGatewayPort):
+    async def verify_project_access(self, uid: str, project_id: int | None) -> SecurityResult:
+        return await verify_project_access(uid, project_id)
+
+    async def verify_four_layer_gate(
+        self,
+        *,
+        uid: str,
+        project_id: int | None,
+        thread_id: str | None,
+        run_id: str | None,
+    ) -> SecurityResult:
+        return await verify_four_layer_gate(
+            uid=uid,
+            project_id=project_id,
+            thread_id=thread_id,
+            run_id=run_id,
+        )
+
+    async def set_rls_user(self, uid: str) -> None:
+        await set_rls_user(uid)

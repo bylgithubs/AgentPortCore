@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agentmesh.engine.domain.services.governance import (
+from agenthexcore.engine.domain.services.governance import (
     PARAM_THRESHOLD_RULES,
     GovernanceEngine,
     RiskLevel,

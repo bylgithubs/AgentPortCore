@@ -1,8 +1,8 @@
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: agentmesh-otel-collector
-  namespace: agentmesh
+  name: agenthexcore-otel-collector
+  namespace: agenthexcore
   labels:
     app: otel-collector
 spec:
@@ -45,7 +45,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: otel-collector
-  namespace: agentmesh
+  namespace: agenthexcore
 spec:
   selector:
     app: otel-collector
@@ -64,7 +64,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: otel-collector-config
-  namespace: agentmesh
+  namespace: agenthexcore
 data:
   otel-collector-config.yaml: |
     receivers:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.services.complexity_estimator import ComplexityEstimator
+from agenthexcore.engine.domain.services.complexity_estimator import ComplexityEstimator
 
 
 class TestComplexityEstimator:

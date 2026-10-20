@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 @pytest.fixture
 def client():
     """Provide httpx TestClient against the real FastAPI app, with sandbox_manager reset."""
-    from agentmesh.engine.server.main import app
+    from agenthexcore.engine.server.main import app
     from fastapi.testclient import TestClient
 
     with TestClient(app) as c:
@@ -54,7 +54,7 @@ class TestSandboxFileOperationsE2E:
 
     @pytest.fixture
     def mgr(self):
-        from agentmesh.engine.infrastructure.sandbox.manager import SandboxManager
+        from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
 
         m = SandboxManager(auto_cleanup=False)
         yield m
@@ -122,7 +122,7 @@ class TestSandboxFileOperationsE2E:
 class TestSandboxCleanupLoop:
     @pytest.mark.asyncio
     async def test_cleanup_loop_start_stop(self):
-        from agentmesh.engine.infrastructure.sandbox.manager import SandboxManager
+        from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
 
         mgr = SandboxManager(auto_cleanup=False, start_cleanup_loop=False, gc_interval_seconds=1)
         await mgr.start_cleanup_loop()
@@ -133,7 +133,7 @@ class TestSandboxCleanupLoop:
 
     @pytest.mark.asyncio
     async def test_idle_session_reclaimed(self):
-        from agentmesh.engine.infrastructure.sandbox.manager import SandboxManager
+        from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
 
         mgr = SandboxManager(auto_cleanup=False, idle_timeout_seconds=1, gc_interval_seconds=1, start_cleanup_loop=True)
         sess = await mgr.acquire(uid="gc-test", thread_id="t1")

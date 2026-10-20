@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.infrastructure.postgres.agent_market_repository import (
+from agenthexcore.engine.infrastructure.postgres.agent_market_repository import (
     AgentMarketRepository,
     AgentRecord,
 )

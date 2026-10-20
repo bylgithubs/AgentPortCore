@@ -32,17 +32,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini curl \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 1000 agentmesh \
-    && useradd --system --uid 1000 --gid agentmesh --shell /usr/sbin/nologin --create-home agentmesh
+    && groupadd --system --gid 1000 agenthexcore \
+    && useradd --system --uid 1000 --gid agenthexcore --shell /usr/sbin/nologin --create-home agenthexcore
 
 WORKDIR /app
 
 COPY --from=builder /build/.venv /build/.venv
 COPY --from=builder /build/alembic.ini /app/alembic.ini
 
-RUN chown -R agentmesh:agentmesh /build /app
+RUN chown -R agenthexcore:agenthexcore /build /app
 
-USER agentmesh
+USER agenthexcore
 
 EXPOSE 5051
 
@@ -50,4 +50,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:5051/health || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["python", "-m", "agentmesh.engine.worker.main"]
+CMD ["python", "-m", "agenthexcore.engine.worker.main"]

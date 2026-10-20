@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.agents.memory.poisoning_guard import check_poisoning_risk
+from agenthexcore.engine.agents.memory.poisoning_guard import check_poisoning_risk
 
 
 def test_safe_content():

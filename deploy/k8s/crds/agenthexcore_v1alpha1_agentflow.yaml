@@ -1,0 +1,88 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agentflows.agenthexcore.io
+spec:
+  group: agenthexcore.io
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - nodes
+              properties:
+                nodes:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, agent]
+                    properties:
+                      id:
+                        type: string
+                      agent:
+                        type: string
+                      description:
+                        type: string
+                      dependsOn:
+                        type: array
+                        items:
+                          type: string
+                      verify:
+                        type: boolean
+                        default: false
+                tenant:
+                  type: string
+                trigger:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum: [manual, webhook, schedule, event]
+                      default: manual
+                    cron:
+                      type: string
+                retries:
+                  type: integer
+                  minimum: 0
+                  maximum: 5
+                  default: 1
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Pending, Active, Paused, Failed]
+                  default: Active
+                lastRunId:
+                  type: string
+                runsCompleted:
+                  type: integer
+                runsFailed:
+                  type: integer
+                lastRunAt:
+                  type: string
+                  format: date-time
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Nodes
+          type: integer
+          jsonPath: .spec.nodes | length(@)
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+  scope: Namespaced
+  names:
+    plural: agentflows
+    singular: agentflow
+    kind: AgentFlow
+    shortNames: [af, meshflow]

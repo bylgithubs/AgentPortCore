@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
-from agentmesh.engine.infrastructure.checkpoint import DeltaCheckpointStore, diff_states, patch_state
+from agenthexcore.engine.infrastructure.checkpoint import DeltaCheckpointStore, diff_states, patch_state
 
 _STATIC_LEVELS: dict | None = None
 

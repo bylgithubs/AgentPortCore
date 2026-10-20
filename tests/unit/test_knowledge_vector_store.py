@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agentmesh.engine.domain.ports.vector_store import VectorStorePort
+from agenthexcore.engine.domain.ports.vector_store import VectorStorePort
 
 from tests.integration.knowledge_fakes import DictVectorStore
 

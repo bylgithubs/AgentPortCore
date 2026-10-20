@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from agentmesh.engine.domain.ports.vector_store import VectorHit
-from agentmesh.engine.infrastructure.knowledge.graph.retriever import (
+from agenthexcore.engine.domain.ports.vector_store import VectorHit
+from agenthexcore.engine.infrastructure.knowledge.graph.retriever import (
     GraphHit,
     _extract_keywords,
 )
-from agentmesh.engine.infrastructure.knowledge.retrieval.rrf_fusion import FusedHit, rrf_fuse
-from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
+from agenthexcore.engine.infrastructure.knowledge.retrieval.rrf_fusion import FusedHit, rrf_fuse
+from agenthexcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
 
 
 class TestExtractKeywords:
@@ -164,7 +164,7 @@ class TestRrfFusion:
 class TestHybridSearchIntegration:
     @pytest.mark.asyncio
     async def test_vector_strategy_dense_only(self, monkeypatch):
-        from agentmesh.engine.infrastructure.knowledge.retrieval import engine
+        from agenthexcore.engine.infrastructure.knowledge.retrieval import engine
 
         async def fake_dense(*args, **kwargs):
             return [VectorHit(chunk_id="c1", content="doc1", score=0.92)]
@@ -200,8 +200,8 @@ class TestHybridSearchIntegration:
 
     @pytest.mark.asyncio
     async def test_bm25_strategy_sparse_only(self, monkeypatch):
-        from agentmesh.engine.infrastructure.knowledge.retrieval import engine
-        from agentmesh.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
+        from agenthexcore.engine.infrastructure.knowledge.retrieval import engine
+        from agenthexcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
 
         async def fake_sparse(*args, **kwargs):
             return [SparseHit(chunk_id="s1", content="sparse doc", score=0.88)]
@@ -236,7 +236,7 @@ class TestHybridSearchIntegration:
 
     @pytest.mark.asyncio
     async def test_hybrid_rrf_returns_fused(self, monkeypatch):
-        from agentmesh.engine.infrastructure.knowledge.retrieval import engine
+        from agenthexcore.engine.infrastructure.knowledge.retrieval import engine
 
         async def fake_dense(*args, **kwargs):
             return [VectorHit(chunk_id="d1", content="dense doc", score=0.9)]
@@ -275,7 +275,7 @@ class TestHybridSearchIntegration:
 
     @pytest.mark.asyncio
     async def test_reranker_disabled_falls_back_to_rrf(self, monkeypatch):
-        from agentmesh.engine.infrastructure.knowledge.retrieval import engine
+        from agenthexcore.engine.infrastructure.knowledge.retrieval import engine
 
         async def fake_dense(*args, **kwargs):
             return [VectorHit(chunk_id="d1", content="c", score=0.9)]
@@ -320,7 +320,7 @@ class TestHybridSearchIntegration:
 
     @pytest.mark.asyncio
     async def test_empty_kb_ids_returns_empty(self, monkeypatch):
-        from agentmesh.engine.infrastructure.knowledge.retrieval import engine
+        from agenthexcore.engine.infrastructure.knowledge.retrieval import engine
 
         monkeypatch.setattr(
             engine,
@@ -350,8 +350,8 @@ class TestHybridSearchIntegration:
 
 @pytest.mark.asyncio
 async def test_normalize_final_scores_all_equal():
-    from agentmesh.engine.domain.ports.knowledge_base import SearchResult
-    from agentmesh.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
+    from agenthexcore.engine.domain.ports.knowledge_base import SearchResult
+    from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
 
     results = [SearchResult(chunk_id=f"c{i}", content=f"x{i}", kb_id="kb", uid="u", final_score=0.5) for i in range(3)]
     normalized = _normalize_final_scores(results)
@@ -361,8 +361,8 @@ async def test_normalize_final_scores_all_equal():
 
 @pytest.mark.asyncio
 async def test_normalize_final_scores_single_result():
-    from agentmesh.engine.domain.ports.knowledge_base import SearchResult
-    from agentmesh.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
+    from agenthexcore.engine.domain.ports.knowledge_base import SearchResult
+    from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
 
     results = [
         SearchResult(chunk_id="c1", content="x", kb_id="kb", uid="u", final_score=0.5),
@@ -374,15 +374,15 @@ async def test_normalize_final_scores_single_result():
 
 @pytest.mark.asyncio
 async def test_normalize_final_scores_empty():
-    from agentmesh.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
+    from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
 
     assert _normalize_final_scores([]) == []
 
 
 @pytest.mark.asyncio
 async def test_normalize_final_scores_linear_spread():
-    from agentmesh.engine.domain.ports.knowledge_base import SearchResult
-    from agentmesh.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
+    from agenthexcore.engine.domain.ports.knowledge_base import SearchResult
+    from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import _normalize_final_scores
 
     results = [
         SearchResult(chunk_id=f"c{i}", content=f"x{i}", kb_id="kb", uid="u", final_score=float(i)) for i in range(5)

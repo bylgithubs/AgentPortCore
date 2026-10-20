@@ -9,11 +9,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agentmesh.engine.server.main import app
+from agenthexcore.engine.server.main import app
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate AgentMesh OpenAPI spec")
+    parser = argparse.ArgumentParser(description="Generate AgentHexCore OpenAPI spec")
     parser.add_argument("--output", "-o", type=Path, default=Path("docs/openapi.json"))
     parser.add_argument("--check", action="store_true", help="Exit 1 if spec changed")
     args = parser.parse_args()

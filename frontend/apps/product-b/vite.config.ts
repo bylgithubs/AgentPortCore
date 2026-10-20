@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules')) {
               if (id.includes('element-plus') || id.includes('@element-plus')) return 'element-plus'
               if (id.includes('vue-') || id.includes('/pinia')) return 'vue-vendor'
-              if (id.includes('@agentmesh')) return 'shared-lib'
+              if (id.includes('@agenthexcore')) return 'shared-lib'
               return 'vendor'
             }
           },

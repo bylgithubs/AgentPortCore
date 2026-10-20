@@ -52,7 +52,7 @@
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
   "timezone": "",
-  "title": "AgentMesh - Tempo Traces",
-  "uid": "agentmesh-tempo",
+  "title": "AgentHexCore - Tempo Traces",
+  "uid": "agenthexcore-tempo",
   "version": 1
 }

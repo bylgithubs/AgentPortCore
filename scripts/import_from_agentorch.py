@@ -1,7 +1,7 @@
-"""AgentOrch → AgentMesh 数据迁移脚本
+"""AgentOrch → AgentHexCore 数据迁移脚本
 
 用法:
-    uv run python scripts/import_from_agentorch.py         --source postgresql+asyncpg://user:pwd@orch-host:5432/agentorch         --target postgresql+asyncpg://agentmesh:agentmesh@localhost:5432/agentmesh         --tenant acme-corp         --mode dry-run
+    uv run python scripts/import_from_agentorch.py         --source postgresql+asyncpg://user:pwd@orch-host:5432/agentorch         --target postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore         --tenant acme-corp         --mode dry-run
 
 导入策略（安全优先）：
   1. dry-run: 只打印将导入什么，不写任何数据
@@ -47,7 +47,7 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
     src = create_async_engine(source_url)
     dst = create_async_engine(target_url)
 
-    print("=== AgentOrch → AgentMesh Migration ===")
+    print("=== AgentOrch → AgentHexCore Migration ===")
     print(f"  Source : {source_url.split('@')[-1]}")
     print(f"  Target : {target_url.split('@')[-1]}")
     print(f"  Tenant : {tenant}")
@@ -134,9 +134,9 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="AgentOrch → AgentMesh data importer")
+    p = argparse.ArgumentParser(description="AgentOrch → AgentHexCore data importer")
     p.add_argument("--source", required=True, help="AgentOrch Postgres URL")
-    p.add_argument("--target", required=True, help="AgentMesh Postgres URL")
+    p.add_argument("--target", required=True, help="AgentHexCore Postgres URL")
     p.add_argument("--tenant", required=True, help="Target tenant_id for all imported rows")
     p.add_argument("--mode", choices=["dry-run", "apply"], default="dry-run")
     args = p.parse_args()

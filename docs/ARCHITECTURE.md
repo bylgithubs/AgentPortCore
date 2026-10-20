@@ -1,4 +1,4 @@
-# AgentMesh 架构文档
+# AgentHexCore 架构文档
 
 > 分布式多 Agent 编排平台 — 四层架构 + 六边形领域内核 + PostgreSQL 单库零额外依赖
 
@@ -34,7 +34,7 @@
 
 ### 与 AgentOrch 的定位差异
 
-| 维度 | AgentOrch | AgentMesh |
+| 维度 | AgentOrch | AgentHexCore |
 |------|-----------|-----------|
 | 架构 | 单体全栈 | 四层模块化（contracts→engine→orchestrator→apps） |
 | 调度 | 单节点 asyncio | CAS Lease 分布式抢占 + PG 事件流 |
@@ -47,7 +47,7 @@
 ## 2. 六边形架构内核
 
 ```
-engine/src/agentmesh/engine/
+engine/src/agenthexcore/engine/
 ├── domain/                    # 纯领域层（零外部依赖 — 仅标准库 + typing）
 │   ├── entities/              #   DagPlan / DagSession / Run / ContentBlock
 │   ├── ports/                 #   LeaseManagerPort / RunRepositoryPort / EventBusPort (Protocol 定义)
@@ -197,7 +197,7 @@ class RunApplicationService:
 
 ```python
 server = Server(
-    "AgentMesh",
+    "AgentHexCore",
     version="0.2.0",
 )
 server.request_handlers[ListToolsRequest] = list_tools_handler
@@ -222,7 +222,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
              │            │            │
         ┌────┴────────────┴────────────┴─────┐
         │         PostgreSQL 16+              │
-        │  ├── agentmesh schema (引擎表)       │
+        │  ├── agenthexcore schema (引擎表)       │
         │  ├── product_a schema (产品表)       │
         │  └── pgvector / pg_bm25 / pg_trgm    │
         └────┬────────────┬────────────┬─────┘

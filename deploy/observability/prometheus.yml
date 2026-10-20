@@ -6,14 +6,14 @@ rule_files:
   - "alerting-rules.yml"
 
 scrape_configs:
-  - job_name: "agentmesh-engine"
+  - job_name: "agenthexcore-engine"
     static_configs:
-      - targets: ["agentmesh-api:5050"]
+      - targets: ["agenthexcore-api:5050"]
     metrics_path: "/metrics"
 
-  - job_name: "agentmesh-engine"
+  - job_name: "agenthexcore-engine"
     static_configs:
-      - targets: ["agentmesh-api:5050"]
+      - targets: ["agenthexcore-api:5050"]
     metrics_path: "/metrics"
 
   - job_name: "product-a"

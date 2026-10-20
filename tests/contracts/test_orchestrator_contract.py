@@ -13,8 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from agentmesh.contracts.collaboration import CollaborationPort
-from agentmesh.orchestrator import (
+from agenthexcore.contracts.collaboration import CollaborationPort
+from agenthexcore.orchestrator import (
     BuildPlanInput,
     CollaborationEngine,
     ComplexityLevel,

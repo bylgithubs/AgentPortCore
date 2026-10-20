@@ -22,7 +22,7 @@ def otel_tracer():
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
         trace.set_tracer_provider(provider)
-        return trace.get_tracer("agentmesh.engine"), exporter
+        return trace.get_tracer("agenthexcore.engine"), exporter
     except ImportError:
         pytest.skip("opentelemetry not installed")
 
@@ -31,7 +31,7 @@ class TestTracingInstrumentation:
     @pytest.mark.asyncio
     async def test_engine_run_imports_tracing_module(self) -> None:
         try:
-            import agentmesh.engine.tracing
+            import agenthexcore.engine.tracing
         except ImportError:
             pass
 
@@ -62,12 +62,12 @@ async def test_tracing_span_marks_run_started(otel_tracer) -> None:
     """AgentRun start 时创建 span 并设置 attribute"""
     tracer, exporter = otel_tracer
     with tracer.start_as_current_span("agentrun.started") as span:
-        span.set_attribute("agentmesh.run_id", "test-run-1")
-        span.set_attribute("agentmesh.tenant_id", "tenant-a")
+        span.set_attribute("agenthexcore.run_id", "test-run-1")
+        span.set_attribute("agenthexcore.tenant_id", "tenant-a")
 
     spans = exporter.get_finished_spans()
     assert len(spans) >= 1
     finished = spans[-1]
     assert finished.name == "agentrun.started"
-    assert finished.attributes.get("agentmesh.run_id") == "test-run-1"
-    assert finished.attributes.get("agentmesh.tenant_id") == "tenant-a"
+    assert finished.attributes.get("agenthexcore.run_id") == "test-run-1"
+    assert finished.attributes.get("agenthexcore.tenant_id") == "tenant-a"

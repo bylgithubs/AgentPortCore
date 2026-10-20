@@ -14,8 +14,8 @@
     "pinia": "^3.0.0",
     "element-plus": "^2.8.4",
     "@element-plus/icons-vue": "^2.3.1",
-    "@agentmesh/shared-lib": "workspace:*",
-    "@agentmesh/engine-ui-kit": "workspace:*"
+    "@agenthexcore/shared-lib": "workspace:*",
+    "@agenthexcore/engine-ui-kit": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

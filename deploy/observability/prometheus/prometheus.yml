@@ -3,15 +3,15 @@ server:
   log_level: info
 
 scrape_configs:
-  - job_name: agentmesh-api
+  - job_name: agenthexcore-api
     static_configs:
-      - targets: ["agentmesh-api:5050"]
+      - targets: ["agenthexcore-api:5050"]
     metrics_path: /metrics
     scrape_interval: 15s
 
-  - job_name: agentmesh-worker
+  - job_name: agenthexcore-worker
     static_configs:
-      - targets: ["agentmesh-worker:5051"]
+      - targets: ["agenthexcore-worker:5051"]
     metrics_path: /metrics
     scrape_interval: 15s
 

@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import contextlib
+import uuid
+from typing import TYPE_CHECKING
+
+from agenthexcore.engine.domain.ports.knowledge_base import QuotaExceeded
+from agenthexcore.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
+from agenthexcore.engine.infrastructure.postgres.database import db_manager
+from agenthexcore.engine.infrastructure.postgres.models import (
+    KnowledgeBase as KBModel,
+)
+from agenthexcore.engine.infrastructure.postgres.models import (
+    KnowledgeChunk as ChunkModel,
+)
+from agenthexcore.engine.infrastructure.postgres.models import (
+    KnowledgeFile as FileModel,
+)
+from agenthexcore.engine.infrastructure.postgres.models import (
+    KnowledgeFileVersion as FileVersionModel,
+)
+from loguru import logger
+from sqlalchemy import select, update
+
+if TYPE_CHECKING:
+    from agenthexcore.engine.domain.ports.knowledge_base import KnowledgeFile, KnowledgeFileVersion
+
+
+class KnowledgeFileService:
+    async def add_file(
+        self,
+        kb_id: str,
+        file_path: str,
+        *,
+        uid: str,
+        content_type: str | None = None,
+        parent_id: str | None = None,
+        token_count: int = 0,
+    ) -> KnowledgeFile:
+        import hashlib
+        import os
+
+        from agenthexcore.engine.config.settings import get_settings
+        from agenthexcore.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
+        s = get_settings()
+
+        file_size = None
+        content_hash = None
+        try:
+            if os.path.isfile(file_path):
+                file_size = os.path.getsize(file_path)
+                hasher = hashlib.sha256()
+                with open(file_path, "rb") as f:
+                    for chunk in iter(lambda: f.read(8192), b""):
+                        hasher.update(chunk)
+                content_hash = hasher.hexdigest()
+        except Exception:
+            pass
+
+        filename = os.path.basename(file_path) if file_path else "unknown"
+        detected_ct = content_type or self._detect_content_type(filename)
+
+        async with db_manager.session(uid=uid) as db:
+            kb_result = await db.execute(
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+            )
+            kb_model = kb_result.scalar_one_or_none()
+            if kb_model is None:
+                raise ValueError(f"knowledge base {kb_id} not found")
+
+            current_file_count = kb_model.file_count or 0
+            if current_file_count + 1 > s.knowledge_max_files_per_kb:
+                raise QuotaExceeded(
+                    resource=f"kb_{kb_id}_files",
+                    current=current_file_count,
+                    limit=s.knowledge_max_files_per_kb,
+                )
+
+            new_id = uuid.uuid4().hex
+            model = FileModel(
+                id=new_id,
+                kb_id=kb_id,
+                uid=uid,
+                filename=filename,
+                source_path=file_path,
+                content_type=detected_ct,
+                content_hash=content_hash,
+                file_size=file_size,
+                parent_id=parent_id,
+                token_count=token_count,
+                status="parsing",
+            )
+            db.add(model)
+            kb_model.file_count = current_file_count + 1
+            await db.flush()
+            await invalidate_kb_cache(kb_id)
+            return file_model_to_domain(model)
+
+    async def list_files(self, kb_id: str, *, uid: str) -> list[KnowledgeFile]:
+        async with db_manager.read_session(uid=uid) as db:
+            result = await db.execute(
+                select(FileModel)
+                .where(FileModel.kb_id == kb_id, FileModel.uid == uid)
+                .order_by(FileModel.created_at.desc())
+            )
+            return [file_model_to_domain(m) for m in result.scalars().all()]
+
+    async def delete_file(self, kb_id: str, file_id: str, *, uid: str) -> None:
+        from agenthexcore.engine.infrastructure.postgres.models import KnowledgeChunk as ChunkModel2
+        from sqlalchemy import select
+
+        async with db_manager.session(uid=uid) as db:
+            from sqlalchemy import update
+
+            file_result = await db.execute(
+                select(FileModel).where(FileModel.id == file_id, FileModel.kb_id == kb_id, FileModel.uid == uid)
+            )
+            file_model = file_result.scalar_one_or_none()
+            if file_model is None:
+                raise ValueError(f"file {file_id} not found")
+
+            all_file_chunk_ids = [
+                r[0]
+                for r in (
+                    await db.execute(
+                        select(ChunkModel2.id).where(
+                            ChunkModel2.file_id == file_id,
+                            ChunkModel2.uid == uid,
+                        )
+                    )
+                ).all()
+            ]
+            active_chunk_ids = [
+                r[0]
+                for r in (
+                    await db.execute(
+                        select(ChunkModel2.id).where(
+                            ChunkModel2.file_id == file_id,
+                            ChunkModel2.uid == uid,
+                            not ChunkModel2.is_deleted,
+                        )
+                    )
+                ).all()
+            ]
+
+            file_model.status = "deleted"
+
+            await db.execute(
+                update(ChunkModel)
+                .where(
+                    ChunkModel.file_id == file_id,
+                    ChunkModel.uid == uid,
+                )
+                .values(is_deleted=True)
+            )
+
+            kb_result = await db.execute(select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid))
+            kb_ref = kb_result.scalar_one_or_none()
+            if kb_ref is not None:
+                if all_file_chunk_ids:
+                    kb_ref.chunk_count = max((kb_ref.chunk_count or 0) - len(all_file_chunk_ids), 0)
+                kb_ref.file_count = max((kb_ref.file_count or 0) - 1, 0)
+
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.vector.factory import get_vector_store
+
+            store = get_vector_store()
+            if active_chunk_ids:
+                await store.delete_by_ids("knowledge_chunks", active_chunk_ids)
+        except Exception:
+            pass
+
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
+            await invalidate_kb_cache(kb_id)
+        except Exception:
+            pass
+
+    async def snapshot_file_version(
+        self,
+        kb_id: str,
+        file_id: str,
+        *,
+        uid: str,
+    ) -> KnowledgeFileVersion:
+        from agenthexcore.engine.infrastructure.postgres.models import KnowledgeChunk as ChunkModel
+
+        async with db_manager.session(uid=uid) as db:
+            file_result = await db.execute(
+                select(FileModel).where(FileModel.id == file_id, FileModel.kb_id == kb_id, FileModel.uid == uid)
+            )
+            file_model = file_result.scalar_one_or_none()
+            if file_model is None:
+                raise ValueError(f"file {file_id} not found")
+
+            chunk_result = await db.execute(
+                select(ChunkModel.id).where(
+                    ChunkModel.file_id == file_id,
+                    not ChunkModel.is_deleted,
+                )
+            )
+            current_chunk_ids = [r[0] for r in chunk_result.all()]
+
+            version = file_model.version or 1
+
+            from agenthexcore.engine.config.settings import get_settings
+
+            _s = get_settings()
+
+            snapshot = FileVersionModel(
+                id=uuid.uuid4().hex,
+                file_id=file_id,
+                kb_id=kb_id,
+                uid=uid,
+                version=version,
+                content_hash=file_model.content_hash,
+                file_size=file_model.file_size,
+                chunk_count=file_model.chunk_count,
+                status=file_model.status,
+                snapshot={
+                    "filename": file_model.filename,
+                    "content_type": file_model.content_type,
+                    "parser_config": file_model.parser_config,
+                    "parent_id": file_model.parent_id,
+                    "is_folder": file_model.is_folder,
+                    "chunk_ids": current_chunk_ids,
+                    "embedding_model": _s.knowledge_default_embedding_model,
+                    "embedding_dim": _s.knowledge_default_embedding_dim,
+                },
+            )
+            db.add(snapshot)
+            await db.flush()
+            return file_version_model_to_domain(snapshot)
+
+    async def list_file_versions(
+        self,
+        kb_id: str,
+        file_id: str,
+        *,
+        uid: str,
+    ) -> list[KnowledgeFileVersion]:
+        async with db_manager.read_session(uid=uid) as db:
+            result = await db.execute(
+                select(FileVersionModel)
+                .where(
+                    FileVersionModel.file_id == file_id, FileVersionModel.kb_id == kb_id, FileVersionModel.uid == uid
+                )
+                .order_by(FileVersionModel.version.desc())
+            )
+            return [file_version_model_to_domain(m) for m in result.scalars().all()]
+
+    async def rollback_file(
+        self,
+        kb_id: str,
+        file_id: str,
+        target_version: int,
+        *,
+        uid: str,
+    ) -> KnowledgeFile:
+        from agenthexcore.engine.infrastructure.postgres.models import KnowledgeChunk as ChunkModel
+
+        async with db_manager.session(uid=uid) as db:
+            file_result = await db.execute(
+                select(FileModel).where(FileModel.id == file_id, FileModel.kb_id == kb_id, FileModel.uid == uid)
+            )
+            file_model = file_result.scalar_one_or_none()
+            if file_model is None:
+                raise ValueError(f"file {file_id} not found")
+
+            snap_result = await db.execute(
+                select(FileVersionModel).where(
+                    FileVersionModel.file_id == file_id,
+                    FileVersionModel.kb_id == kb_id,
+                    FileVersionModel.uid == uid,
+                    FileVersionModel.version == target_version,
+                )
+            )
+            snapshot = snap_result.scalar_one_or_none()
+            if snapshot is None:
+                raise ValueError(f"file version {target_version} not found for {file_id}")
+
+            current_version = file_model.version or 1
+            rollback_snapshot = FileVersionModel(
+                id=uuid.uuid4().hex,
+                file_id=file_id,
+                kb_id=kb_id,
+                uid=uid,
+                version=current_version + 1,
+                content_hash=file_model.content_hash,
+                file_size=file_model.file_size,
+                chunk_count=file_model.chunk_count,
+                status=file_model.status,
+                snapshot={
+                    "filename": file_model.filename,
+                    "content_type": file_model.content_type,
+                    "parser_config": file_model.parser_config,
+                    "parent_id": file_model.parent_id,
+                    "is_folder": file_model.is_folder,
+                    "rollback_from": target_version,
+                    "chunk_ids": [
+                        r[0]
+                        for r in (
+                            await db.execute(
+                                select(ChunkModel.id).where(
+                                    ChunkModel.file_id == file_id,
+                                    ChunkModel.uid == uid,
+                                    not ChunkModel.is_deleted,
+                                )
+                            )
+                        ).all()
+                    ],
+                },
+            )
+            db.add(rollback_snapshot)
+
+            snap_data = snapshot.snapshot or {}
+            file_model.filename = snap_data.get("filename", file_model.filename)
+            file_model.content_type = snap_data.get("content_type", file_model.content_type)
+            file_model.parser_config = snap_data.get("parser_config", file_model.parser_config)
+            file_model.parent_id = snap_data.get("parent_id", file_model.parent_id)
+            file_model.is_folder = snap_data.get("is_folder", file_model.is_folder) or False
+            file_model.status = "parsing"
+            file_model.content_hash = snapshot.content_hash
+            file_model.file_size = snapshot.file_size
+            file_model.chunk_count = 0
+            file_model.version = current_version + 1
+
+            chunk_ids_to_restore = snap_data.get("chunk_ids", [])
+            if chunk_ids_to_restore:
+                await db.execute(
+                    update(ChunkModel)
+                    .where(ChunkModel.file_id == file_id)
+                    .where(ChunkModel.uid == uid)
+                    .where(not ChunkModel.is_deleted)
+                    .values(is_deleted=True)
+                )
+                await db.execute(
+                    update(ChunkModel).where(ChunkModel.id.in_(chunk_ids_to_restore)).values(is_deleted=False)
+                )
+                file_model.chunk_count = len(chunk_ids_to_restore)
+            else:
+                await db.execute(update(ChunkModel).where(ChunkModel.file_id == file_id).values(is_deleted=True))
+                file_model.chunk_count = 0
+
+            await db.flush()
+
+            from agenthexcore.engine.config.settings import get_settings
+
+            _s = get_settings()
+            snap_embedding_model = snap_data.get("embedding_model", _s.knowledge_default_embedding_model)
+            current_embedding_model = _s.knowledge_default_embedding_model
+            if snap_embedding_model != current_embedding_model:
+                try:
+                    import asyncio as _aio
+
+                    from agenthexcore.engine.infrastructure.knowledge.reindex import submit_reindex
+
+                    _aio.create_task(submit_reindex(kb_id=kb_id, uid=uid, new_embedding_model=None))
+                    logger.info(
+                        f"rollback file {file_id}: embedding model changed from "
+                        f"{snap_embedding_model} to {current_embedding_model}, reindex queued"
+                    )
+                except Exception as exc:
+                    logger.warning(f"rollback reindex deferred for {file_id}: {exc}")
+
+            from agenthexcore.engine.infrastructure.knowledge.cache import invalidate_kb_cache
+
+            with contextlib.suppress(Exception):
+                await invalidate_kb_cache(kb_id)
+
+            logger.info(f"rolled back file {file_id} to version {target_version} (new version={file_model.version})")
+            return file_model_to_domain(file_model)

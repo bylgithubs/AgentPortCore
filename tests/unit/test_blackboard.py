@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentmesh.engine.domain.services.blackboard import ExecutionBlackboard
+from agenthexcore.engine.domain.services.blackboard import ExecutionBlackboard
 
 RUN_ID = "test-run-1"
 

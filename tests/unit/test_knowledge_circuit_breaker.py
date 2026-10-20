@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from agentmesh.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
     CircuitOpenError,
     RetrieverCircuitBreaker,
 )

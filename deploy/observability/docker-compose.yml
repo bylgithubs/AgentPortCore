@@ -1,7 +1,7 @@
 services:
   prometheus:
     image: prom/prometheus:latest
-    container_name: agentmesh-prometheus
+    container_name: agenthexcore-prometheus
     ports:
       - "9090:9090"
     volumes:
@@ -21,12 +21,12 @@ services:
 
   grafana:
     image: grafana/grafana:latest
-    container_name: agentmesh-grafana
+    container_name: agenthexcore-grafana
     ports:
       - "3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: agentmesh
+      GF_SECURITY_ADMIN_PASSWORD: agenthexcore
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
@@ -44,7 +44,7 @@ services:
 
   tempo:
     image: grafana/tempo:latest
-    container_name: agentmesh-tempo
+    container_name: agenthexcore-tempo
     command: ["--target=all", "--storage.trace.backend=local", "--storage.trace.local.path=/var/tempo", "--storage.trace.compactor.disable=false"]
     ports:
       - "3200:3200"
@@ -53,7 +53,7 @@ services:
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
-    container_name: agentmesh-otel-collector
+    container_name: agenthexcore-otel-collector
     volumes:
       - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
     ports:

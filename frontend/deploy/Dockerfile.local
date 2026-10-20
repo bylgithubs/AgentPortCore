@@ -1,6 +1,6 @@
 FROM nginx:1.31.7-alpine3.24
 
-ENV ENGINE_UPSTREAM=agentmesh-api:5050
+ENV ENGINE_UPSTREAM=agenthexcore-api:5050
 ENV PRODUCT_UPSTREAM=product-a:8080
 
 COPY deploy/dist /var/www

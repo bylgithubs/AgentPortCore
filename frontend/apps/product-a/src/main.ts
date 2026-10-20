@@ -6,7 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
-import { installErrorHandler } from '@agentmesh/engine-ui-kit'
+import { installErrorHandler } from '@agenthexcore/engine-ui-kit'
 
 const app = createApp(App)
 

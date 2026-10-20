@@ -1,5 +1,5 @@
 import pytest
-from agentmesh.engine.server.main import app
+from agenthexcore.engine.server.main import app
 from fastapi.testclient import TestClient
 
 
@@ -13,7 +13,7 @@ class TestHealthEndpoint:
         resp = client.get("/health")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["service"] == "AgentMesh"
+        assert data["service"] == "AgentHexCore"
         assert "version" in data
         assert "database" in data
         assert "scheduler" in data
@@ -51,10 +51,10 @@ class TestOpenAPI:
             matching = [p for p in paths if p.startswith(prefix)]
             assert len(matching) > 0, f"No routes found for prefix: {prefix}"
 
-    def test_engine_name_is_agentmesh(self, client):
+    def test_engine_name_is_agenthexcore(self, client):
         resp = client.get("/openapi.json")
         text = resp.text.lower()
-        assert "agentmesh" in text
+        assert "agenthexcore" in text
 
     def test_metrics_routes(self, client):
         resp = client.get("/openapi.json")
@@ -77,6 +77,6 @@ class TestProtocolEndpoints:
 
 class TestValidationErrors:
     def test_engine_app_loads(self):
-        from agentmesh.engine.server.main import app
+        from agenthexcore.engine.server.main import app
 
-        assert app.title == "AgentMesh Engine" or "AgentMesh" in app.title
+        assert app.title == "AgentHexCore Engine" or "AgentHexCore" in app.title

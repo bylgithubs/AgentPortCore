@@ -5,7 +5,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 import pytest
-from agentmesh.engine.infrastructure.postgres.database import DatabaseManager
+from agenthexcore.engine.infrastructure.postgres.database import DatabaseManager
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not _pg_available(), reason="DATABASE_URL not se
 async def engine() -> AsyncEngine:
     url = os.environ.get("DATABASE_URL", "")
     eng = create_async_engine(url, echo=False)
-    from agentmesh.engine.infrastructure.postgres.models import Base as _SandboxBase
+    from agenthexcore.engine.infrastructure.postgres.models import Base as _SandboxBase
 
     async with eng.begin() as conn:
         await conn.run_sync(_SandboxBase.metadata.create_all)
@@ -85,7 +85,7 @@ def tenant_id() -> str:
 
 @pytest.fixture
 def repo(db_mgr: DatabaseManager):
-    from agentmesh.engine.infrastructure.postgres.sandbox_repository import PostgresSandboxSessionRepository
+    from agenthexcore.engine.infrastructure.postgres.sandbox_repository import PostgresSandboxSessionRepository
 
     return PostgresSandboxSessionRepository(db_manager=db_mgr)
 

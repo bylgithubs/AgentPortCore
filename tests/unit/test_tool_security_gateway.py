@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from agentmesh.engine.domain.value_objects.tool_security_gateway import (
+from agenthexcore.engine.domain.value_objects.tool_security_gateway import (
     ToolCallDecision,
     ToolSecurityGateway,
 )

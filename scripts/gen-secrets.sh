@@ -8,7 +8,7 @@ generate_password() {
   openssl rand -base64 32 | tr -d '\n' | cut -c1-32
 }
 
-echo "==> Generating AgentMesh secrets -> $OUT"
+echo "==> Generating AgentHexCore secrets -> $OUT"
 
 cat > "$POSTGRES_FILE" 2>/dev/null || true
 POSTGRES_FILE="$OUT/langgraph_db_password.txt"

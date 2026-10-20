@@ -1,40 +1,40 @@
 groups:
-  - name: agentmesh_run_alerts
+  - name: agenthexcore_run_alerts
     rules:
-      - alert: AgentMeshRunFailedHigh
-        expr: sum by (agent_slug) (increase(agentmesh_runs_failed_total[10m])) > 5
+      - alert: AgentHexCoreRunFailedHigh
+        expr: sum by (agent_slug) (increase(agenthexcore_runs_failed_total[10m])) > 5
         for: 2m
         labels:
           severity: warning
         annotations:
-          summary: "AgentMesh Run 失败率过高"
+          summary: "AgentHexCore Run 失败率过高"
           description: "{{ $labels.agent_slug }} 在 10 分钟内失败了 {{ $value | humanize }} 次"
 
-      - alert: AgentMeshRunRetryingBurst
-        expr: sum by (agent_slug) (increase(agentmesh_runs_retrying_total[5m])) > 3
+      - alert: AgentHexCoreRunRetryingBurst
+        expr: sum by (agent_slug) (increase(agenthexcore_runs_retrying_total[5m])) > 3
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: "AgentMesh Run 频繁重试"
+          summary: "AgentHexCore Run 频繁重试"
           description: "{{ $labels.agent_slug }} 在 5 分钟内重试了 {{ $value | humanize }} 次"
 
-      - alert: AgentMeshRunStuck
-        expr: agentmesh_runs_active > 5
+      - alert: AgentHexCoreRunStuck
+        expr: agenthexcore_runs_active > 5
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "AgentMesh 活跃 Run 过多"
+          summary: "AgentHexCore 活跃 Run 过多"
           description: "当前有 {{ $value }} 个 Run 同时执行超过 5 分钟"
 
-  - name: agentmesh_engine_alerts
+  - name: agenthexcore_engine_alerts
     rules:
-      - alert: AgentMeshAPIDown
-        expr: up{job="agentmesh-api"} == 0
+      - alert: AgentHexCoreAPIDown
+        expr: up{job="agenthexcore-api"} == 0
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "AgentMesh API 服务下线"
-          description: "agentmesh-api /metrics 端点无法抓取"
+          summary: "AgentHexCore API 服务下线"
+          description: "agenthexcore-api /metrics 端点无法抓取"

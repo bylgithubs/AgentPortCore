@@ -1,5 +1,5 @@
 import pytest
-from agentmesh.engine.domain.services.bounded_collaboration import (
+from agenthexcore.engine.domain.services.bounded_collaboration import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
     CollaborationState,

@@ -4,24 +4,24 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: agentmesh
-      POSTGRES_USER: agentmesh
-      POSTGRES_PASSWORD: agentmesh
+      POSTGRES_DB: agenthexcore
+      POSTGRES_USER: agenthexcore
+      POSTGRES_PASSWORD: agenthexcore
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agentmesh"]
+      test: ["CMD-SHELL", "pg_isready -U agenthexcore"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  agentmesh-api:
+  agenthexcore-api:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
       AGENTMESH_PROCESS_ROLE: api
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
@@ -33,12 +33,12 @@ services:
         condition: service_healthy
     restart: on-failure:3
 
-  agentmesh-worker:
+  agenthexcore-worker:
     build:
       context: .
       dockerfile: engine/Dockerfile.worker
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
       AGENTMESH_PROCESS_ROLE: worker
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}

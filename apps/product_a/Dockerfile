@@ -18,4 +18,4 @@ COPY apps/product_a/src/ apps/product_a/src/
 ENV AGENTMESH_PROCESS_ROLE=api
 EXPOSE 8080
 
-CMD ["uvicorn", "agentmesh.apps.product_a.server.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "agenthexcore.apps.product_a.server.main:app", "--host", "0.0.0.0", "--port", "8080"]
