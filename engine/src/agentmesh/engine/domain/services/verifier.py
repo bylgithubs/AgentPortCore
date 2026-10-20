@@ -4,8 +4,7 @@ import json
 from dataclasses import field
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.null_logger import NullLogger
-from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
+from agentmesh.engine.domain.null_logger import NullLogger
 from agentmesh.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 if TYPE_CHECKING:
@@ -79,12 +78,24 @@ class RunVerifier:
 
     依赖注入：通过 set_llm_gateway / set_sandbox 注入 Port 实现。
     未注入时，LLM Judge 和 Sandbox 阶段会降级为中等评分。
+
+    配置通过构造参数注入：verifier_enabled / verifier_mode / sandbox_timeout。
     """
 
-    def __init__(self, logger: LoggerPort | None = None) -> None:
+    def __init__(
+        self,
+        logger: LoggerPort | None = None,
+        *,
+        verifier_enabled: bool = True,
+        verifier_mode: str = "auto",
+        sandbox_timeout: int = 120,
+    ) -> None:
         self._logger: LoggerPort = logger or NullLogger()
         self._llm_gateway: LLMGatewayPort | None = None
         self._sandbox: SandboxPort | None = None
+        self._verifier_enabled = verifier_enabled
+        self._verifier_mode = verifier_mode
+        self._sandbox_timeout = sandbox_timeout
 
     def set_logger(self, logger: LoggerPort) -> None:
         self._logger = logger
@@ -103,15 +114,14 @@ class RunVerifier:
         result: str,
         complexity_level: ComplexityLevel,
     ) -> Verdict:
-        cfg = get_runtime_config()
-        if not cfg.verifier_enabled:
+        if not self._verifier_enabled:
             return Verdict(passed=True, quality_score=1.0, mode_used="disabled")
 
         if not complexity_level.need_verification:
             self._logger.debug(f"run {run_id}: complexity={complexity_level}, skipping verifier")
             return Verdict(passed=True, quality_score=1.0, mode_used="skipped_low_complexity")
 
-        mode = cfg.verifier_mode
+        mode = self._verifier_mode
 
         try:
             if mode == "sandbox_exec" or (mode == "auto" and complexity_level == ComplexityLevel.L4_ADVANCED):
@@ -174,7 +184,7 @@ class RunVerifier:
 
         sandbox_outputs: list[str] = []
         sandbox_passed = True
-        timeout = get_runtime_config().verifier_max_sandbox_timeout_seconds
+        timeout = self._sandbox_timeout
         for i, code in enumerate(code_blocks[:3]):
             try:
                 output = await self._sandbox.execute_python(code, timeout=timeout)

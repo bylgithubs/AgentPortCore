@@ -44,18 +44,6 @@ class BoundedCollaborationConfig:
         }
     )
 
-    @classmethod
-    def from_runtime_config(cls) -> BoundedCollaborationConfig:
-        from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
-
-        cfg = get_runtime_config()
-        return cls(
-            max_collaborators=cfg.collaboration_max_collaborators,
-            max_debate_rounds=cfg.collaboration_max_debate_rounds,
-            consensus_threshold=cfg.collaboration_consensus_threshold,
-            min_collaborators_for_consensus=cfg.collaboration_min_for_consensus,
-        )
-
 
 @dataclass
 class BoundedCollaborator:

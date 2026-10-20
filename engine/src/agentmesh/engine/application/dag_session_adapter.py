@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from agentmesh.contracts.dag_session import DagSessionPort
-from agentmesh.orchestrator.builder import BuildPlanInput, ComplexityLevel, DagPlanBuilder
-from agentmesh.orchestrator.entities import DagPlan, DagSession
+from agentmesh.engine.domain.entities.dag import DagPlan, DagSession
+from agentmesh.engine.domain.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
+from agentmesh.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 
 class DagSessionAdapter(DagSessionPort):

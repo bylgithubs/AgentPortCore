@@ -35,17 +35,3 @@ class RuntimeConfigPort(Protocol):
     def agent_market_enabled(self) -> bool: ...
     @property
     def agent_market_flush_interval_seconds(self) -> int: ...
-
-
-_provider: RuntimeConfigPort | None = None
-
-
-def get_runtime_config() -> RuntimeConfigPort:
-    if _provider is None:
-        raise RuntimeError("RuntimeConfigPort not initialized — call set_runtime_config() from application layer first")
-    return _provider
-
-
-def set_runtime_config(provider: RuntimeConfigPort) -> None:
-    global _provider
-    _provider = provider

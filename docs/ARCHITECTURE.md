@@ -11,10 +11,14 @@
 │ Layer 4: Apps (产品)                                            │
 │  product_a / product_b / admin_console (仅依赖 contracts)       │
 ├─────────────────────────────────────────────────────────────────┤
-│ Layer 3: Orchestrator (编排)                                    │
-│  DAG Wave / BoundedCollaboration / Replanner / Federation       │
+│ Layer 3: Orchestrator (Engine Facade — 向后兼容 re-export 层)   │
+│  DagNode/Plan/Session → engine.entities                         │
+│  DagPlanBuilder → engine.domain.services                        │
+│  DagExecutor/Replanner/FederationRouter → engine.application/services │
+│  BoundedCollaborationOrchestrator → engine.domain.services      │
 ├─────────────────────────────────────────────────────────────────┤
 │ Layer 2: Engine (执行内核)                                      │
+│  domain (六边形内核) + application (DI 入口 + use_cases)         │
 │  CAS Lease / Run FSM / PG LISTEN/NOTIFY / LangGraph / Knowledge │
 ├─────────────────────────────────────────────────────────────────┤
 │ Layer 1: Contracts + Shared (协议 + 基础管道)                    │
@@ -44,18 +48,26 @@
 
 ```
 engine/src/agentmesh/engine/
-├── domain/                    # 纯领域层（零外部依赖）
+├── domain/                    # 纯领域层（零外部依赖 — 仅标准库 + typing）
 │   ├── entities/              #   DagPlan / DagSession / Run / ContentBlock
-│   ├── ports/                 #   LeaseManagerPort / RunRepositoryPort / EventBusPort
-│   ├── services/              #   DagPlanBuilder / BoundedCollaboration / UnifiedReconciler
-│   └── value_objects/
+│   ├── ports/                 #   LeaseManagerPort / RunRepositoryPort / EventBusPort (Protocol 定义)
+│   ├── services/              #   DagPlanBuilder / BoundedCollaboration / UnifiedReconciler / Replanner / FederationRouter
+│   ├── value_objects/
+│   └── null_logger.py         #   默认空实现（ports 放 Protocol，默认实现放 domain 根）
 ├── application/
+│   ├── run_service.py         #   RunApplicationService (推荐 DI 入口 — 21 port dataclass)
+│   ├── runtime_config.py      #   RuntimeConfig singleton（从 domain/ports 移到此处）
+│   ├── dag_executor.py        #   DagExecutor（从 orchestrator 迁回 engine）
+│   ├── dag_session_adapter.py #   DagSessionPort 实现
+│   ├── collaboration_adapter.py # CollaborationPort 实现
 │   └── use_cases/             #   Run orchestration flows
-├── infrastructure/            # 适配器层（实现 domain ports）
+├── infrastructure/            # 适配器层（实现 domain ports，可依赖三方库）
 │   ├── postgres/              #   CAS Lease / RunRepository / SQLAlchemy
 │   ├── event_bus/             #   PG LISTEN/NOTIFY 事件流
 │   ├── knowledge/             #   RAG 全管道
 │   ├── llm_gateway/           #   多 Provider LLM 网关
+│   ├── langgraph/             #   GraphRegistry (LangGraph StateGraph 注册中心)
+│   ├── federation/            #   联邦网关
 │   ├── sandbox/               #   安全沙箱管理器
 │   └── ...
 ├── server/                    # Control Plane (FastAPI)
@@ -64,10 +76,11 @@ engine/src/agentmesh/engine/
 
 ### 依赖规则
 
-1. `domain` → 零外部依赖，只定义 Protocol
-2. `infrastructure` → 实现 `domain.ports`，可依赖三方库
-3. `application` → 编排 domain services，依赖 domain
-4. Layer4 apps → 仅依赖 `contracts.EnginePort`，禁止 import 引擎实现
+1. **domain** → 零外部依赖（仅标准库 + typing）。禁止 import loguru / tenacity / pydantic 等三方库。RuntimeConfig singleton 已移至 application 层，domain 仅通过构造参数注入配置值
+2. **domain.ports** → 仅 Protocol 定义（纯接口）。默认实现（如 NullLogger）放在 domain 根目录而非 ports 目录
+3. **infrastructure** → 实现 `domain.ports`，可依赖三方库。禁止 import application 层
+4. **application** → 编排 domain services + 持有 singleton runtime_config / RunApplicationService。依赖 domain，被 infrastructure 通过 ports 协议解耦
+5. Layer4 apps → 仅依赖 `contracts.EnginePort`，禁止 import 引擎实现。orchestrator re-export façade 提供向后兼容
 
 ---
 
@@ -137,6 +150,36 @@ def build_waves(dag: DagPlan) -> list[list[Node]]:
 2. **Checkpoint 中断** → 从断点恢复
 3. **Ingest 队列卡壳** → 重新触发
 
+### 3.6 RunApplicationService 依赖注入入口
+
+```python
+@dataclass
+class RunApplicationService:
+    run_repository: RunRepositoryPort | None = None
+    llm_gateway: LLMGatewayPort | None = None
+    event_bus: EventBusPort | None = None
+    # ... 共 21 个 port 字段
+    
+    def ensure(self) -> "RunApplicationService":
+        """桥接到 deps.py，渐进式迁移"""
+```
+
+- **推荐做法**：用构造注入或 `deps.ensure()` 自动桥接
+- **渐进迁移**：老代码 `from deps import xxx` 仍可工作，但新代码应通过 Service 类获取
+
+### 3.7 LangGraph 实际使用方式
+
+当前 LangGraph (v1.2.x) 用于 **Agent runtime 层**：
+
+| LangGraph 组件 | 用途 |
+|---------------|------|
+| `create_react_agent` | ChatbotAgent / SubAgent 构建 Agent Runtime |
+| `StateGraph` / `CompiledStateGraph` | Agent 图注册中心缓存（GraphRegistry） |
+| `AsyncPostgresSaver` | Run checkpoint 持久化 |
+| `InMemorySaver` / `InMemoryStore` | 开发/测试降级 |
+
+**DAG 编排层（DagPlanBuilder + DagExecutor）当前为自研实现**（Kahn 拓扑排序 + Wave 并行），尚未用 LangGraph StateGraph 替代。LangGraph 提供的 `add_node` / `add_edge` / `add_conditional_edges` 能力可作为候选方案替换自研 DAG，但目前自研版本与 CAS Lease 调度器耦合更紧密。
+
 ---
 
 ## 4. 协议栈
@@ -192,15 +235,18 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 ---
 
-## 6. 技术栈
+## 6. 技术栈（实际已安装版本）
 
-| 域 | 选型 |
-|----|------|
-| 语言 | Python 3.13+ / TypeScript |
-| 后端框架 | FastAPI + LangGraph + Deep Agents |
-| 数据库 | PostgreSQL 16 + pgvector |
-| ORM | SQLAlchemy 2.0 async |
-| 包管理 | uv workspace (backend) / pnpm workspaces (frontend) |
-| 异步 | asyncpg / httpx / sse-starlette |
-| 可观测性 | OpenTelemetry / Prometheus |
-| 前端 | Vue 3 + Element Plus + Pinia |
+| 域 | 选型 | 已安装版本 |
+|----|------|-----------|
+| 语言 | Python 3.13+ / TypeScript | Python 3.14 / TS 5.6.3 |
+| 后端框架 | FastAPI + LangGraph + LangChain | FastAPI 0.115 / LangGraph 1.2.16 / LangChain 1.3 |
+| 数据库 | PostgreSQL 16 + pgvector | pgvector 0.3 |
+| ORM | SQLAlchemy 2.0 async | 2.0 |
+| 包管理 | uv workspace (backend) / pnpm workspaces (frontend) | uv 最新 / pnpm 最新 |
+| 异步 | asyncpg / httpx / sse-starlette | asyncpg 0.30 / httpx 0.27 |
+| Agent SDK | MCP / A2A / Deep Agents | MCP 1.30 |
+| 可观测性 | OpenTelemetry / Prometheus | - |
+| 前端 | Vue 3 + Element Plus + Pinia | Vue 3.5.13 |
+
+> **Deep Agents**：pyproject.toml 中声明但代码层尚未集成，为预留多 Agent 联邦扩展能力

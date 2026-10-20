@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from loguru import logger
+import logging
+
+_log = logging.getLogger(__name__)
 
 
 class UnifiedReconciler:
@@ -26,7 +28,7 @@ class UnifiedReconciler:
                             error_message="CAS lease expired, reconciler force-terminated",
                         )
                         summary["lease_expired"] += 1
-                        logger.warning(f"Reconciler: lease expired → force-terminated run={run_id}")
+                        _log.warning("Reconciler: lease expired -> force-terminated run=%s", run_id)
                     except Exception as e:
                         summary["errors"].append(f"lease:{run_id}:{e}")
 
@@ -38,17 +40,16 @@ class UnifiedReconciler:
                         if self._lease_mgr and hasattr(self._lease_mgr, "release_lease"):
                             await self._lease_mgr.release_lease(run_id, worker_id="reconciler")
                         summary["checkpoint_interrupted"] += 1
-                        logger.warning(f"Reconciler: checkpoint interrupted → run={run_id}")
+                        _log.warning("Reconciler: checkpoint interrupted -> run=%s", run_id)
                     except Exception as e:
                         summary["errors"].append(f"checkpoint:{run_id}:{e}")
 
         except Exception as top:
             summary["errors"].append(f"top-level:{top}")
-            logger.error(f"Reconciler run error: {top}")
+            _log.error("Reconciler run error: %s", top)
 
-        logger.info(
-            f"UnifiedReconciler done: lease_expired={summary['lease_expired']} "
-            f"checkpoint_interrupted={summary['checkpoint_interrupted']} "
-            f"errors={len(summary['errors'])}"
+        _log.info(
+            "UnifiedReconciler done: lease_expired=%d checkpoint_interrupted=%d errors=%d",
+            summary["lease_expired"], summary["checkpoint_interrupted"], len(summary["errors"]),
         )
         return summary

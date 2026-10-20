@@ -8,8 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.null_logger import NullLogger
-from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
+from agentmesh.engine.domain.null_logger import NullLogger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -375,20 +374,34 @@ class _LegacyEvalEngine:
     """兼容原 three_layer_eval.eval_engine 接口的统一实现。
 
     底层委托 EvaluationSuite，暴露全局状态管理 + 三层加权聚合。
+
+    配置通过构造参数注入，不再依赖全局 runtime_config singleton。
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        eval_l1_enabled: bool = True,
+        eval_l2_enabled: bool = True,
+        eval_weight_l1: float = 0.3,
+        eval_weight_l2: float = 0.4,
+        eval_weight_l3: float = 0.3,
+    ) -> None:
         self._logger: LoggerPort = NullLogger()
         self._rule_overrides: dict[str, list[str]] = {}
         self._run_evaluations: dict[str, list[JudgeEvalResult]] = {}
+        self._eval_l1_enabled = eval_l1_enabled
+        self._eval_l2_enabled = eval_l2_enabled
+        self._eval_weight_l1 = eval_weight_l1
+        self._eval_weight_l2 = eval_weight_l2
+        self._eval_weight_l3 = eval_weight_l3
 
     @property
     def _weights(self) -> dict[EvalLevel, float]:
-        cfg = get_runtime_config()
         return {
-            EvalLevel.L1_RULE_BASED: cfg.eval_aggregate_weight_l1,
-            EvalLevel.L2_LLM_JUDGE: cfg.eval_aggregate_weight_l2,
-            EvalLevel.L3_HITL_REVIEW: cfg.eval_aggregate_weight_l3,
+            EvalLevel.L1_RULE_BASED: self._eval_weight_l1,
+            EvalLevel.L2_LLM_JUDGE: self._eval_weight_l2,
+            EvalLevel.L3_HITL_REVIEW: self._eval_weight_l3,
         }
 
     def set_logger(self, logger: LoggerPort) -> None:
@@ -406,14 +419,13 @@ class _LegacyEvalEngine:
         step_traces: list[dict[str, Any]] | None = None,
         complexity: str = "L3",
     ) -> list[JudgeEvalResult]:
-        cfg = get_runtime_config()
         results: list[JudgeEvalResult] = []
 
-        if cfg.eval_l1_enabled:
+        if self._eval_l1_enabled:
             l1 = self._l1_rule_based(run_id, query, result)
             results.append(l1)
 
-        if cfg.eval_l2_enabled and complexity in ("L3", "L4"):
+        if self._eval_l2_enabled and complexity in ("L3", "L4"):
             try:
                 l2 = await self._l2_llm_judge(run_id, query, result, step_traces)
                 results.append(l2)

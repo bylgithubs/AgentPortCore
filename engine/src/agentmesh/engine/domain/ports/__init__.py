@@ -30,7 +30,7 @@ from agentmesh.engine.domain.ports.rate_limiter import RateLimiterPort
 from agentmesh.engine.domain.ports.reranker import RerankerPort
 from agentmesh.engine.domain.ports.run_repository import RunRepositoryPort
 from agentmesh.engine.domain.ports.run_service import RunServicePort
-from agentmesh.engine.domain.ports.runtime_config import RuntimeConfigPort, get_runtime_config, set_runtime_config
+from agentmesh.engine.domain.ports.runtime_config import RuntimeConfigPort
 from agentmesh.engine.domain.ports.sandbox import SandboxPort
 from agentmesh.engine.domain.ports.scheduler import SchedulerPort
 from agentmesh.engine.domain.ports.security_gateway import SecurityGatewayPort
@@ -86,7 +86,5 @@ __all__ = [
     "VectorFilterOp",
     "VectorHit",
     "VectorStorePort",
-    "get_runtime_config",
-    "set_runtime_config",
     "validate_filters",
 ]

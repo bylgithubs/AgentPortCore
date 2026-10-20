@@ -3,6 +3,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+def _consume_coroutine(coro):
+    try:
+        coro.close()
+    except Exception:
+        pass
+    return MagicMock()
+
+
 @pytest.mark.asyncio
 async def test_submit_reindex_kb_not_found():
     from agentmesh.engine.infrastructure.knowledge import reindex
@@ -35,7 +43,7 @@ async def test_submit_reindex_success_with_model_change():
     with (
         patch("agentmesh.engine.infrastructure.postgres.database.db_manager") as mock_dm,
         patch("agentmesh.engine.infrastructure.postgres.models.KnowledgeReindexTask") as mock_task_cls,
-        patch("asyncio.create_task") as mock_create_task,
+        patch("asyncio.create_task", side_effect=_consume_coroutine) as mock_create_task,
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1", new_embedding_model="new-model")
@@ -67,7 +75,7 @@ async def test_submit_reindex_success_no_model_change():
     with (
         patch("agentmesh.engine.infrastructure.postgres.database.db_manager") as mock_dm,
         patch("agentmesh.engine.infrastructure.postgres.models.KnowledgeReindexTask"),
-        patch("asyncio.create_task"),
+        patch("asyncio.create_task", side_effect=_consume_coroutine),
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1")

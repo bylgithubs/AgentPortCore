@@ -1,17 +1,17 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
-
-from loguru import logger
 
 if TYPE_CHECKING:
     from agentmesh.contracts.collaboration import CollaborationPort
 
 
 class CollaborationEngine:
-    def __init__(self, collaboration: CollaborationPort | None = None):
+    def __init__(self, collaboration: CollaborationPort | None = None, logger: logging.Logger | None = None) -> None:
         self._collaboration = collaboration
         self._initialized = False
+        self._logger = logger or logging.getLogger(__name__)
 
     def bind(self, collaboration: CollaborationPort) -> None:
         self._collaboration = collaboration
@@ -21,7 +21,7 @@ class CollaborationEngine:
             raise RuntimeError("CollaborationEngine: bind a CollaborationPort first")
         self._collaboration.init(collaborator_slugs, roles)
         self._initialized = True
-        logger.info(f"CollaborationEngine init: {len(collaborator_slugs)} collaborators")
+        self._logger.info("CollaborationEngine init: %d collaborators", len(collaborator_slugs))
 
     async def propose(self, proposals: list[dict[str, str]]) -> None:
         if self._collaboration is None:
@@ -37,7 +37,7 @@ class CollaborationEngine:
         if self._collaboration is None:
             raise RuntimeError("CollaborationEngine not bound")
         consensus = await self._collaboration.vote(votes)
-        logger.info(f"CollaborationEngine consensus={consensus:.3f}")
+        self._logger.info("CollaborationEngine consensus=%.3f", consensus)
         return consensus
 
     def has_consensus(self) -> bool:
@@ -45,3 +45,6 @@ class CollaborationEngine:
 
     def best_proposal(self):
         return self._collaboration.best_proposal() if self._collaboration else None
+
+
+__all__ = ["CollaborationEngine"]

@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.null_logger import NullLogger
+from agentmesh.engine.domain.null_logger import NullLogger
 
 if TYPE_CHECKING:
     from agentmesh.engine.domain.ports.logger import LoggerPort

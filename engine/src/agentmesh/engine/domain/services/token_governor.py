@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from loguru import logger
-
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -67,10 +68,9 @@ class TokenGovernor:
             budget = self.create_budget(run_id)
 
         if budget.would_exceed(category, estimated_tokens):
-            logger.warning(
-                f"TokenGovernor REJECT run={run_id} cat={category} "
-                f"need={estimated_tokens} remaining={budget.remaining} "
-                f"cat_budget={budget.category_budget(category)}"
+            _log.warning(
+                "TokenGovernor REJECT run=%s cat=%s need=%d remaining=%d cat_budget=%d",
+                run_id, category, estimated_tokens, budget.remaining, budget.category_budget(category),
             )
             return False, 0
 
@@ -85,7 +85,7 @@ class TokenGovernor:
         async for chunk in token_iter:
             chunk_tokens = max(1, len(chunk) // 4)
             if budget.would_exceed(category, chunk_tokens):
-                logger.warning(f"TokenGovernor stream cut run={run_id} cat={category}")
+                _log.warning("TokenGovernor stream cut run=%s cat=%s", run_id, category)
                 break
             budget.consume(category, chunk_tokens)
             yield chunk

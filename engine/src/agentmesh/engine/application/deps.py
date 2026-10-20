@@ -81,7 +81,7 @@ def init_deps() -> None:
 
         from agentmesh.engine.agents.registry import agent_registry as _unified_agent_registry
         from agentmesh.engine.config.settings import get_settings as _get_settings
-        from agentmesh.engine.domain.ports.runtime_config import set_runtime_config as _set_runtime_config
+        from agentmesh.engine.application.runtime_config import set_runtime_config as _set_runtime_config
         from agentmesh.engine.infrastructure import PostgresRunRepository, get_llm_gateway
         from agentmesh.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _inf_scheduler
         from agentmesh.engine.infrastructure.embeddings.adapter import get_embeddings_adapter

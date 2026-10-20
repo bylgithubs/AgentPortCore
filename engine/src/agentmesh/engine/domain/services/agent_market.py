@@ -4,8 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.domain.ports.null_logger import NullLogger
-from agentmesh.engine.domain.ports.runtime_config import get_runtime_config
+from agentmesh.engine.domain.null_logger import NullLogger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,6 +27,8 @@ class AgentMarket:
 
     通过 provider 回调注入 AgentRegistryPort 和 AgentStatsRepositoryPort，
     避免 domain 层跨层导入。统计数据支持 PostgreSQL 持久化 + 启动时恢复。
+
+    配置通过构造参数注入：flush_interval_seconds / agent_market_enabled。
     """
 
     _logger: LoggerPort = field(default_factory=NullLogger)
@@ -35,6 +36,8 @@ class AgentMarket:
     _registry_provider: Callable[[], AgentRegistryPort | None] | None = None
     _stats_repo_provider: Callable[[], AgentStatsRepositoryPort | None] | None = None
     _flush_task: asyncio.Task | None = None
+    _flush_interval_seconds: int = 60
+    _agent_market_enabled: bool = False
 
     def set_registry_provider(self, provider: Callable[[], AgentRegistryPort | None]) -> None:
         self._registry_provider = provider
@@ -74,8 +77,7 @@ class AgentMarket:
         await self._flush_now()
 
     async def _flush_loop(self) -> None:
-        cfg = get_runtime_config()
-        interval = cfg.agent_market_flush_interval_seconds
+        interval = self._flush_interval_seconds
         try:
             while True:
                 await asyncio.sleep(interval)
@@ -128,7 +130,6 @@ class AgentMarket:
         return {k: dict(v) for k, v in self._agent_stats.items()}
 
     async def get_candidates(self, required_capabilities: list[str], top_k: int = 3) -> list[AgentMarketCandidate]:
-        get_runtime_config()
         candidates = []
         agent_infos = await self._discover_agents(required_capabilities)
         for agent_info in agent_infos:
@@ -161,8 +162,7 @@ class AgentMarket:
         return candidates[:top_k]
 
     async def plan_dynamic_dag(self, query: str, required_capabilities: list[str]) -> list[str]:
-        cfg = get_runtime_config()
-        if not cfg.agent_market_enabled:
+        if not self._agent_market_enabled:
             return ["ChatbotAgent"]
 
         candidates = await self.get_candidates(required_capabilities, top_k=4)
