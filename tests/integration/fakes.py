@@ -37,15 +37,42 @@ class DictRunRepository:
             data.setdefault("created_at", _now())
             self._runs[str(rid)] = data
 
-    async def acquire_lease(self, run_id: str, worker_id: str) -> bool:
+    async def acquire_lease(self, run_id: str, worker_id: str, lease_timeout_s: int = 60) -> bool:
         with self._lock:
             data = self._runs.get(run_id)
-            if data is None or data["status"] != "queued":
+            if data is None:
                 return False
-            data["status"] = "running"
-            data["owner_worker_id"] = worker_id
-            data["started_at"] = _now()
-            return True
+            if data["status"] == "queued":
+                data["status"] = "running"
+                data["owner_worker_id"] = worker_id
+                data["lease_expires_at"] = time.time() + lease_timeout_s
+                data["started_at"] = _now()
+                return True
+            if data["status"] == "running":
+                expires = data.get("lease_expires_at", 0)
+                if expires < time.time():
+                    data["owner_worker_id"] = worker_id
+                    data["lease_expires_at"] = time.time() + lease_timeout_s
+                    data["stale_reclaimed"] = True
+                    return True
+                return False
+            return False
+
+    async def find_by_id(self, run_id: str) -> dict | None:
+        with self._lock:
+            data = self._runs.get(run_id)
+            return dict(data) if data else None
+
+    async def list_by_tenant(self, tenant_id: str, limit: int = 100) -> list[dict]:
+        with self._lock:
+            all_runs = [dict(r) for r in self._runs.values() if r.get("tenant_id") == tenant_id]
+            return all_runs[:limit]
+
+    def _force_stale_lease(self, run_id: str) -> None:
+        with self._lock:
+            data = self._runs.get(run_id)
+            if data:
+                data["lease_expires_at"] = 0
 
     async def release_lease(self, run_id: str, worker_id: str) -> None:
         with self._lock:

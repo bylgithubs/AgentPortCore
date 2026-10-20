@@ -41,6 +41,9 @@ PG_CONTAINER := agentmesh-postgres
 # ── 默认目标 ─────────────────────────────────────────────────────────
 .DEFAULT_GOAL := help
 .PHONY: help init init-backend init-frontend postgres-up postgres-down \
+  helm-lint helm-template helm-install helm-uninstall k8s-crds \
+  load-test benchmark-cp benchmark-scheduler benchmark-sandbox \
+  docker-build docker-push pre-commit-install pre-commit-run chaos-test \
         postgres-nuke migrate backend-api backend-worker backend-all \
         backend-kill mcp-server-start mcp-tools-list \
         frontend frontend-gateway frontend-build dev \
@@ -236,3 +239,181 @@ check: ## Ruff check + format --check (CI gate)
 	uv run ruff check . && uv run ruff format --check . && echo "ALL GOOD"
 
 verify: check test ## 预提交全量验证 (ruff + pytest)
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十一、Helm / K8s
+# ═══════════════════════════════════════════════════════════════════════
+helm-lint: ## Helm Chart lint 验证
+	helm lint deploy/helm/agentmesh --set database.password=lint_secret
+
+helm-template: ## Helm Chart 渲染 (dry-run)
+	helm template agentmesh deploy/helm/agentmesh --set database.password=dev_password | head -80
+
+helm-install: postgres-up migrate ## Helm install (本地 minikube/kind)
+	helm install agentmesh deploy/helm/agentmesh \
+		--namespace agentmesh --create-namespace \
+		--set database.host=host.docker.internal \
+		--set database.password=agentmesh \
+		--set api.replicaCount=1 --set worker.replicaCount=1
+
+helm-uninstall: ## Helm uninstall
+	helm uninstall agentmesh -n agentmesh 2>/dev/null || true
+
+k8s-crds: ## Apply AgentMesh CRDs
+	kubectl apply -f deploy/k8s/crds/
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十二、Benchmarks / Load Test
+# ═══════════════════════════════════════════════════════════════════════
+load-test: benchmark-cp benchmark-scheduler benchmark-sandbox ## 全量性能基准测试汇总
+
+benchmark-cp: ## Delta Checkpoint 压缩率基准
+	@echo "$(CYAN)▶ checkpoint_delta_bench$(RESET)"
+	uv run python tests/benchmarks/checkpoint_delta_bench.py
+
+benchmark-scheduler: ## Scheduler 调度吞吐量基准
+	@echo "$(CYAN)▶ scheduler_bench$(RESET)"
+	uv run python tests/benchmarks/scheduler_bench.py
+
+benchmark-sandbox: ## Sandbox 并发压力测试
+	@echo "$(CYAN)▶ sandbox_stress_test$(RESET)"
+	uv run python tests/benchmarks/sandbox_stress_test.py
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十三、Docker
+# ═══════════════════════════════════════════════════════════════════════
+docker-build: ## Build API + Worker images (多阶段 uv sync)
+	docker build -f engine/Dockerfile.api -t agentmesh/api:local .
+	docker build -f engine/Dockerfile.worker -t agentmesh/worker:local .
+
+docker-push: ## Push 到 registry (需先 docker login)
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentmesh/api:latest
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentmesh/worker:latest
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十四、Pre-commit
+# ═══════════════════════════════════════════════════════════════════════
+pre-commit-install: ## Install pre-commit hooks
+	pip install pre-commit --quiet
+	pre-commit install
+
+pre-commit-run: ## Run pre-commit hooks on all files
+	pre-commit run --all-files
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十五、Chaos / Failover
+# ═══════════════════════════════════════════════════════════════════════
+chaos-test: ## Run CAS lease failover + worker crash simulation tests
+	uv run pytest tests/integration/ -k "failover or chaos or lease" -v --tb=short
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十六、Observability 栈
+# ═══════════════════════════════════════════════════════════════════════
+obs-up: ## 启动 Prometheus + Grafana + Tempo + OTel Collector
+	cd deploy/observability && docker compose up -d
+
+obs-down: ## 关闭 observability 栈
+	cd deploy/observability && docker compose down
+
+obs-logs: ## 查看 observability 日志
+	cd deploy/observability && docker compose logs -f
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十七、OpenAPI
+# ═══════════════════════════════════════════════════════════════════════
+openapi-gen: ## 从 FastAPI 自动生成 OpenAPI spec 到 docs/openapi.json
+	uv run python scripts/generate_openapi.py
+
+openapi-check: ## CI 校验 OpenAPI spec 是否变更
+	uv run python scripts/generate_openapi.py --check
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十八、DB Migrations (Alembic)
+# ═══════════════════════════════════════════════════════════════════════
+migration-up: ## Apply all pending migrations to head
+	uv run python -c "import asyncio; from agentmesh.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_up())"
+
+migration-down: ## Rollback one migration
+	uv run python -c "import asyncio; from agentmesh.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_down())"
+
+migration-head: ## Show current migration version
+	uv run python -c "import asyncio; from agentmesh.engine.infrastructure.postgres.database import Database; asyncio.run(Database.show_migration_head())"
+
+migration-check: ## CI: verify no empty pass-only migrations exist
+	uv run python scripts/check_migrations.py
+
+migration-downgrade-all: ## Reset DB (all migrations down)
+	uv run python -c "import asyncio; from agentmesh.engine.infrastructure.postgres.database import Database; asyncio.run(Database.reset_all_migrations())"
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十九、Docker Compose (两套部署方案 — 补全)
+# ═══════════════════════════════════════════════════════════════════════
+dev-up: ## Full stack docker compose (API + Worker + Postgres + Grafana + Tempo)
+	docker compose up -d --build
+	@echo ""
+	@echo "  ┌─────────────────────────────────────┐"
+	@echo "  │ AgentMesh dev stack is UP!         │"
+	@echo "  ├─────────────────────────────────────┤"
+	@echo "  │  API:       http://localhost:5050   │"
+	@echo "  │  Worker:    http://localhost:5051   │"
+	@echo "  │  Grafana:   http://localhost:3000   │"
+	@echo "  │  Tempo:     http://localhost:3200   │"
+	@echo "  │  Prometheus:http://localhost:9090   │"
+	@echo "  │  AlertMgr:  http://localhost:9093   │"
+	@echo "  └─────────────────────────────────────┘"
+
+dev-down: ## Full stack docker compose down
+	docker compose down --remove-orphans
+
+dev-lite-up: ## Lite stack (just Postgres + API + Worker, no obs)
+	docker compose -f docker-compose.dev.yml up -d --build
+
+dev-lite-down:
+	docker compose -f docker-compose.dev.yml down --remove-orphans
+
+dev-logs: ## Tail all container logs
+	docker compose logs -f --tail=100
+
+dev-logs-api:
+	docker compose logs -f agentmesh-api --tail=100
+
+dev-logs-worker:
+	docker compose logs -f agentmesh-worker --tail=100
+
+dev-status: ## ps + health check summary
+	docker compose ps
+	@echo ""
+	@echo "Health checks:"
+	-curl -sf http://localhost:5050/health && echo "  API:   ✅ UP" || echo "  API:   ❌ DOWN"
+	-curl -sf http://localhost:5051/health && echo "  Worker:✅ UP" || echo "  Worker:❌ DOWN"
+	-curl -sf http://localhost:3000/api/health && echo "  Grafana:✅ UP" || echo "  Grafana:❌ DOWN"
+
+dev-restart: ## Restart API + Worker (keeps Postgres + Grafana)
+	docker compose restart agentmesh-api agentmesh-worker
+
+dev-db-shell: ## Postgres interactive shell
+	docker compose exec postgres psql -U agentmesh -d agentmesh
+
+dev-db-reset: ## ⚠️  Reset DB (volume wipe)
+	docker compose down -v && docker compose up -d postgres
+	@echo "DB wiped. Run 'make migration-up' or 'make dev-up' to re-init."
+
+# ═══════════════════════════════════════════════════════════════════════
+#  二十、Postgres Backup / Restore
+# ═══════════════════════════════════════════════════════════════════════
+db-backup: ## pg_dump (docker) → backups/agentmesh-YYYYMMDD-HHMMSS.sql
+	@mkdir -p backups
+	docker compose exec -T postgres pg_dump -U agentmesh agentmesh > backups/agentmesh-$$(date +%Y%m%d-%H%M%S).sql
+	@echo "Backup saved to backups/"
+
+db-restore: ## pg_restore from backups/<file>.sql
+	@if [ -z "$(BACKUP_FILE)" ]; then echo "Usage: make db-restore BACKUP_FILE=backups/xxx.sql"; exit 1; fi
+	docker compose exec -T postgres psql -U agentmesh -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+	cat $(BACKUP_FILE) | docker compose exec -T postgres psql -U agentmesh -d agentmesh
+	@echo "Restored from $(BACKUP_FILE)"
+
+db-snapshot: ## pg_dump custom format (compressed, parallel)
+	@mkdir -p backups
+	docker compose exec -T postgres pg_dump -U agentmesh -Fc -f /tmp/agentmesh.backup agentmesh
+	docker compose cp postgres:/tmp/agentmesh.backup backups/agentmesh-$$(date +%Y%m%d-%H%M%S).backup
+	@echo "Custom-format snapshot saved to backups/"

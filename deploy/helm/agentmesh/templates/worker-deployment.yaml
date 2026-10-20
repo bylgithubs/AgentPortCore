@@ -30,10 +30,10 @@ spec:
         - name: {{ .Chart.Name }}-worker
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["uvicorn"]
-          args: ["agentmesh.engine.worker.main:app", "--host", "0.0.0.0", "--port", "{{ .Values.app.workerPort }}"]
+          image: "{{ .Values.image.worker.repository }}:{{ .Values.image.worker.tag }}"
+          imagePullPolicy: {{ .Values.image.worker.pullPolicy }}
+          command: ["python"]
+          args: ["-m", "agentmesh.engine.worker.main"]
           env:
 {{- include "agentmesh.env" . | nindent 12 }}
           ports:

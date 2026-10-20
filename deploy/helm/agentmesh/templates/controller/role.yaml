@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "agentmesh.fullname" . }}-controller
+  labels:
+    {{- include "agentmesh.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["agentmesh.io"]
+    resources:
+      - agentruns
+      - agentruns/status
+      - agentflows
+      - agentflows/status
+      - agenttenants
+      - agenttenants/status
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - secrets
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]

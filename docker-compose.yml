@@ -6,74 +6,90 @@ services:
       POSTGRES_USER: agentmesh
       POSTGRES_PASSWORD: agentmesh
     ports:
-    - 5432:5432
+      - "5432:5432"
     volumes:
-    - pgdata:/var/lib/postgresql/data
-    - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
     healthcheck:
-      test:
-      - CMD-SHELL
-      - pg_isready -U agentmesh
+      test: ["CMD-SHELL", "pg_isready -U agentmesh"]
       interval: 5s
       timeout: 5s
       retries: 5
     restart: always
+
+  migration-runner:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile.api
+    environment:
+      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
+    command:
+      - python
+      - -c
+      - |
+        import asyncio
+        from agentmesh.engine.infrastructure.postgres.database import Database
+        asyncio.run(Database.run_migrations_up())
+        print("=== ALL MIGRATIONS APPLIED SUCCESSFULLY ===")
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   agentmesh-api:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
+    env_file:
+      - .env
     environment:
       AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
       AGENTMESH_PROCESS_ROLE: api
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: api-1
-      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
-      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
-      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
-      AGENTMESH_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     ports:
-    - 5050:5050
+      - "5050:5050"
     depends_on:
       postgres:
         condition: service_healthy
+      migration-runner:
+        condition: service_completed_successfully
     healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -f http://localhost:5050/health || exit 1
+      test: ["CMD-SHELL", "curl -f http://localhost:5050/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
     restart: on-failure:3
+
   agentmesh-worker:
     build:
       context: .
       dockerfile: engine/Dockerfile.worker
+    env_file:
+      - .env
     environment:
       AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@postgres/agentmesh
       AGENTMESH_PROCESS_ROLE: worker
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: worker-1
-      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
-      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
-      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
-      AGENTMESH_LLM_BASE_URL: ${AGENTMESH_LLM_BASE_URL}
     depends_on:
       postgres:
         condition: service_healthy
+      migration-runner:
+        condition: service_completed_successfully
       agentmesh-api:
         condition: service_healthy
     healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -f http://localhost:5051/health || exit 1
+      test: ["CMD-SHELL", "curl -f http://localhost:5051/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
     restart: on-failure:3
+
   product-a:
     build:
       context: .
@@ -86,21 +102,14 @@ services:
       AGENTMESH_ENGINES_MAP: '{"agentmesh":"http://agentmesh-api:5050"}'
       AGENTMESH_DEFAULT_ENGINE_SLUG: agentmesh
     ports:
-    - 8080:8080
+      - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
       agentmesh-api:
         condition: service_healthy
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -f http://localhost:8080/health || exit 1
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
     restart: on-failure:3
+
   frontend:
     build:
       context: ./frontend
@@ -109,61 +118,83 @@ services:
       ENGINE_UPSTREAM: agentmesh-api:5050
       PRODUCT_UPSTREAM: product-a:8080
     ports:
-    - 80:80
+      - "80:80"
     depends_on:
       agentmesh-api:
         condition: service_healthy
       product-a:
         condition: service_healthy
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -f http://localhost/ || exit 1
-      interval: 15s
-      timeout: 5s
-      retries: 3
     restart: on-failure:3
+
   prometheus:
     image: prom/prometheus:v2.54
     ports:
-    - 9090:9090
+      - "9090:9090"
     volumes:
-    - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml
-    - prometheus_data:/prometheus
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alerting-rules.yml:/etc/prometheus/alerting-rules.yml:ro
+      - prometheus_data:/prometheus
     command:
-    - --config.file=/etc/prometheus/prometheus.yml
-    - --storage.tsdb.path=/prometheus
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
     depends_on:
       agentmesh-api:
         condition: service_healthy
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - wget -qO- http://localhost:9090/-/healthy || exit 1
-      interval: 15s
-      timeout: 5s
-      retries: 3
     restart: always
+
   grafana:
     image: grafana/grafana:11.6
     ports:
-    - 3000:3000
+      - "3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: agentmesh
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
-    - ./deploy/observability/grafana-dashboard.json:/var/lib/grafana/dashboards/agentmesh.json:ro
+      - ./deploy/observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./deploy/observability/grafana:/etc/grafana/provisioning/dashboards:ro
+      - grafana_data:/var/lib/grafana
     depends_on:
       prometheus:
         condition: service_healthy
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - wget -qO- http://localhost:3000/api/health || exit 1
-      interval: 15s
-      timeout: 5s
-      retries: 3
     restart: always
+
+  tempo:
+    image: grafana/tempo:latest
+    command: ["--target=all", "--storage.trace.backend=local", "--storage.trace.local.path=/var/tempo"]
+    ports:
+      - "3200:3200"
+    volumes:
+      - tempo_data:/var/tempo
+    restart: always
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./deploy/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    depends_on:
+      - tempo
+    restart: always
+
+  alertmanager:
+    image: prom/alertmanager:v0.27
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./deploy/observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    depends_on:
+      - prometheus
+    restart: always
+
 volumes:
-  pgdata: null
-  prometheus_data: null
+  pgdata:
+  prometheus_data:
+  grafana_data:
+  tempo_data:

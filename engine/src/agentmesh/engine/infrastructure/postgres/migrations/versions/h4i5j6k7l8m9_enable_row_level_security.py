@@ -1,4 +1,4 @@
-"""enable row level security on knowledge tables
+"""enable row level security on tenant-scoped tables
 
 Revision ID: h4i5j6k7l8m9
 Revises: g2h3i4j5k6l7
@@ -11,20 +11,54 @@ down_revision = "g2h3i4j5k6l7"
 branch_labels = None
 depends_on = None
 
-_KNOWLEDGE_TABLES = [
+_TENANT_TABLES = [
+    "sessions",
+    "sandbox_runs",
+    "conversations",
+    "agent_runs",
+    "messages",
+    "agent_run_steps",
+    "run_approval_requests",
+    "run_webhook_subscriptions",
+    "run_webhook_deliveries",
     "knowledge_bases",
     "knowledge_files",
     "knowledge_file_versions",
     "knowledge_chunks",
     "knowledge_chunk_versions",
+    "knowledge_base_acls",
+    "knowledge_ingest_tasks",
+    "knowledge_reindex_tasks",
     "knowledge_graph_entities",
     "knowledge_graph_relations",
+    "agent_skills",
 ]
 
 
 def upgrade() -> None:
-    pass
+    import sqlalchemy as sa
+    from alembic import op
+
+    conn = op.get_bind()
+
+    for table in _TENANT_TABLES:
+        conn.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+        conn.execute(
+            sa.text(
+                f"CREATE POLICY tenant_isolation ON {table} USING (tenant_id = current_setting('app.tenant_id', true))"
+            )
+        )
+        conn.execute(sa.text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
+
+    conn.commit()
 
 
 def downgrade() -> None:
-    pass
+    import sqlalchemy as sa
+    from alembic import op
+
+    conn = op.get_bind()
+    for table in reversed(_TENANT_TABLES):
+        conn.execute(sa.text(f"DROP POLICY IF EXISTS tenant_isolation ON {table}"))
+        conn.execute(sa.text(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY"))
+    conn.commit()

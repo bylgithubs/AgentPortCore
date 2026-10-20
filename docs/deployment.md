@@ -1,0 +1,280 @@
+# AgentMesh 生产级分布式部署 Runbook
+
+> 后端优先 · K8s Operator 模式 · CAS 租约抢占 · Helm Chart · 多租户 RLS 隔离
+
+## 一、架构总览
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    Kubernetes Cluster                   │
+│                                                         │
+│  ┌───────────────┐   ┌─────────────────────────────┐   │
+│  │   ingress-     │──▶│        API Gateway (FastAPI)│   │
+│  │   nginx / ALB │   │   replicas: 2-10 (HPA)      │   │
+│  └───────────────┘   └──────────┬──────────────────┘   │
+│                                 │                       │
+│                    x-tenant-id header                   │
+│                                 ▼                       │
+│  ┌─────────────────────────────────────────────────┐   │
+│  │         K8s Controller (watch AGENTMESH CRDs)    │   │
+│  │  AgentRun ─▶ POST /runs ─▶ CAS lease dispatch   │   │
+│  │  AgentFlow─▶ POST /flows ─▶ poll nodesStatus     │   │
+│  │  AgentTenant─▶ ConfigMap + Secret auto-create    │   │
+│  └─────────────────────────────────────────────────┘   │
+│                                                         │
+│  ┌─────────────────────────────────────────────────┐   │
+│  │   Worker Nodes × N (HPA 2-20 replicas)          │   │
+│  │   CAS acquire_lease → run executor → heartbeat   │   │
+│  └──────────────────────┬──────────────────────────┘   │
+│                         │                               │
+│  ┌──────────────────────▼──────────────────────────┐   │
+│  │        Postgres 16 (primary + replica)           │   │
+│  │   ── RLS row-level security on 20+ tables       │   │
+│  │   ── 9 Alembic migrations (all have real DDL)    │   │
+│  └─────────────────────────────────────────────────┘   │
+│                                                         │
+│  Observability: Prometheus → Grafana (+ Tempo + OTel)  │
+└─────────────────────────────────────────────────────────┘
+```
+
+## 二、前置依赖
+
+| 依赖 | 版本 | 安装命令 |
+|------|------|----------|
+| kubectl | ≥ 1.28 | `brew install kubectl` |
+| helm | ≥ 3.14 | `brew install helm` |
+| kind / minikube | kind ≥ 0.24 | `brew install kind` |
+| docker | ≥ 25 | Docker Desktop |
+| metrics-server | latest | `helm upgrade --install metrics-server bitnami/metrics-server` |
+| cert-manager | ≥ 1.14 | `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.14.0/cert-manager.yaml` |
+
+## 三、一键部署 (本地 kind)
+
+```bash
+# 1. 创建 kind 集群
+make helm-install CLUSTER=kind
+
+# 2. 等待 Pod Ready
+kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=api -n agentmesh --timeout=120s
+kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=worker -n agentmesh --timeout=120s
+
+# 3. 验证
+make helm-template           # dry-render Helm templates
+make helm-lint               # Helm Chart lint
+kubectl port-forward svc/agentmesh-api 5050:5050 -n agentmesh
+curl http://localhost:5050/health
+```
+
+## 四、API / Worker 分离部署
+
+### 4.1 API Gateway (对外暴露)
+
+```bash
+helm upgrade --install agentmesh-api deploy/helm/agentmesh \
+  --namespace agentmesh --create-namespace \
+  --set worker.replicaCount=0 \
+  --set controller.enabled=false \
+  --set autoscaling.api.enabled=true \
+  --set autoscaling.api.minReplicas=3 \
+  --set autoscaling.api.maxReplicas=20 \
+  --set ingress.enabled=true \
+  --set ingress.host=api.yourdomain.com
+```
+
+### 4.2 Worker Pool (内部)
+
+```bash
+helm upgrade --install agentmesh-worker deploy/helm/agentmesh \
+  --namespace agentmesh --create-namespace \
+  --set api.replicaCount=0 \
+  --set controller.enabled=false \
+  --set autoscaling.worker.enabled=true \
+  --set autoscaling.worker.minReplicas=5 \
+  --set autoscaling.worker.maxReplicas=50 \
+  --set autoscaling.worker.targetCPUUtilizationPercentage=75 \
+  --set nodeSelector.role=worker
+```
+
+### 4.3 Controller (单实例，watch CRDs)
+
+```bash
+helm upgrade --install agentmesh-controller deploy/helm/agentmesh \
+  --namespace agentmesh --create-namespace \
+  --set api.replicaCount=0 \
+  --set worker.replicaCount=0 \
+  --set controller.enabled=true \
+  --set controller.replicaCount=1
+```
+
+## 五、CRD 使用示例
+
+### AgentRun (触发一次 Agent 运行)
+
+```yaml
+apiVersion: agentmesh.io/v1alpha1
+kind: AgentRun
+metadata:
+  name: hello-world-001
+  namespace: agentmesh
+spec:
+  agent: openai-chat
+  tenant: demo-tenant
+  inputs:
+    message: "你好，请介绍一下自己"
+    stream: true
+---
+# Controller 自动 reconcile:
+#   ADDED  → POST /runs → CAS lease dispatch → Worker 执行
+#   status.phase: Pending → Running → Completed
+# DELETED → POST /runs/{id}/cancel
+```
+
+### AgentFlow (DAG 编排)
+
+```yaml
+apiVersion: agentmesh.io/v1alpha1
+kind: AgentFlow
+metadata:
+  name: research-pipeline
+  namespace: agentmesh
+spec:
+  tenant: demo-tenant
+  nodes:
+    - id: research
+      agent: web-search
+    - id: analyze
+      agent: data-analyst
+      dependsOn: [research]
+    - id: report
+      agent: markdown-writer
+      dependsOn: [analyze]
+      verify: true
+---
+# Controller reconcile:
+#   POST /flows → GET /flows/{id} polling → status.nodesStatus 同步
+```
+
+### AgentTenant (多租户)
+
+```yaml
+apiVersion: agentmesh.io/v1alpha1
+kind: AgentTenant
+metadata:
+  name: acme-corp
+  namespace: agentmesh
+spec:
+  plan: enterprise
+  rate_limit_rpm: 600
+  max_runs_concurrent: 50
+  api_key: sk-prod-xxx...
+---
+# Controller 自动创建:
+#   ConfigMap: tenant=acme-corp (配额配置)
+#   Secret:    tenant-acme-corp-api-key (hash存储)
+# DB: RLS ENABLE → USING (tenant_id = current_setting('app.tenant_id'))
+```
+
+## 六、Helm Values.yaml 全参数注释表
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `replicaCount` (api) | 2 | API Gateway 初始副本 |
+| `replicaCount` (worker) | 2 | Worker 初始副本 |
+| `replicaCount` (controller) | 1 | Controller 副本 (生产建议 1) |
+| `autoscaling.api.enabled` | true | API HPA 开关 |
+| `autoscaling.api.minReplicas` | 2 | API HPA 最小副本 |
+| `autoscaling.api.maxReplicas` | 10 | API HPA 最大副本 |
+| `autoscaling.worker.enabled` | true | Worker HPA 开关 |
+| `autoscaling.worker.minReplicas` | 2 | Worker HPA 最小副本 |
+| `autoscaling.worker.maxReplicas` | 20 | Worker HPA 最大副本 |
+| `database.url` | postgresql://... | Postgres 连接串 |
+| `database.poolSize` | 20 | DB 连接池大小 |
+| `podSecurityContext.runAsNonRoot` | true | 生产级安全加固 |
+| `podSecurityContext.runAsUser` | 1000 | 非 root 用户 |
+| `securityContext.seccompProfile.type` | RuntimeDefault | seccomp 沙箱 |
+| `securityContext.capabilities.drop` | [ALL] | 权限最小化 |
+
+## 七、CAS 租约抢占 · Worker 故障转移
+
+```
+Worker-1 acquire_lease("run-001", lease_timeout=30s) → ✅ owner
+Worker-2 acquire_lease("run-001")                    → ❌ CAS fail
+[Worker-1 crashes, lease expires at t=30s]
+Worker-2 acquire_lease("run-001")                    → ✅ stale lease reclaimed
+```
+
+**关键保证**：Postgres `UPDATE ... WHERE owner IS NULL OR lease_expires_at < NOW()` 在多 worker 并发下**恰好一个成功**。集成测试验证了 3  workers 竞态 → 1 成功 2 失败。
+
+## 八、Observability 一键启动
+
+```bash
+# 本地 Prometheus + Grafana + Tempo + OTel Collector 全套
+make obs-up     # 启动
+make obs-logs   # 查看日志
+make obs-down   # 关闭
+
+# Grafana Dashboard: http://localhost:3000 → "AgentMesh - Full Stack Observability"
+#   ├── 🏗️ 概览: Run 速率 / 活跃 Workers / Duration P50-P99
+#   ├── 🎯 终态分布: Agent 路由 / CAS Lease 冲突
+#   └── 🔐 安全 & Token: Security Violations / Token 消耗趋势
+```
+
+## 九、DB Migration 管理
+
+```bash
+make migration-head            # 查看当前版本
+make migration-up              # 升级到 head
+make migration-down            # 回滚 1 个
+make migration-downgrade-all  # 清空 (开发用)
+make migration-check           # CI 校验: 所有 migration 有真实 DDL
+
+# 当前 migrations 链 (9 个，全部有真实 SQL):
+# bbbad13ed06e → a1b2c3d4e5f6 → c7d8e9f0a1b2 → d8e9f0a1b2c3 →
+# e9a1b2c3d4f5 → f1a2b3c4d5e6 → g2h3i4j5k6l7 → h4i5j6k7l8m9 → j0k1l2m3n4o5
+#                                                                          ↑
+#                                                          ENABLE ROW LEVEL SECURITY
+```
+
+## 十、CI/CD Pipeline
+
+```yaml
+jobs:
+  1. migration-check  → 检查 Alembic migrations 全有真实 DDL
+  2. lint             → ruff check + format
+  3. openapi-check    → OpenAPI spec 不允许静默变更
+  4. type-check       → basedpyright + vue-tsc
+  5. test-unit        → pytest unit tests
+  6. test-integration → pytest integration (含 CAS failover 8 个)
+  7. helm-validate    → helm lint + template
+  8. docker-build     → 多阶段 uv sync 构建
+```
+
+## 十一、Makefile 常用命令 (60 个)
+
+| 分类 | 命令 | 用途 |
+|------|------|------|
+| 开发 | `make dev-up` / `dev-down` | docker compose 本地开发 |
+| 测试 | `make test` / `make test-integration` | pytest |
+| Helm | `make helm-install` / `helm-uninstall` / `helm-lint` | K8s 部署 |
+| 构建 | `make docker-build` / `docker-push` | 多阶段镜像 |
+| Migration | `make migration-up` / `migration-down` | Alembic |
+| Observability | `make obs-up` / `obs-down` | Prometheus + Grafana |
+| OpenAPI | `make openapi-gen` / `openapi-check` | FastAPI spec |
+| Chaos | `make chaos-test` | CAS lease failover 模拟 |
+| Pre-commit | `make pre-commit-install` / `pre-commit-run` | hooks |
+
+## 十二、多租户 RLS 架构
+
+```python
+# middleware/__init__.py — 已实现
+class TenantContextMiddleware(BaseHTTPMiddleware):
+    # 1. 从 X-API-Key 或 X-Tenant-ID header 解析 tenant
+    # 2. 设置 ContextVar[Tenant]
+    # 3. 所有 Repository 方法自动使用 tenant_id 过滤
+
+# SQL — RLS policy (h4i5j6k7l8m9 migration)
+ALTER TABLE agent_runs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON agent_runs
+    USING (tenant_id = current_setting('app.tenant_id', true));
+```
+

@@ -1,25 +1,45 @@
-"""initial_schema
+"""initial schema
 
 Revision ID: bbbad13ed06e
-Revises:
-Create Date: 2026-10-16 12:25:09.152711
+Revises: None
+Create Date: 2026-10-15 10:00:00.000000
 
 """
 
-from collections.abc import Sequence
-
-from alembic import op
-
-# revision identifiers, used by Alembic.
-revision: str = "bbbad13ed06e"
-down_revision: str | Sequence[str] | None = None
-branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+revision = "bbbad13ed06e"
+down_revision = None
+branch_labels = None
+depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    import sqlalchemy as sa
+    from alembic import op
+
+    op.create_table(
+        "sessions",
+        sa.Column("session_id", sa.String(64), primary_key=True),
+        sa.Column("tenant_id", sa.String(64), index=True, nullable=False, server_default="default"),
+        sa.Column("uid", sa.String(128), index=True),
+        sa.Column("thread_id", sa.String(128), index=True),
+        sa.Column("metadata", sa.JSON, nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    )
+
+    op.create_table(
+        "sandbox_runs",
+        sa.Column("session_id", sa.String(64), primary_key=True),
+        sa.Column("tenant_id", sa.String(64), index=True, nullable=False, server_default="default"),
+        sa.Column("command", sa.Text, nullable=False),
+        sa.Column("exit_code", sa.Integer),
+        sa.Column("stdout", sa.Text),
+        sa.Column("stderr", sa.Text),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    )
 
 
 def downgrade() -> None:
-    pass
+    from alembic import op
+
+    op.drop_table("sandbox_runs")
+    op.drop_table("sessions")

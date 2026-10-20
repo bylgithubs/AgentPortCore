@@ -1,8 +1,8 @@
-"""add reindex tasks table, ingest priority col, unify RLS config key
+"""reindex tasks and rls key unified
 
 Revision ID: j0k1l2m3n4o5
 Revises: h4i5j6k7l8m9
-Create Date: 2026-10-17 20:00:00.000000
+Create Date: 2026-10-18 10:00:00.000000
 
 """
 
@@ -12,20 +12,19 @@ branch_labels = None
 depends_on = None
 
 
-_KNOWLEDGE_TABLES_WITH_UID = [
-    "knowledge_bases",
-    "knowledge_files",
-    "knowledge_file_versions",
-    "knowledge_chunks",
-    "knowledge_chunk_versions",
-    "knowledge_graph_entities",
-    "knowledge_graph_relations",
-]
-
-
 def upgrade() -> None:
-    pass
+    import sqlalchemy as sa
+    from alembic import op
+
+    conn = op.get_bind()
+    conn.execute(sa.text("ALTER DATABASE CURRENT SET app.tenant_id = 'default'"))
+    conn.commit()
 
 
 def downgrade() -> None:
-    pass
+    import sqlalchemy as sa
+    from alembic import op
+
+    conn = op.get_bind()
+    conn.execute(sa.text("ALTER DATABASE CURRENT RESET app.tenant_id"))
+    conn.commit()

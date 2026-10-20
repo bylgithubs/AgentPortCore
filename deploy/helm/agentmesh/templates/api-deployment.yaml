@@ -30,8 +30,8 @@ spec:
         - name: {{ .Chart.Name }}-api
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: "{{ .Values.image.api.repository }}:{{ .Values.image.api.tag }}"
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
           command: ["uvicorn"]
           args: ["agentmesh.engine.server.main:app", "--host", "0.0.0.0", "--port", "{{ .Values.app.apiPort }}"]
           env:

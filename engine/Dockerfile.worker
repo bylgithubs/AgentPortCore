@@ -2,28 +2,31 @@ FROM python:3.13-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
+    && apt-get install -y --no-install-recommends build-essential curl \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --upgrade pip setuptools wheel
+    && curl -LsSf https://astral.sh/uv/install.sh | sh
 
 WORKDIR /build
 
-COPY pyproject.toml README.md ./
-COPY src ./src
+COPY pyproject.toml uv.lock README.md alembic.ini ./
+COPY contracts ./contracts
+COPY shared ./shared
+COPY engine ./engine
+COPY orchestrator ./orchestrator
+COPY mcp_ecosystem ./mcp_ecosystem
 
-RUN pip install --no-cache-dir ".[docs,chunking]"
-
+RUN uv sync --frozen --no-dev \
+    && uv cache clean
 
 FROM python:3.13-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH="/build/.venv/bin:$PATH" \
     AGENTMESH_PROCESS_ROLE=worker
 
 RUN apt-get update \
@@ -34,11 +37,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=builder /build/src ./src
-COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --from=builder /build/.venv /build/.venv
+COPY --from=builder /build/alembic.ini /app/alembic.ini
 
-RUN chown -R agentmesh:agentmesh /app /usr/local/lib/python3.13/site-packages
+RUN chown -R agentmesh:agentmesh /build /app
 
 USER agentmesh
 
@@ -48,4 +50,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:5051/health || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["uvicorn", "agentmesh.engine.server.main:app", "--host", "0.0.0.0", "--port", "5051", "--process-role", "worker"]
+CMD ["python", "-m", "agentmesh.engine.worker.main"]

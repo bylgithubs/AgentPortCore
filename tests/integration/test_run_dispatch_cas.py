@@ -117,3 +117,52 @@ class TestDagSessionPortIntegration:
 
         await store.mark_complete("thread-001", final_output="done")
         assert retrieved.status == "dag_completed"
+
+
+class TestFailoverAfterWorkerCrash:
+    """Worker crash 后 pending run 被其他 worker 接管（Chaos 场景）"""
+
+    @pytest.mark.asyncio
+    async def test_stale_lease_reclaimed_by_second_worker(self, repo: DictRunRepository) -> None:
+        await _seed_queued_run(repo, "run-failover-001")
+
+        w1_lease = await repo.acquire_lease("run-failover-001", worker_id="worker-1", lease_timeout_s=30)
+        assert w1_lease is not None, "worker-1 should acquire lease"
+
+        w1_run = await repo.find_by_id("run-failover-001")
+        assert w1_run["owner_worker_id"] == "worker-1"
+        assert w1_run["status"] == "running"
+
+        repo._force_stale_lease("run-failover-001")
+
+        w2_lease = await repo.acquire_lease("run-failover-001", worker_id="worker-2", lease_timeout_s=30)
+        assert w2_lease is not None, "worker-2 should reclaim stale lease"
+
+        w2_run = await repo.find_by_id("run-failover-001")
+        assert w2_run["owner_worker_id"] == "worker-2"
+
+    @pytest.mark.asyncio
+    async def test_three_workers_one_crashes(self, repo: DictRunRepository) -> None:
+        import concurrent.futures
+
+        await _seed_queued_run(repo, "run-failover-002")
+
+        lease1 = await repo.acquire_lease("run-failover-002", worker_id="worker-1", lease_timeout_s=30)
+        assert lease1
+
+        repo._force_stale_lease("run-failover-002")
+
+        def _acquire(worker_id: str) -> bool:
+            import asyncio
+
+            return asyncio.run(repo.acquire_lease("run-failover-002", worker_id=worker_id, lease_timeout_s=30))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(_acquire, "worker-2"), pool.submit(_acquire, "worker-3")]
+            results = [f.result() for f in futures]
+
+        successes = [r for r in results if r]
+        assert len(successes) == 1, f"exactly one of w2/w3 should succeed, got {len(successes)}"
+
+        final = await repo.find_by_id("run-failover-002")
+        assert final["owner_worker_id"] in ("worker-2", "worker-3")

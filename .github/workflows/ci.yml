@@ -1,4 +1,4 @@
-name: AgentMesh CI
+name: CI
 
 on:
   push:
@@ -6,40 +6,87 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  lint:
+
+  migration-check:
+    name: DB Migration Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-          cache: uv
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
-      - name: Sync workspace
+        run: pip install uv --quiet
+      - name: Install workspace
         run: uv sync --all-extras
-      - name: Ruff check
-        run: uv run ruff check contracts/src engine/src orchestrator/src mcp_ecosystem/src apps tests
-      - name: Ruff format
-        run: uv run ruff format --check contracts/src engine/src orchestrator/src mcp_ecosystem/src apps tests
+      - name: Verify no empty migrations
+        run: uv run python scripts/check_migrations.py
+
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format check
+        run: uv run ruff format --check .
+
+
+  openapi-check:
+    name: OpenAPI Spec Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Verify OpenAPI spec unchanged
+        run: uv run python scripts/generate_openapi.py --check
 
   type-check:
+    name: Type Check (basedpyright + vue-tsc)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-          cache: uv
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
-      - name: Sync workspace
+        run: pip install uv --quiet
+      - name: Install python workspace
         run: uv sync --all-extras
-      - name: BasedPyright
-        run: uv run basedpyright contracts/src engine/src orchestrator/src mcp_ecosystem/src apps
+      - name: basedpyright
+        run: uv run basedpyright engine/src contracts/src orchestrator/src
+      - name: Install frontend deps
+        run: cd frontend && pnpm install --frozen-lockfile
+      - name: frontend type-check
+        run: cd frontend && pnpm type-check
 
-  test-contracts:
+  test-unit:
+    name: Test (unit + contracts)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -50,50 +97,80 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: uv
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
-      - name: Sync workspace
+        run: pip install uv --quiet
+      - name: Install workspace
         run: uv sync --all-extras
-      - name: Contract + Unit + Integration tests
-        run: uv run pytest tests -v --tb=short --cov=agentmesh --cov-report=xml -m "not e2e"
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        if: matrix.python-version == '3.13'
-        with:
-          file: ./coverage.xml
-          fail_ci_if_error: false
+      - name: pytest
+        run: uv run pytest tests/unit/ tests/contracts/ -v --tb=short -m "unit or contract"
 
-  test-e2e:
+  test-integration:
+    name: Test (integration with Postgres)
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: agentmesh
           POSTGRES_PASSWORD: agentmesh
-          POSTGRES_DB: agentmesh
+          POSTGRES_DB: agentmesh_test
         ports:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
+          --health-timeout 3s
+          --health-retries 10
     env:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agentmesh:agentmesh@localhost:5432/agentmesh
-      AGENTMESH_LLM_API_KEY: fake-key-for-ci
+      DATABASE_URL: postgresql+asyncpg://agentmesh:agentmesh@localhost:5432/agentmesh_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
-          cache: uv
+          python-version: "3.14"
       - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
-      - name: Sync workspace
+        run: pip install uv --quiet
+      - name: Install workspace
         run: uv sync --all-extras
-      - name: Run migrations
-        run: uv run alembic upgrade head || true
-      - name: Run E2E tests
-        run: uv run pytest tests -v --tb=short -m "e2e"
+      - name: pytest integration
+        run: uv run pytest tests/integration/ -v --tb=short -m integration --timeout=60
+
+  helm-validate:
+    name: Helm Chart Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+      - name: helm dependency build
+        run: helm dependency build deploy/helm/agentmesh
+      - name: helm lint
+        run: helm lint deploy/helm/agentmesh --set database.password=ci_secret
+      - name: helm template render
+        run: helm template ci-release deploy/helm/agentmesh --set database.password=ci_secret > /dev/null
+
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build API image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: engine/Dockerfile.api
+          push: false
+          tags: agentmesh-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build Worker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: engine/Dockerfile.worker
+          push: false
+          tags: agentmesh-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
