@@ -4,7 +4,7 @@ from loguru import logger
 
 
 async def shutdown_all() -> None:
-    from agenthexcore.engine.domain.services.agent_market import agent_market
+    from agenthexcore.engine.domain.stable import agent_market
     from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler
     from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
     from agenthexcore.engine.infrastructure.postgres.database import db_manager

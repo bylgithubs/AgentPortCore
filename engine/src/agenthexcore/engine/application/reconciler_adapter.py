@@ -49,7 +49,7 @@ from agenthexcore.contracts.reconciler import ReconcilerPort
 
 class ReconcilerAdapter(ReconcilerPort):
     def __init__(self, run_repo: Any | None = None) -> None:
-        from agenthexcore.engine.domain.services.unified_reconciler import UnifiedReconciler
+        from agenthexcore.engine.domain.stable import UnifiedReconciler
 
         self._inner = UnifiedReconciler(run_repository=run_repo or _FakeRunRepository())
 

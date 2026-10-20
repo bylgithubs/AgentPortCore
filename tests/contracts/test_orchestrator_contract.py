@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import pytest
 from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.orchestrator import (
+from agenthexcore.engine.application.orchestrator import (
     BuildPlanInput,
     CollaborationEngine,
     ComplexityLevel,

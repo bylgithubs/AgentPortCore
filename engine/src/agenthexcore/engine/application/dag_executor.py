@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
+from agenthexcore.engine.domain.dynamic import DagPlanBuilder
 
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.entities.dag import DagSession

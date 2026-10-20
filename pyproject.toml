@@ -3,7 +3,6 @@ members = [
     "contracts",
     "shared",
     "engine",
-    "orchestrator",
     "apps/product_a",
     "mcp_ecosystem",
 ]

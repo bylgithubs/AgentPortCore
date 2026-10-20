@@ -63,7 +63,7 @@ class SummaryMiddleware(BaseMiddleware):
         self.run_context = run_context or {}
 
     async def after(self, agent_output: dict, context: dict) -> dict:
-        from agenthexcore.engine.domain.services.blackboard import get_blackboard
+        from agenthexcore.engine.domain.dynamic import get_blackboard
 
         try:
             run_id = self.run_context.get("run_id") or context.get("run_id")

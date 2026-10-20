@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from agenthexcore.contracts.token_governor import TokenGovernorPort
-from agenthexcore.engine.domain.services.token_governor import TokenGovernor as _TokenGovernor
+from agenthexcore.engine.domain.stable import TokenGovernor as _TokenGovernor
 
 
 class TokenGovernorAdapter(TokenGovernorPort):

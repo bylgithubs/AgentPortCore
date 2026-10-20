@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from agenthexcore.engine.domain.services.bounded_collaboration import (
+from agenthexcore.engine.domain.dynamic import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
 )
@@ -287,7 +287,7 @@ _toolbox_registry = ToolboxRegistry()
 async def start_collaboration(req: CollaborationStartRequest) -> CollaborationStartResponse:
     import uuid
 
-    from agenthexcore.engine.domain.services.bounded_collaboration import CollaborationState
+    from agenthexcore.engine.domain.dynamic import CollaborationState
 
     collaboration_id = uuid.uuid4().hex[:12]
     config_kwargs = {}
@@ -333,7 +333,7 @@ async def get_collaboration_state(collaboration_id: str) -> CollaborationStateRe
 
 @router.post("/collaborations/{collaboration_id}/transition")
 async def transition_collaboration(collaboration_id: str, request: dict[str, str]):
-    from agenthexcore.engine.domain.services.bounded_collaboration import CollaborationState
+    from agenthexcore.engine.domain.dynamic import CollaborationState
 
     orch = _collaborations.get(collaboration_id)
     if orch is None:

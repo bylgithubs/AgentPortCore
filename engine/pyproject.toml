@@ -38,6 +38,7 @@ dependencies = [
     "typer>=0.16",
     "rich>=13.7",
     "python-dotenv>=1.1",
+    "deepagents==0.7.29",
 ]
 
 [project.optional-dependencies]

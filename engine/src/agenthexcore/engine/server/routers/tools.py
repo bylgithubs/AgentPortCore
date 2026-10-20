@@ -236,7 +236,7 @@ async def delete_toolbox(toolbox_id: str, version: str | None = None):
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from agenthexcore.engine.domain.services.bounded_collaboration import (
+    from agenthexcore.engine.domain.dynamic import (
         BoundedCollaborationOrchestrator,
     )
 

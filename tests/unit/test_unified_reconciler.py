@@ -1,5 +1,5 @@
 import pytest
-from agenthexcore.engine.domain.services.unified_reconciler import UnifiedReconciler
+from agenthexcore.engine.domain.stable import UnifiedReconciler
 
 
 class _FakeRunRepo:

@@ -361,7 +361,7 @@ app.add_typer(governance_app, name="governance")
 @governance_app.command("assess")
 def governance_assess(tool_name: str, args_json: str | None = None) -> None:
     """Assess risk level of a tool"""
-    from agenthexcore.engine.domain.services.governance import governance
+    from agenthexcore.engine.domain.stable import governance
 
     args = json.loads(args_json) if args_json else {}
     result = governance.assess_tool(tool_name, args)
@@ -377,7 +377,7 @@ def governance_assess(tool_name: str, args_json: str | None = None) -> None:
 @governance_app.command("override-risk")
 def tool_risk_override(tool_name: str, level: int) -> None:
     """Force-override a tool's risk level (0=L0_AUTO, 1=L1_THRESHOLD, 2=L2_APPROVAL, 3=L3_REVIEW)"""
-    from agenthexcore.engine.domain.services.governance import RiskLevel, governance
+    from agenthexcore.engine.domain.stable import RiskLevel, governance
 
     if level not in (0, 1, 2, 3):
         typer.echo("level must be 0-3", err=True)

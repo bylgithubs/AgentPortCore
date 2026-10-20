@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.engine.domain.services.bounded_collaboration import (
+from agenthexcore.engine.domain.dynamic import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
     CollaborationState,

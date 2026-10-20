@@ -1,29 +1,49 @@
 # AgentHexCore 架构文档
 
-> 分布式多 Agent 编排平台 — 四层架构 + 六边形领域内核 + PostgreSQL 单库零额外依赖
+> 分布式多 Agent 编排平台 — 三层六边形架构 + 稳定域/动态域双核心 + PostgreSQL 单库零额外依赖
 
 ---
 
-## 1. 架构概览
+## 1. 架构概览（三层六边形 + 稳定域/动态域双核心）
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│ Layer 4: Apps (产品)                                            │
-│  product_a / product_b / admin_console (仅依赖 contracts)       │
-├─────────────────────────────────────────────────────────────────┤
-│ Layer 3: Orchestrator (Engine Facade — 向后兼容 re-export 层)   │
-│  DagNode/Plan/Session → engine.entities                         │
-│  DagPlanBuilder → engine.domain.services                        │
-│  DagExecutor/Replanner/FederationRouter → engine.application/services │
-│  BoundedCollaborationOrchestrator → engine.domain.services      │
-├─────────────────────────────────────────────────────────────────┤
-│ Layer 2: Engine (执行内核)                                      │
-│  domain (六边形内核) + application (DI 入口 + use_cases)         │
-│  CAS Lease / Run FSM / PG LISTEN/NOTIFY / LangGraph / Knowledge │
-├─────────────────────────────────────────────────────────────────┤
-│ Layer 1: Contracts + Shared (协议 + 基础管道)                    │
-│  纯 Protocol 定义 + config/database/observability               │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ Layer 1: Adapters (外部入口)                                 │
+│  FastAPI REST  /  CLI  /  (预留) SSE Telemetry              │
+│  engine/src/agenthexcore/engine/adapters/                   │
+│  硬边界: 只 import application.EngineOrchestrator            │
+├──────────────────────────────────────────────────────────────┤
+│ Layer 2: Application Facade (统一编排入口)                    │
+│  EngineOrchestrator.run() → Permission→Quota→Planning        │
+│    →Execute→Intervention→DataModel 全链路串联                │
+│  contracts/hexagon_ports.py = 唯一契约源 (9 Port Group Protocol) │
+│  orchestrator.py = 向后兼容 re-export                        │
+├──────────────────────────────────────────────────────────────┤
+│ Layer 3: Domain Core (稳定域 + 动态域 双核心)                  │
+│                                                              │
+│  ┌─ Stable Core (季度/年度级变化) ──────────────────────┐    │
+│  │  CoreFacadePort = 唯一对外 Facade                     │    │
+│  │  ├── PermissionPort (RBAC)                           │    │
+│  │  ├── QuotaPort (tokens + daily_calls + concurrency    │    │
+│  │  │            + execution_time 多维度)                │    │
+│  │  ├── ConsistencyPort (CAS Lease)                     │    │
+│  │  ├── DataModelPort (CRUD + query)                    │    │
+│  │  └── EngineServicePort (engine 路由)                 │    │
+│  └───────────────────────────────────────────────────────┘    │
+│                                                              │
+│  ┌─ Dynamic Core (周/日/运行时级变化) ─────────────────┐    │
+│  │  DynamicPortBundlePort = 统一端口包                   │    │
+│  │  ├── PlanningPort (LangGraph Wave + checkpoint)       │    │
+│  │  ├── CollaborationPort (加权共识 + 联邦路由)          │    │
+│  │  ├── SemanticPort (复杂度驱动分解 L1-L4)              │    │
+│  │  └── InterventionPort (L1规则→L2 LLM→L3人工 三层评估 │    │
+│  │            + CircuitBreaker 半开状态机熔断)          │    │
+│  └───────────────────────────────────────────────────────┘    │
+├──────────────────────────────────────────────────────────────┤
+│ Layer 0: Contracts + Shared (跨层唯一协议源)                  │
+│  contracts/hexagon_ports.py = 9 Port Group Protocol          │
+│  contracts/collaboration.py  = CollaborationPort (旧兼容)    │
+└──────────────────────────────────────────────────────────────┘
          │
          ▼
 ┌──────────────────────┐
@@ -36,7 +56,7 @@
 
 | 维度 | AgentOrch | AgentHexCore |
 |------|-----------|-----------|
-| 架构 | 单体全栈 | 四层模块化（contracts→engine→orchestrator→apps） |
+| 架构 | 单体全栈 | 三层六边形（contracts + engine{adapter/application/domain{stable,dynamic}} + apps） |
 | 调度 | 单节点 asyncio | CAS Lease 分布式抢占 + PG 事件流 |
 | 编排 | Agent-Flow 确定性流程 | DAG Wave 并行 + 加权共识协作 |
 | 扩展 | 插件式 Tool | 联邦路由跨节点协作 |
@@ -48,39 +68,43 @@
 
 ```
 engine/src/agenthexcore/engine/
-├── domain/                    # 纯领域层（零外部依赖 — 仅标准库 + typing）
-│   ├── entities/              #   DagPlan / DagSession / Run / ContentBlock
-│   ├── ports/                 #   LeaseManagerPort / RunRepositoryPort / EventBusPort (Protocol 定义)
-│   ├── services/              #   DagPlanBuilder / BoundedCollaboration / UnifiedReconciler / Replanner / FederationRouter
-│   ├── value_objects/
-│   └── null_logger.py         #   默认空实现（ports 放 Protocol，默认实现放 domain 根）
-├── application/
-│   ├── run_service.py         #   RunApplicationService (推荐 DI 入口 — 21 port dataclass)
-│   ├── runtime_config.py      #   RuntimeConfig singleton（从 domain/ports 移到此处）
-│   ├── dag_executor.py        #   DagExecutor（从 orchestrator 迁回 engine）
-│   ├── dag_session_adapter.py #   DagSessionPort 实现
-│   ├── collaboration_adapter.py # CollaborationPort 实现
-│   └── use_cases/             #   Run orchestration flows
-├── infrastructure/            # 适配器层（实现 domain ports，可依赖三方库）
-│   ├── postgres/              #   CAS Lease / RunRepository / SQLAlchemy
-│   ├── event_bus/             #   PG LISTEN/NOTIFY 事件流
-│   ├── knowledge/             #   RAG 全管道
-│   ├── llm_gateway/           #   多 Provider LLM 网关
-│   ├── langgraph/             #   GraphRegistry (LangGraph StateGraph 注册中心)
-│   ├── federation/            #   联邦网关
-│   ├── sandbox/               #   安全沙箱管理器
-│   └── ...
-├── server/                    # Control Plane (FastAPI)
-└── worker/                    # Data Plane (CAS 抢占 + PG 事件消费)
+├── adapters/                 # Layer 1: 外部入口 (硬边界: 只 import EngineOrchestrator)
+│   ├── fastapi_adapter.py    #   FastAPI REST: /v1/run, /v1/eval, /v1/data/* ...
+│   ├── cli_adapter.py        #   CLI: run / quota / decompose / perms
+│   └── __init__.py
+├── application/              # Layer 2: 统一编排
+│   ├── engine_orchestrator.py # ★ EngineOrchestrator.run() 全链路编排入口
+│   ├── orchestrator.py       #   向后兼容 re-export
+│   ├── run_service.py        #   RunApplicationService (21 port 老 DI — 渐进迁移)
+│   ├── deps.py               #   单例桥接
+│   ├── dag_executor.py       #   DagExecutor (LangGraph StateGraph 执行器)
+│   └── use_cases/            #   Run orchestration flows
+├── domain/                   # Layer 3: 领域双核心
+│   ├── stable/               # ★ 稳定域 (季度/年度级变化)
+│   │   ├── ports/core_facade.py  #   5 Port Group Protocol
+│   │   ├── ports/clock.py        #   时钟注入 (ClockPort)
+│   │   └── services/core_facade_impl.py  #   CoreFacade 默认实现
+│   ├── dynamic/              # ★ 动态域 (周/日/运行时级变化)
+│   │   ├── ports/port_groups.py     #   4 Port Group Protocol
+│   │   ├── services/port_group_impl.py  #   4 端口实现 + CircuitBreaker 半开状态机
+│   │   └── services/deepagents_adapter.py  #   DeepAgents SDK 集成
+│   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
+│   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...
+│   └── value_objects/
+└── infrastructure/           # (老适配器层 — 逐步迁移至 adapters/)
+    ├── postgres/
+    ├── event_bus/
+    └── ...
 ```
 
-### 依赖规则
+### 依赖规则（硬边界）
 
-1. **domain** → 零外部依赖（仅标准库 + typing）。禁止 import loguru / tenacity / pydantic 等三方库。RuntimeConfig singleton 已移至 application 层，domain 仅通过构造参数注入配置值
-2. **domain.ports** → 仅 Protocol 定义（纯接口）。默认实现（如 NullLogger）放在 domain 根目录而非 ports 目录
-3. **infrastructure** → 实现 `domain.ports`，可依赖三方库。禁止 import application 层
-4. **application** → 编排 domain services + 持有 singleton runtime_config / RunApplicationService。依赖 domain，被 infrastructure 通过 ports 协议解耦
-5. Layer4 apps → 仅依赖 `contracts.EnginePort`，禁止 import 引擎实现。orchestrator re-export façade 提供向后兼容
+1. **adapters** → 只 import `application.EngineOrchestrator` + `contracts.hexagon_ports`。**禁止**直连 domain/stable/services 或 domain/dynamic/services
+2. **application** → 依赖 domain/stable.get_core_facade + domain/dynamic.get_dynamic_bundle。持有 EngineOrchestrator 是唯一编排入口
+3. **domain.stable** → 季度/年度级变化。内部实现 CoreFacadePort 5 端口组，**禁止**依赖 dynamic
+4. **domain.dynamic** → 周/日/运行时级变化。内部实现 DynamicPortBundlePort 4 端口组，通过 CoreFacadePort 间接访问稳定域
+5. **contracts** → `hexagon_ports.py` = 9 Port Group Protocol 唯一契约源。Adapter + Application + Apps 只能依赖 contracts 层 Protocol
+6. CircuitBreaker 状态持久化 / Quota 时钟注入：通过 ClockPort adapter 和 Redis fallback 解耦
 
 ---
 

@@ -109,7 +109,7 @@ class DictDagSessionStore(DagSessionPort):
         self._lock = threading.Lock()
 
     async def create_session(self, dag_thread_id: str, dag_plan: Any) -> Any:
-        from agenthexcore.orchestrator import DagSession
+        from agenthexcore.engine.application.orchestrator import DagSession
 
         session = DagSession(dag_thread_id=dag_thread_id, dag_plan=dag_plan)
         with self._lock:

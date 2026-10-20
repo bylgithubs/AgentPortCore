@@ -193,7 +193,7 @@ class GovernanceMiddleware(AgentMiddleware):
         return None
 
     def assess_tool_call(self, tool_name: str, tool_args: dict | None = None) -> dict:
-        from agenthexcore.engine.domain.services.governance import governance
+        from agenthexcore.engine.domain.stable import governance
 
         result = governance.assess_tool(tool_name, tool_args)
         return {

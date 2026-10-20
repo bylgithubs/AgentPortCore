@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from typing import Any, Protocol, runtime_checkable
+
+
+@runtime_checkable
+class PlanningPort(Protocol):
+    """动态规划Port组 — 基于LangGraph的状态图执行、自动重规划。"""
+
+    async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any: ...
+    async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]: ...
+    async def replan(self, session_id: str, failed_node_id: str, reason: str) -> Any: ...
+
+
+@runtime_checkable
+class CollaborationPort(Protocol):
+    """多Agent协作Port组 — 加权共识、DAG Wave并行、联邦路由。"""
+
+    async def route_federation(self, task: str, engine_type: str | None = None) -> Any: ...
+    async def wave_execute(self, dag_plan: Any, context: dict[str, Any]) -> list[Any]: ...
+    async def weighted_consensus(self, proposals: list[dict[str, Any]], weights: dict[str, float]) -> float: ...
+
+
+@runtime_checkable
+class SemanticPort(Protocol):
+    """模糊映射Port组 — 意图路由、复杂任务拆解、Agent能力匹配。"""
+
+    async def classify_intent(self, user_input: str) -> str: ...
+    async def decompose(self, user_input: str) -> list[dict[str, Any]]: ...
+    async def match_agents(self, subtask: dict[str, Any], agents: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class InterventionPort(Protocol):
+    """干预接入Port组 — 人工审批、用户澄清、三层评审。"""
+
+    async def request_human(self, node_id: str, reason: str) -> dict[str, Any]: ...
+    async def request_clarification(self, question: str, context: dict[str, Any]) -> str: ...
+    async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]: ...

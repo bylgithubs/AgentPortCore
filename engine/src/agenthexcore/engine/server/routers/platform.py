@@ -304,7 +304,7 @@ async def security_tool_status(tool_name: str):
 
 @router.post("/governance/assess")
 async def governance_assess(req: dict):
-    from agenthexcore.engine.domain.services.governance import governance
+    from agenthexcore.engine.domain.stable import governance
 
     tool_name = req.get("tool_name", "")
     tool_args = req.get("tool_args") or {}
@@ -329,7 +329,7 @@ async def governance_assess(req: dict):
 
 @router.get("/governance/tools/{tool_name}")
 async def governance_tool_risk(tool_name: str):
-    from agenthexcore.engine.domain.services.governance import governance
+    from agenthexcore.engine.domain.stable import governance
 
     result = governance.assess_tool(tool_name, {})
     return JSONResponse(

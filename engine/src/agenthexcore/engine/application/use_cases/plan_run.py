@@ -4,8 +4,8 @@ import contextlib
 from dataclasses import dataclass
 from typing import Any
 
-from agenthexcore.engine.domain.services.complexity_estimator import ComplexityEstimator
-from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
+from agenthexcore.engine.domain.dynamic import ComplexityEstimator
+from agenthexcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
 from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 from agenthexcore.engine.domain.value_objects.run_status import RunType
 

@@ -165,7 +165,7 @@ async def system_status():
 
 @router.get("/blackboard/{run_id}")
 async def blackboard_get(run_id: str, key: str | None = None):
-    from agenthexcore.engine.domain.services.blackboard import execution_blackboard
+    from agenthexcore.engine.domain.dynamic import execution_blackboard
 
     if key:
         return JSONResponse(

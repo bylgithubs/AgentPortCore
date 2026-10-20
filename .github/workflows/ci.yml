@@ -44,6 +44,22 @@ jobs:
       - name: ruff format check
         run: uv run ruff format --check .
 
+  architecture-boundary-check:
+    name: Architecture Boundary Check (3-Layer Hexagon Iron Law)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run boundary checker
+        run: uv run python -m agenthexcore.engine.architecture_boundary_checker .
+      - name: Verify exit code
+        run: echo "Boundary check passed — all 3 hard boundaries respected"
 
   openapi-check:
     name: OpenAPI Spec Check
@@ -79,7 +95,7 @@ jobs:
       - name: Install python workspace
         run: uv sync --all-extras
       - name: basedpyright
-        run: uv run basedpyright engine/src contracts/src orchestrator/src
+        run: uv run basedpyright engine/src contracts/src
       - name: Install frontend deps
         run: cd frontend && pnpm install --frozen-lockfile
       - name: frontend type-check

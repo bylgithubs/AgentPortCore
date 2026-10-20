@@ -3,10 +3,7 @@ from agenthexcore.engine.domain.services.blackboard import BlackboardEntry, Exec
 from agenthexcore.engine.domain.services.complexity_estimator import ComplexityAssessment, ComplexityEstimator
 from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
 from agenthexcore.engine.domain.services.manifest import Fingerprint, ManifestComputer
-from agenthexcore.engine.domain.services.manifest_loader import (
-    load_agent_manifest_yaml,
-    load_all_agent_manifests,
-)
+from agenthexcore.engine.domain.services.manifest_loader import load_agent_manifest_yaml, load_all_agent_manifests
 
 __all__ = [
     "AgentManifest",

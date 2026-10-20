@@ -251,6 +251,31 @@ class HumanReviewQueue:
 
     def __init__(self) -> None:
         self._tickets: dict[str, HumanReviewTicket] = {}
+        self._reviewer_pool: list[str] = ["reviewer_a", "reviewer_b", "reviewer_c"]
+        self._rr_index: int = 0
+
+    def set_reviewer_pool(self, reviewers: list[str]) -> None:
+        self._reviewer_pool = list(reviewers)
+        self._rr_index = 0
+
+    def auto_assign_round_robin(self, ticket_id: str) -> str | None:
+        ticket = self._tickets.get(ticket_id)
+        if ticket is None or ticket.status != "pending" or not self._reviewer_pool:
+            return None
+        reviewer = self._reviewer_pool[self._rr_index % len(self._reviewer_pool)]
+        self._rr_index += 1
+        ticket.assigned_to = reviewer
+        return reviewer
+
+    def auto_assign_all_pending(self) -> dict[str, str]:
+        result: dict[str, str] = {}
+        pending = self.list_pending(limit=500)
+        for ticket in pending:
+            if not ticket.assigned_to:
+                reviewer = self.auto_assign_round_robin(ticket.ticket_id)
+                if reviewer:
+                    result[ticket.ticket_id] = reviewer
+        return result
 
     def submit(
         self,
@@ -493,7 +518,7 @@ class _LegacyEvalEngine:
         result: str,
         step_traces: list[dict[str, Any]] | None = None,
     ) -> JudgeEvalResult:
-        from agenthexcore.engine.domain.services.verifier import run_verifier
+        from agenthexcore.engine.domain.stable import run_verifier
         from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
         verdict = await run_verifier.verify(

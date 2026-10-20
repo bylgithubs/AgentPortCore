@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from agenthexcore.contracts.dag_session import DagSessionPort
 from agenthexcore.engine.domain.entities.dag import DagPlan, DagSession
-from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
+from agenthexcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
 from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 

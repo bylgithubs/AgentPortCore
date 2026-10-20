@@ -116,7 +116,7 @@ async def agent_market_match(req: AgentMatchRequest):
 
 import contextlib
 
-from agenthexcore.engine.domain.services.evaluation_framework import (
+from agenthexcore.engine.domain.stable import (
     EvaluationSuite,
     HumanReviewQueue,
 )
@@ -240,7 +240,7 @@ _token_budget_mgr = TokenBudgetManager()
 
 @router.post("/evals/run/{run_id}")
 async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
-    from agenthexcore.engine.domain.services.evaluation_framework import eval_engine
+    from agenthexcore.engine.domain.stable import eval_engine
 
     query = (body or {}).get("query", "")
     result_text = (body or {}).get("result", "")
@@ -264,7 +264,7 @@ async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
 
 @router.post("/evals/human-review")
 async def eval_human_review(body: dict):
-    from agenthexcore.engine.domain.services.evaluation_framework import eval_engine
+    from agenthexcore.engine.domain.stable import eval_engine
 
     run_id = body.get("run_id", "")
     reviewer = body.get("reviewer_id", "human")
@@ -281,7 +281,7 @@ async def eval_human_review(body: dict):
 
 @router.get("/evals/run/{run_id}")
 async def get_run_evals(run_id: str):
-    from agenthexcore.engine.domain.services.evaluation_framework import eval_engine
+    from agenthexcore.engine.domain.stable import eval_engine
 
     return JSONResponse(
         content={
@@ -294,7 +294,7 @@ async def get_run_evals(run_id: str):
 
 @router.get("/evals/snapshot")
 async def evals_snapshot():
-    from agenthexcore.engine.domain.services.evaluation_framework import eval_engine
+    from agenthexcore.engine.domain.stable import eval_engine
 
     return JSONResponse(content=eval_engine.snapshot())
 

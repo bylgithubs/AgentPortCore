@@ -12,7 +12,7 @@ from agenthexcore.engine.application.deps import (
     step_tracer,
 )
 from agenthexcore.engine.application.use_cases.hitl_service import ApprovalStatus, hitl_service
-from agenthexcore.engine.domain.services.governance import governance
+from agenthexcore.engine.domain.stable import governance
 from agenthexcore.engine.domain.value_objects.step import StepType
 from langchain_core.messages import AIMessage, HumanMessage
 

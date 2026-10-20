@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from agenthexcore.engine.domain.services.blackboard import execution_blackboard
+from agenthexcore.engine.domain.dynamic import execution_blackboard
 from loguru import logger
 
 

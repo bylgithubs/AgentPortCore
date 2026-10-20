@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput, ComplexityLevel, DagPlanBuilder
+from agenthexcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel, DagPlanBuilder
 
 
 class TestDagPlanBuilder:

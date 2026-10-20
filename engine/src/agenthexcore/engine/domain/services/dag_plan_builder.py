@@ -22,6 +22,7 @@ class DagPlanBuilder:
     """DAG 计划构建器（纯 Python，零外部依赖）
 
     核心算法：Kahn 拓扑排序 + Wave 并行分组
+    复杂度驱动拓扑：L1 串行 → L2 星型 → L3 树型 → L4 多层交叉
     """
 
     def build(self, input_data: BuildPlanInput) -> DagPlan:
@@ -47,13 +48,11 @@ class DagPlanBuilder:
             )
             subtask_count = min(subtask_count, len(sub_agents) + 1)
 
+            depends_on_map = self._generate_depends_on(subtask_count, input_data)
+
             for i in range(subtask_count):
                 agent_slug = sub_agents[i - 1] if i > 0 and i - 1 < len(sub_agents) else input_data.primary_agent
-                depends_on = (
-                    [f"node_{i - 1}"]
-                    if input_data.plan_type == "sequential" or (input_data.complexity_level.value == "L1_SIMPLE")
-                    else ([] if i == 0 else [f"node_{0}"])
-                )
+                depends_on = depends_on_map.get(i, [])
 
                 node = DagNode(
                     node_id=f"node_{i}",
@@ -83,6 +82,49 @@ class DagPlanBuilder:
             complexity_level=input_data.complexity_level.value,
             estimated_total_waves=len(waves),
         )
+
+    def _generate_depends_on(self, subtask_count: int, input_data: BuildPlanInput) -> dict[int, list[str]]:
+        """按复杂度等级生成拓扑依赖 — 决定 wave 深度。"""
+        if subtask_count <= 1:
+            return {0: []}
+
+        level = input_data.complexity_level.value
+        depends_on: dict[int, list[str]] = {}
+
+        if input_data.plan_type == "sequential" or level == "L1_SIMPLE":
+            for i in range(subtask_count):
+                depends_on[i] = [f"node_{i - 1}"] if i > 0 else []
+
+        elif level == "L2_MODERATE":
+            for i in range(subtask_count):
+                depends_on[i] = [f"node_0"] if i > 0 else []
+
+        elif level == "L3_COMPLEX":
+            mid = max(2, subtask_count // 2)
+            for i in range(subtask_count):
+                if i == 0:
+                    depends_on[i] = []
+                elif i <= mid:
+                    depends_on[i] = [f"node_0"]
+                else:
+                    depends_on[i] = [f"node_{1 + (i - mid) % (mid - 1)}"]
+
+        elif level == "L4_ADVANCED":
+            for i in range(subtask_count):
+                if i == 0:
+                    depends_on[i] = []
+                elif i <= 2:
+                    depends_on[i] = [f"node_0"]
+                elif i <= 5:
+                    depends_on[i] = [f"node_{1 + (i - 3) % 2}"]
+                else:
+                    depends_on[i] = [f"node_{i - 3}", f"node_{i - 2}"]
+
+        else:
+            for i in range(subtask_count):
+                depends_on[i] = []
+
+        return depends_on
 
     def _default_sub_agents(self, level: ComplexityLevel) -> list[str]:
         defaults: dict[str, list[str]] = {
