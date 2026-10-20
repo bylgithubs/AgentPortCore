@@ -1,3 +1,5 @@
+export * from './agentmesh.gen'
+
 export interface EngineHealth {
   engine_slug: string
   status: string

@@ -34,9 +34,7 @@ async def verify_user_access(uid: str) -> SecurityResult:
 async def verify_project_access(uid: str, project_id: int | None) -> SecurityResult:
     if project_id is None:
         async with db_manager.session() as db:
-            default_proj = await db.execute(
-                select(Project).where(Project.uid == uid, not Project.is_deleted).limit(1)
-            )
+            default_proj = await db.execute(select(Project).where(Project.uid == uid, not Project.is_deleted).limit(1))
             existing = default_proj.scalar_one_or_none()
             if existing:
                 return SecurityResult(passed=True, level="project", details={"project_id": existing.id})

@@ -58,8 +58,8 @@ __all__ = [
     "GraphExtractionResult",
     "GraphExtractorPort",
     "GraphRepositoryPort",
-    "KBVersionPort",
     "KBSearchPort",
+    "KBVersionPort",
     "KnowledgeBase",
     "KnowledgeBasePort",
     "KnowledgeBaseSpec",
@@ -86,7 +86,7 @@ __all__ = [
     "VectorFilterOp",
     "VectorHit",
     "VectorStorePort",
-    "validate_filters",
     "get_runtime_config",
     "set_runtime_config",
+    "validate_filters",
 ]

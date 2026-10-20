@@ -40,11 +40,11 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
     async def update_kb(
         self,
         kb_id: str,
-        updates: dict[str, Any],
+        patch: dict[str, Any],
         *,
         uid: str,
     ) -> KnowledgeBase:
-        return await self._kb.update_kb(kb_id, updates, uid=uid)
+        return await self._kb.update_kb(kb_id, patch, uid=uid)
 
     async def delete_kb(self, kb_id: str, *, uid: str, hard: bool = False) -> None:
         return await self._kb.delete_kb(kb_id, uid=uid, hard=hard)

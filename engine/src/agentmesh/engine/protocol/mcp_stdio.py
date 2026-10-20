@@ -26,8 +26,8 @@ import os
 import signal
 import sys
 
+from agentmesh.engine import __version__
 from agentmesh.engine.protocol.mcp_server import handle_mcp_jsonrpc, mcp_server_manager
-from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
 from loguru import logger
 
 
@@ -144,7 +144,7 @@ async def run_stdio_agentmesh() -> None:
 
 
 async def run_stdio_sdk() -> None:
-    """mcp SDK Server + stdio。decorator 全注册：tools, resources, prompts, progress, logging
+    """mcp SDK Server + stdio。通过构造函数 handler 注册 tools, resources, prompts, logging
 
     SDK 额外能力（agentmesh 模式没有）：
     - session.send_progress_notification() 主动推进度给 client
@@ -153,29 +153,28 @@ async def run_stdio_sdk() -> None:
     - session.send_ping() SDK 级 keep-alive
     - 多 session 并发（不同 client 各自独立状态）
     """
-    from mcp.server import InitializationOptions, Server
+    from mcp.server import InitializationOptions, Server, ServerRequestContext
     from mcp.server.stdio import stdio_server
     from mcp.types import (
         CallToolResult,
+        EmptyResult,
+        GetPromptResult,
         ListPromptsResult,
         ListResourcesResult,
         ListToolsResult,
         Prompt,
         PromptMessage,
+        ReadResourceResult,
         Resource,
         TextContent,
+    )
+    from mcp.types import (
+        Tool as MCPToolSchema,
     )
 
     await _init_tools()
 
-    server = Server("AgentMesh", __version__)
-
-    # ── Tools ──────────────────────────────────────────────
-
-    @server.list_tools()
-    async def sdk_list_tools() -> ListToolsResult:
-        from mcp.types import Tool as MCPToolSchema
-
+    async def _on_list_tools(ctx: ServerRequestContext, params=None) -> ListToolsResult:
         tools = []
         for t in mcp_server_manager.list_tools():
             tools.append(
@@ -187,9 +186,9 @@ async def run_stdio_sdk() -> None:
             )
         return ListToolsResult(tools=tools)
 
-    @server.call_tool()
-    async def sdk_call_tool(name: str, arguments: dict) -> CallToolResult:
-        result = await mcp_server_manager.call_tool(name, arguments)
+    async def _on_call_tool(ctx: ServerRequestContext, params) -> CallToolResult:
+        arguments = getattr(params, "arguments", {}) or {}
+        result = await mcp_server_manager.call_tool(params.name, arguments)
         content_list = []
         for c in result.get("content", []):
             if c.get("type") == "text":
@@ -199,10 +198,7 @@ async def run_stdio_sdk() -> None:
             isError=result.get("isError", False),
         )
 
-    # ── Resources ──────────────────────────────────────────
-
-    @server.list_resources()
-    async def sdk_list_resources() -> ListResourcesResult:
+    async def _on_list_resources(ctx: ServerRequestContext, params=None) -> ListResourcesResult:
         resources = [
             Resource(
                 uri="agentmesh://info",
@@ -222,11 +218,11 @@ async def run_stdio_sdk() -> None:
             )
         return ListResourcesResult(resources=resources)
 
-    @server.read_resource()
-    async def sdk_read_resource(uri) -> str:
-        if str(uri) == "agentmesh://info":
-            import json as _json
+    async def _on_read_resource(ctx: ServerRequestContext, params) -> ReadResourceResult:
+        import json as _json
 
+        uri = str(params.uri)
+        if uri == "agentmesh://info":
             info = {
                 "server": "AgentMesh",
                 "version": __version__,
@@ -235,17 +231,16 @@ async def run_stdio_sdk() -> None:
                 "prompts_count": len(mcp_server_manager._prompts),
                 "tasks_count": len(mcp_server_manager._tasks),
             }
-            return _json.dumps(info, indent=2, ensure_ascii=False)
+            return ReadResourceResult(
+                contents=[TextContent(type="text", text=_json.dumps(info, indent=2, ensure_ascii=False))]
+            )
 
-        result = await mcp_server_manager.read_resource(str(uri))
+        result = await mcp_server_manager.read_resource(uri)
         if result and result.get("content"):
-            return str(result["content"])
+            return ReadResourceResult(contents=[TextContent(type="text", text=str(result["content"]))])
         raise ValueError(f"Resource not found: {uri}")
 
-    # ── Prompts ─────────────────────────────────────────────
-
-    @server.list_prompts()
-    async def sdk_list_prompts() -> ListPromptsResult:
+    async def _on_list_prompts(ctx: ServerRequestContext, params=None) -> ListPromptsResult:
         prompts = []
         for p in mcp_server_manager.list_prompts():
             prompts.append(
@@ -257,10 +252,9 @@ async def run_stdio_sdk() -> None:
             )
         return ListPromptsResult(prompts=prompts)
 
-    @server.get_prompt()
-    async def sdk_get_prompt(name: str, arguments: dict | None = None):
-        result = await mcp_server_manager.get_prompt(name, arguments or {})
-        from mcp.types import GetPromptResult
+    async def _on_get_prompt(ctx: ServerRequestContext, params) -> GetPromptResult:
+        arguments = getattr(params, "arguments", {}) or {}
+        result = await mcp_server_manager.get_prompt(params.name, arguments)
 
         messages = []
         for msg in result.get("messages", []):
@@ -273,26 +267,32 @@ async def run_stdio_sdk() -> None:
             )
         return GetPromptResult(messages=messages, description=result.get("description"))
 
-    # ── Progress Notification ──────────────────────────────
+    async def _on_set_logging_level(ctx: ServerRequestContext, params) -> EmptyResult:
+        _set_log_level(str(params.level))
+        return EmptyResult()
 
-    @server.progress_notification()
-    async def sdk_on_progress(progress_token, progress, total, message):
+    async def _on_progress(ctx: ServerRequestContext, params) -> None:
         mcp_server_manager.handle_progress_notification(
             {
-                "progressToken": progress_token,
-                "progress": progress,
-                "total": total,
-                "message": message,
+                "progressToken": getattr(params, "progressToken", None),
+                "progress": getattr(params, "progress", 0),
+                "total": getattr(params, "total", None),
+                "message": getattr(params, "message", ""),
             }
         )
 
-    # ── Logging Level ───────────────────────────────────────
-
-    @server.set_logging_level()
-    async def sdk_set_logging_level(level):
-        _set_log_level(str(level))
-
-    # ── Init & Run ──────────────────────────────────────────
+    server = Server(
+        "AgentMesh",
+        version=__version__,
+        on_list_tools=_on_list_tools,
+        on_call_tool=_on_call_tool,
+        on_list_resources=_on_list_resources,
+        on_read_resource=_on_read_resource,
+        on_list_prompts=_on_list_prompts,
+        on_get_prompt=_on_get_prompt,
+        on_set_logging_level=_on_set_logging_level,
+        on_progress=_on_progress,
+    )
 
     from mcp.types import ServerCapabilities
 

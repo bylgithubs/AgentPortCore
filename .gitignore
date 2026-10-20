@@ -1,40 +1,78 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*.so
 *.pyd
 .Python
 .venv/
+venv/
+env/
+ENV/
 *.egg-info/
+*.egg
 dist/
 build/
-
-# IDE
-.vscode/
-.idea/
-*.swp
+.eggs/
 
 # Env
 .env
 .env.local
+.env.*.local
 
-# Node / Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Docker
-.docker/
-
 # Logs
 *.log
 logs/
+
+# Test / Lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyre/
+basedpyrightconfig.json
+.cache/
+
+# Coverage
+coverage.xml
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/packages/*/dist/
+
+# Helm
+.helm-chart-cache/
+
+# Docker
+.docker/
 
 # Database
 *.db
 *.sqlite
 *.sqlite3
+
+# Alembic
+alembic/versions/__pycache__/
+engine/src/agentmesh/engine/infrastructure/postgres/migrations/versions/__pycache__/
+
+# uv
+uv.lock.bak
+
+# Workspace apps temp
+engine/src/agentmesh/engine/workspaces/local_sandbox/

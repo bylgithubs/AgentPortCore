@@ -95,9 +95,7 @@ class EnginePortAdapter(EnginePort):
             for r in runs
         ]
 
-    def stream_run(
-        self, run_id: str, resume_from_seq: int | None = None
-    ) -> AsyncIterator[StreamEvent]:
+    def stream_run(self, run_id: str, resume_from_seq: int | None = None) -> AsyncIterator[StreamEvent]:
         from agentmesh.engine.application.use_cases.agent_stream import stream_agent_with_cancel
 
         return stream_agent_with_cancel(run_id=run_id)

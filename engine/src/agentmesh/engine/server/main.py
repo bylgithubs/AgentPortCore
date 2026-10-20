@@ -6,16 +6,10 @@ load_dotenv()
 
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from loguru import logger
-
-AGENTMESH_VERSION = "0.2.0"
-from typing import TYPE_CHECKING
-
+from agentmesh.engine import __version__
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.observability.metrics import metrics
 from agentmesh.engine.server.constants import SERVER_START_TIME as START_TIME
@@ -35,9 +29,10 @@ from agentmesh.engine.server.startup import (
     register_builtin_tools,
     shutdown_all,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from loguru import logger
 
 
 @asynccontextmanager
@@ -46,7 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     is_worker = settings.process_role in ("worker", "all")
     is_api = settings.process_role in ("api", "all")
     logger.info(
-        f"starting AgentMesh server v{AGENTMESH_VERSION} on {settings.app_host}:{settings.app_port} "
+        f"starting AgentMesh server v{__version__} on {settings.app_host}:{settings.app_port} "
         f"(process_role={settings.process_role}, api={is_api}, worker={is_worker})"
     )
     metrics.incr("server_startup")
@@ -97,13 +92,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="AgentMesh",
-    description=f"""Multi-agent orchestration platform v{AGENTMESH_VERSION}
+    description=f"""Multi-agent orchestration platform v{__version__}
 
 2026 标准协议栈: AG-UI / A2A / MCP (AAIF 治理框架)
 架构: LangGraph StateGraph + Deep Agents + 自研 Asyncio 调度器 + PostgreSQL 单库
 核心特性: 四层安全闸门 + CAS租约 + DAG自适应执行 + Agent-Flow确定性流程 + LLM动态重规划
 部署: API/Worker 进程分离 + PostgreSQL LISTEN/NOTIFY 分布式调度""",
-    version=AGENTMESH_VERSION,
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -127,7 +122,7 @@ async def health() -> HealthResponse:
     uptime = time.time() - START_TIME
     return HealthResponse(
         status="ok",
-        version=AGENTMESH_VERSION,
+        version=__version__,
         uptime_seconds=uptime,
     )
 

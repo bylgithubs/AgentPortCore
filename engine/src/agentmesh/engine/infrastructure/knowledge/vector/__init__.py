@@ -46,9 +46,9 @@ def invalidate_vector_backends() -> None:
 
 
 __all__ = [
+    "MilvusVectorStore",
     "PgVectorStore",
     "QdrantVectorStore",
-    "MilvusVectorStore",
     "VectorHit",
     "VectorStorePort",
     "get_vector_backend",

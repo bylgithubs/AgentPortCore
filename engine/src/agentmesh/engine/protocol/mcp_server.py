@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
+from agentmesh.engine import __version__
 from loguru import logger
 
 if TYPE_CHECKING:

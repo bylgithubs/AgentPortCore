@@ -26,15 +26,17 @@ RUN_ID = "run-cas-test-001"
 
 
 async def _seed_queued_run(repo: DictRunRepository, run_id: str = RUN_ID) -> None:
-    await repo.save({
-        "id": run_id,
-        "uid": "test-user",
-        "agent_slug": "chatbot",
-        "status": "queued",
-        "run_type": "chat",
-        "input_payload": {"message": "hello"},
-        "plan_type": "simple_chat",
-    })
+    await repo.save(
+        {
+            "id": run_id,
+            "uid": "test-user",
+            "agent_slug": "chatbot",
+            "status": "queued",
+            "run_type": "chat",
+            "input_payload": {"message": "hello"},
+            "plan_type": "simple_chat",
+        }
+    )
 
 
 class TestCasSingleWorker:
@@ -90,10 +92,14 @@ class TestDagSessionPortIntegration:
         from .fakes import DictDagSessionStore
 
         store = DictDagSessionStore()
-        plan = DagPlan(nodes=[
-            DagNode(node_id="a", agent_slug="r1", description="research", depends_on=[]),
-            DagNode(node_id="b", agent_slug="w1", description="write", depends_on=["a"]),
-        ], waves=[], complexity_level="L2")
+        plan = DagPlan(
+            nodes=[
+                DagNode(node_id="a", agent_slug="r1", description="research", depends_on=[]),
+                DagNode(node_id="b", agent_slug="w1", description="write", depends_on=["a"]),
+            ],
+            waves=[],
+            complexity_level="L2",
+        )
 
         sess = await store.create_session("thread-001", plan)
         assert sess is not None

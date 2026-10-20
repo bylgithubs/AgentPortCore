@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
-
-AGENTMESH_VERSION = "0.2.0"
+from agentmesh.engine import __version__
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.observability.metrics import metrics
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["observability"])
 
@@ -139,7 +138,7 @@ async def system_status():
     s = get_settings()
     return JSONResponse(
         content={
-            "version": f"v{AGENTMESH_VERSION}",
+            "version": f"v{__version__}",
             "settings": {
                 "governance_enabled": s.governance_enabled,
                 "hitl_enabled": s.hitl_enabled,
@@ -201,7 +200,7 @@ async def version_upgrade_notice():
     s = get_settings()
     return JSONResponse(
         content={
-            "current_version": f"v{AGENTMESH_VERSION}",
+            "current_version": f"v{__version__}",
             "phase3_features": {
                 "evaluation_framework": {
                     "l1_rule_based": s.eval_l1_enabled,

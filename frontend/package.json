@@ -7,10 +7,15 @@
     "dev:gateway": "concurrently -n product-a,admin,gw -c blue,magenta,yellow \"pnpm --filter product-a dev\" \"pnpm --filter admin-console dev\" \"pnpm exec vite --config dev-gateway.vite.config.ts\"",
     "dev:product-a": "pnpm --filter product-a dev",
     "dev:admin": "pnpm --filter admin-console dev",
+    "dev:product-b": "pnpm --filter product-b dev",
     "build": "pnpm -r --parallel build",
     "build:product-a": "pnpm --filter product-a build",
     "build:admin": "pnpm --filter admin-console build",
-    "type-check": "pnpm -r type-check"
+    "build:product-b": "pnpm --filter product-b build",
+    "type-check": "pnpm -r type-check",
+    "test": "pnpm -r test",
+    "test:e2e": "playwright test",
+    "generate": "pnpm --filter @agentmesh/shared-lib generate"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",

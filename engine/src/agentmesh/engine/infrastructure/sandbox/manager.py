@@ -583,7 +583,7 @@ class SandboxManager:
         flush_handle: _aio.Handle | None = None
         _loop = _aio.get_running_loop()
         _flush_lock = _aio.Lock()
-        CHUNK_DEBOUNCE_MS = get_settings().sandbox_chunk_debounce_ms
+        CHUNK_DEBOUNCE_MS = get_settings().sandboxCHUNK_DEBOUNCE_MS
 
         async def _do_flush() -> None:
             nonlocal flush_handle

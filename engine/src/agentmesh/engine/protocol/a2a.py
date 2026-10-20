@@ -8,7 +8,7 @@ from datetime import UTC
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from agentmesh.engine.server.main import AGENTMESH_VERSION as __version__
+from agentmesh.engine import __version__
 
 if TYPE_CHECKING:
     from agentmesh.engine.domain.ports.a2a_task_repository import A2ATaskRepositoryPort

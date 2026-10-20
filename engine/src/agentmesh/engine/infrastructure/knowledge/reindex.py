@@ -11,8 +11,6 @@ if TYPE_CHECKING:
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeReindexTask
 
 
-
-
 async def _persist_task(task_id: str, **updates: Any) -> None:
     from agentmesh.engine.infrastructure.postgres.database import db_manager
     from agentmesh.engine.infrastructure.postgres.models import KnowledgeReindexTask

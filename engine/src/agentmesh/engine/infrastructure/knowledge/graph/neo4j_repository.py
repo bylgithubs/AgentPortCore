@@ -166,7 +166,7 @@ class Neo4jGraphRepository:
                         {
                             "id": eid,
                             "name": node.get("name", ""),
-                            "entity_type": list(node.labels)[0]
+                            "entity_type": next(iter(node.labels))
                             if hasattr(node, "labels")
                             else node.get("entity_type", "ENTITY"),
                             "metadata": dict(node) if not hasattr(node, "labels") else {},

@@ -40,9 +40,7 @@ ADAPTER_PORT_MAP: list[tuple[type, type]] = [
 )
 def test_adapter_conforms_to_port_protocol(adapter_cls: type, port_cls: type) -> None:
     instance = adapter_cls()
-    assert isinstance(instance, port_cls), (
-        f"{adapter_cls.__name__} 未通过 {port_cls.__name__} Protocol 运行时检查"
-    )
+    assert isinstance(instance, port_cls), f"{adapter_cls.__name__} 未通过 {port_cls.__name__} Protocol 运行时检查"
 
 
 @pytest.mark.parametrize(

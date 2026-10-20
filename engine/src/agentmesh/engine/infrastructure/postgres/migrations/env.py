@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-import agentmesh.engine.infrastructure.postgres.models  # noqa: F401
+import agentmesh.engine.infrastructure.postgres.models
 from agentmesh.engine.config.settings import get_settings
 from agentmesh.engine.infrastructure.postgres.database import Base
 from alembic import context

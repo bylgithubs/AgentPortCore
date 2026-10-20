@@ -32,6 +32,7 @@ _flow_instances: dict[str, dict] = {}
 
 _collaborations: dict[str, BoundedCollaborationOrchestrator] = {}
 
+
 @router.post("/flows", response_model=FlowCreateResponse)
 async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
     from agentmesh.engine.domain.entities.flow import (

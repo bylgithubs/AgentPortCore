@@ -30,8 +30,10 @@ from agentmesh.orchestrator import (
 
 
 def _make_session(*nodes_spec: tuple[str, str, list[str]]) -> DagSession:
-    nodes = [DagNode(node_id=nid, agent_slug=slug, description=f"desc-{nid}", depends_on=deps)
-             for nid, slug, deps in nodes_spec]
+    nodes = [
+        DagNode(node_id=nid, agent_slug=slug, description=f"desc-{nid}", depends_on=deps)
+        for nid, slug, deps in nodes_spec
+    ]
     plan = DagPlan(nodes=nodes, waves=[], plan_type="dag", complexity_level="L2")
     return DagSession(dag_thread_id="t-" + nodes[0].node_id, dag_plan=plan)
 
@@ -63,8 +65,9 @@ class TestDagPlanBuilderContract:
     def test_l3_complexity_more_nodes(self) -> None:
         builder = DagPlanBuilder()
         inp_simple = BuildPlanInput(query="q", primary_agent="a", complexity_level=ComplexityLevel.L2_MODERATE)
-        inp_complex = BuildPlanInput(query="q", primary_agent="a", sub_agents=["b", "c", "d"],
-                                     complexity_level=ComplexityLevel.L3_COMPLEX)
+        inp_complex = BuildPlanInput(
+            query="q", primary_agent="a", sub_agents=["b", "c", "d"], complexity_level=ComplexityLevel.L3_COMPLEX
+        )
         plan_s = builder.build(inp_simple)
         plan_c = builder.build(inp_complex)
         assert plan_c.node_count > plan_s.node_count
@@ -120,8 +123,11 @@ class TestReplannerContract:
 
     @pytest.mark.asyncio
     async def test_counter_isolated_per_session(self) -> None:
-        plan = DagPlan(nodes=[DagNode(node_id="x", agent_slug="a", description="d", depends_on=[])],
-                       waves=[], complexity_level="L2")
+        plan = DagPlan(
+            nodes=[DagNode(node_id="x", agent_slug="a", description="d", depends_on=[])],
+            waves=[],
+            complexity_level="L2",
+        )
         s1 = DagSession(dag_thread_id="iso-1", dag_plan=plan)
         s2 = DagSession(dag_thread_id="iso-2", dag_plan=plan)
         rp = Replanner(max_replans=1)
@@ -170,12 +176,23 @@ class TestCollaborationEngineContract:
             _consensus: bool = True
             _best: str = "proposal-a"
 
-            def init(self, collaborator_slugs, roles=None): pass
-            async def propose(self, proposals): pass
-            async def debate(self): pass
-            async def vote(self, votes): return 1.0
-            def has_consensus(self): return self._consensus
-            def best_proposal(self): return self._best
+            def init(self, collaborator_slugs, roles=None):
+                pass
+
+            async def propose(self, proposals):
+                pass
+
+            async def debate(self):
+                pass
+
+            async def vote(self, votes):
+                return 1.0
+
+            def has_consensus(self):
+                return self._consensus
+
+            def best_proposal(self):
+                return self._best
 
         ce = CollaborationEngine()
         fake = _FakeCollab()

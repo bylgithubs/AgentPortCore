@@ -1,0 +1,206 @@
+# AgentMesh 架构文档
+
+> 分布式多 Agent 编排平台 — 四层架构 + 六边形领域内核 + PostgreSQL 单库零额外依赖
+
+---
+
+## 1. 架构概览
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│ Layer 4: Apps (产品)                                            │
+│  product_a / product_b / admin_console (仅依赖 contracts)       │
+├─────────────────────────────────────────────────────────────────┤
+│ Layer 3: Orchestrator (编排)                                    │
+│  DAG Wave / BoundedCollaboration / Replanner / Federation       │
+├─────────────────────────────────────────────────────────────────┤
+│ Layer 2: Engine (执行内核)                                      │
+│  CAS Lease / Run FSM / PG LISTEN/NOTIFY / LangGraph / Knowledge │
+├─────────────────────────────────────────────────────────────────┤
+│ Layer 1: Contracts + Shared (协议 + 基础管道)                    │
+│  纯 Protocol 定义 + config/database/observability               │
+└─────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌──────────────────────┐
+│ PostgreSQL 16+       │
+│ (持久化 + CAS + 事件) │
+└──────────────────────┘
+```
+
+### 与 AgentOrch 的定位差异
+
+| 维度 | AgentOrch | AgentMesh |
+|------|-----------|-----------|
+| 架构 | 单体全栈 | 四层模块化（contracts→engine→orchestrator→apps） |
+| 调度 | 单节点 asyncio | CAS Lease 分布式抢占 + PG 事件流 |
+| 编排 | Agent-Flow 确定性流程 | DAG Wave 并行 + 加权共识协作 |
+| 扩展 | 插件式 Tool | 联邦路由跨节点协作 |
+| 测试 | pytest 单节点 | pytest + 自适应跳过 Postgres 依赖 |
+
+---
+
+## 2. 六边形架构内核
+
+```
+engine/src/agentmesh/engine/
+├── domain/                    # 纯领域层（零外部依赖）
+│   ├── entities/              #   DagPlan / DagSession / Run / ContentBlock
+│   ├── ports/                 #   LeaseManagerPort / RunRepositoryPort / EventBusPort
+│   ├── services/              #   DagPlanBuilder / BoundedCollaboration / UnifiedReconciler
+│   └── value_objects/
+├── application/
+│   └── use_cases/             #   Run orchestration flows
+├── infrastructure/            # 适配器层（实现 domain ports）
+│   ├── postgres/              #   CAS Lease / RunRepository / SQLAlchemy
+│   ├── event_bus/             #   PG LISTEN/NOTIFY 事件流
+│   ├── knowledge/             #   RAG 全管道
+│   ├── llm_gateway/           #   多 Provider LLM 网关
+│   ├── sandbox/               #   安全沙箱管理器
+│   └── ...
+├── server/                    # Control Plane (FastAPI)
+└── worker/                    # Data Plane (CAS 抢占 + PG 事件消费)
+```
+
+### 依赖规则
+
+1. `domain` → 零外部依赖，只定义 Protocol
+2. `infrastructure` → 实现 `domain.ports`，可依赖三方库
+3. `application` → 编排 domain services，依赖 domain
+4. Layer4 apps → 仅依赖 `contracts.EnginePort`，禁止 import 引擎实现
+
+---
+
+## 3. 核心机制
+
+### 3.1 CAS Lease 分布式抢占
+
+PostgreSQL 原子更新实现分布式任务调度：
+
+```sql
+UPDATE run
+SET status = 'running',
+    lease_expires_at = NOW() + INTERVAL '30 seconds',
+    owner_worker_id = $1
+WHERE id = $2 AND status = 'queued'
+```
+
+受影响行数 = 1 → 抢占成功，worker 开始执行
+受影响行数 = 0 → 被其他 worker 抢占，跳过
+
+### 3.2 PG LISTEN/NOTIFY 事件流
+
+```python
+await conn.add_listener("run_events", handler)
+await conn.execute("NOTIFY run_events, $1", payload_json)
+```
+
+- Run/DAG/Ingest 全链路事件广播
+- 跨节点实时感知状态变化
+- 零额外消息队列依赖
+
+### 3.3 Kahn 拓扑排序 + Wave 并行
+
+```python
+def build_waves(dag: DagPlan) -> list[list[Node]]:
+    indegree = {n.id: len(n.depends_on) for n in dag.nodes}
+    waves = []
+    while True:
+        wave = [nid for nid, d in indegree.items() if d == 0]
+        if not wave:
+            break
+        waves.append(wave)
+        for nid in wave:
+            for child in dag.children_of(nid):
+                indegree[child] -= 1
+    return waves
+```
+
+每个 wave 内节点完全并行，wave 间严格拓扑依赖。
+
+### 3.4 BoundedCollaboration 加权共识
+
+8 态状态机 + role_weights 角色权重 + 0.6 共识阈值：
+
+| Role | Weight | 说明 |
+|------|--------|------|
+| validator | 0.4 | 最终校验者 |
+| reviewer | 0.3 | 审查者 |
+| proposer | 0.2 | 提案者 |
+| observer | 0.1 | 观察者 |
+
+### 3.5 UnifiedReconciler 统一恢复
+
+定期扫描三类异常场景：
+
+1. **CAS Lease 过期** → 重入队
+2. **Checkpoint 中断** → 从断点恢复
+3. **Ingest 队列卡壳** → 重新触发
+
+---
+
+## 4. 协议栈
+
+| 协议 | 版本 | 用途 |
+|------|------|------|
+| MCP | v1.30+ | Tool/Resource/Prompt 暴露 |
+| A2A | latest | Agent 间任务协作 |
+| AG-UI | draft | 前端 UI 事件流 |
+| AAIF | - | 治理框架 |
+
+### MCP SDK 适配
+
+使用新版构造函数 handler 注册模式（废弃装饰器）：
+
+```python
+server = Server(
+    "AgentMesh",
+    version="0.2.0",
+)
+server.request_handlers[ListToolsRequest] = list_tools_handler
+server.request_handlers[CallToolRequest] = call_tool_handler
+```
+
+---
+
+## 5. 部署架构
+
+```
+                    ┌──────────────┐
+                    │  Nginx / LB  │
+                    └──────┬───────┘
+                           │
+              ┌────────────┼────────────┐
+              ▼            ▼            ▼
+        ┌──────────┐ ┌──────────┐ ┌──────────┐
+        │ API Node │ │ API Node │ │ API Node │
+        │ (FastAPI)│ │ (FastAPI)│ │ (FastAPI)│
+        └────┬─────┘ └────┬─────┘ └────┬─────┘
+             │            │            │
+        ┌────┴────────────┴────────────┴─────┐
+        │         PostgreSQL 16+              │
+        │  ├── agentmesh schema (引擎表)       │
+        │  ├── product_a schema (产品表)       │
+        │  └── pgvector / pg_bm25 / pg_trgm    │
+        └────┬────────────┬────────────┬─────┘
+             │            │            │
+        ┌────┴─────┐ ┌────┴─────┐ ┌────┴─────┐
+        │ Worker 1 │ │ Worker 2 │ │ Worker N │
+        │ (CAS 抢占)│ │ (CAS 抢占)│ │ (CAS 抢占)│
+        └──────────┘ └──────────┘ └──────────┘
+```
+
+---
+
+## 6. 技术栈
+
+| 域 | 选型 |
+|----|------|
+| 语言 | Python 3.13+ / TypeScript |
+| 后端框架 | FastAPI + LangGraph + Deep Agents |
+| 数据库 | PostgreSQL 16 + pgvector |
+| ORM | SQLAlchemy 2.0 async |
+| 包管理 | uv workspace (backend) / pnpm workspaces (frontend) |
+| 异步 | asyncpg / httpx / sse-starlette |
+| 可观测性 | OpenTelemetry / Prometheus |
+| 前端 | Vue 3 + Element Plus + Pinia |

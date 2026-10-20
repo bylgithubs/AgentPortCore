@@ -10,7 +10,5 @@ class ImageGenTool:
     ) -> list[str]:
         results = []
         for i in range(n):
-            results.append(
-                f"minio://generated/{self._provider}_v1_{prompt[:40]}_{size}_{i}.png"
-            )
+            results.append(f"minio://generated/{self._provider}_v1_{prompt[:40]}_{size}_{i}.png")
         return results

@@ -61,16 +61,42 @@ class DatabaseManager:
             )
 
             try:
-                import agentmesh.engine.infrastructure.postgres.models  # noqa: F401
+                import agentmesh.engine.infrastructure.postgres.models
                 from loguru import logger as _logger
 
-                async with self._engine.begin() as conn:
-                    await conn.run_sync(Base.metadata.create_all)
-                _logger.info("Database schema auto-created via SQLAlchemy create_all()")
+                migrated = False
+                try:
+                    from alembic import command as _alembic_cmd
+                    from alembic.config import Config as _AlembicConfig
+
+                    _alembic_cfg = _AlembicConfig()
+                    _alembic_cfg.set_main_option(
+                        "script_location",
+                        "engine/src/agentmesh/engine/infrastructure/postgres/migrations",
+                    )
+                    _alembic_cfg.set_main_option("prepend_sys_path", ".")
+                    _sync_url = settings.database_url.replace("+asyncpg", "+psycopg")
+                    _alembic_cfg.set_main_option("sqlalchemy.url", _sync_url)
+
+                    def _run_alembic():
+                        _alembic_cmd.upgrade(_alembic_cfg, "head")
+
+                    await self._engine.run_sync(lambda _: _run_alembic())
+                    _logger.info("Schema migrated via Alembic upgrade head")
+                    migrated = True
+                except Exception as _alembic_exc:
+                    from loguru import logger as _logger_inner
+
+                    _logger_inner.debug(f"Alembic migration skipped: {_alembic_exc}")
+
+                if not migrated:
+                    async with self._engine.begin() as conn:
+                        await conn.run_sync(Base.metadata.create_all)
+                    _logger.info("Database schema auto-created via SQLAlchemy create_all() (Alembic fallback)")
             except Exception as _exc:
                 from loguru import logger as _logger
 
-                _logger.warning(f"Schema auto-create skipped (may already exist): {_exc}")
+                _logger.warning(f"Schema init skipped (may already exist): {_exc}")
 
     @asynccontextmanager
     async def session(self, *, uid: str | None = None) -> AsyncIterator[AsyncSession]:

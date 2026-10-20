@@ -8,9 +8,9 @@ from agentmesh.engine.infrastructure.knowledge.parsers.registry import ParserReg
 
 __all__ = [
     "BaseDocParser",
-    "PlainTextParser",
-    "PdfParser",
     "DocxParser",
     "ParserRegistry",
+    "PdfParser",
+    "PlainTextParser",
     "get_parser",
 ]

@@ -56,8 +56,4 @@ class DagExecutor:
         return results
 
     def _parent_results(self, node, dag_session: DagSession) -> dict:
-        return {
-            dep_id: dag_session.dag_plan.nodes[0].result
-            for dep_id in node.depends_on
-            if dep_id in self._completed
-        }
+        return {dep_id: dag_session.dag_plan.nodes[0].result for dep_id in node.depends_on if dep_id in self._completed}

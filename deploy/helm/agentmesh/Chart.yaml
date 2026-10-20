@@ -1,0 +1,19 @@
+apiVersion: v2
+name: agentmesh
+description: AgentMesh — Multi-Agent Orchestration Platform (LangGraph + A2A + MCP)
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+keywords:
+  - ai
+  - agent
+  - orchestration
+  - langgraph
+  - a2a
+  - mcp
+  - multi-agent
+  - federation
+home: https://github.com/agentmesh/agentmesh
+maintainers:
+  - name: AgentMesh Team
+dependencies: []

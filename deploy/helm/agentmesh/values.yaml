@@ -1,0 +1,148 @@
+replicaCount:
+  api: 2
+  worker: 3
+
+image:
+  repository: agentmesh/agentmesh
+  tag: "0.2.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+app:
+  host: "0.0.0.0"
+  apiPort: 5050
+  workerPort: 5051
+
+  processRole: "all"
+  schedulerMode: "distributed"
+  distributedBackend: "postgres_listen"
+
+llm:
+  defaultProvider: "openai"
+  fallbackProviders: []
+
+checkpoint:
+  store: "postgres"
+  mode: "delta"
+
+database:
+  host: "postgres"
+  port: 5432
+  database: "agentmesh"
+  username: "agentmesh"
+  password: ""
+  poolMinSize: 2
+  poolMaxSize: 10
+  poolPrePing: true
+  statementTimeoutMs: 30000
+  secretRef: ""
+
+mcp:
+  enabled: true
+  serverPort: 5051
+  transport: "streamable_http"
+
+a2a:
+  enabled: true
+  endpointBase: ""
+
+agui:
+  enabled: true
+  standardizeEvents: true
+
+observability:
+  metrics: true
+  langfuse:
+    enabled: false
+    publicKey: ""
+    secretKey: ""
+    baseUrl: "http://langfuse:3000"
+  otel:
+    exporter: "none"
+
+federation:
+  enabled: false
+  delegationEnabled: false
+  endpoints: []
+
+router:
+  strategy: "hybrid"
+  embeddingWeight: 0.6
+  keywordWeight: 0.4
+
+service:
+  api:
+    type: ClusterIP
+    port: 5050
+  worker:
+    port: 5051
+  mcp:
+    port: 5052
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: agentmesh.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+autoscaling:
+  api:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  worker:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 85
+
+resources:
+  api:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "2Gi"
+  worker:
+    requests:
+      cpu: "1000m"
+      memory: "2Gi"
+    limits:
+      cpu: "4000m"
+      memory: "4Gi"
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+podAnnotations: {}
+podSecurityContext: {}
+securityContext: {}
+
+env: []
+
+probes:
+  liveness:
+    path: /health
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readiness:
+    path: /health
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3

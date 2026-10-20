@@ -1,0 +1,27 @@
+1. Get the AgentMesh API URL:
+   API_URL=$(kubectl get svc {{ include "agentmesh.fullname" . }}-api -n {{ .Release.Namespace }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+
+2. Test the AgentMesh API:
+   curl http://$API_URL:{{ .Values.service.api.port }}/health
+
+3. Federation（可选）: 如需远程 Agent 发现，在 values.yaml 设置:
+   federation.enabled=true
+   federation.endpoints=["http://peer1:{{ .Values.app.apiPort }}","http://peer2:{{ .Values.app.apiPort }}"]
+
+4. P2P 对等编排（可选）: 在 values.yaml 设置:
+   federation.enabled=true
+   federation.delegationEnabled=true
+
+5. API/Worker 分离部署（推荐生产）:
+   api.processRole=all → 同时跑 API + Worker
+   api.processRole=api, worker.deployment → Helm 已预置 worker-deployment.yaml
+
+6. Prometheus metrics:
+   curl http://$API_URL:{{ .Values.service.api.port }}/v1/observability/metrics
+
+7. Delta Checkpoint（默认开启，10.6x 存储压缩）:
+   checkpoint.mode=delta (默认值, 无需额外配置)
+   checkpoint.store=postgres (生产推荐)
+
+8. Helm uninstall:
+   helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}

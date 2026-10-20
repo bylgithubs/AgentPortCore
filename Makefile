@@ -45,7 +45,7 @@ PG_CONTAINER := agentmesh-postgres
         backend-kill mcp-server-start mcp-tools-list \
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
-        test-unit test-integration clean
+        test-unit test-integration clean db-setup db-reset format check verify
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -212,3 +212,27 @@ clean: backend-kill ## 清理临时文件、缓存、进程
 	-@find . -type d -name .ruff_cache -exec rm -rf {} + 2>/dev/null || true
 	-@find frontend -type d -name .vite -exec rm -rf {} + 2>/dev/null || true
 	@echo "$(GREEN)✔ 清理完成$(RESET)"
+# ═══════════════════════════════════════════════════════════════════════
+#  九、数据库运维 (本地 psql)
+# ═══════════════════════════════════════════════════════════════════════
+db-setup: ## 本地 psql 创建数据库 + vector 扩展
+	@echo "$(CYAN)▶ psql: create database agentmesh if not exists + vector extension$(RESET)"
+	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agentmesh'" | grep -q 1 2>/dev/null || \
+		psql -c "CREATE DATABASE agentmesh;" 2>/dev/null || true
+	@psql -d agentmesh -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || \
+		echo "$(YELLOW)  vector 扩展需 Postgres 15+ + pgvector, 跳过$(RESET)"
+	@echo "$(GREEN)✔ db-setup 完成$(RESET)"
+
+db-reset: postgres-nuke postgres-up migrate ## 一键重置 Postgres + 重新迁移
+	@echo "$(GREEN)✔ db-reset 完成 (容器重建 + alembic upgrade head)$(RESET)"
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十、Lint / Format / Verify
+# ═══════════════════════════════════════════════════════════════════════
+format: ## Ruff 格式化
+	uv run ruff format .
+
+check: ## Ruff check + format --check (CI gate)
+	uv run ruff check . && uv run ruff format --check . && echo "ALL GOOD"
+
+verify: check test ## 预提交全量验证 (ruff + pytest)

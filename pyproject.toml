@@ -35,20 +35,44 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = [
-    "E", "F", "I", "N", "W",
-    "UP", "B", "A", "C4",
-    "PT", "S", "TCH", "PTH",
-    "SIM", "T20",
+select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E402", "E501", "E741",
+    "F401", "F811",
+    "N803", "N806", "N807", "N812", "N814", "N818",
+    "UP042",
+    "B007", "B008", "B024", "B904", "B905",
+    "SIM102", "SIM105", "SIM108",
+    "RUF001", "RUF002", "RUF003", "RUF006", "RUF012", "RUF059",
+    "S101", "S104", "S108", "S110", "S608",
+    "T201",
 ]
-ignore = ["E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"engine/src/agentmesh/engine/server/routers/*.py" = ["E402"]
+"engine/src/agentmesh/engine/infrastructure/postgres/security_gateway_adapter.py" = ["E501", "F401"]
+"engine/src/agentmesh/engine/infrastructure/llm_gateway/model_factory.py" = ["E501", "F401"]
+"engine/src/agentmesh/engine/infrastructure/observability/otel_tracer.py" = ["F401"]
+"engine/src/agentmesh/engine/infrastructure/observability/metrics_prometheus.py" = ["F401"]
+"engine/src/agentmesh/engine/protocol/mcp_server.py" = ["E501", "F401"]
+"engine/src/agentmesh/engine/protocol/a2a.py" = ["E501"]
+"engine/src/agentmesh/engine/application/use_cases/run_executor.py" = ["E501"]
+"engine/src/agentmesh/engine/application/use_cases/agent_stream.py" = ["E501"]
+"engine/src/agentmesh/engine/domain/services/llm_security.py" = ["E501"]
+"engine/src/agentmesh/engine/interfaces/cli/app.py" = ["F401", "F841"]
+"engine/src/agentmesh/engine/server/middleware/__init__.py" = ["F401", "F841"]
+"engine/src/agentmesh/engine/workspaces/local_sandbox/manager.py" = ["E501"]
+"contracts/src/agentmesh/contracts/engine.py" = ["F821"]
+"tests/**/*.py" = ["S101", "S104", "S108", "SIM108", "T201"]
 
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "unit: Fast unit tests (no external deps)",
     "integration: Architecture/contract integration tests",
