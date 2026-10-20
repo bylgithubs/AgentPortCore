@@ -153,6 +153,32 @@ def _to_langgraph_initial_state(dag_plan: Any) -> dict[str, Any]:
     return {"dag_nodes": nodes, "step_results": {}, "execution_trace": [], "current_wave": 0}
 
 
+try:
+    from agenthexcore.contracts.observability.metrics import ensure_metrics as _cb_em
+    _CB_METRICS = _cb_em()
+    _CB_STATE_CNTR = _CB_METRICS["counters"].get("circuit_breaker_state")
+    _CB_FAIL_CNTR = _CB_METRICS["counters"].get("circuit_breaker_failures_total")
+except Exception:
+    _CB_STATE_CNTR = None
+    _CB_FAIL_CNTR = None
+
+
+def _cb_emit_state(level_key: str, new_state: str) -> None:
+    if _CB_STATE_CNTR is not None:
+        try:
+            _CB_STATE_CNTR.labels(level=level_key, state=new_state).inc()
+        except Exception:
+            pass
+
+
+def _cb_emit_failure(level_key: str) -> None:
+    if _CB_FAIL_CNTR is not None:
+        try:
+            _CB_FAIL_CNTR.labels(level=level_key).inc()
+        except Exception:
+            pass
+
+
 class PlanningPortImpl(PlanningPort):
     def __init__(
         self,
@@ -358,18 +384,23 @@ class InterventionPortImpl(InterventionPort):
         human_queue: HumanReviewQueue | None = None,
         eval_timeout: float = 30.0,
         auto_assign: bool = True,
+        cb_store: Any = None,
     ) -> None:
         self._requests: dict[str, dict[str, Any]] = {}
         self._human_queue = human_queue or HumanReviewQueue()
         self._eval_timeout = eval_timeout
         self._auto_assign = auto_assign
+        self._cb_store = cb_store
         self._cb_failures: dict[str, int] = {}
         self._cb_open_until: dict[str, float] = {}
         self._cb_probes_open: dict[str, bool] = {}
 
     def _cb_state(self, level_key: str) -> str:
         now = time.time()
-        open_until = self._cb_open_until.get(level_key, 0)
+        if self._cb_store and self._cb_store.is_redis_available:
+            open_until = self._cb_store.get_open_until(level_key)
+        else:
+            open_until = self._cb_open_until.get(level_key, 0)
         if now < open_until:
             return "open"
         if open_until > 0:
@@ -381,35 +412,70 @@ class InterventionPortImpl(InterventionPort):
         if state == "open":
             return False
         if state == "half_open":
-            if self._cb_probes_open.get(level_key, False):
-                return False
-            self._cb_probes_open[level_key] = True
+            if self._cb_store and self._cb_store.is_redis_available:
+                if self._cb_store.get_probes_open(level_key):
+                    return False
+                self._cb_store.set_probes_open(level_key, True)
+            else:
+                if self._cb_probes_open.get(level_key, False):
+                    return False
+                self._cb_probes_open[level_key] = True
             return True
         return True
 
     def _cb_record_failure(self, level_key: str) -> None:
         state = self._cb_state(level_key)
-        if state == "half_open":
-            self._cb_open_until[level_key] = time.time() + self.CB_COOLDOWN_S
-            self._cb_probes_open[level_key] = False
-            self._cb_failures[level_key] = 0
-            return
-        self._cb_failures[level_key] = self._cb_failures.get(level_key, 0) + 1
-        if self._cb_failures[level_key] >= self.CB_THRESHOLD:
-            self._cb_open_until[level_key] = time.time() + self.CB_COOLDOWN_S
-            self._cb_failures[level_key] = 0
+        _cb_emit_failure(level_key)
+        if self._cb_store and self._cb_store.is_redis_available:
+            if state == "half_open":
+                self._cb_store.set_open_until(level_key, time.time() + self.CB_COOLDOWN_S)
+                self._cb_store.set_probes_open(level_key, False)
+                self._cb_store.reset(level_key)
+                _cb_emit_state(level_key, "open")
+                return
+            new_val = self._cb_store.inc_failures(level_key, self.CB_THRESHOLD)
+            if new_val >= self.CB_THRESHOLD:
+                self._cb_store.set_open_until(level_key, time.time() + self.CB_COOLDOWN_S)
+                self._cb_store.reset(level_key)
+                _cb_emit_state(level_key, "open")
+        else:
+            if state == "half_open":
+                self._cb_open_until[level_key] = time.time() + self.CB_COOLDOWN_S
+                self._cb_probes_open[level_key] = False
+                self._cb_failures[level_key] = 0
+                _cb_emit_state(level_key, "open")
+                return
+            self._cb_failures[level_key] = self._cb_failures.get(level_key, 0) + 1
+            if self._cb_failures[level_key] >= self.CB_THRESHOLD:
+                self._cb_open_until[level_key] = time.time() + self.CB_COOLDOWN_S
+                self._cb_failures[level_key] = 0
+                _cb_emit_state(level_key, "open")
 
     def _cb_reset(self, level_key: str) -> None:
-        self._cb_failures[level_key] = 0
-        self._cb_open_until[level_key] = 0
-        self._cb_probes_open[level_key] = False
+        if self._cb_store and self._cb_store.is_redis_available:
+            self._cb_store.reset(level_key)
+        else:
+            self._cb_failures[level_key] = 0
+            self._cb_open_until[level_key] = 0
+            self._cb_probes_open[level_key] = False
+        _cb_emit_state(level_key, "closed")
 
     def get_circuit_state(self, level_key: str) -> dict[str, Any]:
+        if self._cb_store and self._cb_store.is_redis_available:
+            snap = self._cb_store.get_snapshot(level_key)
+            return {
+                "state": self._cb_state(level_key),
+                "consecutive_failures": snap["failures"],
+                "open_until": snap["open_until"],
+                "probes_in_flight": snap["probes_open"],
+                "backend": snap["backend"],
+            }
         return {
             "state": self._cb_state(level_key),
             "consecutive_failures": self._cb_failures.get(level_key, 0),
             "open_until": self._cb_open_until.get(level_key, 0),
             "probes_in_flight": self._cb_probes_open.get(level_key, False),
+            "backend": "memory",
         }
 
     async def request_human(self, node_id: str, reason: str) -> dict[str, Any]:

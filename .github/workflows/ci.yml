@@ -61,6 +61,28 @@ jobs:
       - name: Verify exit code
         run: echo "Boundary check passed — all 3 hard boundaries respected"
 
+  test-benchmark:
+    name: Benchmark Performance Baseline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+      - name: Install workspace
+        run: |
+          cd AgentHexCore
+          uv sync --all-packages --extra dev
+      - name: Run benchmark baseline
+        run: |
+          cd AgentHexCore
+          uv run pytest tests/benchmarks/ -v --tb=short
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: AgentHexCore/tests/benchmarks/
+
   openapi-check:
     name: OpenAPI Spec Check
     runs-on: ubuntu-latest

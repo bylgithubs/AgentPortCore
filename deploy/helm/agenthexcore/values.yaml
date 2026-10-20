@@ -49,13 +49,17 @@ agui:
   standardizeEvents: true
 observability:
   metrics: true
+  prometheusScrape:
+    enabled: true
+    path: /metrics
+    port: http
   langfuse:
     enabled: false
     publicKey: ''
     secretKey: ''
     baseUrl: http://langfuse:3000
   otel:
-    exporter: none
+    exporter: otlp
   otelCollector:
     enabled: true
     image: otel/opentelemetry-collector-contrib:0.112.0

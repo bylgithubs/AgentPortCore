@@ -35,9 +35,21 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 
+def _assert_schema_isolation(settings) -> None:
+    if not settings.schema_isolation_enabled or settings.tenant_mode != "multi":
+        return
+    schemas = settings.product_schemas
+    assert len(schemas) >= 2, f"at least 2 product schemas required in multi-tenant mode, got {len(schemas)}"
+    assert len(set(schemas)) == len(schemas), f"duplicate schemas detected: {schemas}"
+    core = "agenthexcore"
+    assert core in schemas, f"core schema '{core}' must be in product_schemas: {schemas}"
+    logger.info("schema isolation verified: %s", schemas)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    _assert_schema_isolation(settings)
     is_worker = settings.process_role in ("worker", "all")
     is_api = settings.process_role in ("api", "all")
     logger.info(

@@ -47,6 +47,7 @@ class RunResponse:
     human_review_status: str
     data_model_saved: bool
     duration_ms: float
+    governance_results: list[dict[str, Any]] = field(default_factory=list)
     execution_trace: dict[str, Any] = field(default_factory=dict)
 
 
@@ -57,13 +58,85 @@ class EngineOrchestrator:
         self,
         stable: CoreFacade | None = None,
         dynamic: DynamicPortBundle | None = None,
+        cb_redis_url: str | None = None,
+        clock: Any | None = None,
     ) -> None:
-        self.stable = stable if stable is not None else get_core_facade()
+        if stable is not None:
+            self.stable = stable
+        elif clock is not None:
+            from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade
+
+            self.stable = CoreFacade(clock=clock)
+        else:
+            self.stable = get_core_facade()
         self.dynamic = dynamic if dynamic is not None else get_dynamic_bundle()
+
+        try:
+            from agenthexcore.engine.domain.stable.services.aaif_governance import (
+                AAIFGovernanceDefault,
+            )
+
+            self._aaif = AAIFGovernanceDefault()
+        except Exception:
+            self._aaif = None
+
+        try:
+            from agenthexcore.engine.domain.dynamic.services.circuit_breaker_store import (
+                CircuitBreakerStateStore,
+            )
+
+            self._cb_store = CircuitBreakerStateStore(redis_url=cb_redis_url)
+        except Exception:
+            self._cb_store = None
+
+        self._inject_cb_store_to_intervention()
+
+        try:
+            from agenthexcore.contracts.observability.metrics import ensure_metrics
+
+            self._metrics = ensure_metrics()
+        except Exception:
+            self._metrics = {"counters": {}, "gauges": {}, "histograms": {}}
+
+    def _inject_cb_store_to_intervention(self) -> None:
+        if self._cb_store is None or not self._cb_store.is_redis_available:
+            return
+        bundle = self.dynamic
+        if hasattr(bundle, "intervention") and hasattr(bundle.intervention, "_cb_store"):
+            bundle.intervention._cb_store = self._cb_store
 
     async def run(self, req: RunRequest) -> RunResponse:
         t0 = time.time()
         session_id = req.session_id or f"sess_{int(time.time() * 1000)}"
+
+        counters = self._metrics.get("counters", {})
+        histograms = self._metrics.get("histograms", {})
+        gauges = self._metrics.get("gauges", {})
+
+        if counters.get("runs_total"):
+            counters["runs_total"].labels(subject=req.subject, status="started").inc()
+
+        # Step 0: AAIF 治理检查（规则引擎 — 零外部依赖）
+        governance_results: list[dict[str, Any]] = []
+        if self._aaif is not None:
+            run_ctx: dict[str, Any] = {
+                "owner": req.subject,
+                "authorized_agents": [
+                    a.get("slug", "") if isinstance(a, dict) else getattr(a, "slug", "")
+                    for a in req.available_agents
+                ],
+                "description": req.user_input,
+            }
+            governance_results = [
+                r.to_dict() for r in self._aaif.run_all_checks(run_ctx, req.subject)
+            ]
+            if counters.get("aaif_checks_total"):
+                for g in governance_results:
+                    counters["aaif_checks_total"].labels(
+                        checkpoint=g.get("check", "unknown"),
+                        result="pass" if g.get("passed") else "fail",
+                        severity=g.get("severity", "info"),
+                    ).inc()
 
         # Step 1: Permission RBAC
         permission_allowed = self.stable.permission.check(
@@ -79,6 +152,11 @@ class EngineOrchestrator:
         )
 
         if not quota_status["overall"]:
+            _final_status = "quota_exceeded"
+            if counters.get("runs_total"):
+                counters["runs_total"].labels(subject=req.subject, status=_final_status).inc()
+            if histograms.get("run_duration"):
+                histograms["run_duration"].labels(status=_final_status).observe(time.time() - t0)
             return RunResponse(
                 session_id=session_id,
                 permission_allowed=permission_allowed,
@@ -87,14 +165,20 @@ class EngineOrchestrator:
                 node_count=0,
                 failed_node_count=0,
                 eval_score=0.0,
-                eval_status="quota_exceeded",
+                eval_status=_final_status,
                 human_review_ticket=None,
                 human_review_status="n/a",
                 data_model_saved=False,
+                governance_results=governance_results,
                 duration_ms=(time.time() - t0) * 1000,
             )
 
         if not permission_allowed:
+            _final_status = "permission_denied"
+            if counters.get("runs_total"):
+                counters["runs_total"].labels(subject=req.subject, status=_final_status).inc()
+            if histograms.get("run_duration"):
+                histograms["run_duration"].labels(status=_final_status).observe(time.time() - t0)
             return RunResponse(
                 session_id=session_id,
                 permission_allowed=False,
@@ -103,10 +187,11 @@ class EngineOrchestrator:
                 node_count=0,
                 failed_node_count=0,
                 eval_score=0.0,
-                eval_status="permission_denied",
+                eval_status=_final_status,
                 human_review_ticket=None,
                 human_review_status="n/a",
                 data_model_saved=False,
+                governance_results=governance_results,
                 duration_ms=(time.time() - t0) * 1000,
             )
 
@@ -153,6 +238,18 @@ class EngineOrchestrator:
 
         trace = exec_result.get("execution_trace", {})
 
+        _final_status = eval_result.get("status", "unknown")
+        if counters.get("runs_total"):
+            counters["runs_total"].labels(subject=req.subject, status=_final_status).inc()
+        if histograms.get("run_duration"):
+            histograms["run_duration"].labels(status=_final_status).observe(time.time() - t0)
+        if counters.get("quota_tokens_consumed_total"):
+            try:
+                _tokens = max(1, len(req.user_input) * 2)
+                counters["quota_tokens_consumed_total"].labels(subject=req.subject).inc(_tokens)
+            except Exception:
+                pass
+
         return RunResponse(
             session_id=session_id,
             permission_allowed=permission_allowed,
@@ -165,6 +262,7 @@ class EngineOrchestrator:
             human_review_ticket=l3_ticket,
             human_review_status=l3_status,
             data_model_saved=data_model_saved,
+            governance_results=governance_results,
             duration_ms=(time.time() - t0) * 1000,
             execution_trace=trace,
         )

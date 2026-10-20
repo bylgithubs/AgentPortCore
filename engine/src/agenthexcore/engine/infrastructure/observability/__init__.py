@@ -31,3 +31,21 @@ __all__ = [
     "setup_langsmith",
     "tracer",
 ]
+
+try:
+    from agenthexcore.contracts.observability.metrics import (
+        COUNTERS as _contract_counters,
+        GAUGES as _contract_gauges,
+        HISTOGRAMS as _contract_histograms,
+        ensure_metrics as ensure_prometheus_metrics,
+    )
+except Exception:
+    _contract_counters = {}
+    _contract_gauges = {}
+    _contract_histograms = {}
+    ensure_prometheus_metrics = None
+
+
+__all__ = list(__all__) + [
+    "ensure_prometheus_metrics",
+]

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: agenthexcore
       POSTGRES_USER: agenthexcore
@@ -48,6 +48,10 @@ services:
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: api-1
+      CB_REDIS_URL: redis://redis:6379
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: agenthexcore-api
     ports:
       - "5050:5050"
     depends_on:
@@ -64,6 +68,8 @@ services:
     restart: on-failure:3
 
   agenthexcore-worker:
+    deploy:
+      replicas: 3
     build:
       context: .
       dockerfile: engine/Dockerfile.worker
@@ -75,6 +81,10 @@ services:
       AGENTMESH_SCHEDULER_MODE: distributed
       AGENTMESH_EVENT_BUS_BACKEND: pg_persist
       AGENTMESH_WORKER_ID: worker-1
+      CB_REDIS_URL: redis://redis:6379
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: agenthexcore-worker
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,6 +92,8 @@ services:
         condition: service_completed_successfully
       agenthexcore-api:
         condition: service_healthy
+    ports:
+      - "5051-5053:5051"
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:5051/health || exit 1"]
       interval: 10s
@@ -193,8 +205,22 @@ services:
       - prometheus
     restart: always
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: always
+
 volumes:
   pgdata:
   prometheus_data:
   grafana_data:
   tempo_data:
+  redis_data:

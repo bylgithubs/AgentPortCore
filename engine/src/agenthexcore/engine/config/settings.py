@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     tenant_mode: Literal["single", "multi"] = Field(default="single")
     max_projects_per_user: int = Field(default=100)
     max_kbs_per_project: int = Field(default=50)
+    schema_isolation_enabled: bool = Field(default=True)
+    product_schemas: list[str] = Field(default_factory=lambda: ["agenthexcore", "product_a", "product_b"])
 
     # ── LLM ───────────────────────────────────────────────────────────
     default_llm_provider: str = Field(default="dashscope")

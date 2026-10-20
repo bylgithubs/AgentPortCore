@@ -14,6 +14,14 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+try:
+    from agenthexcore.contracts.observability.metrics import ensure_metrics as _ensure
+    _METRICS_HIST = _ensure_metrics = _ensure()["histograms"].get("federation_router_duration")
+except Exception:
+    _ensure_metrics = None
+    _METRICS_HIST = None
+
+
 
 @dataclass
 class EngineEndpoint:
@@ -88,6 +96,8 @@ class FederationRouter:
         Returns:
             EngineEndpoint 实例，永远不会返回 None（最坏情况返回 fallback）。
         """
+        _t0 = time.time()
+        _t0 = time.time()
         self._mark_stale_unhealthy()
 
         if preferred_engine and preferred_engine in self._endpoints:
@@ -118,6 +128,11 @@ class FederationRouter:
             "FederationRouter routed task=%s type=%s → engine=%s url=%s",
             task_desc, agent_type, chosen.engine_id, chosen.base_url,
         )
+        if _METRICS_HIST is not None:
+            try:
+                _METRICS_HIST.labels(level="L4").observe(time.time() - _t0)
+            except Exception:
+                pass
         return chosen
 
     def _assign(self, ep: EngineEndpoint) -> None:

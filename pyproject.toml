@@ -4,6 +4,7 @@ members = [
     "shared",
     "engine",
     "apps/product_a",
+    "apps/product_b",
     "mcp_ecosystem",
 ]
 
@@ -19,12 +20,18 @@ readme = "README.md"
 license = { text = "MIT" }
 dependencies = [
     "langchain-community>=0.4.2",
+    "opentelemetry-api>=1.45.1",
+    "opentelemetry-exporter-otlp>=1.45.1",
+    "opentelemetry-instrumentation-fastapi>=0.66b1",
+    "opentelemetry-sdk>=1.45.1",
+    "redis>=8.1.0",
 ]
 
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
     "pip>=26.2.1",
+    "prometheus-client>=0.26.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]

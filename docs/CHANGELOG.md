@@ -4,6 +4,50 @@
 
 ---
 
+## v0.3.1 — 2026-10-21
+
+> **Observability 三支柱闭环 + metrics 全链路埋点 + ProductB Facade**
+> Prometheus metrics 从 contracts 层统一注册，OTLP exporter 可选导出，Adapter /metrics 端点暴露
+
+### 🏗️ 架构升级
+
+- **contracts/observability/metrics.py**: Prometheus 9 指标统一注册 — `ensure_metrics()` 返回 Counter/Gauge/Histogram dict，Layer 2/3 均可安全 import
+- **EngineOrchestrator 全链路 metrics 埋点**: runs_total (入口/AAIF/quota/正常返回) + run_duration histogram + quota_tokens_consumed_total
+- **Adapter /metrics 端点**: `GET /metrics` → `prometheus_client.generate_latest()`，PlainTextResponse 格式
+- **ProductB Knowledge QA Facade**: `apps/product_b/` Layer 2 Application Facade — `answer_from_knowledge_base()` + `multi_source_qa()`，workspace 注册
+
+### 🛡️ Metrics 埋点矩阵
+
+| 组件 | 指标 | 位置 |
+|------|------|------|
+| EngineOrchestrator | `ahex_runs_total` (subject, status) | run() 入口 + 三个 return 点 |
+| EngineOrchestrator | `ahex_run_duration_seconds` (status) | run() 三个 return 点 |
+| AAIFGovernance | `ahex_aaif_checks_total` (checkpoint, result, severity) | run() Step 0 |
+| FederationRouter | `ahex_federation_router_duration_seconds` (level) | route_task() |
+| QuotaPortImpl | `ahex_quota_concurrency_active` (subject) + `ahex_quota_calls_total` (subject) | check_multi_dimension() |
+| InterventionPortImpl | `ahex_circuit_breaker_state_total` (level, state) + `ahex_circuit_breaker_failures_total` (level) | _cb_record_failure() + _cb_reset() |
+
+### ⚡ OTel OTLP Metrics Exporter
+
+- **startup/observability.py**: `_init_otlp_metrics()` — 当 `settings.otel_exporter == "otlp"` 时自动初始化 MeterProvider + OTLPMetricExporter + PeriodicExportingMetricReader (15s 周期)
+- **环境变量驱动**: `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` (docker-compose api/worker 已注入)
+
+### 🔧 Helm Chart OTEL 配置
+
+- **values.yaml**: `observability.otel.exporter` 默认 `otlp`，新增 `prometheusScrape` 配置块
+- **_helpers.tpl**: OTLP exporter 时自动追加 OTEL_ENABLED/OTEL_EXPORTER_OTLP_ENDPOINT/OTEL_SERVICE_NAME env vars
+
+### 🎯 可测试性增强
+
+- **EngineOrchestrator clock 注入**: 新增 `clock: ClockPort | None` 参数，FakeClock 可用于 QuotaPort 时间 mock
+- **CoreFacade clock 参数透传**: CoreFacade(clock=...) → _QuotaAdapter(clock=clock)
+
+### 📦 依赖
+
+- **prometheus-client==0.26.0**: 生产级轻量 metrics 库
+
+---
+
 ## v0.2.0 — 2026-10-20
 
 > **CAS Lease 分布式调度 + DAG Wave 编排 + 六边形架构固化**

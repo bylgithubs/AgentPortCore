@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,13 @@ if TYPE_CHECKING:
         MessageRepositoryPort,
     )
 
+
+warnings.warn(
+    "RunApplicationService is deprecated — use EngineOrchestrator instead. "
+    "See engine.application.engine_orchestrator.EngineOrchestrator",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 @dataclass
 class RunApplicationService:

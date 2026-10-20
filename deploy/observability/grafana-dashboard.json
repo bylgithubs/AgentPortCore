@@ -12,13 +12,21 @@
       "title": "AgentHexCore Multi-Engine Overview",
       "type": "row",
       "panels": [],
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "id": 1,
       "title": "Runs Created (by engine)",
       "type": "timeseries",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "agenthexcore_runs_created_total",
@@ -29,36 +37,218 @@
           "legendFormat": "agenthexcore {{agent_slug}}"
         }
       ],
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      }
     },
     {
       "id": 2,
       "title": "Active Runs",
       "type": "gauge",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "agenthexcore_runs_active", "legendFormat": "agenthexcore" }
+        {
+          "expr": "agenthexcore_runs_active",
+          "legendFormat": "agenthexcore"
+        }
       ],
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 1 }
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      }
     },
     {
       "id": 3,
       "title": "Run Duration (P95)",
       "type": "timeseries",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
         {
           "expr": "histogram_quantile(0.95, rate(agenthexcore_run_duration_seconds_bucket[5m]))",
           "legendFormat": "agenthexcore P95"
         }
       ],
-      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 }
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "row",
+      "title": "EngineOrchestrator Business Metrics",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "AAIF Governance Pass Rate",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(ahex_aaif_checks_total{result=\"pass\"}[5m])) / sum(rate(ahex_aaif_checks_total[5m]))",
+          "legendFormat": "Pass Rate %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 90
+              },
+              {
+                "color": "red",
+                "value": 70
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CircuitBreaker State Transitions",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "rate(ahex_circuit_breaker_state{state=\"open\"}[5m])",
+          "legendFormat": "Open transitions/s"
+        },
+        {
+          "expr": "rate(ahex_circuit_breaker_state{state=\"half_open\"}[5m])",
+          "legendFormat": "Half-open transitions/s"
+        },
+        {
+          "expr": "rate(ahex_circuit_breaker_failures_total[5m])",
+          "legendFormat": "Failures/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Quota 4D Consumption (tokens/calls/concurrency)",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "rate(ahex_quota_tokens_consumed_total[5m])",
+          "legendFormat": "Tokens/s"
+        },
+        {
+          "expr": "rate(ahex_quota_calls_total[5m])",
+          "legendFormat": "Calls/s"
+        },
+        {
+          "expr": "ahex_quota_concurrency_active",
+          "legendFormat": "Active Concurrency"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Federation Router Latency P50/P95/P99",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(ahex_federation_router_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(ahex_federation_router_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(ahex_federation_router_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
     }
   ],
   "schemaVersion": 39,
-  "tags": ["agenthexcore", "multi-engine"],
-  "templating": { "list": [] },
-  "time": { "from": "now-1h", "to": "now" },
+  "tags": [
+    "agenthexcore",
+    "multi-engine"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "title": "AgentHexCore Multi-Engine Dashboard",
   "uid": "agenthexcore-overview",
   "version": 1

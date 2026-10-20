@@ -246,13 +246,14 @@ class CoreFacade(CoreFacadePort):
         governance: GovernanceEngine | None = None,
         token_governor: TokenGovernor | None = None,
         agent_market: AgentMarket | None = None,
+        clock: Any | None = None,
     ) -> None:
         g = governance or GovernanceEngine()
         tg = token_governor or TokenGovernor()
         am = agent_market or AgentMarket()
 
         self._permission = _PermissionAdapter(g)
-        self._quota = _QuotaAdapter(tg)
+        self._quota = _QuotaAdapter(tg, clock=clock)
         self._consistency = _ConsistencyAdapter()
         self._data_model = _DataModelAdapter()
         self._engine_service = _EngineServiceAdapter(am)

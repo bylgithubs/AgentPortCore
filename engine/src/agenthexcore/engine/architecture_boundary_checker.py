@@ -21,9 +21,22 @@ RULES: list[dict] = [
             "agenthexcore.engine.server.",
             "agenthexcore.engine.interfaces.",
             "agenthexcore.engine.protocol.",
+            "agenthexcore.engine.adapters.",
         ],
         "forbidden_imports": [
             "agenthexcore.engine.domain.services.",
+            "agenthexcore.engine.domain.stable.services.",
+            "agenthexcore.engine.domain.dynamic.services.",
+        ],
+    },
+    {
+        "name": "adapter_no_infrastructure_import",
+        "description": "Adapter 层不能直接 import infrastructure 内部实现，必须通过 EngineOrchestrator",
+        "violates_paths": [
+            "agenthexcore.engine.adapters.",
+        ],
+        "forbidden_imports": [
+            "agenthexcore.engine.infrastructure.",
         ],
     },
     {
