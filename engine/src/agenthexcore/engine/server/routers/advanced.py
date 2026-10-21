@@ -116,9 +116,10 @@ async def agent_market_match(req: AgentMatchRequest):
 
 import contextlib
 
-from agenthexcore.engine.domain.stable import (
+from agenthexcore.engine.domain.dynamic import (
     EvaluationSuite,
     HumanReviewQueue,
+    get_dynamic_bundle,
 )
 
 _eval_suites: dict[str, EvaluationSuite] = {}
@@ -240,13 +241,13 @@ _token_budget_mgr = TokenBudgetManager()
 
 @router.post("/evals/run/{run_id}")
 async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
-    from agenthexcore.engine.domain.stable import eval_engine
+    
 
     query = (body or {}).get("query", "")
     result_text = (body or {}).get("result", "")
     complexity = (body or {}).get("complexity", "L3")
     steps = (body or {}).get("step_traces")
-    results = await eval_engine.evaluate_run(
+    results = await get_dynamic_bundle().intervention.evaluate_run(
         run_id=run_id,
         query=query,
         result=result_text,
@@ -257,18 +258,18 @@ async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
         content={
             "run_id": run_id,
             "evaluations": [r.to_dict() for r in results],
-            "aggregate_score": eval_engine.get_aggregate_score(run_id),
+            "aggregate_score": get_dynamic_bundle().intervention.get_aggregate_score(run_id),
         }
     )
 
 
 @router.post("/evals/human-review")
 async def eval_human_review(body: dict):
-    from agenthexcore.engine.domain.stable import eval_engine
+    
 
     run_id = body.get("run_id", "")
     reviewer = body.get("reviewer_id", "human")
-    result = eval_engine.submit_l3_human_review(
+    result = get_dynamic_bundle().intervention.submit_l3_human_review(
         run_id=run_id,
         reviewer_id=reviewer,
         passed=body.get("passed", True),
@@ -281,22 +282,22 @@ async def eval_human_review(body: dict):
 
 @router.get("/evals/run/{run_id}")
 async def get_run_evals(run_id: str):
-    from agenthexcore.engine.domain.stable import eval_engine
+    
 
     return JSONResponse(
         content={
             "run_id": run_id,
-            "evaluations": eval_engine.get_run_evaluations(run_id),
-            "aggregate_score": eval_engine.get_aggregate_score(run_id),
+            "evaluations": get_dynamic_bundle().intervention.get_run_evaluations(run_id),
+            "aggregate_score": get_dynamic_bundle().intervention.get_aggregate_score(run_id),
         }
     )
 
 
 @router.get("/evals/snapshot")
 async def evals_snapshot():
-    from agenthexcore.engine.domain.stable import eval_engine
+    
 
-    return JSONResponse(content=eval_engine.snapshot())
+    return JSONResponse(content=get_dynamic_bundle().intervention.snapshot())
 
 
 @router.get("/federation/agents")

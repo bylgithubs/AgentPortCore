@@ -1,5 +1,17 @@
 from __future__ import annotations
 
+"""Application 层依赖注入中心 — 承载两类职责。
+
+职责 A (基础设施 DI 单例):
+  通过 init_deps() 注入 Postgres/EventBus/LLM Gateway/Sandbox 等基础设施 Port 实现。
+  这些是 Infrastructure 层实现，延迟 import 避免循环依赖。
+
+职责 B (Domain Service 工厂):
+  统一管理 Application 层对 domain.dynamic.services / domain.stable.services 的访问。
+  Application 层 adapter/use_cases 禁止直接 import domain.services.*，必须通过本文件工厂函数。
+  这是架构边界检查器唯一豁免的 domain.service 访问路径。
+"""
+
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -296,3 +308,58 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(
         f"module 'agenthexcore.application.deps' has no attribute {name!r} — did you call init_deps()?"
     )
+
+# ──────────────────────────────────────────────────────────────────
+# Domain Service Factory — 集中管理对 domain.dynamic.services 的延迟 import。
+# Application 层的 adapter / use_cases 禁止直接 import domain.dynamic.services.*，
+# 必须通过本文件的工厂函数间接获取。
+# ──────────────────────────────────────────────────────────────────
+
+def get_dag_plan_builder():
+    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
+
+    return DagPlanBuilder()
+
+
+def make_build_plan_input(
+    query: str,
+    primary_agent: str,
+    plan_type: str,
+    complexity_level,
+    sub_agents: list[str] | None = None,
+    need_verify: bool = False,
+):
+    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
+
+    return BuildPlanInput(
+        query=query,
+        primary_agent=primary_agent,
+        plan_type=plan_type,
+        complexity_level=complexity_level,
+        sub_agents=sub_agents or [],
+        need_verify=need_verify,
+    )
+
+
+def get_collab_config():
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationConfig
+
+    return BoundedCollaborationConfig()
+
+
+def get_collab_orchestrator(config=None):
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
+
+    return BoundedCollaborationOrchestrator(config=config)
+
+
+def get_collaboration_state_enum():
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import CollaborationState
+
+    return CollaborationState
+
+
+def get_complexity_estimator():
+    from agenthexcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
+
+    return ComplexityEstimator()

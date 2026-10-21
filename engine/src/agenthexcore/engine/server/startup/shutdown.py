@@ -50,6 +50,18 @@ async def shutdown_all() -> None:
         logger.debug(f"tracer flush error: {exc}")
 
     try:
+        from agenthexcore.engine.server.startup.runtime import _JANITOR_TASKS
+
+        import asyncio
+        for task in _JANITOR_TASKS:
+            task.cancel()
+        if _JANITOR_TASKS:
+            await asyncio.gather(*_JANITOR_TASKS, return_exceptions=True)
+        _JANITOR_TASKS.clear()
+    except Exception as exc:
+        logger.debug(f"checkpoint janitor cleanup error: {exc}")
+
+    try:
         from agenthexcore.engine.infrastructure.postgres.database import db_manager
 
         await db_manager.close()

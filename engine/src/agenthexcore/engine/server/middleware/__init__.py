@@ -22,6 +22,117 @@ if TYPE_CHECKING:
 current_tenant: ContextVar[Tenant] = ContextVar("current_tenant")
 
 
+class RequestIdMiddleware(BaseHTTPMiddleware):
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        req_id = request.headers.get("X-Request-ID") or request.headers.get("X-Trace-ID") or str(uuid.uuid4())[:24]
+        request.state.request_id = req_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        if "X-Trace-ID" in request.headers:
+            response.headers["X-Trace-ID"] = request.headers["X-Trace-ID"]
+        return response
+
+
+import time as _time
+from collections import defaultdict as _defaultdict
+from threading import Lock as _Lock
+
+
+class _TokenBucket:
+    __slots__ = ('capacity', 'tokens', 'refill_rate', 'last_refill', '_lock')
+
+    def __init__(self, capacity: int, refill_rate: float):
+        self.capacity = capacity
+        self.tokens = float(capacity)
+        self.refill_rate = refill_rate
+        self.last_refill = _time.monotonic()
+        self._lock = _Lock()
+
+    def acquire(self, cost: int = 1) -> bool:
+        with self._lock:
+            now = _time.monotonic()
+            elapsed = now - self.last_refill
+            self.tokens = min(self.capacity, self.tokens + elapsed * self.refill_rate)
+            self.last_refill = now
+            if self.tokens >= cost:
+                self.tokens -= cost
+                return True
+            return False
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    SKIP_PATHS = {"/health", "/docs", "/openapi.json", "/open.json"}
+
+    def __init__(self, app, default_rpm: int = 120, redis_url: str = ""):
+        super().__init__(app)
+        self.default_rpm = default_rpm
+        self._buckets: dict[str, _TokenBucket] = {}
+        self._buckets_lock = _Lock()
+        self._redis_url = redis_url
+        self._redis_client = self._init_redis(redis_url)
+
+    @staticmethod
+    def _init_redis(url: str):
+        if not url:
+            return None
+        try:
+            import redis.asyncio as aioredis
+            return aioredis.from_url(url)
+        except Exception:
+            return None
+
+    async def dispatch(
+        self,
+        request: "Request",
+        call_next: "Callable[[Request], Awaitable[Response]]",
+    ) -> Response:
+        if request.url.path in self.SKIP_PATHS:
+            return await call_next(request)
+
+        client_ip = request.client.host if request.client else "unknown"
+
+        allowed = await self._check_allowed(client_ip)
+        if not allowed:
+            from fastapi.responses import JSONResponse
+            body = JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded", "retry_after": 1},
+                headers={"Retry-After": "1"},
+            )
+            body.headers["X-RateLimit-Limit"] = str(self.default_rpm)
+            return body
+
+        response = await call_next(request)
+        response.headers["X-RateLimit-Limit"] = str(self.default_rpm)
+        return response
+
+    async def _check_allowed(self, client_ip: str) -> bool:
+        if self._redis_client is not None:
+            try:
+                key = f"rl:{client_ip}:{int(_time.time() // 60)}"
+                pipe = self._redis_client.pipeline()
+                pipe.incr(key)
+                pipe.expire(key, 60)
+                count, _ = await pipe.execute()
+                return count <= self.default_rpm
+            except Exception:
+                pass
+        bucket = self._get_bucket(client_ip)
+        return bucket.acquire()
+
+    def _get_bucket(self, key: str) -> _TokenBucket:
+        with self._buckets_lock:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                bucket = _TokenBucket(capacity=self.default_rpm, refill_rate=self.default_rpm / 60.0)
+                self._buckets[key] = bucket
+            return bucket
+
+
 class TenantContextMiddleware(BaseHTTPMiddleware):
     SKIP_PATHS = {"/health", "/docs", "/openapi.json", "/a2a/.well-known/agent.json"}
 

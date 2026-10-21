@@ -43,6 +43,18 @@ export interface InterventionPort {
     requestHuman(node_id: string, reason: string): Promise<Record<string, unknown>>
     requestClarification(question: string, context: Record<string, unknown>): Promise<string>
     evaluate(output: unknown, level?: string): Promise<Record<string, unknown>>
+    evaluateL1Rules(suite_id: string, run_output: unknown, run_id?: string, llm_judge?: boolean): Promise<Record<string, unknown>>
+    evaluateRun(run_id: string, query?: string, result?: string, step_traces?: unknown, complexity?: string): Promise<Array<unknown>>
+    getAggregateScore(run_id: string): number
+    submitL3HumanReview(run_id: string, reviewer_id?: string, passed?: boolean, quality_score?: number, notes?: string | unknown, dimension_scores?: unknown): unknown
+    getRunEvaluations(run_id: string): Array<unknown>
+    listPendingReviews(limit?: number, assigned_to?: string | unknown): Array<unknown>
+    resolveReview(ticket_id: string, score: number, comment?: string, reviewer?: string): boolean
+    rejectReview(ticket_id: string, comment?: string | unknown): boolean
+    reviewStats(): Record<string, unknown>
+    getExecutionTrace(session_id: string): Record<string, unknown>
+    rollback(plan_id: string, checkpoint: string): boolean
+    snapshot(): Record<string, unknown>
 }
 
 export interface PermissionPort {

@@ -65,3 +65,35 @@ dynamic/ports/port_groups.py ← Core 内部完整实现接口
 - 架构铁律规则 4 & 5：Application → stable/dynamic 顶层 re-export 收紧
 - architecture_boundary_checker.py：ALLOWED_APP_STABLE_REEXPORTS / ALLOWED_APP_DYNAMIC_REEXPORTS 白名单
 - Item P3：Port 协议源统一（已完成）
+
+
+---
+
+## 迭代记录 (2026-10-21 晚)
+
+### 边界规则二次收紧
+
+完成首轮 36 处违规清零后，新增两条 Adapter 层铁律：
+
+| 规则名 | 描述 |
+|--------|------|
+| `adapter_no_dynamic_service_reexport` | Adapter/Agents 层不能从 `domain.dynamic` 顶层 import Service 类（`DagPlanBuilder`, `BoundedCollaborationOrchestrator`, `ComplexityEstimator`, `FederationRouter`, `Replanner`） |
+| `adapter_no_stable_service_reexport` | Adapter/Agents 层不能从 `domain.stable` 顶层 import Service 类（`GovernanceEngine`, `TokenGovernor`, `AgentMarket`, `UnifiedReconciler` 等） |
+
+Service 类只能通过以下途径被外部使用：
+- Application 层：通过 `application/deps.py` 工厂函数（唯一合法的 Domain Service 延迟 import 路径）
+- Adapter 层：通过 Port 协议 / 工厂函数
+- Domain Core 内部：直接 import `services.*` 模块
+
+### `__all__` 收敛
+
+同步从 `domain.dynamic/__init__.py` 和 `domain.stable/__init__.py` 的 `__all__` 中移除 Service 类名，明确其为 Core 内部符号。Port 协议、工厂函数、DTO/Enum 保持公开。
+
+### Service 类分级表
+
+| 层级 | 类型 | 示例 | 对外暴露 |
+|------|------|------|----------|
+| 🔴 Service 类 | Core 内部实现 | `DagPlanBuilder`, `GovernanceEngine` | ❌ 已从 `__all__` 移除 |
+| 🟠 单例/枚举 | 迁移中临时放行 | `governance`, `RiskLevel` | ⚠️ 白名单放行 |
+| 🟡 DTO/Enum | Adapter 层构造需要 | `BuildPlanInput`, `ComplexityLevel` | ✅ 保持公开 |
+| 🟢 Port + 工厂 | 架构契约 | `PlanningPort`, `get_dynamic_bundle` | ✅ 保持公开 |

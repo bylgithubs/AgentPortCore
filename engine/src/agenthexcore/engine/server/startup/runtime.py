@@ -37,7 +37,28 @@ async def _recover_running_dags() -> None:
         logger.warning(f"reconcile: {len(reconciled)} stale runs recovered")
 
 
+_JANITOR_TASKS: list = []
+
 async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
+    if settings.checkpoint_enabled:
+        try:
+            from agenthexcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+
+            await pg_checkpoint_backend.initialize()
+            janitor_task = await pg_checkpoint_backend.start_janitor_loop(
+                ttl_seconds=settings.checkpoint_ttl_days * 86400,
+                keep_per_thread=settings.checkpoint_keep_per_thread,
+                interval_seconds=settings.checkpoint_janitor_interval_minutes * 60,
+            )
+            _JANITOR_TASKS.append(janitor_task)
+            logger.info(
+                f"Checkpoint janitor started: TTL={settings.checkpoint_ttl_days}d, "
+                f"keep={settings.checkpoint_keep_per_thread}/thread, "
+                f"interval={settings.checkpoint_janitor_interval_minutes}min"
+            )
+        except Exception as exc:
+            logger.warning(f"Checkpoint janitor start failed: {exc}")
+
     if not is_worker:
         logger.info("process_role=api: skipping scheduler, DAG recovery, federation")
         return

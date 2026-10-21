@@ -1,0 +1,228 @@
+# ═══════════════════════════════════════════════════════════
+# AgentHexCore 生产环境 Compose 编排
+# 使用 .env.production 配置（从 .env.production.example 复制）
+# 密钥/密码应通过部署平台注入，不要提交明文
+# ═══════════════════════════════════════════════════════════
+
+name: agenthexcore-prod
+
+x-api-base: &api-base
+  build:
+    context: .
+    dockerfile: engine/Dockerfile.api
+  env_file:
+    - .env.production
+  restart: unless-stopped
+  networks:
+    - agenthexcore-net
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5050/health')"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 60s
+
+x-worker-base: &worker-base
+  build:
+    context: .
+    dockerfile: engine/Dockerfile.worker
+  env_file:
+    - .env.production
+  restart: unless-stopped
+  networks:
+    - agenthexcore-net
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+  healthcheck:
+    test: ["CMD", "python", "-c", "import sys; print('worker ok'); sys.exit(0)"]
+    interval: 60s
+    timeout: 10s
+    retries: 3
+    start_period: 120s
+
+services:
+  postgres:
+    image: paradedb/paradedb:pg18
+    environment:
+      POSTGRES_DB: agenthexcore_prod
+      POSTGRES_USER: ${DB_USER:-agenthexcore}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pgdata-prod:/var/lib/postgresql/data
+      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-agenthexcore}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2.0'
+        reservations:
+          memory: 2G
+          cpus: '1.0'
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data-prod:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+
+  migration:
+    <<: *api-base
+    env_file:
+      - .env.production.nosecrets
+    secrets:
+      - db_password
+      - llm_api_key
+      - langfuse_secret_key
+      - knowledge_milvus_password
+      - knowledge_neo4j_password
+      - object_store_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - python
+      - -c
+      - |
+        import asyncio
+        from agenthexcore.engine.infrastructure.postgres.database import db_manager
+        async def run():
+            await db_manager.initialize()
+            from agenthexcore.engine.infrastructure.postgres.models import Base
+            async with db_manager.engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            print("MIGRATION COMPLETE")
+        asyncio.run(run())
+    restart: "no"
+
+  api:
+    <<: *api-base
+    env_file:
+      - .env.production.nosecrets
+    secrets:
+      - db_password
+      - llm_api_key
+      - langfuse_secret_key
+      - knowledge_milvus_password
+      - knowledge_neo4j_password
+      - object_store_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+    environment:
+      AGENTMESH_PROCESS_ROLE: api
+    ports:
+      - "0.0.0.0:5050:5050"
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 2G
+          cpus: '1.5'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+  worker:
+    <<: *worker-base
+    env_file:
+      - .env.production.nosecrets
+    secrets:
+      - db_password
+      - llm_api_key
+      - langfuse_secret_key
+      - knowledge_milvus_password
+      - knowledge_neo4j_password
+      - object_store_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+    environment:
+      AGENTMESH_PROCESS_ROLE: worker
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2.0'
+        reservations:
+          memory: 1G
+          cpus: '1.0'
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+
+volumes:
+  pgdata-prod:
+  redis-data-prod:
+
+secrets:
+  db_password:
+    external: true
+  llm_api_key:
+    external: true
+  langfuse_secret_key:
+    external: true
+  knowledge_milvus_password:
+    external: true
+  knowledge_neo4j_password:
+    external: true
+  object_store_secret_key:
+    external: true
+
+networks:
+  agenthexcore-net:
+    driver: bridge

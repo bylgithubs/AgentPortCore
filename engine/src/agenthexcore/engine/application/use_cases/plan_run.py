@@ -4,34 +4,7 @@ import contextlib
 from dataclasses import dataclass
 from typing import Any
 
-
-def _get_complexity_estimator():
-    from agenthexcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
-
-    return ComplexityEstimator()
-
-
-def _get_dag_plan_builder():
-    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
-
-    return DagPlanBuilder()
-
-
-def _make_build_plan_input(
-    query: str, primary_agent: str, plan_type: str, complexity_level, sub_agents: list[str], need_verify: bool
-):
-    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
-
-    return BuildPlanInput(
-        query=query,
-        primary_agent=primary_agent,
-        plan_type=plan_type,
-        complexity_level=complexity_level,
-        sub_agents=sub_agents,
-        need_verify=need_verify,
-    )
-
-
+from agenthexcore.engine.application import deps
 from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 from agenthexcore.engine.domain.value_objects.run_status import RunType
 
@@ -45,19 +18,13 @@ class PlanResult:
 
 
 class PlanRunUseCase:
-    """Run 规划用例：根据用户 query 自动选择 run 类型和 DAG 计划
-
-    注意：本类直接使用 domain 内部 Service (ComplexityEstimator, DagPlanBuilder)，
-    属于渐进迁移中的老旧模块，目标是改用 domain.dynamic.ports.PlanningPort 调用。
-    """
-
     def __init__(
         self,
         estimator=None,
         plan_builder=None,
     ) -> None:
-        self._estimator = estimator or _get_complexity_estimator()
-        self._plan_builder = plan_builder or _get_dag_plan_builder()
+        self._estimator = estimator or deps.get_complexity_estimator()
+        self._plan_builder = plan_builder or deps.get_dag_plan_builder()
 
     async def execute(
         self,
@@ -86,7 +53,7 @@ class PlanRunUseCase:
         run_type = RunType(plan_type) if plan_type != "dag" else RunType.DAG
 
         plan = self._plan_builder.build(
-            _make_build_plan_input(
+            deps.make_build_plan_input(
                 query=query,
                 primary_agent=primary_agent,
                 plan_type=plan_type if plan_type != "chat" else "dag",

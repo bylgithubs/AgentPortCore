@@ -1,16 +1,4 @@
 from agenthexcore.engine.domain.stable.services.agent_market import AgentMarket, AgentMarketCandidate, agent_market
-from agenthexcore.engine.domain.dynamic.services.evaluation_framework import (
-    EvalLevel,
-    EvaluationCriterion,
-    EvaluationLevel,
-    EvaluationResult,
-    EvaluationStatus,
-    EvaluationSuite,
-    HumanReviewQueue,
-    HumanReviewTicket,
-    JudgeEvalResult,
-    eval_engine,
-)
 from agenthexcore.engine.domain.stable.services.governance import (
     PARAM_THRESHOLD_RULES,
     GovernanceEngine,
@@ -42,47 +30,24 @@ from agenthexcore.engine.domain.stable.services.aaif_governance import (
 from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade, get_core_facade
 
 __all__ = [
-    "PARAM_THRESHOLD_RULES",
-    "AAIFGovernanceDefault",
-    "AgentMarket",
-    "AgentMarketCandidate",
-    "ConsistencyPort",
-    "CoreFacade",
-    "CoreFacadePort",
-    "DataModelPort",
-    "EngineServicePort",
-    "EvalLevel",
-    "EvaluationCriterion",
-    "EvaluationLevel",
-    "EvaluationResult",
-    "EvaluationStatus",
-    "EvaluationSuite",
-    "Fingerprint",
-    "GovernanceEngine",
-    "HumanReviewQueue",
-    "HumanReviewTicket",
-    "JudgeEvalResult",
-    "ManifestComputer",
-    "PermissionPort",
-    "QuotaPort",
-    "RiskAssessment",
-    "RiskLevel",
-    "RunVerifier",
-    "TenantResolver",
-    "TokenBudget",
-    "TokenGovernor",
-    "UnifiedReconciler",
-    "Verdict",
-    "agent_market",
-    "eval_engine",
-    "get_core_facade",
-    "get_default_governance",
-    "governance",
-    "load_agent_manifest_yaml",
-    "load_all_agent_manifests",
-    "run_verifier",
+    # Port 协议
+    "CoreFacadePort", "CoreFacade",
+    "ConsistencyPort", "DataModelPort", "EngineServicePort",
+    "PermissionPort", "QuotaPort",
+    # 工厂函数
+    "get_core_facade", "get_core_facade_with_clock", "get_default_governance",
     "set_logger",
-    "tenant_resolver",
+    # 枚举 / 常量 / DTO — Adapter 层构造请求/响应需要
+    "AAIFGovernanceDefault",
+    "AgentMarketCandidate",
+    "Fingerprint", "ManifestComputer",
+    "PARAM_THRESHOLD_RULES",
+    "RiskAssessment", "RiskLevel",
+    "Verdict",
+    "TokenBudget",
+    # 单例 — 架构迁移中临时允许（通过白名单放行）
+    "governance", "run_verifier", "tenant_resolver", "agent_market",
+    "load_agent_manifest_yaml", "load_all_agent_manifests",
 ]
 
 

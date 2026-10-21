@@ -232,12 +232,3 @@ async def delete_toolbox(toolbox_id: str, version: str | None = None):
 # ═══════════════════════════════════════════════════════════
 # v1.1.0 新增：Bounded Collaboration 受限协作端点
 # ═══════════════════════════════════════════════════════════
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from agenthexcore.engine.domain.dynamic import (
-        BoundedCollaborationOrchestrator,
-    )
-
-_collaborations: dict[str, BoundedCollaborationOrchestrator] = {}

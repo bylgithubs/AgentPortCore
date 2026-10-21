@@ -29,7 +29,7 @@ def init_observability(settings: Settings) -> None:
 
             setup_langfuse(
                 public_key=settings.langfuse_public_key,
-                secret_key=settings.langfuse_secret_key,
+                secret_key=settings.langfuse_secret_key.get_secret_value() if settings.langfuse_secret_key else None,
                 base_url=settings.langfuse_base_url,
             )
             logger.info(f"Langfuse enabled: base_url={settings.langfuse_base_url}")

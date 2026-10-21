@@ -8,14 +8,18 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class LLMProviderConfig(BaseModel):
     model: str | None = None
-    api_key: str | None = None
+    api_key: SecretStr | None = None
     base_url: str | None = None
+
+    def get_plain_api_key(self) -> str | None:
+        """返回明文 API Key（仅在实际调用 LLM 时使用，禁止打印/日志）。"""
+        return self.api_key.get_secret_value() if self.api_key else None
 
     def get(self, key: str, default: Any = None) -> Any:
         return getattr(self, key, default)
@@ -47,7 +51,7 @@ def _default_llm_providers() -> dict[str, LLMProviderConfig]:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", env_prefix="AGENTMESH_", extra="ignore")
 
     # ── Database ──────────────────────────────────────────────────────
     database_url: str = Field(default="postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore")
@@ -65,6 +69,24 @@ class Settings(BaseSettings):
         default="*",
         description="Comma-separated list of allowed CORS origins, or '*' for dev wildcard.",
     )
+    cors_strict_production: bool = Field(
+        default=False,
+        description="生产模式 CORS 严格校验：开启后 cors_origins='*' 将被拒绝，必须配置具体域名",
+    )
+    # ── Rate Limiting (API 网关级) ─────────────────────────────
+    rate_limit_enabled: bool = Field(
+        default=False,
+        description="启用全局 IP rate limiting middleware（生产建议开启）",
+    )
+    rate_limit_default_rpm: int = Field(
+        default=120, ge=10, le=10000,
+        description="每个 IP 每分钟默认请求数上限（RPM）",
+    )
+    rate_limit_redis_url: str = Field(
+        default="",
+        description="Rate limiting Redis URL（分布式部署时必填；为空则用内存 token-bucket）",
+    )
+
     sandbox_mode: Literal["local", "docker"] = Field(default="local")
     log_level: str = Field(default="INFO")
     process_role: Literal["api", "worker", "all"] = Field(default="all")
@@ -113,7 +135,7 @@ class Settings(BaseSettings):
         for name, env_var in env_map.items():
             key = os.environ.get(env_var)
             if key and name in self.llm_providers and self.llm_providers[name].api_key is None:
-                self.llm_providers[name] = self.llm_providers[name].model_copy(update={"api_key": key})
+                self.llm_providers[name] = self.llm_providers[name].model_copy(update={"api_key": SecretStr(key) if key else None})
         return self
 
     # ── Protocol: MCP ──────────────────────────────────────────────────
@@ -153,7 +175,7 @@ class Settings(BaseSettings):
     langsmith_project: str = Field(default="agenthexcore")
     langfuse_enabled: bool = Field(default=False)
     langfuse_public_key: str | None = Field(default=None)
-    langfuse_secret_key: str | None = Field(default=None)
+    langfuse_secret_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     langfuse_base_url: str = Field(default="http://localhost:3000")
 
     # ── Agent Router ──────────────────────────────────────────────────
@@ -166,7 +188,7 @@ class Settings(BaseSettings):
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
     object_store_endpoint: str = Field(default="localhost:9000")
     object_store_access_key: str | None = Field(default=None)
-    object_store_secret_key: str | None = Field(default=None)
+    object_store_secret_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     object_store_bucket: str = Field(default="agenthexcore-knowledge")
     object_store_use_ssl: bool = Field(default=False)
     object_store_local_dir: str = Field(default="./.agenthexcore/object-store")
@@ -211,7 +233,7 @@ class Settings(BaseSettings):
     knowledge_milvus_host: str = Field(default="localhost")
     knowledge_milvus_port: int = Field(default=19530)
     knowledge_milvus_user: str = Field(default="root")
-    knowledge_milvus_password: str | None = Field(default=None)
+    knowledge_milvus_password: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     knowledge_milvus_db: str = Field(default="default")
 
     knowledge_ingest_use_redis_lock: bool = Field(default=False)
@@ -221,7 +243,7 @@ class Settings(BaseSettings):
     knowledge_graph_backend: Literal["postgres", "neo4j"] = Field(default="postgres")
     knowledge_neo4j_uri: str = Field(default="bolt://localhost:7687")
     knowledge_neo4j_user: str = Field(default="neo4j")
-    knowledge_neo4j_password: str | None = Field(default=None)
+    knowledge_neo4j_password: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     knowledge_neo4j_database: str = Field(default="neo4j")
 
     knowledge_default_language: Literal["english", "chinese", "auto"] = Field(default="english")
@@ -270,6 +292,9 @@ class Settings(BaseSettings):
     checkpoint_store: Literal["postgres", "memory"] = Field(default="postgres")
     checkpoint_mode: Literal["standard", "delta"] = Field(default="delta")
 
+    checkpoint_ttl_days: int = Field(default=7, ge=1, description="Checkpoint 过期 TTL（天），超过此时间自动清理")
+    checkpoint_keep_per_thread: int = Field(default=50, ge=5, description="每个 thread 保留的 checkpoint 版本上限")
+    checkpoint_janitor_interval_minutes: int = Field(default=30, ge=5, description="定时清理任务间隔（分钟）")
     # ── DAG Persistence / Recovery ────────────────────────────────────
     dag_persistence_enabled: bool = Field(default=True)
     dag_recovery_on_startup: bool = Field(default=True)

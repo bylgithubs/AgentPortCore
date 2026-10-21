@@ -226,9 +226,7 @@ def _create_reranker_backend(name: str) -> RerankerPort:
 
     if name == "cohere":
         cohere_key = s.llm_providers.get("cohere") if hasattr(s, "llm_providers") else None
-        api_key = None
-        if hasattr(cohere_key, "api_key"):
-            api_key = cohere_key.api_key
+        api_key = cohere_key.get_plain_api_key() if hasattr(cohere_key, "get_plain_api_key") else None
         if not api_key:
             logger.warning("cohere reranker selected but no API key configured, falling back to bge_local")
             return LocalBgeReranker()

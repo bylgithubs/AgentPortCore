@@ -747,10 +747,14 @@ class CollaborationPortImpl(CollaborationPort):
         blackboard: ExecutionBlackboard | None = None,
         deep_agents_orchestrator: Any = None,
     ) -> None:
+        import uuid
+
         self._router = federation_router or FederationRouter()
         self._collab = collaboration or BoundedCollaborationOrchestrator()
         self._blackboard = blackboard or ExecutionBlackboard()
         self._deep_agents = deep_agents_orchestrator
+        self._sessions: dict[str, BoundedCollaborationOrchestrator] = {}
+        self._uuid = uuid
 
     async def route_federation(self, task: str, engine_type: str | None = None) -> Any:
         return self._router.route(task, engine_type=engine_type)
@@ -802,6 +806,71 @@ class CollaborationPortImpl(CollaborationPort):
         return self._blackboard.write(
             run_id=run_id, key=key, value=value, writer=writer, expected_version=expected_version
         )
+
+    def start_bounded_collaboration(
+        self,
+        collaborators: list[dict[str, Any]],
+        *,
+        max_collaborators: int = 3,
+        max_debate_rounds: int = 5,
+        consensus_threshold: float = 0.6,
+        min_collaborators_for_consensus: int = 2,
+    ) -> dict[str, Any]:
+        from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import (
+            BoundedCollaborationConfig,
+            CollaborationState,
+        )
+
+        collaboration_id = self._uuid.uuid4().hex[:12]
+        config = BoundedCollaborationConfig(
+            max_collaborators=max_collaborators,
+            max_debate_rounds=max_debate_rounds,
+            consensus_threshold=consensus_threshold,
+            min_collaborators_for_consensus=min_collaborators_for_consensus,
+        )
+        orch = BoundedCollaborationOrchestrator(config=config)
+        for c in collaborators:
+            orch.add_collaborator(
+                agent_slug=c.get("agent_slug", ""),
+                role=c.get("role", "proposer"),
+                weight=c.get("weight"),
+            )
+        orch.transition_to(CollaborationState.DISCOVERY)
+        self._sessions[collaboration_id] = orch
+        return {
+            "collaboration_id": collaboration_id,
+            "state": orch.state.value,
+            "collaborator_count": len(orch.collaborators),
+        }
+
+    def get_bounded_collaboration(self, collaboration_id: str) -> dict[str, Any]:
+        orch = self._sessions.get(collaboration_id)
+        if orch is None:
+            raise KeyError(f"collaboration {collaboration_id} not found")
+        best = orch.best_proposal()
+        return {
+            "collaboration_id": collaboration_id,
+            "state": orch.state.value,
+            "debate_round": orch.debate_round,
+            "consensus": orch.compute_consensus(),
+            "has_consensus": orch.has_consensus(),
+            "best_proposal": best.proposal if best else None,
+        }
+
+    def transition_bounded_collaboration(self, collaboration_id: str, target_state: str) -> dict[str, Any]:
+        from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import CollaborationState
+
+        orch = self._sessions.get(collaboration_id)
+        if orch is None:
+            raise KeyError(f"collaboration {collaboration_id} not found")
+        state = CollaborationState(target_state)
+        ok = orch.transition_to(state)
+        if not ok:
+            return {"ok": False, "current_state": orch.state.value, "error": "invalid transition"}
+        return {"ok": True, "collaboration_id": collaboration_id, "state": orch.state.value}
+
+    def delete_bounded_collaboration(self, collaboration_id: str) -> bool:
+        return self._sessions.pop(collaboration_id, None) is not None
 
 
 class SemanticPortImpl(SemanticPort):
@@ -867,6 +936,28 @@ class SemanticPortImpl(SemanticPort):
 
 
 class InterventionPortImpl(InterventionPort):
+    """InterventionPort 默认实现 — 三层评审调用链。
+
+    调用链 (evaluate_run 内部):
+      ┌────────────────────────────────────────────────────────────┐
+      │ evaluate_run(run_id, query, result, step_traces, complexity) │
+      │   │                                                        │
+      │   ├─ L1: evaluate_l1_rules(suite_id, run_output)          │
+      │   │     → suite.evaluate_l1(run_output)   # 规则匹配引擎    │
+      │   │                                                        │
+      │   ├─ L2: (可选) LLM Judge — 通过 llm_judge=True 触发        │
+      │   │     → suite.evaluate_l2_with_llm(run_output, context)  │
+      │   │                                                        │
+      │   └─ L3: (可选) 人工评审 submit_l3_human_review()           │
+      │         → HumanReviewQueue.submit_review()                 │
+      │                                                             │
+      │ 结果聚合:                                                    │
+      │   get_aggregate_score(run_id)   → eval_engine              │
+      │   get_run_evaluations(run_id)   → eval_engine              │
+      └────────────────────────────────────────────────────────────┘
+
+    数据源: domain.dynamic.services.evaluation_framework.eval_engine
+    """
     CB_THRESHOLD = 3
     CB_COOLDOWN_S = 60.0
     CB_HALF_OPEN_PROBES = 1
@@ -887,6 +978,7 @@ class InterventionPortImpl(InterventionPort):
         self._cb_open_until: dict[str, float] = {}
         self._cb_probes_open: dict[str, bool] = {}
         self._traces: dict[str, dict[str, Any]] = {}
+        self._eval_suites: dict[str, Any] = {}
 
     def _cb_state(self, level_key: str) -> str:
         now = time.time()
@@ -1060,6 +1152,138 @@ class InterventionPortImpl(InterventionPort):
         for sid in traces_for_plan:
             del self._traces[sid]
         return True
+
+    def _ensure_default_suite(self, suite_id: str, name: str = "default"):
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import EvaluationSuite
+
+        suite = self._eval_suites.get(suite_id)
+        if suite:
+            return suite
+        s = EvaluationSuite(suite_id=suite_id, name=name)
+        s.add_l1_rule("non_empty_output", "output should be non-empty", lambda o: 1.0 if o else 0.0, threshold=1.0)
+        s.add_l1_rule(
+            "has_content", "output should have meaningful content", lambda o: 1.0 if len(str(o)) > 5 else 0.0, threshold=1.0
+        )
+        self._eval_suites[suite_id] = s
+        return s
+
+    async def evaluate_l1_rules(
+        self, suite_id: str, run_output: Any, run_id: str = "", llm_judge: bool = False
+    ) -> dict[str, Any]:
+        import contextlib
+
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import EvaluationLevel
+
+        suite = self._ensure_default_suite(suite_id, suite_id)
+        l1_results = suite.evaluate_l1(run_output)
+
+        l2_results = []
+        if llm_judge:
+            with contextlib.suppress(Exception):
+                l2_results = await suite.evaluate_l2(run_output)
+
+        all_results = l1_results + l2_results
+        pending_l3 = suite.pending_l3()
+
+        pending_tickets = []
+        for criterion in pending_l3:
+            ticket = self._human_queue.submit(
+                run_id=run_id,
+                suite_id=suite_id,
+                criterion_id=criterion.criterion_id,
+                description=criterion.description,
+                run_output=run_output,
+            )
+            pending_tickets.append(ticket.ticket_id)
+
+        return {
+            "run_id": run_id,
+            "suite_id": suite_id,
+            "results": [
+                {
+                    "criterion_id": r.criterion_id,
+                    "level": r.level.value,
+                    "score": r.score,
+                    "status": r.status.value,
+                    "message": r.message,
+                    "details": r.details,
+                }
+                for r in all_results
+            ],
+            "aggregate_score": round(suite.aggregate(all_results), 4),
+            "overall_pass": suite.is_overall_pass(all_results),
+            "pending_l3_count": len(pending_tickets),
+        }
+
+    def list_pending_reviews(self, limit: int = 50, assigned_to: str | None = None) -> list[dict[str, Any]]:
+        tickets = self._human_queue.list_pending(limit=limit, assigned_to=assigned_to)
+        return [
+            {
+                "ticket_id": t.ticket_id,
+                "run_id": t.run_id,
+                "suite_id": t.suite_id,
+                "criterion_id": t.criterion_id,
+                "description": t.description,
+                "assigned_to": t.assigned_to,
+                "created_at": t.created_at,
+            }
+            for t in tickets
+        ]
+
+    def resolve_review(self, ticket_id: str, score: float, comment: str = "", reviewer: str = "") -> bool:
+        return self._human_queue.resolve(ticket_id, score, comment, reviewer)
+
+    def reject_review(self, ticket_id: str, comment: str | None = None) -> bool:
+        return self._human_queue.reject(ticket_id, comment)
+
+    def review_stats(self) -> dict[str, Any]:
+        return self._human_queue.stats()
+
+    async def evaluate_run(
+        self,
+        run_id: str,
+        query: str = "",
+        result: str = "",
+        step_traces: Any = None,
+        complexity: str = "L3",
+    ) -> list[Any]:
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+
+        return await eval_engine.evaluate_run(
+            run_id=run_id, query=query, result=result,
+            step_traces=step_traces, complexity=complexity,
+        )
+
+    def get_aggregate_score(self, run_id: str) -> float:
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+
+        return eval_engine.get_aggregate_score(run_id)
+
+    def submit_l3_human_review(
+        self,
+        run_id: str,
+        reviewer_id: str = "human",
+        passed: bool = True,
+        quality_score: float = 0.7,
+        notes: str | None = None,
+        dimension_scores: Any = None,
+    ) -> Any:
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+
+        return eval_engine.submit_l3_human_review(
+            run_id=run_id, reviewer_id=reviewer_id, passed=passed,
+            quality_score=quality_score, notes=notes, dimension_scores=dimension_scores,
+        )
+
+    def get_run_evaluations(self, run_id: str) -> list[dict[str, Any]]:
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+
+        return eval_engine.get_run_evaluations(run_id)
+
+    def snapshot(self) -> dict[str, Any]:
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+
+        return eval_engine.snapshot()
 
 
 class DynamicPortBundle:

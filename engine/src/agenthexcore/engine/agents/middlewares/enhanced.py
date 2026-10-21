@@ -63,16 +63,15 @@ class SummaryMiddleware(BaseMiddleware):
         self.run_context = run_context or {}
 
     async def after(self, agent_output: dict, context: dict) -> dict:
-        from agenthexcore.engine.domain.dynamic import get_blackboard
+        from agenthexcore.engine.domain.dynamic import execution_blackboard
 
         try:
             run_id = self.run_context.get("run_id") or context.get("run_id")
             if run_id:
-                bb = get_blackboard(run_id)
                 messages = agent_output.get("messages", [])
                 if messages:
                     last_content = getattr(messages[-1], "content", str(messages[-1]))[:200]
-                    bb.write("last_agent_output", last_content)
+                    execution_blackboard.write(run_id=run_id, key="last_agent_output", value=last_content)
         except Exception:
             pass
         return agent_output

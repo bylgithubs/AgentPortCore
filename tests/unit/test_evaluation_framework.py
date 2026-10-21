@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agenthexcore.engine.domain.stable import (
+from agenthexcore.engine.domain.dynamic.services.evaluation_framework import (
     EvaluationLevel,
     EvaluationResult,
     EvaluationStatus,

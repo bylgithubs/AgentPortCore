@@ -12,7 +12,7 @@
 │                                                                              │
 │  interfaces/cli  server/routers  mcp_server  a2a  dev-gateway                │
 │  infrastructure/postgres  event_bus  llm_gateway  knowledge  federation       │
-│  contracts/hexagon_ports.py ⭐唯一权威 Port 契约源 + EnginePort / DagSessionPort / ... │
+│  contracts/hexagon_ports.py ⭐跨层精简 Port 契约 (Application↔Domain 边界)    │
 │  agents/ (LangGraph middleware + agent orchestration — 纳入 Adapter 层)      │
 │  shared/* (config / database / observability)                                │
 │                                                                              │
@@ -80,7 +80,7 @@
 ```
 AgentHexCore/
 ├── contracts/                  # Layer1 协议层: 纯 Protocol 定义
-│   ├── hexagon_ports.py        #   ⭐唯一权威 Port 契约源 (6+4 Port 组)
+│   ├── hexagon_ports.py        #   跨层精简 Port 契约 (6 stable + 4 dynamic + Bundle)
 │   ├── engine.py              #   EnginePort (create_run / stream_run / cancel / resume)
 │   ├── dag_session.py          #   DagSessionPort (DAG 并行会话管理)
 │   └── run.py / event.py / agent.py / exceptions.py

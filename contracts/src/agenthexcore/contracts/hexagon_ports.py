@@ -1,8 +1,13 @@
 """三层六边形架构双核心 6+5 端口组统一 Protocol 契约。
 
-此文件是 Layer 2 Application → Layer 3 Domain 以及 Core 内部双核心之间的唯一 Port 契约源。
-Application 层和 Dynamic Core 必须 import 此文件中的 Protocol 访问稳定域能力；
-禁止直连 domain/stable/services 或 domain/dynamic/services.
+此文件是 Layer 2 Application → Layer 3 Domain 跨层精简契约。
+Application 层 (EngineOrchestrator) 必须 import 此文件中的 Protocol；
+禁止直连 domain/stable/services 或 domain/dynamic/services。
+
+细粒度完整方法（如 PlanningPort.get_plan_state/insert_step、
+CollaborationPort.start_bounded_collaboration、InterventionPort.get_execution_trace）
+定义在 `engine.domain.dynamic.ports.port_groups.py`（Core 内部完整接口）。
+Router/Adapter 层通过 domain.dynamic re-export (get_dynamic_bundle) 拿到完整端口实例。
 
 Stable Core (稳定域 — 季度/年度级变化):
   6 端口组: PermissionPort | QuotaPort | ConsistencyPort | DataModelPort | EngineServicePort | ToolRiskPort
@@ -112,9 +117,40 @@ class SemanticPort(Protocol):
 
 @runtime_checkable
 class InterventionPort(Protocol):
+    """干预接入 Port 组 — 精简跨层契约（完整版见 port_groups.py）。
+
+    包含基础人工干预方法 + eval_engine 三层评审端点。
+    """
+
+    # ── 基础人工干预 ──
     async def request_human(self, node_id: str, reason: str) -> dict[str, Any]: ...
     async def request_clarification(self, question: str, context: dict[str, Any]) -> str: ...
     async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]: ...
+
+    # ── Eval Engine 三层评审 ──
+    async def evaluate_l1_rules(
+        self, suite_id: str, run_output: Any, run_id: str = "", llm_judge: bool = False
+    ) -> dict[str, Any]: ...
+    async def evaluate_run(
+        self, run_id: str, query: str = "", result: str = "", step_traces: Any = None, complexity: str = "L3"
+    ) -> list[Any]: ...
+    def get_aggregate_score(self, run_id: str) -> float: ...
+    def submit_l3_human_review(
+        self, run_id: str, reviewer_id: str = "human", passed: bool = True,
+        quality_score: float = 0.7, notes: str | None = None, dimension_scores: Any = None,
+    ) -> Any: ...
+    def get_run_evaluations(self, run_id: str) -> list[dict[str, Any]]: ...
+
+    # ── 评审队列 ──
+    def list_pending_reviews(self, limit: int = 50, assigned_to: str | None = None) -> list[dict[str, Any]]: ...
+    def resolve_review(self, ticket_id: str, score: float, comment: str = "", reviewer: str = "") -> bool: ...
+    def reject_review(self, ticket_id: str, comment: str | None = None) -> bool: ...
+    def review_stats(self) -> dict[str, Any]: ...
+
+    # ── 执行路径 ──
+    def get_execution_trace(self, session_id: str) -> dict[str, Any]: ...
+    def rollback(self, plan_id: str, checkpoint: str) -> bool: ...
+    def snapshot(self) -> dict[str, Any]: ...
 
 
 @runtime_checkable

@@ -1,11 +1,5 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from agenthexcore.engine.domain.dynamic import (
-    BoundedCollaborationConfig,
-    BoundedCollaborationOrchestrator,
-)
 from agenthexcore.engine.infrastructure.observability.metrics import metrics
 from agenthexcore.engine.server.routers._shared import make_sse_response, sse_stream
 from agenthexcore.engine.server.schemas import (
@@ -41,14 +35,9 @@ from agenthexcore.engine.server.schemas.flow_schemas import (
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
-if TYPE_CHECKING:
-    from agenthexcore.engine.domain.entities.flow import FlowDefinition
-
 router = APIRouter(tags=["flows"])
 
 _flow_instances: dict[str, dict] = {}
-
-_collaborations: dict[str, BoundedCollaborationOrchestrator] = {}
 
 
 @router.post("/flows", response_model=FlowCreateResponse)
@@ -303,11 +292,7 @@ _toolbox_registry = ToolboxRegistry()
 
 @router.post("/collaborations/start", response_model=CollaborationStartResponse)
 async def start_collaboration(req: CollaborationStartRequest) -> CollaborationStartResponse:
-    import uuid
-
-    from agenthexcore.engine.domain.dynamic import CollaborationState
-
-    collaboration_id = uuid.uuid4().hex[:12]
+    bundle = _port_bundle()
     config_kwargs = {}
     if req.config is not None:
         config_kwargs = {
@@ -316,58 +301,35 @@ async def start_collaboration(req: CollaborationStartRequest) -> CollaborationSt
             "consensus_threshold": req.config.consensus_threshold,
             "min_collaborators_for_consensus": req.config.min_collaborators_for_consensus,
         }
-    orchestrator = BoundedCollaborationOrchestrator(config=BoundedCollaborationConfig(**config_kwargs))
-
-    for c in req.collaborators:
-        orchestrator.add_collaborator(c.agent_slug, role=c.role, weight=c.weight)
-
-    orchestrator.transition_to(CollaborationState.DISCOVERY)
-
-    _collaborations[collaboration_id] = orchestrator
+    collaborators = [{"agent_slug": c.agent_slug, "role": c.role, "weight": c.weight} for c in req.collaborators]
+    result = bundle.collaboration.start_bounded_collaboration(collaborators, **config_kwargs)
     metrics.incr("collaboration_starts")
-
-    return CollaborationStartResponse(
-        collaboration_id=collaboration_id,
-        state=orchestrator.state.value,
-        collaborator_count=len(orchestrator.collaborators),
-    )
+    return CollaborationStartResponse(**result)
 
 
 @router.get("/collaborations/{collaboration_id}", response_model=CollaborationStateResponse)
 async def get_collaboration_state(collaboration_id: str) -> CollaborationStateResponse:
-    orch = _collaborations.get(collaboration_id)
-    if orch is None:
+    bundle = _port_bundle()
+    try:
+        result = bundle.collaboration.get_bounded_collaboration(collaboration_id)
+    except KeyError:
         raise HTTPException(status_code=404, detail=f"collaboration {collaboration_id} not found")
-    best = orch.best_proposal()
-    return CollaborationStateResponse(
-        collaboration_id=collaboration_id,
-        state=orch.state.value,
-        debate_round=orch.debate_round,
-        consensus=orch.compute_consensus(),
-        has_consensus=orch.has_consensus(),
-        best_proposal=best.proposal if best else None,
-    )
+    return CollaborationStateResponse(**result)
 
 
 @router.post("/collaborations/{collaboration_id}/transition")
 async def transition_collaboration(collaboration_id: str, request: dict[str, str]):
-    from agenthexcore.engine.domain.dynamic import CollaborationState
-
-    orch = _collaborations.get(collaboration_id)
-    if orch is None:
-        raise HTTPException(status_code=404, detail=f"collaboration {collaboration_id} not found")
-
+    bundle = _port_bundle()
     target = request.get("state")
     if not target:
         raise HTTPException(status_code=400, detail="'state' field required")
-
-    new_state = CollaborationState(target)
-    ok = orch.transition_to(new_state)
-    if not ok:
-        return JSONResponse(
-            content={"ok": False, "current_state": orch.state.value, "error": "invalid transition"}, status_code=400
-        )
-    return JSONResponse(content={"ok": True, "collaboration_id": collaboration_id, "state": orch.state.value})
+    try:
+        result = bundle.collaboration.transition_bounded_collaboration(collaboration_id, target)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"collaboration {collaboration_id} not found")
+    if not result.get("ok", True):
+        return JSONResponse(content=result, status_code=400)
+    return JSONResponse(content=result)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -411,9 +373,28 @@ async def checkpoint_list(thread_id: str, limit: int = 10):
 
 
 @router.delete("/checkpoints/{thread_id}/{checkpoint_id}")
-async def checkpoint_delete(thread_id: str, checkpoint_id: str):
-    _checkpoint_store.delete(thread_id, checkpoint_id)
-    return JSONResponse(content={"deleted": True, "thread_id": thread_id, "checkpoint_id": checkpoint_id})
+async def checkpoint_delete(thread_id: str, checkpoint_id: str, soft: bool = True):
+    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+    if soft:
+        marked = await pg_checkpoint_backend.soft_delete_thread(thread_id)
+        return JSONResponse(content={"deleted": True, "mode": "soft", "thread_id": thread_id, "checkpoint_id": checkpoint_id, "soft_marked": marked})
+    else:
+        await pg_checkpoint_backend.delete_thread(thread_id)
+        return JSONResponse(content={"deleted": True, "mode": "hard", "thread_id": thread_id, "checkpoint_id": checkpoint_id})
+
+
+@router.post("/checkpoints/{thread_id}/restore")
+async def checkpoint_restore(thread_id: str):
+    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+    restored = await pg_checkpoint_backend.restore_thread_from_trash(thread_id)
+    return JSONResponse(content={"thread_id": thread_id, "restored": restored})
+
+
+@router.post("/checkpoints/admin/purge")
+async def checkpoint_admin_purge(grace_days: int = Query(default=7, ge=1)):
+    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+    purged = await pg_checkpoint_backend.purge_soft_deleted(grace_days=grace_days)
+    return JSONResponse(content={"purged": purged, "grace_days": grace_days})
 
 
 # ═══════════════════════════════════════════════════════════
@@ -616,4 +597,23 @@ async def stream_plan_events(
         finally:
             await event_bus.unsubscribe(plan_id, queue)
 
+
+@router.post("/checkpoints/admin/run-janitor", tags=["admin"])
+async def checkpoint_admin_run_janitor(
+    ttl_days: int = Query(default=7, ge=1, description="清理 N 天前的 checkpoint"),
+    keep_per_thread: int = Query(default=50, ge=5, description="每个 thread 保留 N 个版本"),
+):
+    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+
+    result = await pg_checkpoint_backend.run_janitor(
+        ttl_seconds=ttl_days * 86400,
+        keep_per_thread=keep_per_thread,
+    )
+    return JSONResponse(content={
+        "status": "ok",
+        "evicted_expired": result.get("evicted_expired", 0),
+        "remaining_checkpoints": result.get("remaining_after_evict", 0),
+        "ttl_days": ttl_days,
+        "keep_per_thread": keep_per_thread,
+    })
     return make_sse_response(generator())

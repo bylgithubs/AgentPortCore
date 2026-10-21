@@ -97,14 +97,73 @@ engine/src/agenthexcore/engine/
     └── ...
 ```
 
-### 依赖规则（硬边界）
+### 依赖规则（硬边界 v2.0 — 九条铁律）
 
-1. **adapters** → 只 import `application.EngineOrchestrator` + `contracts.hexagon_ports`。**禁止**直连 domain/stable/services 或 domain/dynamic/services
-2. **application** → 依赖 domain/stable.get_core_facade + domain/dynamic.get_dynamic_bundle。持有 EngineOrchestrator 是唯一编排入口
-3. **domain.stable** → 季度/年度级变化。内部实现 CoreFacadePort 5 端口组，**禁止**依赖 dynamic
-4. **domain.dynamic** → 周/日/运行时级变化。内部实现 DynamicPortBundlePort 4 端口组，通过 CoreFacadePort 间接访问稳定域
-5. **contracts** → `hexagon_ports.py` = 9 Port Group Protocol 唯一契约源。Adapter + Application + Apps 只能依赖 contracts 层 Protocol
-6. CircuitBreaker 状态持久化 / Quota 时钟注入：通过 ClockPort adapter 和 Redis fallback 解耦
+> 由 `architecture_boundary_checker.py` 在编译期静态验证，CI 门禁强制执行。
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ Rule 1  adapter_no_domain_services                          │
+│ Rule 2  adapter_no_dynamic_service_reexport   [v2.0 新增]   │
+│ Rule 3  adapter_no_stable_service_reexport    [v2.0 新增]   │
+│ ─────────────────────────────────────────────────────────── │
+│ Rule 4  application_no_domain_services                       │
+│ Rule 5  application_no_dynamic_service_reexport              │
+│ Rule 6  application_no_stable_service_reexport               │
+│ ─────────────────────────────────────────────────────────── │
+│ Rule 7  stable_no_dynamic                                   │
+│ Rule 8  dynamic_no_stable_internal                          │
+│ ─────────────────────────────────────────────────────────── │
+│ Rule 9  core_no_contracts_infra                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+#### Adapter ↔ Core（Rule 1–3）
+
+- **Rule 1**: Adapter/Agents 层禁止 `import domain.*.services.*` 内部实现
+- **Rule 2**: 禁止从 `domain.dynamic` 顶层 re-export 中 import Service 类（`DagPlanBuilder`, `BoundedCollaborationOrchestrator` 等）
+- **Rule 3**: 禁止从 `domain.stable` 顶层 re-export 中 import Service 类（`GovernanceEngine`, `TokenGovernor` 等）
+
+#### Application ↔ Domain（Rule 4–6）
+
+- **Rule 4**: Application 层禁止直接 `import domain.*.services.*` 内部实现
+- **Rule 5/6**: 禁止从 domain 顶层 re-export Service 类。**唯一合法路径**：`application/deps.py` 工厂函数
+
+#### Core 内部 stable/dynamic 隔离（Rule 7–8）
+
+- **Rule 7**: stable 层禁止 import dynamic 层任何符号
+- **Rule 8**: dynamic 层禁止 import stable 层 `services.*` 内部实现（只能通过 `CoreFacadePort` 间接访问）
+
+#### Core ↔ Contracts（Rule 9）
+
+- **Rule 9**: Core 内部禁止 import `contracts.llm/storage/auth/knowledge` 等基础设施模块
+- ✅ 唯一豁免：`contracts.observability`（Prometheus 指标，横切关注点）
+
+#### 合理豁免路径
+
+| 路径 | 豁免原因 |
+|------|----------|
+| `server/startup/*.py` | Service 注册 bootstrap（set_logger 等） |
+| `application/deps.py` | DI 工厂延迟 import（Application 层唯一 Service 访问入口） |
+| `TYPE_CHECKING` 块 | 仅用于类型注解，不产生运行时依赖 |
+
+#### Service 类分级表
+
+| 层级 | 类型 | 示例 | 对外暴露 |
+|------|------|------|----------|
+| 🔴 Service 类 | Core 内部实现 | `DagPlanBuilder`, `GovernanceEngine` | ❌ 已从 `__all__` 移除 |
+| 🟠 单例/枚举 | 迁移中临时放行 | `governance`, `RiskLevel` | ⚠️ 白名单放行（渐进式迁移到 Port） |
+| 🟡 DTO/Enum | Adapter 层构造请求需要 | `BuildPlanInput`, `ComplexityLevel` | ✅ 保持公开 |
+| 🟢 Port + 工厂 | 架构契约 | `PlanningPort`, `get_dynamic_bundle` | ✅ 保持公开 |
+
+#### 跨层契约源（双层设计，非重复）
+
+```
+contracts/hexagon_ports.py   ← Layer2→Layer3 最小跨层契约（Application/Adapter 可见）
+dynamic/ports/port_groups.py ← Core 内部完整接口（含 PlanState 等细粒度方法）
+```
+
+CircuitBreaker 状态持久化 / Quota 时钟注入：通过 ClockPort adapter 和 Redis fallback 解耦
 
 ---
 

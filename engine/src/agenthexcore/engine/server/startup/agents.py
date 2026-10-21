@@ -17,7 +17,8 @@ async def init_domain_services() -> None:
     from agenthexcore.engine.agents.registry import agent_registry
     from agenthexcore.engine.application.deps import logger as _app_logger
     from agenthexcore.engine.domain.dynamic import execution_blackboard
-    from agenthexcore.engine.domain.stable import agent_market, eval_engine, run_verifier, tenant_resolver
+    from agenthexcore.engine.domain.stable import agent_market, run_verifier, tenant_resolver
+    from agenthexcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
     from agenthexcore.engine.domain.stable import set_logger as set_llm_sec_logger
     from agenthexcore.engine.domain.stable import set_logger as set_manifest_logger
     from agenthexcore.engine.domain.stable import set_logger as set_quota_logger

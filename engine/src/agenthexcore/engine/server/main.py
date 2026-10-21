@@ -13,7 +13,7 @@ from agenthexcore.engine import __version__
 from agenthexcore.engine.config.settings import get_settings
 from agenthexcore.engine.infrastructure.observability.metrics import metrics
 from agenthexcore.engine.server.constants import SERVER_START_TIME as START_TIME
-from agenthexcore.engine.server.middleware import TenantContextMiddleware
+from agenthexcore.engine.server.middleware import RateLimitMiddleware, RequestIdMiddleware, TenantContextMiddleware
 from agenthexcore.engine.server.schemas import (
     HealthResponse,
     StandardError,
@@ -120,9 +120,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-_cors_raw = get_settings().cors_origins.strip()
+_settings = get_settings()
+_cors_raw = _settings.cors_origins.strip()
 _cors_origins = ["*"] if _cors_raw == "*" else [o.strip() for o in _cors_raw.split(",") if o.strip()]
 if _cors_origins == ["*"]:
+    if _settings.cors_strict_production:
+        logger.critical("CORS wildcard allow_origins='*' 在 strict production 模式下被拒绝 — 请配置具体 AGENTMESH_CORS_ORIGINS")
+        import sys
+        sys.exit(1)
     logger.warning("CORS wildcard (allow_origins='*') — configure specific origins for production")
 app.add_middleware(
     CORSMiddleware,
@@ -131,6 +136,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(RequestIdMiddleware)
+
+if _settings.rate_limit_enabled:
+    app.add_middleware(
+        RateLimitMiddleware,
+        default_rpm=_settings.rate_limit_default_rpm,
+        redis_url=_settings.rate_limit_redis_url,
+    )
+    logger.info(f"RateLimitMiddleware enabled: {_settings.rate_limit_default_rpm} RPM/IP")
 
 app.add_middleware(TenantContextMiddleware)
 

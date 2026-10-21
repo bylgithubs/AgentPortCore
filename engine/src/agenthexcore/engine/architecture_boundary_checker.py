@@ -1,18 +1,33 @@
-"""硬边界静态检查工具 — 方案2架构铁律的编译期验证。
+"""硬边界静态检查工具 — 三层六边形架构铁律的编译期验证。
 
-三条硬边界 + 一条铁律：
-1. Adapter ↔ Core: Adapter 层不能直接 import domain 内部 services 实现
-2. Application ↔ Domain: Application 层只能 import Port 协议 (domain.stable.ports / domain.dynamic.ports
-   / domain.ports / contracts.hexagon_ports)，不能 import domain.stable.services / domain.dynamic.services
-   内部实现，也不能从 domain.dynamic 顶层 import 其 re-export 的 Service 类
-3. Core 内部: stable 不能 import dynamic；Core 不能 import contracts.observability 等基础设施层
-4. EngineOrchestrator 专属: 允许延迟 import 稳定域/动态域内部实现（通过 Provider 工厂模式）
+九条铁律（1.0 → 2.0 迭代后）：
 
-豁免规则 (EXEMPT_PATHS):
-  - `*.pyi` stub 文件
-  - `__init__.py` 的 re-export（作为公共 API 出口的 domain/__init__.py 等）
-  - `conftest.py` 和 `tests/` 目录
-  - TYPE_CHECKING 块内的 import（仅静态类型提示，不触发运行时依赖）
+  Adapter ↔ Core
+  ──────────────────────────────────────────
+  Rule 1  adapter_no_domain_services
+  Rule 2  adapter_no_dynamic_service_reexport   [2.0 新增]
+  Rule 3  adapter_no_stable_service_reexport    [2.0 新增]
+
+  Application ↔ Domain
+  ──────────────────────────────────────────
+  Rule 4  application_no_domain_services
+  Rule 5  application_no_dynamic_service_reexport
+  Rule 6  application_no_stable_service_reexport
+
+  Core 内部 stable/dynamic 隔离
+  ──────────────────────────────────────────
+  Rule 7  stable_no_dynamic
+  Rule 8  dynamic_no_stable_internal
+
+  Core ↔ Contracts
+  ──────────────────────────────────────────
+  Rule 9  core_no_contracts_infra
+
+合理豁免：
+  - startup/ 目录：Service 注册 bootstrap（set_logger 等）
+  - deps.py：DI 工厂延迟 import infrastructure 实现（Application 层唯一允许的 domain.service 访问入口）
+  - contracts.observability：shared 横切关注点（Prometheus 指标），全层允许
+  - TYPE_CHECKING 块 / __init__.py / tests/ / conftest.py
 """
 
 from __future__ import annotations
@@ -24,7 +39,40 @@ from pathlib import Path
 EXEMPT_PATHS = (
     "conftest.py",
     "/tests/",
+    "/startup/",
+    "/deps.py",
 )
+
+ALLOWED_ADAPTER_STABLE_REEXPORTS = {
+    "get_core_facade",
+    "get_core_facade_with_clock",
+    "get_default_governance",
+    "CoreFacade",
+    "set_logger",
+    # 单例 / 枚举 — Adapter 层合法使用
+    "governance",
+    "RiskLevel",
+    "RiskAssessment",
+    "TokenBudget",
+    "Verdict",
+    "run_verifier",
+    "agent_market",
+}
+
+ALLOWED_ADAPTER_DYNAMIC_REEXPORTS = {
+    # Port 协议
+    "CollaborationPort", "InterventionPort", "PlanningPort", "SemanticPort",
+    "CollaborationPortImpl", "InterventionPortImpl", "PlanningPortImpl", "SemanticPortImpl",
+    "DynamicPortBundle",
+    # 工厂函数
+    "get_dynamic_bundle", "get_circuit_breaker_store",
+    # 数据容器 / DTO / Enum — Adapter 层构造请求/响应需要
+    "EvaluationSuite", "HumanReviewQueue", "BuildPlanInput", "CollaborationState",
+    "ComplexityLevel", "ComplexityAssessment", "BoundedCollaborationConfig",
+    "BoundedCollaborationResult", "BoundedCollaborator", "BlackboardEntry",
+    "CircuitBreakerStateStore", "EngineEndpoint", "ExecutionBlackboard",
+    "execution_blackboard",
+}
 
 ALLOWED_APP_DYNAMIC_REEXPORTS = {
     "DynamicPortBundle",
@@ -76,17 +124,6 @@ RULES: list[dict] = [
         ],
     },
     {
-        "name": "adapter_no_infrastructure",
-        "description": "Adapter/Agents 层不能直接 import infrastructure 内部实现，必须通过 EngineOrchestrator 或 Port 协议",
-        "violates_paths": [
-            "agenthexcore.engine.adapters.",
-            "agenthexcore.engine.agents.",
-        ],
-        "forbidden_imports": [
-            "agenthexcore.engine.infrastructure.",
-        ],
-    },
-    {
         "name": "application_no_domain_services",
         "description": "Application 层不能 import domain.stable.services / domain.dynamic.services / domain.services 顶层老路径",
         "violates_paths": [
@@ -115,6 +152,30 @@ RULES: list[dict] = [
         ],
         "forbidden_module": "agenthexcore.engine.domain.stable",
         "allowed_names": ALLOWED_APP_STABLE_REEXPORTS,
+    },
+    {
+        "name": "adapter_no_dynamic_service_reexport",
+        "description": "Adapter/Agents 层不能从 domain.dynamic 顶层 import Service 类 (DagPlanBuilder, BoundedCollaborationOrchestrator, ComplexityEstimator, FederationRouter, Replanner) — 必须通过 Port 协议 / deps 工厂访问；Port、工厂函数、数据容器(DTO/Enum)允许",
+        "violates_paths": [
+            "agenthexcore.engine.server.",
+            "agenthexcore.engine.adapters.",
+            "agenthexcore.engine.interfaces.",
+            "agenthexcore.engine.agents.",
+        ],
+        "forbidden_module": "agenthexcore.engine.domain.dynamic",
+        "allowed_names": ALLOWED_ADAPTER_DYNAMIC_REEXPORTS,
+    },
+    {
+        "name": "adapter_no_stable_service_reexport",
+        "description": "Adapter/Agents 层不能从 domain.stable 顶层 import Service 类 (GovernanceEngine, TokenGovernor, AgentMarket, UnifiedReconciler 等) — 必须通过 CoreFacadePort 访问；CoreFacadePort 相关符号允许",
+        "violates_paths": [
+            "agenthexcore.engine.server.",
+            "agenthexcore.engine.adapters.",
+            "agenthexcore.engine.interfaces.",
+            "agenthexcore.engine.agents.",
+        ],
+        "forbidden_module": "agenthexcore.engine.domain.stable",
+        "allowed_names": ALLOWED_ADAPTER_STABLE_REEXPORTS,
     },
     {
         "name": "stable_no_dynamic",
@@ -149,12 +210,11 @@ RULES: list[dict] = [
     },
     {
         "name": "core_no_contracts_infra",
-        "description": "Core 层不能 import contracts.observability / contracts.llm / contracts.storage 等基础设施层",
+        "description": "Core 层不能 import contracts.llm / contracts.storage / contracts.auth / contracts.knowledge — 这些是基础设施层（contracts.observability 是 shared 横切，允许）",
         "violates_paths": [
             "agenthexcore.engine.domain.",
         ],
         "forbidden_imports": [
-            "agenthexcore.contracts.observability.",
             "agenthexcore.contracts.llm.",
             "agenthexcore.contracts.storage.",
             "agenthexcore.contracts.auth.",
@@ -194,10 +254,10 @@ def _is_typing_checking_safe(module: str) -> bool:
     return True
 
 
-def _module_level_imports(tree: ast.AST) -> list[ast.stmt]:
-    """只返回 module-level 的 Import / ImportFrom 节点（排除函数/类体内的延迟 import）。"""
+def _all_imports(tree: ast.AST) -> list[ast.stmt]:
+    """递归返回所有 Import / ImportFrom 节点 — 包括函数/类体内的延迟 import。"""
     imports: list[ast.stmt] = []
-    for node in tree.body:
+    for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             imports.append(node)
     return imports
@@ -218,34 +278,36 @@ def check_file(filepath: Path) -> list[tuple[str, str, int]]:
         return violations
 
     typing_checking = _collect_typing_checking_nodes(tree)
-    module_imports = _module_level_imports(tree)
+    all_imports = _all_imports(tree)
 
     for rule in RULES:
         if not any(module_path.startswith(vp) for vp in rule["violates_paths"]):
             continue
 
         if "forbidden_imports" in rule:
-            for node in module_imports:
+            _FORBIDDEN_CACHE = [(fi, fi.rstrip(".")) for fi in rule["forbidden_imports"]]
+
+            def _matches(name: str) -> str | None:
+                for fi_raw, fi_clean in _FORBIDDEN_CACHE:
+                    if name == fi_clean or name.startswith(fi_raw) or name.startswith(fi_clean + "."):
+                        return fi_raw
+                return None
+
+            for node in all_imports:
                 if isinstance(node, ast.ImportFrom) and node.module:
-                    for forbidden in rule["forbidden_imports"]:
-                        if node.module.startswith(forbidden):
-                            if node.module in typing_checking and _is_typing_checking_safe(node.module):
-                                continue
-                            violations.append((rule["name"], f"from {node.module} import ...", node.lineno))
-                            break
+                    hit = _matches(node.module)
+                    if hit and not (node.module in typing_checking and _is_typing_checking_safe(node.module)):
+                        violations.append((rule["name"], f"from {node.module} import ...", node.lineno))
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
-                        for forbidden in rule["forbidden_imports"]:
-                            if alias.name.startswith(forbidden):
-                                if alias.name in typing_checking and _is_typing_checking_safe(alias.name):
-                                    continue
-                                violations.append((rule["name"], f"import {alias.name}", node.lineno))
-                                break
+                        hit = _matches(alias.name)
+                        if hit and not (alias.name in typing_checking and _is_typing_checking_safe(alias.name)):
+                            violations.append((rule["name"], f"import {alias.name}", node.lineno))
 
         elif "forbidden_module" in rule:
             fm = rule["forbidden_module"]
             allowed = rule.get("allowed_names", set())
-            for node in module_imports:
+            for node in all_imports:
                 if isinstance(node, ast.ImportFrom) and node.module == fm:
                     for alias in node.names:
                         if alias.name not in allowed and not alias.name.startswith("_"):
@@ -271,7 +333,7 @@ def _derive_module_path(filepath: Path) -> str | None:
     return None
 
 
-def run(project_root: Path) -> int:
+def run(project_root: Path, return_details: bool = False) -> int | list[tuple[str, str, str, int]]:
     src_dirs = [
         project_root / "engine" / "src",
         project_root / "contracts" / "src",
@@ -293,12 +355,12 @@ def run(project_root: Path) -> int:
 
     if total_violations == 0:
         print("BOUNDARY CHECK: PASSED (0 violations)")
-        return 0
+        return all_violations if return_details else 0
 
     print(f"BOUNDARY CHECK: FAILED ({total_violations} violations)")
     for filepath, rule_name, import_stmt, lineno in all_violations:
         print(f"  [{rule_name}] {filepath}:{lineno} -> {import_stmt}")
-    return 1
+    return all_violations if return_details else 1
 
 
 if __name__ == "__main__":

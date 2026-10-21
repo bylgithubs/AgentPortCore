@@ -61,6 +61,76 @@ jobs:
       - name: Verify exit code
         run: echo "Boundary check passed — all 3 hard boundaries respected"
 
+  import-validator:
+    name: Global Import Validator (Symbol Resolution)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run import validator
+        run: uv run python -m agenthexcore.engine.import_validator
+
+  contract-coverage-check:
+    name: Port Contract Coverage (contracts ↔ domain)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run contract coverage check
+        run: uv run python scripts/check_port_contract_coverage.py
+
+
+  types-drift-check:
+    name: Frontend TypeScript Interface Drift Check
+    runs-on: ubuntu-latest
+    needs: [contract-coverage-check]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install uv
+        run: pip install uv --quiet
+
+      - name: Install workspace
+        run: uv sync --all-extras
+
+      - name: Regenerate TS interfaces
+        run: |
+          if [ -f scripts/generate_port_types.py ]; then
+            python scripts/generate_port_types.py
+          else
+            echo 'No TS generation script found - skip drift check'
+          fi
+
+      - name: Check diff (drift detection)
+        run: |
+          if git diff --exit-code frontend/packages/shared-lib/src/types/ports.ts; then
+            echo 'OK: ports.ts is in sync with Python Protocol contracts'
+          else
+            echo 'FAIL: ports.ts has drifted! Run the TS generation script locally and commit.'
+            git diff frontend/packages/shared-lib/src/types/ports.ts | head -50
+            exit 1
+          fi
+
   generate-port-types:
     name: Port Protocol TS Types Sync Check
     runs-on: ubuntu-latest
@@ -231,6 +301,17 @@ jobs:
           tags: agenthexcore-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Check image size (warn if > 800MB)
+        run: |
+          for img in agenthexcore-api:ci agenthexcore-worker:ci; do
+            SIZE=$(docker image inspect $img --format='{{.Size}}')
+            SIZE_MB=$((SIZE / 1024 / 1024))
+            echo "  $img: ${SIZE_MB}MB"
+            if [ $SIZE_MB -gt 800 ]; then
+              echo "  WARNING: $img is ${SIZE_MB}MB (>800MB target)"
+            fi
+          done
       - name: Build Worker image
         uses: docker/build-push-action@v5
         with:
