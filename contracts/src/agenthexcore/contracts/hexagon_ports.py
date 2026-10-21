@@ -1,21 +1,23 @@
-"""三层六边形架构双核心 9 端口组统一 Protocol 契约。
+"""三层六边形架构双核心 6+5 端口组统一 Protocol 契约。
 
-此文件是 Layer 2 Application → Layer 3 Domain 的唯一契约源。
-Adapter 层和 Application Facade 必须 import 此文件中的 Protocol，
-禁止直连 domain/stable/ports 或 domain/dynamic/ports.
+此文件是 Layer 2 Application → Layer 3 Domain 以及 Core 内部双核心之间的唯一 Port 契约源。
+Application 层和 Dynamic Core 必须 import 此文件中的 Protocol 访问稳定域能力；
+禁止直连 domain/stable/services 或 domain/dynamic/services.
 
 Stable Core (稳定域 — 季度/年度级变化):
-  5 端口组: PermissionPort | QuotaPort | ConsistencyPort | DataModelPort | EngineServicePort
+  6 端口组: PermissionPort | QuotaPort | ConsistencyPort | DataModelPort | EngineServicePort | ToolRiskPort
+  + CoreFacadePort 聚合门面
 
 Dynamic Core (动态域 — 周/日/运行时变化):
-  4 端口组: PlanningPort | CollaborationPort | SemanticPort | InterventionPort
+  4 端口组: PlanningPort | DynamicCollaborationPort | SemanticPort | InterventionPort
+  + DynamicPortBundlePort 聚合门面
 """
 
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-# ── Stable Core 5 Port Groups ──────────────────────────────────────────────
+# ── Stable Core 6 Port Groups ──────────────────────────────────────────────
 
 
 @runtime_checkable
@@ -61,8 +63,13 @@ class EngineServicePort(Protocol):
 
 
 @runtime_checkable
+class ToolRiskPort(Protocol):
+    def assess_tool(self, tool_name: str, tool_args: dict | None = None) -> Any: ...
+
+
+@runtime_checkable
 class CoreFacadePort(Protocol):
-    """Stable Core 唯一对外 Facade — 5 端口组的聚合门面。"""
+    """Stable Core 唯一对外 Facade — 6 端口组的聚合门面。"""
 
     @property
     def permission(self) -> PermissionPort: ...
@@ -74,6 +81,8 @@ class CoreFacadePort(Protocol):
     def data_model(self) -> DataModelPort: ...
     @property
     def engine_service(self) -> EngineServicePort: ...
+    @property
+    def tool_risk(self) -> ToolRiskPort: ...
 
 
 # ── Dynamic Core 4 Port Groups ──────────────────────────────────────────────
@@ -91,6 +100,7 @@ class DynamicCollaborationPort(Protocol):
     async def route_federation(self, task: str, engine_type: str | None = None) -> Any: ...
     async def wave_execute(self, dag_plan: Any, context: dict[str, Any]) -> list[Any]: ...
     async def weighted_consensus(self, proposals: list[dict[str, Any]], weights: dict[str, float]) -> float: ...
+    async def execute_via_deepagents(self, user_input: str, subtasks: list[dict[str, Any]], agents: list[dict[str, Any]], max_depth: int = 5, timeout_s: float = 120.0) -> Any: ...
 
 
 @runtime_checkable
@@ -133,4 +143,5 @@ __all__ = [
     "PlanningPort",
     "QuotaPort",
     "SemanticPort",
+    "ToolRiskPort",
 ]

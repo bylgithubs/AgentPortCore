@@ -25,7 +25,7 @@ from agenthexcore.engine.domain.dynamic.services.deepagents_adapter import (
     DeepAgentsOrchestrator,
     DeepAgentsUnavailableError,
 )
-from agenthexcore.engine.domain.services.federation_router import (
+from agenthexcore.engine.domain.dynamic.services.federation_router import (
     EngineEndpoint,
     FederationRouter,
 )

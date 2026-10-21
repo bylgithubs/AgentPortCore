@@ -18,7 +18,7 @@ from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
     SemanticPortImpl,
     _DictKV,
 )
-from agenthexcore.engine.domain.services.federation_router import FederationRouter
+from agenthexcore.engine.domain.dynamic.services.federation_router import FederationRouter
 
 # ═══════════════════════════════════════════════════════════
 # PlanningPortImpl — PlanModifier + PlanState 完整链路

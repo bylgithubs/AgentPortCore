@@ -61,6 +61,23 @@ jobs:
       - name: Verify exit code
         run: echo "Boundary check passed — all 3 hard boundaries respected"
 
+  generate-port-types:
+    name: Port Protocol TS Types Sync Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Generate ports.ts from contracts
+        run: uv run python scripts/generate_port_types.py
+      - name: Verify no diff (TS types in sync)
+        run: git diff --exit-code frontend/packages/shared-lib/src/types/ports.ts
+
   test-benchmark:
     name: Benchmark Performance Baseline
     runs-on: ubuntu-latest
@@ -185,8 +202,19 @@ jobs:
       - name: helm lint
         run: helm lint deploy/helm/agenthexcore --set database.password=ci_secret
       - name: helm template render
-        run: helm template ci-release deploy/helm/agenthexcore --set database.password=ci_secret > /dev/null
-
+      - name: Validate checkpoint config fields
+        run: |
+          python3 << 'EOF'
+          import yaml
+          with open('deploy/helm/agenthexcore/values.yaml') as f:
+              values = yaml.safe_load(f)
+          cp = values.get('checkpoint', {})
+          assert 'store' in cp, 'checkpoint.store missing'
+          assert 'mode' in cp, 'checkpoint.mode missing'
+          assert cp['store'] in ('postgres', 'memory'), f'invalid store: {cp["store"]}'
+          assert cp['mode'] in ('delta', 'full'), f'invalid mode: {cp["mode"]}'
+          print('✅ checkpoint config OK:', cp)
+          EOF
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest

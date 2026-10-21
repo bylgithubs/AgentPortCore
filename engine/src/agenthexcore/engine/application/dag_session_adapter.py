@@ -6,13 +6,13 @@ from agenthexcore.engine.domain.value_objects.agent_capability import Complexity
 
 
 def _get_dag_plan_builder():
-    from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
+    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
 
     return DagPlanBuilder()
 
 
 def _make_build_plan_input(query: str, primary_agent: str, plan_type: str, complexity_level):
-    from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput
+    from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
 
     return BuildPlanInput(
         query=query,

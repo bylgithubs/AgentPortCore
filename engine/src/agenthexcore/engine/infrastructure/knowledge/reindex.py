@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -85,7 +86,7 @@ async def submit_reindex(
         )
         db.add(task_row)
 
-    asyncio.create_task(_run_reindex(task_id, kb_id, uid, target_model, old_model))
+    safe_create_task(_run_reindex(task_id, kb_id, uid, target_model, old_model), name=f'reindex_{task_id}')
     return {"task_id": task_id, "kb_id": kb_id, "status": "PENDING"}
 
 

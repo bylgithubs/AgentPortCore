@@ -12,10 +12,11 @@
 │                                                                              │
 │  interfaces/cli  server/routers  mcp_server  a2a  dev-gateway                │
 │  infrastructure/postgres  event_bus  llm_gateway  knowledge  federation       │
-│  contracts/*.py (EnginePort / DagSessionPort / ...)                          │
+│  contracts/hexagon_ports.py ⭐唯一权威 Port 契约源 + EnginePort / DagSessionPort / ... │
+│  agents/ (LangGraph middleware + agent orchestration — 纳入 Adapter 层)      │
 │  shared/* (config / database / observability)                                │
 │                                                                              │
-│  ⚠️ 硬边界① Adapter 禁止 import domain.services（只允许 import domain.ports） │
+│  ⚠️ 硬边界① Adapter/Agents 禁止 import domain.services（只允许 Port 协议）   │
 └──────────────────────────────────┬───────────────────────────────────────────┘
                                    │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌──────────────────────────────────▼───────────────────────────────────────────┐
@@ -33,8 +34,8 @@
 │ ┌─ stable/ ────────────────────────────────────────────────────────────────┐ │
 │ │ 稳定核心域 — 季度/年度级变化，唯一对外 Port 组 CoreFacadePort              │ │
 │ │                                                                           │ │
-│ │   PermissionPort (权限)  QuotaPort (配额)  ConsistencyPort (一致性)        │ │
-│ │   DataModelPort (CRUD)   EngineServicePort (引擎路由)                     │ │
+│ │   PermissionPort(+set_role)  QuotaPort  ConsistencyPort                    │ │
+│ │   DataModelPort  EngineServicePort  ToolRiskPort ⭐(第6组)                │ │
 │ │                                                                           │ │
 │ │   services/core_facade_impl.py  ← 唯一稳定域对外入口                       │ │
 │ │                                                                           │ │
@@ -57,26 +58,31 @@
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## 三条硬边界（架构铁律）
+## 九条架构铁律（三层静态检查）
 
-| 边界 | 规则 | 静态检查 |
-|------|------|----------|
-| ① Adapter ↔ Core | `interfaces/` 和 `infrastructure/` 禁止 import `domain.services`（允许 import `domain.ports` Protocol） | `architecture_boundary_checker.py` |
-| ② Application ↔ Domain | `application/` 禁止 import `infrastructure/` 任何内部实现 | 同上 |
-| ③ Core 稳定域 ↔ 动态域 | `stable/` 禁止 import `dynamic/`；动态域只能通过 `CoreFacade` Port 访问稳定域 | 同上 |
+| # | 规则 | 说明 |
+|---|------|------|
+| 1 | Adapter/Agents → Core services 禁止 | `server/` `agents/` `adapters/` 禁止 import domain.*.services |
+| 2 | Adapter/Agents → Infrastructure 禁止 | 只能通过 EngineOrchestrator 或 Port 协议 |
+| 3 | Application → Core services 禁止 | Application 层禁止 import stable/services / dynamic/services |
+| 4 | Application → dynamic 顶层 re-export 收紧 | 只能 import Port 协议和 DynamicPortBundle，不能 import DagPlanBuilder 等 Service |
+| 5 | Application → stable 顶层 re-export 收紧 | 只能 import Port 协议和 CoreFacade，不能 import GovernanceEngine 等 Service |
+| 6 | Stable → Dynamic 禁止 | 稳定域绝对不能 import 动态域 |
+| 7 | Dynamic → stable/services 禁止 | 动态域只能通过 CoreFacadePort Port 协议访问稳定域 |
+| 8 | Core 内部 → domain.services 顶层禁止 | 所有 Core 内部代码不能 import 老路径 |
+| 9 | Core → contracts 基础设施层禁止 | Core 不能 import observability / llm / storage 等 |
 
 **集成位置**：CI/CD GitHub Actions（必过关卡）+ pre-commit hook（本地提交拦截）
+**豁免**：TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止
 
 ## 目录结构
 
 ```
 AgentHexCore/
 ├── contracts/                  # Layer1 协议层: 纯 Protocol 定义
+│   ├── hexagon_ports.py        #   ⭐唯一权威 Port 契约源 (6+4 Port 组)
 │   ├── engine.py              #   EnginePort (create_run / stream_run / cancel / resume)
 │   ├── dag_session.py          #   DagSessionPort (DAG 并行会话管理)
-│   ├── token_governor.py       #   TokenGovernorPort (三类 Token 预算治理)
-│   ├── collaboration.py        #   CollaborationPort (加权共识协作)
-│   ├── reconciler.py           #   ReconcilerPort (统一恢复)
 │   └── run.py / event.py / agent.py / exceptions.py
 ├── shared/                     # Layer1 共享基础设施
 │   ├── config/                #   pydantic-settings 统一配置
@@ -86,20 +92,20 @@ AgentHexCore/
 ├── engine/                     # Layer2 + Layer3 (执行引擎 + 领域内核)
 │   └── src/agenthexcore/engine/
 │       ├── domain/            # Layer3 Domain Core (双核心域)
-│       │   ├── stable/        #   稳定核心域 — Port Protocol + CoreFacade
-│       │   │   ├── ports/core_facade.py
+│       │   ├── stable/        #   稳定核心域 — 6 Port 组 + CoreFacade
+│       │   │   ├── ports/core_facade.py    #   Re-export 自 contracts.hexagon_ports
 │       │   │   └── services/core_facade_impl.py
-│       │   ├── dynamic/       #   动态核心域 — LangGraph + eval_engine
-│       │   │   ├── ports/port_groups.py
+│       │   ├── dynamic/       #   动态核心域 — 4 Port 组 + Bundle
+│       │   │   ├── ports/port_groups.py    #   完整版 Protocol (含 PlanState)
 │       │   │   └── services/port_group_impl.py
+│       │   ├── services/      #   ⚠️ DEPRECATED — 2026-Q4 移除 (shim 层)
 │       │   ├── entities/      #   DagPlan / DagSession / Run / ContentBlock / AgentManifest
 │       │   ├── ports/         #   跨域 Port 协议
-│       │   ├── services/      #   共享 Domain Services (DagPlanBuilder / Governance / EvalEngine / ...)
-│       │   ├── value_objects/ #   ComplexityLevel / TokenBudget / ...
-│       │   └── mocks/         #   Mock Port 实现 (单元测试隔离)
+│       │   └── value_objects/ #   ComplexityLevel / TokenBudget / ...
 │       ├── application/       # Layer2 Application Facade
 │       │   ├── services/dag_orchestrator.py
 │       │   └── use_cases/run_executor.py / agent_stream.py / ...
+│       ├── agents/            # ⭐ Layer1 Adapter — LangGraph middleware + agent orchestration
 │       ├── infrastructure/    # Layer1 Adapter 实现
 │       │   ├── postgres/      #   CAS Lease / RunRepository / SQLAlchemy / Alembic
 │       │   ├── event_bus/     #   PG LISTEN/NOTIFY 事件流
@@ -193,3 +199,11 @@ uv run pytest tests/ -q
 | 可观测性 | OpenTelemetry / Prometheus |
 | 协议 | MCP / A2A |
 | 质量 | pytest 9 / pytest-asyncio / ruff / basedpyright |
+## 文档导航
+
+| 文档 | 内容 | 目标读者 |
+|------|------|---------|
+| [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 4 种代码示例 + Port 速查表 + 9 铁律 Checklist | 新开发者 / 快速上手 |
+| [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/hexagon_ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |
+| [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
+| [frontend/packages/shared-lib/src/types/ports.ts](frontend/packages/shared-lib/src/types/ports.ts) | Port 协议 TypeScript 类型定义（1:1 映射 contracts） | 前端开发者 |

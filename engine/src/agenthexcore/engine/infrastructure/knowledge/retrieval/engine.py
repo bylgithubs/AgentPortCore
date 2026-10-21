@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import time
 from typing import Any
 
@@ -110,7 +111,7 @@ async def _parallel_recall(
 
     if use_vector:
         tasks.append(
-            asyncio.create_task(
+            safe_create_task(
                 _timed_recall(
                     "dense",
                     _circuit_call(
@@ -129,11 +130,11 @@ async def _parallel_recall(
             )
         )
     else:
-        tasks.append(asyncio.create_task(_no_recall("dense")))
+        tasks.append(safe_create_task(_no_recall("dense")))
 
     if use_bm25 and s.knowledge_sparse_retriever_enabled:
         tasks.append(
-            asyncio.create_task(
+            safe_create_task(
                 _timed_recall(
                     "sparse",
                     _circuit_call(
@@ -150,11 +151,11 @@ async def _parallel_recall(
             )
         )
     else:
-        tasks.append(asyncio.create_task(_no_recall("sparse")))
+        tasks.append(safe_create_task(_no_recall("sparse")))
 
     if use_graph and s.knowledge_graph_retriever_enabled:
         tasks.append(
-            asyncio.create_task(
+            safe_create_task(
                 _timed_recall(
                     "graph",
                     _circuit_call(
@@ -170,11 +171,11 @@ async def _parallel_recall(
             )
         )
     else:
-        tasks.append(asyncio.create_task(_no_recall("graph")))
+        tasks.append(safe_create_task(_no_recall("graph")))
 
     if use_trgm and s.knowledge_trgm_retriever_enabled:
         tasks.append(
-            asyncio.create_task(
+            safe_create_task(
                 _timed_recall(
                     "trgm",
                     _circuit_call(
@@ -191,7 +192,7 @@ async def _parallel_recall(
             )
         )
     else:
-        tasks.append(asyncio.create_task(_no_recall("trgm")))
+        tasks.append(safe_create_task(_no_recall("trgm")))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     dense_hits, sparse_hits, graph_hits, trgm_hits = [], [], [], []

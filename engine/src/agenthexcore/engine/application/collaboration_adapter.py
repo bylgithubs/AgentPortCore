@@ -6,19 +6,19 @@ from agenthexcore.contracts.collaboration import CollaborationPort
 
 
 def _get_collab_config():
-    from agenthexcore.engine.domain.services.bounded_collaboration import BoundedCollaborationConfig
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationConfig
 
     return BoundedCollaborationConfig()
 
 
 def _get_collab_orchestrator(config=None):
-    from agenthexcore.engine.domain.services.bounded_collaboration import BoundedCollaborationOrchestrator
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
 
     return BoundedCollaborationOrchestrator(config=config)
 
 
 def _collab_state_prop():
-    from agenthexcore.engine.domain.services.bounded_collaboration import CollaborationState
+    from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import CollaborationState
 
     return CollaborationState
 

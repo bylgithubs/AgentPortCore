@@ -23,13 +23,13 @@ from agenthexcore.engine.domain.dynamic.ports.port_groups import (
     SemanticPort,
 )
 from agenthexcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
-from agenthexcore.engine.domain.services.blackboard import ExecutionBlackboard
-from agenthexcore.engine.domain.services.bounded_collaboration import BoundedCollaborationOrchestrator
-from agenthexcore.engine.domain.services.complexity_estimator import ComplexityEstimator
-from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
-from agenthexcore.engine.domain.services.evaluation_framework import HumanReviewQueue, eval_engine
-from agenthexcore.engine.domain.services.federation_router import FederationRouter
-from agenthexcore.engine.domain.services.replanner import Replanner
+from agenthexcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
+from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
+from agenthexcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
+from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
+from agenthexcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue, eval_engine
+from agenthexcore.engine.domain.dynamic.services.federation_router import FederationRouter
+from agenthexcore.engine.domain.dynamic.services.replanner import Replanner
 from loguru import logger
 
 
@@ -134,14 +134,30 @@ def _build_wave_parallel_state_graph(dag_plan: Any, checkpointer: Any = None):
         if first_wave:
             builder.set_entry_point(first_wave[0])
 
+        node_by_id = {}
+        if hasattr(dag_plan, "nodes"):
+            for n in dag_plan.nodes:
+                node_by_id[getattr(n, "node_id", str(n))] = n
+
         for wave_idx in range(len(waves)):
             wave = waves[wave_idx]
 
             if wave_idx + 1 < len(waves):
                 next_wave = waves[wave_idx + 1]
-                for from_nid in wave:
-                    for to_nid in next_wave:
-                        builder.add_edge(from_nid, to_nid)
+                for to_nid in next_wave:
+                    target_node = node_by_id.get(to_nid)
+                    depends_on = []
+                    if target_node is not None:
+                        depends_on = getattr(target_node, "depends_on", []) or []
+
+                    prev_wave_set = set(wave)
+                    if depends_on:
+                        for dep in depends_on:
+                            if dep in prev_wave_set:
+                                builder.add_edge(dep, to_nid)
+                    else:
+                        for from_nid in wave:
+                            builder.add_edge(from_nid, to_nid)
 
         last_wave = waves[-1]
         if last_wave:
@@ -298,9 +314,23 @@ class PlanningPortImpl(PlanningPort):
         self._state_store = _wrap_kv_backend(state_store_backend)
         self._traces: dict[str, dict[str, Any]] = {}
         if checkpointer is None:
-            from langgraph.checkpoint.memory import MemorySaver
+            from agenthexcore.engine.infrastructure.checkpoint import DeltaCheckpointDecorator
+            from agenthexcore.engine.config.settings import get_settings
 
-            checkpointer = MemorySaver()
+            settings = get_settings()
+            store_type = getattr(settings, "checkpoint_store", "memory")
+            if store_type == "postgres":
+                try:
+                    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
+
+                    pg = PgCheckpointBackend()
+                    checkpointer = DeltaCheckpointDecorator(pg)
+                except Exception:
+                    from langgraph.checkpoint.memory import MemorySaver
+                    checkpointer = DeltaCheckpointDecorator(MemorySaver())
+            else:
+                from langgraph.checkpoint.memory import MemorySaver
+                checkpointer = DeltaCheckpointDecorator(MemorySaver())
         self._checkpointer = checkpointer
         self._plan_locks: dict[str, threading.Lock] = {}
         self._redis = None
@@ -715,10 +745,12 @@ class CollaborationPortImpl(CollaborationPort):
         federation_router: FederationRouter | None = None,
         collaboration: BoundedCollaborationOrchestrator | None = None,
         blackboard: ExecutionBlackboard | None = None,
+        deep_agents_orchestrator: Any = None,
     ) -> None:
         self._router = federation_router or FederationRouter()
         self._collab = collaboration or BoundedCollaborationOrchestrator()
         self._blackboard = blackboard or ExecutionBlackboard()
+        self._deep_agents = deep_agents_orchestrator
 
     async def route_federation(self, task: str, engine_type: str | None = None) -> Any:
         return self._router.route(task, engine_type=engine_type)
@@ -737,6 +769,27 @@ class CollaborationPortImpl(CollaborationPort):
         total_weight = sum(weights.values()) or 1.0
         score_sum = sum(weights.get(str(i), 0.0) * float(p.get("score", 0.0)) for i, p in enumerate(proposals))
         return score_sum / total_weight
+
+    async def execute_via_deepagents(
+        self,
+        user_input: str,
+        subtasks: list[dict[str, Any]],
+        agents: list[dict[str, Any]],
+        max_depth: int = 5,
+        timeout_s: float = 120.0,
+    ) -> Any:
+        orchestrator = self._deep_agents
+        if orchestrator is None:
+            from agenthexcore.engine.domain.dynamic.services.deepagents_adapter import get_deep_agents_orchestrator
+
+            orchestrator = get_deep_agents_orchestrator()
+        return await orchestrator.run_deep_agent_loop(
+            user_input=user_input,
+            subtasks=subtasks,
+            agents=agents,
+            max_depth=max_depth,
+            timeout_s=timeout_s,
+        )
 
     def get_shared_context(self, run_id: str, key: str | None = None, default: Any = None) -> Any:
         if key is None:
@@ -1023,11 +1076,13 @@ class DynamicPortBundle:
         semantic: SemanticPort | None = None,
         intervention: InterventionPort | None = None,
         federation_router: FederationRouter | None = None,
+        deep_agents_orchestrator: Any = None,
     ) -> None:
         self._federation_router = federation_router or FederationRouter()
         self.planning = planning or PlanningPortImpl()
         self.collaboration = collaboration or CollaborationPortImpl(
             federation_router=self._federation_router,
+            deep_agents_orchestrator=deep_agents_orchestrator,
         )
         self.semantic = semantic or SemanticPortImpl(
             federation_router=self._federation_router,

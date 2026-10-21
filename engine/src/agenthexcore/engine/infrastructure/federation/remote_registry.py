@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -145,7 +146,7 @@ class RemoteAgentRegistry:
             return
         self._running = True
         self._client = httpx.AsyncClient(timeout=10.0)
-        self._scan_task = asyncio.create_task(self._scan_loop())
+        self._scan_task = safe_create_task(self._scan_loop())
         logger.info("RemoteAgentRegistry started (endpoints={})", len(get_settings().federation_endpoints))
 
     async def stop(self) -> None:

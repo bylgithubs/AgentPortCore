@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import random
 import uuid as _uuid
 from dataclasses import dataclass, field
@@ -106,7 +107,7 @@ async def submit_ingest(
         parent_id=parent_id,
     )
 
-    asyncio.create_task(_run_task(task))
+    safe_create_task(_run_task(task), name=f'ingest_{task.id}')
     return task
 
 
@@ -317,7 +318,7 @@ async def recover_pending_tasks() -> int:
         if row.retry_count >= _get_max_retry():
             continue
         task = _row_to_task(row)
-        asyncio.create_task(_run_task(task))
+        safe_create_task(_run_task(task), name=f'ingest_{task.id}')
         recovered += 1
         if recovered >= _get_concurrency() * 2:
             break
@@ -374,7 +375,7 @@ async def _run_task(task: IngestTask) -> None:
                             f"Ingest task {task.id} will retry (attempt {new_retry}/{_get_max_retry()}) "
                             f"in {delay:.1f}s: {result.error}"
                         )
-                        asyncio.create_task(_delayed_retry(task, delay))
+                        safe_create_task(_delayed_retry(task, delay), name=f'retry_{task.id}')
                 else:
                     await _persist_status(
                         task.id,
@@ -400,7 +401,7 @@ async def _run_task(task: IngestTask) -> None:
                 if final_status == "pending":
                     base_delay = 2 ** min(new_retry, 4)
                     delay = base_delay + random.uniform(0, base_delay * 0.5)
-                    asyncio.create_task(_delayed_retry(task, delay))
+                    safe_create_task(_delayed_retry(task, delay), name=f'retry_{task.id}')
         finally:
             await _redis_lock_release(task.id, worker_id)
 

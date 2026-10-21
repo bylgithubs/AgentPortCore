@@ -1,0 +1,222 @@
+"""从 contracts/hexagon_ports.py 自动生成 frontend TypeScript Port 类型。
+
+用法:
+    uv run python scripts/generate_port_types.py
+
+输出: frontend/packages/shared-lib/src/types/ports.ts
+
+设计原则:
+    - Python Protocol → TS interface 1:1 映射
+    - async def → Promise
+    - snake_case → camelCase
+    - 只提取 contracts 层简化版协议（Layer 2 可见的最小契约）
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONTRACTS_PATH = REPO_ROOT / "contracts/src/agenthexcore/contracts/hexagon_ports.py"
+OUTPUT_PATH = REPO_ROOT / "frontend/packages/shared-lib/src/types/ports.ts"
+
+PY_TO_TS_TYPE = {
+    "str": "string",
+    "int": "number",
+    "float": "number",
+    "bool": "boolean",
+    "Any": "unknown",
+    "None": "null",
+    "list": "Array",
+    "List": "Array",
+    "dict": "Record",
+    "Dict": "Record",
+    "tuple": "Tuple",
+    "Tuple": "Tuple",
+}
+
+def _snake_to_camel(name: str) -> str:
+    parts = name.split("_")
+    return parts[0] + "".join(p.capitalize() for p in parts[1:])
+
+def _py_type_to_ts(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        if node.id in ("list", "List"):
+            return "Array<unknown>"
+        if node.id in ("dict", "Dict"):
+            return "Record<string, unknown>"
+        return PY_TO_TS_TYPE.get(node.id, node.id)
+    if isinstance(node, ast.Subscript):
+        base = _py_type_to_ts(node.value)
+        slc = node.slice
+        if isinstance(slc, ast.Tuple):
+            inner = [_py_type_to_ts(e) for e in slc.elts]
+            if base in ("list", "List"):
+                return f"Array<{inner[0]}>"
+            if base in ("dict", "Dict"):
+                return f"Record<{inner[0]}, {inner[1]}>"
+            if base in ("tuple", "Tuple"):
+                return f"[{', '.join(inner)}]"
+        if isinstance(slc, ast.Name):
+            if base in ("list", "List"):
+                return f"Array<{PY_TO_TS_TYPE.get(slc.id, slc.id)}>"
+            if base in ("dict", "Dict"):
+                return f"Record<string, {PY_TO_TS_TYPE.get(slc.id, slc.id)}>"
+        if isinstance(slc, ast.Constant) and slc.value is None:
+            if base in ("list", "List"):
+                return "Array<unknown>"
+            if base in ("dict", "Dict"):
+                return "Record<string, unknown>"
+        return base
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        left = _py_type_to_ts(node.left)
+        right = _py_type_to_ts(node.right)
+        if right == "None":
+            return f"{left} | null | undefined"
+        return f"{left} | {right}"
+    return "unknown"
+
+def _has_default(arg: ast.arg) -> bool:
+    if hasattr(arg, "default") and arg.default is not None:
+        return True
+    return hasattr(arg, "_has_default") and arg._has_default
+
+def _method_to_ts(func: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    name = _snake_to_camel(func.name)
+    args = []
+    defaults = len(func.args.defaults)
+    total_args = len(func.args.args)
+    for i, arg in enumerate(func.args.args):
+        if arg.arg == "self":
+            continue
+        ts_type = _py_type_to_ts(arg.annotation) if arg.annotation else "unknown"
+        is_optional = i >= (total_args - defaults)
+        suffix = "?" if is_optional else ""
+        args.append(f"{arg.arg}{suffix}: {ts_type}")
+    args_str = ", ".join(args) if args else ""
+    
+    if func.returns:
+        ret = _py_type_to_ts(func.returns)
+        if isinstance(func, ast.AsyncFunctionDef):
+            ret = f"Promise<{ret}>"
+    else:
+        ret = "Promise<unknown>" if isinstance(func, ast.AsyncFunctionDef) else "unknown"
+    
+    indent = "  "
+    return f"{indent}{name}({args_str}): {ret}"
+
+def extract_port_protocols(source_path: Path) -> list[tuple[str, list[str]]]:
+    with open(source_path) as f:
+        tree = ast.parse(f.read())
+    
+    ports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = [b for b in node.bases]
+            has_protocol = any(
+                (isinstance(b, ast.Name) and b.id == "Protocol") or
+                (isinstance(b, ast.Subscript) and "Protocol" in ast.dump(b.value))
+                for b in bases
+            )
+            # 也处理 __all__ 中列出的 Port 类（通过 Protocol 作为 __mro_entries__）
+            if has_protocol or any(isinstance(b, ast.Name) and b.id.endswith("Port") for b in bases):
+                methods = []
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        methods.append(_method_to_ts(item))
+                if methods:
+                    ports.append((node.name, methods))
+    return ports
+
+def generate(contracts_path: Path = CONTRACTS_PATH, output_path: Path = OUTPUT_PATH) -> str:
+    ports = extract_port_protocols(contracts_path)
+    
+    header = f"""/**
+ * Auto-generated by scripts/generate_port_types.py
+ * Source: {contracts_path.relative_to(REPO_ROOT)}
+ *
+ * Manual edits will be overwritten. Run `uv run python scripts/generate_port_types.py` to regenerate.
+ *
+ * ┌─────────────────────────────────────────────────────────┐
+ * │ contracts/hexagon_ports.py (Python Protocol)            │
+ * │          ↓  generate_port_types.py                       │
+ * │ ports.ts (TypeScript interface)                          │
+ * └─────────────────────────────────────────────────────────┘
+ */
+
+"""
+    
+    # 分组：稳定域 6 Port 组 + 动态域 4 Port 组 + Facade 聚合
+    stable = {}
+    dynamic = {}
+    facades = {}
+    
+    for name, methods in ports:
+        if name.endswith("Port") and "Bundle" not in name and "Facade" not in name:
+            stable[name] = methods
+        elif "Bundle" in name:
+            facades[name] = methods
+        elif "Facade" in name:
+            facades[name] = methods
+        else:
+            dynamic[name] = methods
+    
+    sections = [header]
+    
+    # Stable Core
+    sections.append("// ============================================================================\n")
+    sections.append("// Stable Core — 6 Port Groups + CoreFacadePort 聚合门面\n")
+    sections.append("// ============================================================================\n\n")
+    for name, methods in sorted(stable.items()):
+        sections.append(f"export interface {name} {{\n")
+        for m in methods:
+            sections.append(f"  {m}\n")
+        sections.append("}\n\n")
+    
+    # Dynamic Core
+    sections.append("// ============================================================================\n")
+    sections.append("// Dynamic Core — 4 Port Groups + DynamicPortBundlePort 聚合门面\n")
+    sections.append("// ============================================================================\n\n")
+    for name, methods in sorted(dynamic.items()):
+        sections.append(f"export interface {name} {{\n")
+        for m in methods:
+            sections.append(f"  {m}\n")
+        sections.append("}\n\n")
+    
+    # Facades
+    for name, methods in sorted(facades.items()):
+        comment = "稳定域唯一对外 Port 组 Facade" if "Facade" in name else "动态域统一端口包"
+        sections.append(f"/** {comment} */\n")
+        sections.append(f"export interface {name} {{\n")
+        for m in methods:
+            sections.append(f"  {m}\n")
+        sections.append("}\n\n")
+    
+    return "".join(sections)
+
+if __name__ == "__main__":
+    print(f"📖 Reading: {CONTRACTS_PATH}")
+    if not CONTRACTS_PATH.exists():
+        print(f"❌ contracts/hexagon_ports.py not found at {CONTRACTS_PATH}")
+        sys.exit(1)
+    
+    ts_content = generate()
+    
+    print(f"✍️  Writing: {OUTPUT_PATH}")
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(OUTPUT_PATH, 'w') as f:
+        f.write(ts_content)
+    
+    # 确认 types/index.ts 有 export
+    index_path = OUTPUT_PATH.parent / "index.ts"
+    if index_path.exists():
+        idx_content = index_path.read_text()
+        if "ports" not in idx_content:
+            idx_content = idx_content.rstrip() + "\n\nexport * from './ports'\n"
+            index_path.write_text(idx_content)
+    
+    port_count = ts_content.count("export interface")
+    print(f"✅ Generated {port_count} Port interfaces → {OUTPUT_PATH.relative_to(REPO_ROOT)}")

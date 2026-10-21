@@ -218,7 +218,7 @@ class TestHumanReviewAutoAssign:
 
     @pytest.mark.asyncio
     async def test_round_robin_distribution(self):
-        from agenthexcore.engine.domain.services.evaluation_framework import HumanReviewQueue
+        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue
 
         q = HumanReviewQueue()
         q.set_reviewer_pool(["r1", "r2", "r3"])

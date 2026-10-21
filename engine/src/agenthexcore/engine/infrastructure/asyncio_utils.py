@@ -16,7 +16,7 @@ def safe_create_task[T](
     name: str | None = None,
     loop: asyncio.AbstractEventLoop | None = None,
     log_fn: Callable[[str], None] | None = None,
-) -> asyncio.Task[T]:
+) -> asyncio.Task[T] | None:
     """Create a fire-and-forget task with unified exception handling.
 
     Replaces bare ``asyncio.create_task(coro)`` in production code to ensure
@@ -31,9 +31,17 @@ def safe_create_task[T](
         log_fn: Optional logger for exception reporting (defaults to loguru logger.error).
 
     Returns:
-        The created Task (also tracked internally by event loop).
+        The created Task (also tracked internally by event loop), or None if
+        no running event loop is available (sync callers gracefully skip).
     """
-    target_loop = loop or asyncio.get_running_loop()
+    try:
+        target_loop = loop or asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return None
     task = target_loop.create_task(coro, name=name)
 
     def _on_done(t: asyncio.Task) -> None:

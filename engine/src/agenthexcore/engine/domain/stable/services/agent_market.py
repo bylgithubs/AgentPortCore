@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -68,7 +69,7 @@ class AgentMarket:
         except Exception as exc:
             self._logger.warning(f"AgentMarket load from DB failed: {exc}, starting fresh")
 
-        self._flush_task = asyncio.create_task(self._flush_loop())
+        self._flush_task = safe_create_task(self._flush_loop())
 
     async def shutdown(self) -> None:
         if self._flush_task is not None:

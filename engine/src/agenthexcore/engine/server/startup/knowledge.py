@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 
 from loguru import logger
@@ -158,15 +159,15 @@ async def init_knowledge_extensions() -> None:
         from agenthexcore.engine.config.settings import get_settings as _gs
 
         if _gs().knowledge_reranker_backend != "none":
-            asyncio.create_task(_warmup_reranker())
+            safe_create_task(_warmup_reranker(), name='warmup_reranker')
     except Exception:
-        asyncio.create_task(_warmup_reranker())
+        safe_create_task(_warmup_reranker(), name='warmup_reranker')
 
     try:
         from agenthexcore.engine.infrastructure.knowledge.ingest_queue import recover_pending_tasks
 
-        asyncio.create_task(recover_pending_tasks())
-        asyncio.create_task(_ingest_queue_worker())
+        safe_create_task(recover_pending_tasks(), name='recover_pending_tasks')
+        safe_create_task(_ingest_queue_worker(), name='ingest_queue_worker')
     except Exception as exc:
         logger.debug(f"Ingest queue recovery deferred: {exc}")
 
@@ -175,7 +176,7 @@ async def init_knowledge_extensions() -> None:
 
         s = get_settings()
         if s.auto_knowledge_graph_build:
-            asyncio.create_task(_graph_build_dispatcher())
+            safe_create_task(_graph_build_dispatcher(), name='graph_build_dispatcher')
             logger.info("Auto Graph Build dispatcher started (background)")
     except Exception as exc:
         logger.debug(f"Graph build dispatcher start deferred: {exc}")

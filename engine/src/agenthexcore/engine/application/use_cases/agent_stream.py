@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 import json
 from typing import TYPE_CHECKING, Any
@@ -12,7 +13,7 @@ from agenthexcore.engine.application.deps import (
     step_tracer,
 )
 from agenthexcore.engine.application.use_cases.hitl_service import ApprovalStatus, hitl_service
-from agenthexcore.engine.domain.stable import governance
+from agenthexcore.engine.domain.stable import get_core_facade
 from agenthexcore.engine.domain.value_objects.step import StepType
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -174,7 +175,7 @@ async def stream_agent_with_cancel(
 
     agent = ChatbotAgent()
 
-    cancel_task = asyncio.create_task(ctx.wait_cancelled())
+    cancel_task = safe_create_task(ctx.wait_cancelled(), name='agent_stream_cancel')
 
     try:
         last_output = ""
@@ -202,7 +203,7 @@ async def stream_agent_with_cancel(
             if event_type == "tool_start":
                 tool_name = payload.get("tool_name", "")
                 tool_args = payload.get("args", {})
-                assessment = governance.assess_tool(tool_name, tool_args)
+                assessment = get_core_facade().tool_risk.assess_tool(tool_name, tool_args)
 
                 step_id, span = await step_span_bridge.attach_step_to_span(
                     run_id=str(run.id),

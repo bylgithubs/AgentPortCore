@@ -10,11 +10,11 @@ import time
 from collections import defaultdict
 from typing import Any
 
-from agenthexcore.engine.domain.services.agent_market import AgentMarket
-from agenthexcore.engine.domain.services.governance import GovernanceEngine
-from agenthexcore.engine.domain.services.manifest import ManifestComputer
-from agenthexcore.engine.domain.services.manifest_loader import load_agent_manifest_yaml, load_all_agent_manifests
-from agenthexcore.engine.domain.services.token_governor import TokenBudget, TokenGovernor
+from agenthexcore.engine.domain.stable.services.agent_market import AgentMarket
+from agenthexcore.engine.domain.stable.services.governance import GovernanceEngine
+from agenthexcore.engine.domain.stable.services.manifest import ManifestComputer
+from agenthexcore.engine.domain.stable.services.manifest_loader import load_agent_manifest_yaml, load_all_agent_manifests
+from agenthexcore.engine.domain.stable.services.token_governor import TokenBudget, TokenGovernor
 from agenthexcore.engine.domain.stable.ports.core_facade import (
     ConsistencyPort,
     CoreFacadePort,
@@ -22,6 +22,7 @@ from agenthexcore.engine.domain.stable.ports.core_facade import (
     EngineServicePort,
     PermissionPort,
     QuotaPort,
+    ToolRiskPort,
 )
 
 
@@ -236,6 +237,14 @@ class _EngineServiceAdapter(EngineServicePort):
         return None
 
 
+class _ToolRiskAdapter(ToolRiskPort):
+    def __init__(self, governance: GovernanceEngine) -> None:
+        self._governance = governance
+
+    def assess_tool(self, tool_name: str, tool_args: dict | None = None) -> Any:
+        return self._governance.assess_tool(tool_name, tool_args)
+
+
 class CoreFacade(CoreFacadePort):
     """稳定域唯一对外 Port 组 Facade 默认实现。"""
 
@@ -255,6 +264,7 @@ class CoreFacade(CoreFacadePort):
         self._consistency = _ConsistencyAdapter()
         self._data_model = _DataModelAdapter()
         self._engine_service = _EngineServiceAdapter(am)
+        self._tool_risk = _ToolRiskAdapter(g)
 
     @property
     def permission(self) -> PermissionPort:
@@ -275,6 +285,10 @@ class CoreFacade(CoreFacadePort):
     @property
     def engine_service(self) -> EngineServicePort:
         return self._engine_service
+
+    @property
+    def tool_risk(self) -> ToolRiskPort:
+        return self._tool_risk
 
 
 _core_facade_singleton: CoreFacade | None = None

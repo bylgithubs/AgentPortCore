@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import inspect
 import time
 from dataclasses import dataclass, field
@@ -55,7 +56,7 @@ class ExecutionBlackboard:
 
     def start_cleanup_loop(self) -> None:
         if self._cleanup_task is None:
-            self._cleanup_task = asyncio.create_task(self._idle_cleanup_loop())
+            self._cleanup_task = safe_create_task(self._idle_cleanup_loop())
 
     def stop_cleanup_loop(self) -> None:
         if self._cleanup_task is not None:

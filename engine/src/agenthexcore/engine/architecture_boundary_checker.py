@@ -46,6 +46,7 @@ ALLOWED_APP_STABLE_REEXPORTS = {
     "ConsistencyPort",
     "DataModelPort",
     "EngineServicePort",
+    "ToolRiskPort",
 }
 
 ALLOWED_APP_DOMAIN_TOP = (
@@ -60,12 +61,13 @@ ALLOWED_APP_DOMAIN_TOP = (
 RULES: list[dict] = [
     {
         "name": "adapter_no_domain_services",
-        "description": "Adapter 层不能直接 import domain.services / domain.stable.services / domain.dynamic.services",
+        "description": "Adapter/Agents 层不能直接 import domain.services / domain.stable.services / domain.dynamic.services",
         "violates_paths": [
             "agenthexcore.engine.server.",
             "agenthexcore.engine.interfaces.",
             "agenthexcore.engine.protocol.",
             "agenthexcore.engine.adapters.",
+            "agenthexcore.engine.agents.",
         ],
         "forbidden_imports": [
             "agenthexcore.engine.domain.services.",
@@ -75,9 +77,10 @@ RULES: list[dict] = [
     },
     {
         "name": "adapter_no_infrastructure",
-        "description": "Adapter 层不能直接 import infrastructure 内部实现，必须通过 EngineOrchestrator",
+        "description": "Adapter/Agents 层不能直接 import infrastructure 内部实现，必须通过 EngineOrchestrator 或 Port 协议",
         "violates_paths": [
             "agenthexcore.engine.adapters.",
+            "agenthexcore.engine.agents.",
         ],
         "forbidden_imports": [
             "agenthexcore.engine.infrastructure.",
@@ -85,7 +88,7 @@ RULES: list[dict] = [
     },
     {
         "name": "application_no_domain_services",
-        "description": "Application 层不能 import domain.stable.services / domain.dynamic.services 内部实现",
+        "description": "Application 层不能 import domain.stable.services / domain.dynamic.services / domain.services 顶层老路径",
         "violates_paths": [
             "agenthexcore.engine.application.",
         ],
@@ -105,6 +108,15 @@ RULES: list[dict] = [
         "allowed_names": ALLOWED_APP_DYNAMIC_REEXPORTS,
     },
     {
+        "name": "application_no_stable_service_reexport",
+        "description": "Application 层不能从 domain.stable 顶层 import 非 Port 协议的 Service (GovernanceEngine, TokenGovernor, AgentMarket, UnifiedReconciler 等) — 必须通过 CoreFacadePort 访问",
+        "violates_paths": [
+            "agenthexcore.engine.application.",
+        ],
+        "forbidden_module": "agenthexcore.engine.domain.stable",
+        "allowed_names": ALLOWED_APP_STABLE_REEXPORTS,
+    },
+    {
         "name": "stable_no_dynamic",
         "description": "稳定域不能 import 动态域",
         "violates_paths": [
@@ -112,6 +124,27 @@ RULES: list[dict] = [
         ],
         "forbidden_imports": [
             "agenthexcore.engine.domain.dynamic.",
+        ],
+    },
+    {
+        "name": "dynamic_no_stable_internal",
+        "description": "动态域不能 import 稳定域内部 services 实现 — 必须通过 CoreFacadePort Port 协议访问",
+        "violates_paths": [
+            "agenthexcore.engine.domain.dynamic.",
+        ],
+        "forbidden_imports": [
+            "agenthexcore.engine.domain.stable.services.",
+        ],
+    },
+    {
+        "name": "core_no_domain_services_top",
+        "description": "Core 内部所有代码都不能 import domain.services 顶层老路径 — 必须分流到 stable.services 或 dynamic.services",
+        "violates_paths": [
+            "agenthexcore.engine.domain.stable.services.",
+            "agenthexcore.engine.domain.dynamic.services.",
+        ],
+        "forbidden_imports": [
+            "agenthexcore.engine.domain.services.",
         ],
     },
     {
@@ -135,6 +168,12 @@ def _is_exempt(filepath: str) -> bool:
     return any(ep in filepath for ep in EXEMPT_PATHS)
 
 
+TYPE_CHECKING_FORBIDDEN_SUBSTRINGS = (
+    ".services.",
+    ".services",
+)
+
+
 def _collect_typing_checking_nodes(tree: ast.AST) -> set[str]:
     typing_modules: set[str] = set()
     for node in ast.walk(tree):
@@ -146,6 +185,13 @@ def _collect_typing_checking_nodes(tree: ast.AST) -> set[str]:
                     for alias in child.names:
                         typing_modules.add(alias.name)
     return typing_modules
+
+
+def _is_typing_checking_safe(module: str) -> bool:
+    """TYPE_CHECKING 块仅豁免 Port 协议 import — services 内部实现即使在 TYPE_CHECKING 也禁止。"""
+    if any(sub in module for sub in TYPE_CHECKING_FORBIDDEN_SUBSTRINGS):
+        return False
+    return True
 
 
 def _module_level_imports(tree: ast.AST) -> list[ast.stmt]:
@@ -181,18 +227,18 @@ def check_file(filepath: Path) -> list[tuple[str, str, int]]:
         if "forbidden_imports" in rule:
             for node in module_imports:
                 if isinstance(node, ast.ImportFrom) and node.module:
-                    if node.module in typing_checking:
-                        continue
                     for forbidden in rule["forbidden_imports"]:
                         if node.module.startswith(forbidden):
+                            if node.module in typing_checking and _is_typing_checking_safe(node.module):
+                                continue
                             violations.append((rule["name"], f"from {node.module} import ...", node.lineno))
                             break
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
-                        if alias.name in typing_checking:
-                            continue
                         for forbidden in rule["forbidden_imports"]:
                             if alias.name.startswith(forbidden):
+                                if alias.name in typing_checking and _is_typing_checking_safe(alias.name):
+                                    continue
                                 violations.append((rule["name"], f"import {alias.name}", node.lineno))
                                 break
 
@@ -201,10 +247,10 @@ def check_file(filepath: Path) -> list[tuple[str, str, int]]:
             allowed = rule.get("allowed_names", set())
             for node in module_imports:
                 if isinstance(node, ast.ImportFrom) and node.module == fm:
-                    if node.module in typing_checking:
-                        continue
                     for alias in node.names:
                         if alias.name not in allowed and not alias.name.startswith("_"):
+                            if node.module in typing_checking and _is_typing_checking_safe(node.module):
+                                continue
                             violations.append((rule["name"], f"from {fm} import {alias.name}", node.lineno))
 
     return violations

@@ -1,4 +1,4 @@
-# 实施方案：三层六边形 + 多Port组 + Core内部动态核心域
+# 实施方案：三层六边形 + 多Port组 + Core内部动态核心域 (✅ 已落地 2026-Q4)
 
 > 定位：纯架构实施方案，不含具体实现
 > 场景：多前端 + 多产品 + 多引擎 + 多Agent自主规划（解决用户复杂问题）
@@ -61,11 +61,21 @@
 
 ### 2.2 三个硬边界的协议约束
 
-| 硬边界 | 位置 | 约束协议 | 违规后果 |
-|--------|------|---------|---------|
-| **硬边界1** | Layer 1 ↔ Layer 2 | Adapter 只能依赖 Layer 2 的 Facade Port Protocol | 静态检查可捕获 |
-| **硬边界2** | Layer 2 ↔ Layer 3 | Application 只能依赖 Layer 3 的稳定/动态 Port组 Protocol | 静态检查可捕获 |
-| **硬边界3** | Core 内部稳定域 ↔ 动态域 | 动态域只能依赖稳定域的唯一Port组，不能直接操作稳定域内部 | 静态检查可捕获 |
+| # | 硬边界 | 位置 | 约束协议 | 静态检查 |
+|---|--------|------|---------|---------|
+| 1 | Adapter/Agents → Core services | Layer1 server/agents/adapters | 禁止 import domain.*.services | ✅ architecture_boundary_checker |
+| 2 | Adapter/Agents → Infrastructure | Layer1 adapters/agents | 只能通过 EngineOrchestrator 或 Port 协议 | ✅ |
+| 3 | Application → Core services | Layer2 application | 禁止 import stable/services / dynamic/services / domain/services | ✅ |
+| 4 | Application → dynamic 顶层 re-export | Layer2 application | 只允许 Port 协议 + DynamicPortBundle | ✅ |
+| 5 | Application → stable 顶层 re-export | Layer2 application | 只允许 Port 协议 + CoreFacade | ✅ |
+| 6 | Stable → Dynamic | Layer3 stable | 禁止 import 动态域 | ✅ |
+| 7 | Dynamic → stable/services | Layer3 dynamic | 只能通过 CoreFacadePort Port 协议访问 | ✅ |
+| 8 | Core 内部 → domain.services 顶层 | Layer3 全部 | 禁止 import 老路径（分流到 stable/dynamic） | ✅ |
+| 9 | Core → contracts 基础设施层 | Layer3 全部 | 禁止 import observability/llm/storage 等 | ✅ |
+
+**唯一 Port 契约源**: `contracts/hexagon_ports.py`（6+4 Port 组），domain 层做纯 re-export。
+**豁免规则**: TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止。
+**集成位置**: pre-commit hook + CI/CD GitHub Actions（必过关卡）
 
 ---
 

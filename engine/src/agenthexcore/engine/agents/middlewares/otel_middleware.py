@@ -21,7 +21,11 @@ try:
 except ImportError:
     from agenthexcore.engine.agents.middlewares.base_chain import BaseMiddleware as AgentMiddleware
 
-from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+def _get_tracer():
+    from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+    return tracer
 
 
 class OTelToolMiddleware(AgentMiddleware):
@@ -37,7 +41,7 @@ class OTelToolMiddleware(AgentMiddleware):
         tool_name = getattr(getattr(request, "tool_call", None), "name", "unknown_tool")
         tool_args = getattr(getattr(request, "tool_call", None), "args", {}) or {}
 
-        span = tracer.start_span(
+        span = _get_tracer().start_span(
             f"tool_call.{tool_name}",
             attributes={
                 "tool.name": tool_name,
@@ -60,7 +64,7 @@ class OTelToolMiddleware(AgentMiddleware):
             span.set_attribute("tool.elapsed_ms", round(elapsed_ms, 1))
             raise
         finally:
-            tracer.end_span(span)
+            _get_tracer().end_span(span)
 
 
 class OTelModelMiddleware(AgentMiddleware):
@@ -79,7 +83,7 @@ class OTelModelMiddleware(AgentMiddleware):
         model_name = getattr(request, "model_name", None) or "default"
         messages = getattr(getattr(request, "input", None), "messages", None) or []
 
-        span = tracer.start_span(
+        span = _get_tracer().start_span(
             f"agent_llm.{model_name}",
             attributes={
                 "agent.model_name": model_name,
@@ -106,4 +110,4 @@ class OTelModelMiddleware(AgentMiddleware):
             span.set_attribute("agent_llm.elapsed_ms", round(elapsed_ms, 1))
             raise
         finally:
-            tracer.end_span(span)
+            _get_tracer().end_span(span)

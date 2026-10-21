@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
-def _consume_coroutine(coro):
+def _consume_coroutine(coro, **kwargs):
     try:
         coro.close()
     except Exception:
@@ -43,7 +43,7 @@ async def test_submit_reindex_success_with_model_change():
     with (
         patch("agenthexcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
         patch("agenthexcore.engine.infrastructure.postgres.models.KnowledgeReindexTask") as mock_task_cls,
-        patch("asyncio.create_task", side_effect=_consume_coroutine) as mock_create_task,
+        patch("agenthexcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine) as mock_create_task,
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1", new_embedding_model="new-model")
@@ -75,7 +75,7 @@ async def test_submit_reindex_success_no_model_change():
     with (
         patch("agenthexcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
         patch("agenthexcore.engine.infrastructure.postgres.models.KnowledgeReindexTask"),
-        patch("asyncio.create_task", side_effect=_consume_coroutine),
+        patch("agenthexcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine),
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1")

@@ -137,7 +137,7 @@ class PgPersistentEventBus:
 
     async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None:
         await self._local.publish(run_id, event_type, payload, thread_id=thread_id)
-        task = asyncio.create_task(self._persist(run_id, event_type, payload, thread_id))
+        task = safe_create_task(self._persist(run_id, event_type, payload, thread_id))
         self._persist_tasks.add(task)
         task.add_done_callback(self._persist_tasks.discard)
 

@@ -48,7 +48,7 @@ class DatabaseManager:
                 return
             import os as _os
 
-            _url_from_env = _os.environ.get("DATABASE_URL", "")
+            _url_from_env = _os.environ.get("AGENTMESH_DB_URL") or _os.environ.get("DATABASE_URL", "")
             if _url_from_env:
                 url = _url_from_env
             else:

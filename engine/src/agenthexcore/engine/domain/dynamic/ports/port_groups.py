@@ -1,3 +1,22 @@
+"""Dynamic Core 完整版 Port 组协议 — Core 内部实现接口。
+
+与 contracts.hexagon_ports 的分工（非重复定义，是合理分层）：
+┌─────────────────────────────────────────────────────────────────┐
+│ contracts/hexagon_ports.py   ← Layer2 Application → Layer3 Domain │
+│                                最小跨层契约（精简、稳定）         │
+│                                供 Application 层 + Adapter 层调用 │
+├─────────────────────────────────────────────────────────────────┤
+│ dynamic/ports/port_groups.py ← Core 内部 Dynamic Core 完整接口    │
+│                                细粒度方法（PlanState 枚举、       │
+│                                insert_step / rollback 等）       │
+│                                供 Core 内部 Dynamic Port Bundle   │
+│                                实现类使用                         │
+└─────────────────────────────────────────────────────────────────┘
+
+两者方法签名一致（是同一个 Protocol 的两种声明粒度），
+Application 层只 import contracts.hexagon_ports，Core 内部实现选任一均可。
+"""
+
 from __future__ import annotations
 
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -58,6 +77,7 @@ class CollaborationPort(Protocol):
     async def route_federation(self, task: str, engine_type: str | None = None) -> Any: ...
     async def wave_execute(self, dag_plan: Any, context: dict[str, Any]) -> list[Any]: ...
     async def weighted_consensus(self, proposals: list[dict[str, Any]], weights: dict[str, float]) -> float: ...
+    async def execute_via_deepagents(self, user_input: str, subtasks: list[dict[str, Any]], agents: list[dict[str, Any]], max_depth: int = 5, timeout_s: float = 120.0) -> Any: ...
 
     def get_shared_context(self, run_id: str, key: str | None = None, default: Any = None) -> Any: ...
     def write_shared_context(

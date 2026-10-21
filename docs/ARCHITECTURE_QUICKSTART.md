@@ -1,0 +1,130 @@
+# AgentHexCore 架构快速入门
+
+## 一句话定位
+
+三层六边形架构 + Core 内部双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
+
+---
+
+## 三层架构速记
+
+```
+┌────────────────────────────────────────────┐
+│ Layer 1: Adapter (接口/协议/agents)        │  ← 硬边界 1-2：禁止 import domain.*.services
+│  只能通过 CoreFacadePort / DynamicPortBundle │
+└────────────────────────┬───────────────────┘
+                         │
+┌────────────────────────▼───────────────────┐
+│ Layer 2: Application (编排用例)             │  ← 硬边界 3-5：禁止直连 stable/services 等
+│  只通过 Port 协议访问 Domain                │
+└────────────────────────┬───────────────────┘
+                         │
+┌────────────────────────▼───────────────────┐
+│ Layer 3: Domain Core (双核心域)            │  ← 硬边界 6-9：内部硬隔离
+│ ┌─ stable/ ─────┐ ┌─ dynamic/ ─────────┐  │
+│ │ 6 Port 组     │ │ 4 Port 组 + Bundle │  │
+│ │ + CoreFacade  │ │ + LangGraph StateGraph│  │
+│ └───────────────┘ └────────────────────┘  │
+└────────────────────────────────────────────┘
+```
+
+## 快速上手
+
+### 1. 我要在 Application 层调用稳定域能力
+
+```python
+# ✅ 正确：通过 CoreFacadePort 访问
+from agenthexcore.engine.domain.stable import get_core_facade
+
+async def my_use_case():
+    facade = get_core_facade()
+    allowed = facade.permission.check("user-1", "execute", "agent")
+    risk = facade.tool_risk.assess_tool("bash", {"cmd": "rm -rf"})
+    quota_ok = await facade.quota.check("chatbot", cost=10)
+
+# ❌ 错误：直接 import Service 实现
+from agenthexcore.engine.domain.stable.services.governance import GovernanceEngine
+```
+
+### 2. 我要调用动态域能力（规划/协作）
+
+```python
+# ✅ 正确：通过 DynamicPortBundle 访问
+from agenthexcore.engine.domain.dynamic import get_dynamic_bundle
+
+async def plan_and_execute(intent: str, agents: list):
+    bundle = get_dynamic_bundle()
+    plan = await bundle.planning.build_graph(intent, agents)
+    result = await bundle.collaboration.wave_execute(plan, {})
+
+# ❌ 错误：直接 import DagPlanBuilder / FederationRouter 等 Service
+```
+
+### 3. 我要在 Core 内部实现一个新 Service
+
+```python
+# 放在 domain/stable/services/ 或 domain/dynamic/services/
+# 内部可以自由 import 同层 Service，但不能跨稳定/动态边界
+from agenthexcore.engine.domain.stable.services.governance import GovernanceEngine  # ✅
+from agenthexcore.engine.domain.dynamic.services.plan_builder import DagPlanBuilder   # ❌ stable 不能 import dynamic
+```
+
+### 4. 架构铁律检查
+
+```bash
+# 本地 pre-commit hook 已集成，每次提交自动运行
+uv run python -m agenthexcore.engine.architecture_boundary_checker .
+# → BOUNDARY CHECK: PASSED (0 violations)
+```
+
+## Port 组速查表
+
+### 稳定域 6 Port 组 → CoreFacadePort 聚合
+
+| Port | 职责 | 常用方法 |
+|------|------|---------|
+| PermissionPort | RBAC 权限 | `check(subject, action, resource)` + `set_role(subject, role)` |
+| QuotaPort | 多维度配额治理 | `check` / `consume` / `check_multi_dimension` / `get_status` |
+| ConsistencyPort | CAS Lease 分布式锁 | `acquire_lease` / `release_lease` |
+| DataModelPort | 统一 CRUD 接口 | `get` / `save` / `delete` / `list` / `query` |
+| EngineServicePort | 多引擎路由 | `route(engine_type, **kwargs)` |
+| ToolRiskPort | LLM 工具调用风险评估 | `assess_tool(tool_name, tool_args)` |
+
+### 动态域 4 Port 组 → DynamicPortBundlePort 聚合
+
+| Port | 职责 | 底层实现 |
+|------|------|---------|
+| PlanningPort | DAG 规划 + LangGraph Wave 并行 | DagPlanBuilder + StateGraph |
+| DynamicCollaborationPort | 联邦路由 + 加权共识 | FederationRouter + BoundedCollaborationOrchestrator |
+| SemanticPort | Intent 分类 + 复杂度评估 | ComplexityEstimator + SemanticRouter |
+| InterventionPort | L1/L2/L3 三层评估 + 人工评审 | eval_engine + HumanReviewQueue |
+
+## 九铁律开发 Checklist
+
+写代码前问自己这 9 个问题：
+
+- [ ] 我在 `server/` / `agents/` / `adapters/` / `protocol/` 下？→ 不能 import domain.*.services
+- [ ] 我在 `application/` 下？→ 只能 import Port 协议 + CoreFacade/DynamicPortBundle
+- [ ] 我从 domain.dynamic 顶层 import 了 DagPlanBuilder 等 Service？→ 违规！用 bundle.planning
+- [ ] 我从 domain.stable 顶层 import 了 GovernanceEngine 等？→ 违规！用 facade.tool_risk
+- [ ] 我在 stable/ 下？→ 不能 import dynamic/
+- [ ] 我在 dynamic/ 下？→ 不能 import stable/services/（用 CoreFacadePort）
+- [ ] 我在 domain/ 下 import 了 domain.services 老路径？→ 分流到 stable.services 或 dynamic.services
+- [ ] 我在 domain/ 下 import 了 contracts.observability 等？→ 违规！Core 不能依赖基础设施层
+- [ ] 我在 TYPE_CHECKING 块里放了 services import？→ 仍违规！只允许 Port 协议
+
+## 技术栈速查
+
+| 层 | 选型 |
+|---|---|
+| 语言 | Python 3.13+ / TypeScript 5.x |
+| 后端编排 | LangGraph 1.2+ StateGraph（Wave 并行）+ LangChain 0.4+ |
+| 前端 | Vue 3.x + Vite + pnpm workspace |
+| 数据库 | ParadeDB pg18 + asyncpg |
+| 质量 | pytest 9 / basedpyright / ruff / architecture_boundary_checker |
+
+## 相关文档
+
+- `corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md` — 完整实施方案
+- `docs/ADR-001-port-protocol-source.md` — Port 契约源决策记录
+- `README.md` — 项目总览

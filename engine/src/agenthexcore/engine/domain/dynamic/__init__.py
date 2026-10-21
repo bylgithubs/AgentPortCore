@@ -16,18 +16,18 @@ from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
     SemanticPortImpl,
     get_dynamic_bundle,
 )
-from agenthexcore.engine.domain.services.blackboard import BlackboardEntry, ExecutionBlackboard, execution_blackboard
-from agenthexcore.engine.domain.services.bounded_collaboration import (
+from agenthexcore.engine.domain.dynamic.services.blackboard import BlackboardEntry, ExecutionBlackboard, execution_blackboard
+from agenthexcore.engine.domain.dynamic.services.bounded_collaboration import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
     BoundedCollaborationResult,
     BoundedCollaborator,
     CollaborationState,
 )
-from agenthexcore.engine.domain.services.complexity_estimator import ComplexityAssessment, ComplexityEstimator
-from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
-from agenthexcore.engine.domain.services.federation_router import EngineEndpoint, FederationRouter
-from agenthexcore.engine.domain.services.replanner import Replanner
+from agenthexcore.engine.domain.dynamic.services.complexity_estimator import ComplexityAssessment, ComplexityEstimator
+from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput, DagPlanBuilder
+from agenthexcore.engine.domain.dynamic.services.federation_router import EngineEndpoint, FederationRouter
+from agenthexcore.engine.domain.dynamic.services.replanner import Replanner
 from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 __all__ = [

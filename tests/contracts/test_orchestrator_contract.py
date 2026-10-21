@@ -1,11 +1,12 @@
 """Orchestrator 层行为契约验证测试
 
-覆盖四大协作单元的行为契约：
+覆盖六大协作单元的行为契约：
   ① DagPlanBuilder 构建契约
-  ② DagExecutor 执行契约
+  ② DynamicPortBundle.planning LangGraph Wave 并行契约
   ③ Replanner 重规划契约（async）
   ④ FederationRouter 路由契约
-  ⑤ CollaborationEngine 协作契约（需 bind CollaborationPort）
+  ⑤ DynamicPortBundle.collaboration 联邦路由契约
+  ⑥ (删除) DagExecutor / CollaborationEngine 已废弃 — 改用 DynamicPortBundle
 """
 
 from __future__ import annotations
@@ -14,20 +15,19 @@ from dataclasses import dataclass
 
 import pytest
 from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.engine.application.collaboration_engine import CollaborationEngine
-from agenthexcore.engine.application.dag_executor import DagExecutor
-from agenthexcore.engine.domain.services.dag_plan_builder import (
+from agenthexcore.engine.domain.dynamic import get_dynamic_bundle
+from agenthexcore.engine.domain.dynamic.services.dag_plan_builder import (
     BuildPlanInput,
     ComplexityLevel,
     DagNode,
     DagPlan,
     DagPlanBuilder,
 )
-from agenthexcore.engine.domain.services.federation_router import (
+from agenthexcore.engine.domain.dynamic.services.federation_router import (
     EngineEndpoint,
     FederationRouter,
 )
-from agenthexcore.engine.domain.services.replanner import DagSession, Replanner
+from agenthexcore.engine.domain.dynamic.services.replanner import DagSession, Replanner
 
 
 def _make_session(*nodes_spec: tuple[str, str, list[str]]) -> DagSession:
@@ -74,35 +74,19 @@ class TestDagPlanBuilderContract:
         assert plan_c.node_count > plan_s.node_count
 
 
-class TestDagExecutorContract:
-    def test_single_node_immediately_ready(self) -> None:
-        session = _make_session(("A", "chatbot", []))
-        exe = DagExecutor()
-        assert exe.current_wave(session) == ["A"]
-        exe.mark_completed("A")
-        assert exe.current_wave(session) == []
-
-    def test_parallel_nodes_same_wave(self) -> None:
-        session = _make_session(("A", "r1", []), ("B", "r2", []), ("C", "w1", ["A", "B"]))
-        exe = DagExecutor()
-        wave1 = exe.current_wave(session)
-        assert set(wave1) == {"A", "B"}
-        exe.mark_completed("A")
-        exe.mark_completed("B")
-        assert exe.current_wave(session) == ["C"]
-
-    def test_failure_blocks_downstream(self) -> None:
-        session = _make_session(("A", "r1", []), ("B", "w1", ["A"]))
-        exe = DagExecutor()
-        exe.mark_failed("A", session)
-        assert "B" not in exe.current_wave(session)
-
-    def test_idempotent_mark_completed(self) -> None:
-        session = _make_session(("A", "chatbot", []))
-        exe = DagExecutor()
-        exe.mark_completed("A")
-        exe.mark_completed("A")
-        assert exe.current_wave(session) == []
+class TestDynamicPlanningPortContract:
+    @pytest.mark.asyncio
+    async def test_langgraph_wave_parallel_structure(self) -> None:
+        bundle = get_dynamic_bundle()
+        agents = [
+            {"slug": "r1", "capabilities": ["research"]},
+            {"slug": "r2", "capabilities": ["write"]},
+            {"slug": "w1", "capabilities": ["verify"]},
+        ]
+        plan = await bundle.planning.build_graph("write an article", agents)
+        assert plan is not None
+        waves = getattr(plan, "waves", None) or getattr(plan, "_waves", [])
+        assert len(waves) >= 1
 
 
 class TestReplannerContract:
@@ -166,37 +150,9 @@ class TestFederationRouterContract:
         assert router.route_node("n1", "a") is not None
 
 
-class TestCollaborationEngineContract:
-    def test_has_consensus_false_without_bind(self) -> None:
-        ce = CollaborationEngine()
-        assert ce.has_consensus() is False
-
-    def test_has_consensus_true_when_adapter_reports(self) -> None:
-        @dataclass
-        class _FakeCollab(CollaborationPort):
-            _consensus: bool = True
-            _best: str = "proposal-a"
-
-            def init(self, collaborator_slugs, roles=None):
-                pass
-
-            async def propose(self, proposals):
-                pass
-
-            async def debate(self):
-                pass
-
-            async def vote(self, votes):
-                return 1.0
-
-            def has_consensus(self):
-                return self._consensus
-
-            def best_proposal(self):
-                return self._best
-
-        ce = CollaborationEngine()
-        fake = _FakeCollab()
-        ce.bind(fake)
-        assert ce.has_consensus() is True
-        assert ce.best_proposal() == "proposal-a"
+class TestDynamicCollaborationPortContract:
+    @pytest.mark.asyncio
+    async def test_bundle_collaboration_port_accessible(self) -> None:
+        bundle = get_dynamic_bundle()
+        assert bundle.collaboration is not None
+        assert hasattr(bundle.collaboration, "route_federation")

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import json
 import os
 import signal
@@ -126,8 +127,8 @@ async def run_stdio_agenthexcore() -> None:
                 await loop.run_in_executor(None, sys.stdout.buffer.flush)
 
     try:
-        read_task = asyncio.create_task(_read_loop())
-        shutdown_task = asyncio.create_task(shutdown.wait())
+        read_task = safe_create_task(_read_loop(), name='mcp_read_loop')
+        shutdown_task = safe_create_task(shutdown.wait(), name='mcp_shutdown_wait')
         done, pending = await asyncio.wait([read_task, shutdown_task], return_when=asyncio.FIRST_COMPLETED)
         for t in pending:
             t.cancel()
@@ -311,8 +312,8 @@ async def run_stdio_sdk() -> None:
     )
 
     async with stdio_server() as (read_stream, write_stream):
-        run_task = asyncio.create_task(server.run(read_stream, write_stream, init_opts, raise_exceptions=False))
-        shutdown_task = asyncio.create_task(shutdown.wait())
+        run_task = safe_create_task(server.run(read_stream, write_stream, init_opts, raise_exceptions=False), name='mcp_server_run')
+        shutdown_task = safe_create_task(shutdown.wait(), name='mcp_shutdown_wait')
         try:
             _done, pending = await asyncio.wait([run_task, shutdown_task], return_when=asyncio.FIRST_COMPLETED)
             for t in pending:

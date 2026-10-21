@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 import hashlib
 import os
@@ -344,7 +345,7 @@ class SandboxManager:
         self._max_sandboxes_per_tenant = max_sandboxes_per_tenant
         self._persist_callback: Callable | None = None
         if start_cleanup_loop:
-            self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+            self._cleanup_task = safe_create_task(self._cleanup_loop(), name='sandbox_cleanup_loop')
         logger.info(
             f"SandboxManager initialized: mode={self.mode}, workspace_base={self._workspace_base_dir}, "
             f"auto_cleanup={self._auto_cleanup}, idle_timeout={self._idle_timeout}s, gc_interval={self._gc_interval}s"
@@ -352,7 +353,7 @@ class SandboxManager:
 
     async def start_cleanup_loop(self) -> None:
         if self._cleanup_task is None or self._cleanup_task.done():
-            self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+            self._cleanup_task = safe_create_task(self._cleanup_loop(), name='sandbox_cleanup_loop')
             logger.info("SandboxManager cleanup loop started")
 
     async def stop_cleanup_loop(self) -> None:

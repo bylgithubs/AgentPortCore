@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 import uuid
 from dataclasses import dataclass, field
@@ -205,7 +206,7 @@ class A2AService:
                 )
                 self._tasks[record["id"]] = task
                 agent_name = record.get("agent_name") or "ChatbotAgent"
-                bg = asyncio.create_task(
+                bg = safe_create_task(
                     self._execute_task_via_eventbus(
                         record["id"], agent_name, record.get("input", {}), record.get("run_id")
                     )
@@ -279,7 +280,7 @@ class A2AService:
 
         await self._persist_task(task, agent_name=agent_name)
 
-        bg = asyncio.create_task(self._execute_task_via_eventbus(task_id, agent_name, input_data, None))
+        bg = safe_create_task(self._execute_task_via_eventbus(task_id, agent_name, input_data, None), name=f'a2a_execute_{task_id}')
         self._background_tasks.add(bg)
         bg.add_done_callback(self._background_tasks.discard)
 
