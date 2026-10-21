@@ -85,3 +85,103 @@ export interface RunEventItem {
   thread_id: string
   created_at: string | null
 }
+export type PlanState = 'pending' | 'executing' | 'paused' | 'completed' | 'failed' | 'interrupted'
+
+export interface PlanStateResponse {
+  plan_id: string
+  state: PlanState
+}
+
+export interface PlanModifierRequest {
+  step_id: string
+  step: Record<string, any>
+  after_step_id?: string | null
+}
+
+export interface PlanModifierResponse {
+  success: boolean
+  step_id?: string | null
+  message?: string | null
+}
+
+export interface PlanOrderRequest {
+  new_order: string[]
+}
+
+export interface SharedContextResponse {
+  run_id: string
+  key?: string | null
+  value?: any
+  all_entries: Record<string, any>
+}
+
+export interface ExecutionTraceResponse {
+  session_id: string
+  trace: Record<string, any>
+}
+
+export interface RollbackRequest {
+  plan_id: string
+  checkpoint: string
+}
+
+export interface RollbackResponse {
+  success: boolean
+  plan_id: string
+  checkpoint?: string | null
+}
+
+export type PlanStatus = 'pending' | 'executing' | 'paused' | 'completed' | 'failed' | 'interrupted'
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'paused'
+
+export interface PlanListItem {
+  plan_id: string
+  tenant_id: string
+  status: PlanStatus
+  plan_type?: string | null
+  complexity_level?: string | null
+  verify_step_id?: string | null
+  n_steps: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface PlanStepDetail {
+  step_id: string
+  agent?: string | null
+  description?: string | null
+  action?: string | null
+  status: StepStatus
+  depends_on: string[]
+  wave: number
+  result: Record<string, any>
+  error?: string | null
+  latency_ms?: number | null
+  metadata: Record<string, any>
+}
+
+export interface PlanListResponse {
+  plans: PlanListItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface PlanDetailResponse {
+  plan_id: string
+  tenant_id: string
+  status: PlanStatus
+  plan_type?: string | null
+  complexity_level?: string | null
+  verify_step_id?: string | null
+  waves: any[]
+  metadata: Record<string, any>
+  steps: PlanStepDetail[]
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface PlanEventItem {
+  event: string
+  data: Record<string, any>
+}

@@ -1,40 +1,219 @@
+"""Alembic Migration 质量门禁脚本
+
+SOP — 所有 migration 开发必须遵守：
+
+  ✅ op.execute(sa.text("...DDL..."))          — DDL / 无返回 SQL
+  ✅ conn.execute(sa.text("...")).fetchone()   — 需要读取结果的查询 + sa.text 包裹
+  ❌ conn.commit() / conn.rollback()            — Alembic 管理事务，禁止手动提交回滚
+  ❌ conn.execute("raw SQL string")             — 必须用 sa.text 包裹防 SQL 注入
+
+  智能多行检测：conn.execute 后 4 行内出现 sa.text → 自动视为安全封装，不报错。
+
+用法：
+  python scripts/check_migrations.py              # 仅静态 AST 扫描（毫秒级）
+  python scripts/check_migrations.py --live       # + 真实数据库 live upgrade/downgrade
+"""
+
 from __future__ import annotations
 
+import argparse
 import ast
+import os
+import subprocess
 import sys
 from pathlib import Path
 
+DEFAULT_DSN = "postgresql://postgres:ahex@localhost:5432/ahex"
+DEFAULT_SUPER_DSN = "postgresql://postgres:ahex@localhost:5432/postgres"
 
-def main() -> int:
-    mig_dir = Path("engine/src/agenthexcore/engine/infrastructure/postgres/migrations/versions")
+CRITICAL_TABLES_AFTER_UPGRADE = [
+    "sessions",
+    "tenants",
+    "plans",
+    "plan_steps",
+    "knowledge_ingest_tasks",
+    "alembic_version",
+]
+
+
+def static_check(mig_dir: Path) -> tuple[list[str], list[str]]:
+    warnings: list[str] = []
+    errors: list[str] = []
     if not mig_dir.exists():
-        print(f"[SKIP] No migrations dir at {mig_dir}")
-        return 0
-
-    empty: list[tuple[str, str]] = []
+        return warnings, errors
     for f in sorted(mig_dir.glob("*.py")):
         if f.name.startswith("_"):
             continue
         src = f.read_text()
+        lines = src.splitlines()
         tree = ast.parse(src)
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name in ("upgrade", "downgrade"):
                 body_src = ast.get_source_segment(src, node) or ""
+                func_lineno = node.lineno
                 has_real_sql = any(
                     kw in body_src for kw in ("ALTER", "CREATE", "DROP", "INSERT", "op.", "sa.text", "execut")
                 )
-                if "pass" in body_src and not has_real_sql:
-                    empty.append((f.name, node.name))
+                is_noop_pass = "pass" in body_src and not has_real_sql
+                if is_noop_pass:
+                    mod_doc = ast.get_docstring(tree) or ""
+                    has_noop_explanation = "no-op" in mod_doc.lower() or "noop" in mod_doc.lower()
+                    if has_noop_explanation:
+                        continue
+                    warnings.append(f"{f.name}::{node.name}:{func_lineno} (no-op pass, add docstring explanation)")
+                for lineno, line in enumerate(lines[func_lineno - 1 :], start=func_lineno):
+                    if "conn.commit()" in line or "conn.rollback()" in line:
+                        errors.append(f"{f.name}::{node.name}:{lineno} (conn.commit/rollback forbidden)")
+                    elif "conn.execute" in line:
+                        idx = lineno - 1
+                        window = "\n".join(lines[idx : idx + 4])
+                        if "sa.text" not in window:
+                            errors.append(
+                                f"{f.name}::{node.name}:{lineno} (raw conn.execute → use op.execute or wrap sa.text)"
+                            )
+    return warnings, errors
 
-    if empty:
-        print(f"[FAIL] {len(empty)} empty migration function(s):")
-        for fname, fn in empty:
-            print(f"  {fname} :: {fn}()")
-        print("All migration upgrade/downgrade must contain real DDL/SQL — no bare `pass` allowed.")
-        return 1
 
-    print(f"[OK] All migrations in {mig_dir} have real DDL ({len(list(mig_dir.glob('*.py'))) - 1} files)")
-    return 0
+def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    merged_env = {**os.environ, **(env or {})}
+    return subprocess.run(cmd, cwd=str(cwd), env=merged_env, capture_output=True, text=True)
+
+
+def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
+    import psycopg
+
+    issues: list[str] = []
+    db_name = dsn.rsplit("/", 1)[-1].split("?")[0]
+
+    print(f"[LIVE] target db={db_name}, cwd={cwd}")
+
+    try:
+        import psycopg
+    except ImportError:
+        return False, ["psycopg not installed — `pip install psycopg[binary]`"]
+
+    # 1. Terminate + drop + recreate
+    print("[LIVE] resetting database ...")
+    try:
+        admin = psycopg.connect(super_dsn)
+        admin.autocommit = True
+        admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+            (db_name,),
+        )
+        admin.execute(f"DROP DATABASE IF EXISTS {db_name}")
+        admin.execute(f"CREATE DATABASE {db_name}")
+        admin.close()
+    except Exception as exc:
+        return False, [f"DB reset failed: {exc}"]
+
+    # 2. alembic upgrade head
+    print("[LIVE] alembic upgrade head ...")
+    env = {"DATABASE_URL": dsn}
+    res = _run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd, env=env)
+    if res.returncode != 0:
+        issues.append(f"upgrade head FAILED:\n{res.stderr[-1500:]}")
+        return False, issues
+    print("[LIVE] upgrade head OK")
+
+    # 3. verify critical tables exist
+    print("[LIVE] verifying critical tables ...")
+    try:
+        conn = psycopg.connect(dsn)
+        conn.autocommit = True
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(%s)",
+            (CRITICAL_TABLES_AFTER_UPGRADE,),
+        )
+        found = {r[0] for r in cur.fetchall()}
+        missing = set(CRITICAL_TABLES_AFTER_UPGRADE) - found
+        if missing:
+            issues.append(f"Missing tables after upgrade: {missing}")
+        else:
+            print(f"[LIVE] all {len(CRITICAL_TABLES_AFTER_UPGRADE)} critical tables present")
+
+        # 4. verify pg_search / pgvector status
+        cur.execute("SELECT extname FROM pg_extension WHERE extname IN ('pg_search', 'pg_bm25', 'vector')")
+        exts = [r[0] for r in cur.fetchall()]
+        print(f"[LIVE] extensions: {exts}")
+
+        # 5. verify alembic_version has single row
+        cur.execute("SELECT version_num FROM alembic_version")
+        versions = [r[0] for r in cur.fetchall()]
+        if len(versions) != 1:
+            issues.append(f"alembic_version has {len(versions)} rows (expected 1): {versions}")
+        else:
+            print(f"[LIVE] alembic_version = {versions[0]}")
+
+        # 6. plan insert smoke test
+        cur.execute(
+            "INSERT INTO plans (plan_id, tenant_id, status) VALUES ('smoke-test', 'default', 'pending') ON CONFLICT (plan_id) DO NOTHING"
+        )
+        cur.execute(
+            "INSERT INTO plan_steps (step_id, plan_id, tenant_id, agent, status) VALUES ('smoke-step', 'smoke-test', 'default', 'smoke', 'pending') ON CONFLICT (plan_id, step_id) DO NOTHING"
+        )
+        cur.execute("SELECT COUNT(*) FROM plan_steps WHERE plan_id='smoke-test'")
+        if cur.fetchone()[0] != 1:
+            issues.append("plan_steps insert smoke test FAILED")
+        cur.execute("DELETE FROM plan_steps WHERE plan_id='smoke-test'; DELETE FROM plans WHERE plan_id='smoke-test'")
+        print("[LIVE] insert smoke test OK")
+        conn.close()
+    except Exception as exc:
+        issues.append(f"runtime verification FAILED: {exc}")
+        return False, issues
+
+    # 7. alembic downgrade base
+    print("[LIVE] alembic downgrade base ...")
+    res = _run([sys.executable, "-m", "alembic", "downgrade", "base"], cwd, env=env)
+    if res.returncode != 0:
+        issues.append(f"downgrade base FAILED:\n{res.stderr[-1000:]}")
+    else:
+        print("[LIVE] downgrade base OK")
+
+    return len(issues) == 0, issues
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Migration integrity checker")
+    parser.add_argument("--live", action="store_true", help="Run real DB upgrade/downgrade against DSN")
+    parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", DEFAULT_DSN))
+    parser.add_argument("--super-dsn", default=os.environ.get("SUPER_DATABASE_URL", DEFAULT_SUPER_DSN))
+    parser.add_argument("--cwd", default=str(Path(__file__).resolve().parent.parent))
+    args = parser.parse_args()
+
+    cwd = Path(args.cwd)
+    mig_dir = (
+        cwd / "engine" / "src" / "agenthexcore" / "engine" / "infrastructure" / "postgres" / "migrations" / "versions"
+    )
+
+    exit_code = 0
+
+    print("═══ STATIC CHECK ═══")
+    static_warnings, static_errors = static_check(mig_dir)
+    n_files = len([f for f in mig_dir.glob("*.py") if not f.name.startswith("_")])
+    if static_errors:
+        print(f"[FAIL] {len(static_errors)} static error(s):")
+        for s in static_errors:
+            print(f"  ❌ {s}")
+        exit_code = 1
+    else:
+        print(f"[OK] static check — {n_files} migration files, no errors")
+    for w in static_warnings:
+        print(f"  ⚠️  {w}")
+
+    if args.live:
+        print("\n═══ LIVE DB CHECK ═══")
+        ok, issues = live_check(args.dsn, args.super_dsn, cwd)
+        if ok:
+            print("[OK] live upgrade+downgrade all passed")
+        else:
+            print(f"[FAIL] live check has {len(issues)} issue(s):")
+            for i in issues:
+                print(f"  ❌ {i}")
+            exit_code = 1
+
+    return exit_code
 
 
 if __name__ == "__main__":

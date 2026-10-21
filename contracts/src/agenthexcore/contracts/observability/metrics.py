@@ -10,7 +10,6 @@ from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram
 
-
 COUNTERS: dict[str, Counter] = {}
 GAUGES: dict[str, Gauge] = {}
 HISTOGRAMS: dict[str, Histogram] = {}

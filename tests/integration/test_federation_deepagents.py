@@ -13,18 +13,17 @@
 
 硬边界: 测试只走 contracts → application → domain
 """
+
 from __future__ import annotations
 
 import asyncio
 import time
 from unittest.mock import patch
 
-from agenthexcore.engine.domain.dynamic.services.deepagents_adapter import DeepAgentsUnavailableError
-
 import pytest
-
 from agenthexcore.engine.domain.dynamic.services.deepagents_adapter import (
     DeepAgentsOrchestrator,
+    DeepAgentsUnavailableError,
 )
 from agenthexcore.engine.domain.services.federation_router import (
     EngineEndpoint,
@@ -35,15 +34,9 @@ from agenthexcore.engine.domain.services.federation_router import (
 class TestFederationRouterRouting:
     def setup_method(self) -> None:
         self.router = FederationRouter()
-        self.router.register(
-            EngineEndpoint("ai_coder", "http://ai-coder:8080", engine_type="code", weight=2.0)
-        )
-        self.router.register(
-            EngineEndpoint("general_a", "http://gen-a:8080", engine_type="general", weight=1.0)
-        )
-        self.router.register(
-            EngineEndpoint("general_b", "http://gen-b:8080", engine_type="general", weight=1.0)
-        )
+        self.router.register(EngineEndpoint("ai_coder", "http://ai-coder:8080", engine_type="code", weight=2.0))
+        self.router.register(EngineEndpoint("general_a", "http://gen-a:8080", engine_type="general", weight=1.0))
+        self.router.register(EngineEndpoint("general_b", "http://gen-b:8080", engine_type="general", weight=1.0))
 
     def test_exact_engine_type_match(self) -> None:
         chosen = self.router.route_task(task_desc="重构 auth", agent_type="code")
@@ -82,8 +75,7 @@ class TestFederationRouterRouting:
 
         output = generate_latest().decode()
         router_lines = [
-            l for l in output.splitlines()
-            if "ahex_federation_router_duration" in l and not l.startswith("#")
+            l for l in output.splitlines() if "ahex_federation_router_duration" in l and not l.startswith("#")
         ]
         assert len(router_lines) >= 2
 
@@ -122,9 +114,7 @@ class TestDeepAgentsFallback:
 class TestFederationDeepAgentsIntegration:
     def test_router_then_deepagents_fallback_chain(self) -> None:
         router = FederationRouter()
-        router.register(
-            EngineEndpoint("coder_remote", "http://coder-remote:8080", engine_type="code")
-        )
+        router.register(EngineEndpoint("coder_remote", "http://coder-remote:8080", engine_type="code"))
         da = DeepAgentsOrchestrator(auto_install_fallback=True)
 
         chosen = router.route_task(task_desc="重构 auth", agent_type="code")
@@ -143,9 +133,7 @@ class TestFederationDeepAgentsIntegration:
 class TestFederationHeartbeat:
     def setup_method(self) -> None:
         self.router = FederationRouter()
-        self.router.register(
-            EngineEndpoint("e1", "http://e1:8080", engine_type="general")
-        )
+        self.router.register(EngineEndpoint("e1", "http://e1:8080", engine_type="general"))
 
     def test_stale_endpoint_marked_unhealthy(self) -> None:
         ep = self.router._endpoints["e1"]

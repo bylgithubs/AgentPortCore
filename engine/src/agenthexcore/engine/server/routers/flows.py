@@ -7,21 +7,39 @@ from agenthexcore.engine.domain.dynamic import (
     BoundedCollaborationOrchestrator,
 )
 from agenthexcore.engine.infrastructure.observability.metrics import metrics
+from agenthexcore.engine.server.routers._shared import make_sse_response, sse_stream
 from agenthexcore.engine.server.schemas import (
     CheckpointSaveRequest,
     CollaborationStartRequest,
     CollaborationStartResponse,
     CollaborationStateResponse,
+    ExecutionTraceResponse,
     FlowCreateRequest,
     FlowCreateResponse,
     FlowDetailResponse,
     FlowListResponse,
     FlowRunRequest,
     FlowRunResponse,
+    PlanModifierRequest,
+    PlanModifierResponse,
+    PlanOrderRequest,
+    PlanState,
+    PlanStateResponse,
+    RollbackRequest,
+    RollbackResponse,
+    SharedContextResponse,
+    SharedContextWriteRequest,
 )
-from agenthexcore.engine.server.schemas.flow_schemas import FlowEdgeSchema, FlowNodeSchema
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
+from agenthexcore.engine.server.schemas.flow_schemas import (
+    FlowEdgeSchema,
+    FlowNodeSchema,
+    PlanDetailResponse,
+    PlanListItem,
+    PlanListResponse,
+    PlanStepDetail,
+)
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse, StreamingResponse
 
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.entities.flow import FlowDefinition
@@ -448,3 +466,154 @@ async def restore_checkpoint(thread_id: str, checkpoint_id: str):
             "message": "checkpoint state loaded; use POST /runs with resume_from_checkpoint to continue execution",
         }
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# v1.2.0 新增：动态域细粒度 Port API（P1 补齐 + P2 扩展）
+# ═══════════════════════════════════════════════════════════
+
+
+def _port_bundle():
+    from agenthexcore.engine.domain.dynamic import get_dynamic_bundle
+
+    return get_dynamic_bundle()
+
+
+@router.get("/plans/{plan_id}/state", response_model=PlanStateResponse)
+async def get_plan_state(plan_id: str) -> PlanStateResponse:
+    bundle = _port_bundle()
+    state = bundle.planning.get_plan_state(plan_id)
+    return PlanStateResponse(plan_id=plan_id, state=state)
+
+
+@router.put("/plans/{plan_id}/state")
+async def set_plan_state(plan_id: str, state: PlanState):
+    bundle = _port_bundle()
+    bundle.planning.set_plan_state(plan_id, state)
+    return JSONResponse(content={"plan_id": plan_id, "state": state, "updated": True})
+
+
+@router.post("/plans/{plan_id}/steps", response_model=PlanModifierResponse)
+async def insert_plan_step(plan_id: str, req: PlanModifierRequest) -> PlanModifierResponse:
+    bundle = _port_bundle()
+    new_id = bundle.planning.insert_step(plan_id, req.step, after_step_id=req.after_step_id)
+    return PlanModifierResponse(success=True, step_id=new_id)
+
+
+@router.delete("/plans/{plan_id}/steps/{step_id}", response_model=PlanModifierResponse)
+async def delete_plan_step(plan_id: str, step_id: str) -> PlanModifierResponse:
+    bundle = _port_bundle()
+    ok = bundle.planning.delete_step(plan_id, step_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"step {step_id} not found in plan {plan_id}")
+    return PlanModifierResponse(success=True, step_id=step_id)
+
+
+@router.put("/plans/{plan_id}/steps/reorder")
+async def reorder_plan_steps(plan_id: str, req: PlanOrderRequest):
+    bundle = _port_bundle()
+    bundle.planning.reorder_steps(plan_id, req.new_order)
+    return JSONResponse(content={"plan_id": plan_id, "new_order": req.new_order, "updated": True})
+
+
+@router.put("/plans/{plan_id}/steps/{step_id}", response_model=PlanModifierResponse)
+async def replace_plan_step(plan_id: str, step_id: str, req: PlanModifierRequest) -> PlanModifierResponse:
+    bundle = _port_bundle()
+    ok = bundle.planning.replace_step(plan_id, step_id, req.step)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"step {step_id} not found in plan {plan_id}")
+    return PlanModifierResponse(success=True, step_id=step_id)
+
+
+@router.get("/shared-context/{run_id}", response_model=SharedContextResponse)
+async def read_shared_context(run_id: str, key: str | None = None) -> SharedContextResponse:
+    bundle = _port_bundle()
+    value = bundle.collaboration.get_shared_context(run_id=run_id, key=key)
+    all_entries = bundle.collaboration.get_shared_context(run_id=run_id) if key is None else {}
+    return SharedContextResponse(run_id=run_id, key=key, value=value, all_entries=all_entries if key is None else {})
+
+
+@router.post("/shared-context/{run_id}")
+async def write_shared_context(run_id: str, req: SharedContextWriteRequest):
+    bundle = _port_bundle()
+    ok = bundle.collaboration.write_shared_context(
+        run_id=run_id,
+        key=req.key,
+        value=req.value,
+        writer=req.writer,
+        expected_version=req.expected_version,
+    )
+    return JSONResponse(content={"run_id": run_id, "key": req.key, "written": ok})
+
+
+@router.get("/execution-trace/{session_id}", response_model=ExecutionTraceResponse)
+async def get_execution_trace(session_id: str) -> ExecutionTraceResponse:
+    bundle = _port_bundle()
+    trace = bundle.intervention.get_execution_trace(session_id)
+    return ExecutionTraceResponse(session_id=session_id, trace=trace)
+
+
+@router.post("/rollback")
+async def rollback_plan(req: RollbackRequest) -> RollbackResponse:
+    bundle = _port_bundle()
+    ok = bundle.intervention.rollback(req.plan_id, req.checkpoint)
+    return RollbackResponse(success=ok, plan_id=req.plan_id, checkpoint=req.checkpoint if ok else None)
+
+
+@router.get("/plans", response_model=PlanListResponse)
+async def list_plans(
+    status: str | None = None,
+    complexity: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> PlanListResponse:
+    bundle = _port_bundle()
+    rows, total = bundle.planning.list_plans(status=status, complexity=complexity, limit=limit, offset=offset)
+    plans = [PlanListItem(**r) for r in rows]
+    return PlanListResponse(plans=plans, total=total, limit=limit, offset=offset)
+
+
+@router.get("/plans/{plan_id}", response_model=PlanDetailResponse)
+async def get_plan_detail(plan_id: str) -> PlanDetailResponse:
+    bundle = _port_bundle()
+    detail = bundle.planning.get_plan_detail(plan_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"plan {plan_id} not found")
+    steps_raw = detail.get("steps", [])
+    steps = [PlanStepDetail(**s) for s in steps_raw]
+    return PlanDetailResponse(
+        plan_id=detail.get("plan_id", plan_id),
+        tenant_id=detail.get("tenant_id", "default"),
+        status=detail.get("status", "pending"),
+        plan_type=detail.get("plan_type"),
+        complexity_level=detail.get("complexity_level"),
+        verify_step_id=detail.get("verify_step_id"),
+        waves=detail.get("waves", []),
+        metadata=detail.get("metadata", {}),
+        steps=steps,
+        created_at=str(detail.get("created_at")) if detail.get("created_at") else None,
+        updated_at=str(detail.get("updated_at")) if detail.get("updated_at") else None,
+    )
+
+
+@router.get("/plans/{plan_id}/events")
+async def stream_plan_events(
+    plan_id: str,
+    resume_from_seq: int | None = Query(
+        default=None,
+        description="断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
+        ge=0,
+    ),
+) -> StreamingResponse:
+    from agenthexcore.engine.application.deps import event_bus
+
+    queue = await event_bus.subscribe_queue(plan_id, resume_from_seq=resume_from_seq)
+
+    async def generator():
+        try:
+            async for frame in sse_stream(queue, resume_from_seq=resume_from_seq):
+                yield frame
+        finally:
+            await event_bus.unsubscribe(plan_id, queue)
+
+    return make_sse_response(generator())

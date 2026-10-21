@@ -14,19 +14,20 @@ from dataclasses import dataclass
 
 import pytest
 from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.engine.application.orchestrator import (
+from agenthexcore.engine.application.collaboration_engine import CollaborationEngine
+from agenthexcore.engine.application.dag_executor import DagExecutor
+from agenthexcore.engine.domain.services.dag_plan_builder import (
     BuildPlanInput,
-    CollaborationEngine,
     ComplexityLevel,
-    DagExecutor,
     DagNode,
     DagPlan,
     DagPlanBuilder,
-    DagSession,
+)
+from agenthexcore.engine.domain.services.federation_router import (
     EngineEndpoint,
     FederationRouter,
-    Replanner,
 )
+from agenthexcore.engine.domain.services.replanner import DagSession, Replanner
 
 
 def _make_session(*nodes_spec: tuple[str, str, list[str]]) -> DagSession:

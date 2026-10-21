@@ -32,9 +32,15 @@ from agenthexcore.engine.domain.stable.ports.core_facade import (
     PermissionPort,
     QuotaPort,
 )
+from agenthexcore.engine.domain.stable.services.aaif_governance import (
+    AAIFGovernanceDefault,
+    get_default_governance,
+)
 from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade, get_core_facade
 
 __all__ = [
+    "PARAM_THRESHOLD_RULES",
+    "AAIFGovernanceDefault",
     "AgentMarket",
     "AgentMarketCandidate",
     "ConsistencyPort",
@@ -54,7 +60,6 @@ __all__ = [
     "HumanReviewTicket",
     "JudgeEvalResult",
     "ManifestComputer",
-    "PARAM_THRESHOLD_RULES",
     "PermissionPort",
     "QuotaPort",
     "RiskAssessment",
@@ -67,7 +72,15 @@ __all__ = [
     "Verdict",
     "eval_engine",
     "get_core_facade",
+    "get_default_governance",
     "governance",
     "load_agent_manifest_yaml",
     "load_all_agent_manifests",
 ]
+
+
+def get_core_facade_with_clock(clock=None) -> CoreFacade:
+    """Provider 工厂 — 允许 Application 层注入 clock 依赖而不直接 import 内部实现。"""
+    from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade as _CF
+
+    return _CF(clock=clock)

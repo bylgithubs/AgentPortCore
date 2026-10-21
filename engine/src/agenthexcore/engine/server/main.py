@@ -50,6 +50,12 @@ def _assert_schema_isolation(settings) -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _assert_schema_isolation(settings)
+    try:
+        from agenthexcore.engine.domain.dynamic.ports.port_schema_contract import check_port_schema_alignment
+
+        check_port_schema_alignment()
+    except Exception as exc:
+        logger.debug(f"port_schema_contract check skipped: {exc}")
     is_worker = settings.process_role in ("worker", "all")
     is_api = settings.process_role in ("api", "all")
     logger.info(

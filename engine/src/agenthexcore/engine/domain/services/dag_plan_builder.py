@@ -97,7 +97,7 @@ class DagPlanBuilder:
 
         elif level == "L2_MODERATE":
             for i in range(subtask_count):
-                depends_on[i] = [f"node_0"] if i > 0 else []
+                depends_on[i] = ["node_0"] if i > 0 else []
 
         elif level == "L3_COMPLEX":
             mid = max(2, subtask_count // 2)
@@ -105,7 +105,7 @@ class DagPlanBuilder:
                 if i == 0:
                     depends_on[i] = []
                 elif i <= mid:
-                    depends_on[i] = [f"node_0"]
+                    depends_on[i] = ["node_0"]
                 else:
                     depends_on[i] = [f"node_{1 + (i - mid) % (mid - 1)}"]
 
@@ -114,7 +114,7 @@ class DagPlanBuilder:
                 if i == 0:
                     depends_on[i] = []
                 elif i <= 2:
-                    depends_on[i] = [f"node_0"]
+                    depends_on[i] = ["node_0"]
                 elif i <= 5:
                     depends_on[i] = [f"node_{1 + (i - 3) % 2}"]
                 else:

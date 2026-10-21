@@ -16,13 +16,11 @@ def get_async_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         s = get_settings()
-        _engine = create_async_engine(
-            s.DB_URL,
-            pool_size=s.DB_POOL_SIZE,
-            max_overflow=s.DB_MAX_OVERFLOW,
-            echo=False,
-            future=True,
-        )
+        is_sqlite = s.DB_URL.startswith("sqlite")
+        kwargs: dict[str, object] = {"echo": False, "future": True}
+        if not is_sqlite:
+            kwargs.update({"pool_size": s.DB_POOL_SIZE, "max_overflow": s.DB_MAX_OVERFLOW})
+        _engine = create_async_engine(s.DB_URL, **kwargs)
     return _engine
 
 

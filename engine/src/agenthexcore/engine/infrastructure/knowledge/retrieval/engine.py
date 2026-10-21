@@ -68,10 +68,12 @@ def _circuit_call(stage: str, coro_factory: Any) -> Any:
             get_circuit_breaker,
         )
 
+        cb_redis = s.redis_url if getattr(s, "knowledge_cb_redis_sync", False) else None
         cb = get_circuit_breaker(
             stage,
             failure_threshold=s.knowledge_cb_failure_threshold,
             recovery_timeout=float(s.knowledge_cb_recovery_seconds),
+            redis_url=cb_redis,
         )
         try:
             state = cb.state

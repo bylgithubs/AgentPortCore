@@ -263,6 +263,9 @@ class Settings(BaseSettings):
 
     # ── Event Bus ─────────────────────────────────────────────────────
     event_bus_backend: Literal["memory", "pg_persist"] = Field(default="memory")
+    memory_event_history_max: int = Field(
+        default=5000, ge=100, description="MemoryEventBus 历史事件上限（超过自动截断），PgPersistentEventBus 忽略此值"
+    )
 
     # ── Security: Verification ────────────────────────────────────────
     verifier_enabled: bool = Field(default=True)

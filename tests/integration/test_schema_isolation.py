@@ -8,10 +8,10 @@
 
 硬边界: 只走 config.settings + server.main._assert_schema_isolation
 """
+
 from __future__ import annotations
 
 import pytest
-
 from agenthexcore.engine.config.settings import Settings
 from agenthexcore.engine.server.main import _assert_schema_isolation
 

@@ -7,7 +7,7 @@ from agenthexcore.engine.agents.registry import agent_registry
 from agenthexcore.engine.agents.router import router as meta_router
 from agenthexcore.engine.application.deps import db_manager, event_bus, metrics, scheduler
 from agenthexcore.engine.application.use_cases import run_service
-from agenthexcore.engine.server.routers._shared import _err
+from agenthexcore.engine.server.routers._shared import _err, make_sse_response, sse_stream
 from agenthexcore.engine.server.schemas import (
     AgentInfoResponse,
     AgentRegistrationRequest,
@@ -28,7 +28,7 @@ from agenthexcore.engine.server.schemas import (
     SandboxSessionsResponse,
 )
 from agenthexcore.engine.server.schemas.health_schemas import StandardError
-from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 from sqlalchemy import Integer, func, select
@@ -371,21 +371,24 @@ async def resume_run(run_id: str, req: RunResumeRequest) -> RunResumeResponse:
 
 
 @router.get("/runs/{run_id}/events")
-async def stream_run_events(run_id: str) -> StreamingResponse:
-    async def event_generator():
-        queue = await event_bus.subscribe_queue(run_id)
+async def stream_run_events(
+    run_id: str,
+    resume_from_seq: int | None = Query(
+        default=None,
+        description="断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
+        ge=0,
+    ),
+) -> StreamingResponse:
+    queue = await event_bus.subscribe_queue(run_id, resume_from_seq=resume_from_seq)
+
+    async def generator():
         try:
-            while True:
-                event = await queue.get()
-                yield f"event: {event.event_type}\ndata: {event.payload}\n\n"
+            async for frame in sse_stream(queue, resume_from_seq=resume_from_seq):
+                yield frame
         finally:
             await event_bus.unsubscribe(run_id, queue)
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
-    )
+    return make_sse_response(generator())
 
 
 @router.get("/threads/{thread_id}/runs", response_model=ListRunsByThreadResponse)
@@ -608,40 +611,35 @@ async def execute_sandbox_command(session_id: str, body: dict) -> dict:
 
 
 @router.get("/sandbox/sessions/{session_id}/events")
-async def stream_sandbox_events(session_id: str) -> StreamingResponse:
-    """SSE 推送：订阅单个 sandbox 会话的实时事件。"""
-    import json as _json
-
+async def stream_sandbox_events(
+    session_id: str,
+    resume_from_seq: int | None = Query(
+        default=None,
+        description="断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
+        ge=0,
+    ),
+) -> StreamingResponse:
     from agenthexcore.engine.application.deps import event_bus
     from agenthexcore.engine.infrastructure.sandbox.manager import sandbox_manager
 
     if session_id not in sandbox_manager._sessions:
         raise HTTPException(status_code=404, detail=f"sandbox session {session_id} not found")
 
-    async def event_generator():
-        queue = await event_bus.subscribe_queue(f"sandbox:{session_id}")
+    queue = await event_bus.subscribe_queue(f"sandbox:{session_id}", resume_from_seq=resume_from_seq)
+
+    async def generator():
         try:
-            yield f"event: connected\ndata: {_json.dumps({'session_id': session_id, 'type': 'sandbox_events_connected'})}\n\n"
-            while True:
-                event = await queue.get()
-                payload_json = (
-                    _json.dumps(event.payload, ensure_ascii=False)
-                    if isinstance(event.payload, dict)
-                    else str(event.payload)
-                )
-                yield f"event: {event.event_type}\nseq: {event.seq}\ndata: {payload_json}\n\n"
+            async for frame in sse_stream(
+                queue,
+                resume_from_seq=resume_from_seq,
+                on_connect="connected",
+                on_connect_payload={"session_id": session_id, "type": "sandbox_events_connected"},
+            ):
+                yield frame
         finally:
             await event_bus.unsubscribe(f"sandbox:{session_id}", queue)
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
+    return make_sse_response(generator())
 
 
 @router.post("/sandbox/sessions/{session_id}/files/rename")

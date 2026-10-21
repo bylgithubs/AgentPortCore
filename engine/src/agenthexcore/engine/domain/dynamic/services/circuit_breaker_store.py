@@ -5,6 +5,8 @@ Redis key 格式:
   cb:failures:{level}       → int 连续失败计数
   cb:open_until:{level}     → float Unix 时间戳（熔断打开截止）
   cb:probes_open:{level}    → bool 半开探测放行状态
+  cb:state:{level}          → str CLOSED/OPEN/HALF_OPEN
+  cb:half_open_calls:{level} → int 半开探测已消耗次数
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Any, Optional
 class CircuitBreakerStateStore:
     """CircuitBreaker 状态存储抽象 — 支持 Redis + 内存双模式。"""
 
-    def __init__(self, redis_url: Optional[str] = None, prefix: str = "cb") -> None:
+    def __init__(self, redis_url: str | None = None, prefix: str = "cb") -> None:
         self._prefix = prefix
         self._redis = None
         self._fallback: dict[str, dict[str, Any]] = {}
@@ -75,12 +77,67 @@ class CircuitBreakerStateStore:
             return raw == "1"
         return self._fallback.get(level, {}).get("probes_open", False)
 
+    def get_state(self, level: str) -> str:
+        if self._redis:
+            raw = self._redis.get(self._key(level, "state"))
+            return raw if raw else "CLOSED"
+        return self._fallback.get(level, {}).get("state", "CLOSED")
+
+    def set_state(self, level: str, state: str) -> None:
+        if self._redis:
+            self._redis.set(self._key(level, "state"), state)
+            self._publish_state_change(level, state)
+        else:
+            self._fallback.setdefault(level, {})["state"] = state
+
+    def _publish_state_change(self, level: str, state: str) -> None:
+        if not self._redis:
+            return
+        try:
+            channel = f"{self._prefix}:state_changed:{level}"
+            payload = json.dumps({"level": level, "state": state, "ts": time.time()})
+            self._redis.publish(channel, payload)
+        except Exception:
+            pass
+
+    def subscribe_state_changes(self, level: str) -> Any:
+        if not self._redis:
+            return None
+        try:
+            pubsub = self._redis.pubsub()
+            pubsub.subscribe(f"{self._prefix}:state_changed:{level}")
+            return pubsub
+        except Exception:
+            return None
+
+    def get_half_open_calls(self, level: str) -> int:
+        if self._redis:
+            raw = self._redis.get(self._key(level, "half_open_calls"))
+            return int(raw) if raw else 0
+        return self._fallback.get(level, {}).get("half_open_calls", 0)
+
+    def inc_half_open_calls(self, level: str) -> int:
+        new_val = self.get_half_open_calls(level) + 1
+        if self._redis:
+            self._redis.set(self._key(level, "half_open_calls"), str(new_val))
+        else:
+            self._fallback.setdefault(level, {})["half_open_calls"] = new_val
+        return new_val
+
+    def reset_half_open_calls(self, level: str) -> None:
+        if self._redis:
+            self._redis.delete(self._key(level, "half_open_calls"))
+        else:
+            self._fallback.setdefault(level, {})["half_open_calls"] = 0
+
     def reset(self, level: str) -> None:
         if self._redis:
             self._redis.delete(
                 self._key(level, "failures"),
                 self._key(level, "open_until"),
                 self._key(level, "probes_open"),
+                self._key(level, "state"),
+                self._key(level, "half_open_calls"),
             )
         else:
             self._fallback.pop(level, None)
@@ -90,5 +147,11 @@ class CircuitBreakerStateStore:
             "failures": self.get_failures(level),
             "open_until": self.get_open_until(level),
             "probes_open": self.get_probes_open(level),
+            "state": self.get_state(level),
+            "half_open_calls": self.get_half_open_calls(level),
             "backend": "redis" if self._redis else "memory",
         }
+
+
+def get_circuit_breaker_store(redis_url: str | None = None) -> CircuitBreakerStateStore:
+    return CircuitBreakerStateStore(redis_url=redis_url)

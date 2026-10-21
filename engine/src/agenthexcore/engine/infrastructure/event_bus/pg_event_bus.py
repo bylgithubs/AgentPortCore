@@ -20,10 +20,17 @@ _TERMINAL_EVENTS = frozenset(("run_completed", "run_failed", "run_cancelled", "r
 class MemoryEventBus:
     """纯内存 asyncio.Queue 事件总线（本地模式）"""
 
-    def __init__(self) -> None:
+    def __init__(self, history_max: int | None = None) -> None:
+        try:
+            if history_max is None:
+                history_max = get_settings().memory_event_history_max
+        except Exception:
+            history_max = 5000
+        self._HISTORY_MAX = history_max
         self._queues: dict[str, asyncio.Queue[StreamEvent]] = {}
         self._subscribers: dict[str, set[asyncio.Queue[StreamEvent]]] = {}
         self._seq_counters: dict[str, int] = {}
+        self._history: dict[str, list[StreamEvent]] = {}
         self._post_publish_hooks: list[Callable[[str, str, dict], Any]] = []
 
     def add_post_publish_hook(self, hook: Callable[[str, str, dict], Any]) -> None:
@@ -39,6 +46,10 @@ class MemoryEventBus:
             thread_id=thread_id,
             timestamp=json.dumps({"ts": asyncio.get_event_loop().time()}),
         )
+        self._history.setdefault(run_id, []).append(event)
+        hist = self._history[run_id]
+        if len(hist) > self._HISTORY_MAX:
+            self._history[run_id] = hist[-self._HISTORY_MAX :]
         if run_id not in self._queues:
             self._queues[run_id] = asyncio.Queue()
         self._queues[run_id].put_nowait(event)
@@ -70,11 +81,17 @@ class MemoryEventBus:
             if event.event_type in _TERMINAL_EVENTS:
                 break
 
-    async def subscribe_queue(self, run_id: str) -> asyncio.Queue[StreamEvent]:
+    async def subscribe_queue(self, run_id: str, resume_from_seq: int | None = None) -> asyncio.Queue[StreamEvent]:
         q: asyncio.Queue[StreamEvent] = asyncio.Queue()
         self._subscribers.setdefault(run_id, set()).add(q)
         if run_id not in self._queues:
             self._queues[run_id] = asyncio.Queue()
+        if resume_from_seq is not None:
+            for event in self._history.get(run_id, []):
+                if event.seq > resume_from_seq:
+                    q.put_nowait(event)
+        elif resume_from_seq is None:
+            pass
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
@@ -88,6 +105,7 @@ class MemoryEventBus:
             self._queues.pop(run_id, None)
             self._seq_counters.pop(run_id, None)
             self._subscribers.pop(run_id, None)
+            self._history.pop(run_id, None)
 
     async def consume(self, run_id: str) -> AsyncIterator[StreamEvent]:
         if run_id not in self._queues:
@@ -130,8 +148,22 @@ class PgPersistentEventBus:
         async for event in self._local.subscribe(run_id, None):
             yield event
 
-    async def subscribe_queue(self, run_id: str) -> asyncio.Queue[StreamEvent]:
-        return await self._local.subscribe_queue(run_id)
+    async def subscribe_queue(self, run_id: str, resume_from_seq: int | None = None) -> asyncio.Queue[StreamEvent]:
+        q = await self._local.subscribe_queue(run_id, resume_from_seq)
+        if resume_from_seq is not None and resume_from_seq > 0:
+            try:
+                async for row_dict in self._replay_from_db(run_id, resume_from_seq):
+                    await q.put(
+                        StreamEvent(
+                            event_type=row_dict["event_type"],
+                            payload=row_dict["payload"],
+                            seq=row_dict["seq"],
+                            thread_id=row_dict["thread_id"],
+                        )
+                    )
+            except Exception as exc:
+                logger.debug(f"pg replay into queue failed (non-critical): {exc}")
+        return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
         await self._local.unsubscribe(run_id, queue)
@@ -149,15 +181,18 @@ class PgPersistentEventBus:
                     text(
                         """
                         INSERT INTO run_events (run_id, seq, event_type, payload, thread_id)
-                        VALUES (:run_id, COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id = :run_id), 0) + 1,
-                                :event_type, :payload::jsonb, :thread_id::uuid)
+                        VALUES (:run_id,
+                                COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id = :run_id), 0) + 1,
+                                :event_type,
+                                CAST(:payload AS jsonb),
+                                :thread_id)
                         """
                     ),
                     {
-                        "run_id": run_id,
+                        "run_id": str(run_id),
                         "event_type": event_type,
                         "payload": json.dumps(payload, default=str),
-                        "thread_id": thread_id,
+                        "thread_id": str(thread_id) if thread_id else None,
                     },
                 )
                 await db.execute(
@@ -178,7 +213,7 @@ class PgPersistentEventBus:
                         "SELECT seq, event_type, payload, thread_id FROM run_events "
                         "WHERE run_id = :run_id AND seq > :from_seq ORDER BY seq ASC"
                     ),
-                    {"run_id": run_id, "from_seq": from_seq},
+                    {"run_id": str(run_id), "from_seq": from_seq},
                 )
                 for row in result:
                     yield {

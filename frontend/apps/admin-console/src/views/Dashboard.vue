@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useEngineStore } from '@/stores/engine'
+import { flowApi, portApi, type PlanStateResponse } from '@agenthexcore/shared-lib'
 
 const store = useEngineStore()
 let timer: ReturnType<typeof setInterval> | null = null
@@ -8,9 +9,36 @@ let timer: ReturnType<typeof setInterval> | null = null
 const statusColor = (s?: string) =>
   s === 'ok' ? 'success' : s === 'degraded' ? 'warning' : 'danger'
 
+const recentFlows = ref<any[]>([])
+const planStates = ref<Map<string, PlanStateResponse>>(new Map())
+const loadingPlans = ref(false)
+
+const planStateColor = (state?: string) => ({
+  pending: 'info', executing: 'primary', paused: 'warning',
+  completed: 'success', failed: 'danger', interrupted: 'danger',
+}[state ?? 'pending'] ?? 'info')
+
+async function fetchPlanOverview() {
+  try {
+    const res = await flowApi.list()
+    recentFlows.value = res.flows?.slice(0, 5) ?? []
+    loadingPlans.value = true
+    const states = new Map<string, PlanStateResponse>()
+    for (const f of recentFlows.value) {
+      try {
+        const s = await portApi.getPlanState(f.flow_id ?? f.id ?? String(f))
+        states.set(String(f.flow_id ?? f.id ?? String(f)), s)
+      } catch { /* plan_id may not match */ }
+    }
+    planStates.value = states
+  } catch { /* gateway not available */ }
+  loadingPlans.value = false
+}
+
 onMounted(() => {
   store.fetchHealth()
-  timer = setInterval(() => store.fetchHealth(), 15000)
+  fetchPlanOverview()
+  timer = setInterval(() => { store.fetchHealth(); fetchPlanOverview() }, 15000)
 })
 onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
@@ -62,6 +90,35 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       </el-descriptions>
       <el-empty v-else description="暂无数据" />
     </el-card>
+
+    <el-card class="detail-card">
+      <template #header>
+        <span>Plan / Flow 状态概览</span>
+        <el-tag size="small" style="margin-left: 8px">{{ recentFlows.length }} 个最近</el-tag>
+      </template>
+      <el-row v-if="recentFlows.length > 0" :gutter="16">
+        <el-col v-for="f in recentFlows" :key="f.flow_id ?? f.id" :span="8" style="margin-bottom: 12px">
+          <el-card shadow="hover" class="flow-mini">
+            <div class="flow-header">
+              <span class="flow-name">{{ f.flow_id ?? f.id }}</span>
+              <el-tag :type="planStateColor(planStates.get(String(f.flow_id ?? f.id))?.state)" effect="dark" size="small">
+                {{ planStates.get(String(f.flow_id ?? f.id))?.state ?? 'unknown' }}
+              </el-tag>
+            </div>
+            <div class="flow-meta">
+              <span>v{{ f.version ?? '1.0.0' }}</span>
+              <span>{{ (f.nodes?.length ?? 0) }} nodes · {{ (f.edges?.length ?? 0) }} edges</span>
+            </div>
+            <el-progress
+              v-if="planStates.get(String(f.flow_id ?? f.id))?.state === 'executing'"
+              :percentage="60" :stroke-width="6" :show-text="false"
+              :status="'success'"
+            />
+          </el-card>
+        </el-col>
+      </el-row>
+      <el-empty v-else-if="!loadingPlans" description="暂无 Flow / Plan 数据" />
+    </el-card>
   </div>
 </template>
 
@@ -69,4 +126,14 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .dashboard { padding: 24px; }
 .stat-card { margin-bottom: 20px; }
 .error-card { margin-bottom: 20px; .hint { margin-top: 12px; color: #909399; code { background: #f4f4f5; padding: 2px 6px; border-radius: 4px; } } }
+.flow-mini {
+  :deep(.el-card__body) { padding: 12px; }
+  .flow-header {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
+    .flow-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
+  .flow-meta {
+    display: flex; justify-content: space-between; font-size: 12px; color: #909399; margin-bottom: 8px;
+  }
+}
 </style>

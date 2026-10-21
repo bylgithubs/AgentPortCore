@@ -34,9 +34,15 @@ __all__ = [
 
 try:
     from agenthexcore.contracts.observability.metrics import (
-        COUNTERS as _contract_counters,
-        GAUGES as _contract_gauges,
-        HISTOGRAMS as _contract_histograms,
+        COUNTERS as _contract_counters,  # noqa: N811
+    )
+    from agenthexcore.contracts.observability.metrics import (
+        GAUGES as _contract_gauges,  # noqa: N811
+    )
+    from agenthexcore.contracts.observability.metrics import (
+        HISTOGRAMS as _contract_histograms,  # noqa: N811
+    )
+    from agenthexcore.contracts.observability.metrics import (
         ensure_metrics as ensure_prometheus_metrics,
     )
 except Exception:
@@ -46,6 +52,4 @@ except Exception:
     ensure_prometheus_metrics = None
 
 
-__all__ = list(__all__) + [
-    "ensure_prometheus_metrics",
-]
+__all__ = [*list(__all__), "ensure_prometheus_metrics"]

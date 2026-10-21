@@ -1,9 +1,7 @@
 """Adapter Layer (Layer 1) — 三层六边形架构的外部入口。
 
-三种 Adapter 类型:
-- FastAPI REST Adapter: HTTP API 端点，供前端/外部系统调用
-- CLI Adapter: 命令行入口，供运维/脚本调用
-- (预留) Telemetry/SSE Adapter: LangSmith 遥测事件流
+唯一权威 FastAPI app 在 agenthexcore.engine.server.main.app。
+此处仅做向后兼容 re-export，旧的 fastapi_adapter.py 已删除。
 
 Adapter 层唯一职责:
 1. 反序列化外部请求 → 构造 Domain DTO
@@ -14,7 +12,7 @@ Adapter 层唯一职责:
 只能 import application.EngineOrchestrator 和 contracts.hexagon_ports.
 """
 
-from agenthexcore.engine.adapters.fastapi_adapter import create_app
 from agenthexcore.engine.adapters.cli_adapter import main as cli_main
+from agenthexcore.engine.server.main import app as create_app
 
-__all__ = ["create_app", "cli_main"]
+__all__ = ["cli_main", "create_app"]

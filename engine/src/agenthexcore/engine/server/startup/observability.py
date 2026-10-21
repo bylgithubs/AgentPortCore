@@ -42,20 +42,18 @@ def _init_otlp_metrics() -> None:
 
     try:
         from opentelemetry import metrics
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
         from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
             OTLPMetricExporter,
         )
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        from opentelemetry.sdk.resources import Resource
     except ImportError as exc:
         logger.warning(f"OTLP metrics exporter unavailable: {exc}")
         return
 
     _service_name = os.environ.get("OTEL_SERVICE_NAME", "agenthexcore")
-    _endpoint = os.environ.get(
-        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317"
-    )
+    _endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
 
     try:
         resource = Resource.create({"service.name": _service_name})

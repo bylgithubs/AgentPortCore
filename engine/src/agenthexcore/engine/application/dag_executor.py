@@ -3,15 +3,20 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from agenthexcore.engine.domain.dynamic import DagPlanBuilder
+
+def _get_dag_plan_builder():
+    from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
+
+    return DagPlanBuilder()
+
 
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.entities.dag import DagSession
 
 
 class DagExecutor:
-    def __init__(self, dag_plan_builder: DagPlanBuilder | None = None, logger: logging.Logger | None = None) -> None:
-        self._builder = dag_plan_builder or DagPlanBuilder()
+    def __init__(self, dag_plan_builder=None, logger: logging.Logger | None = None) -> None:
+        self._builder = dag_plan_builder or _get_dag_plan_builder()
         self._completed: set[str] = set()
         self._logger = logger or logging.getLogger(__name__)
 

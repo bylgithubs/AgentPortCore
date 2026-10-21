@@ -19,8 +19,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from agenthexcore.engine.domain.dynamic import DynamicPortBundle, get_dynamic_bundle
-from agenthexcore.engine.domain.stable import CoreFacade, get_core_facade
+from agenthexcore.engine.domain.dynamic import DynamicPortBundle, get_circuit_breaker_store, get_dynamic_bundle
+from agenthexcore.engine.domain.stable import (
+    CoreFacade,
+    get_core_facade,
+    get_core_facade_with_clock,
+    get_default_governance,
+)
 
 
 @dataclass
@@ -64,28 +69,18 @@ class EngineOrchestrator:
         if stable is not None:
             self.stable = stable
         elif clock is not None:
-            from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade
-
-            self.stable = CoreFacade(clock=clock)
+            self.stable = get_core_facade_with_clock(clock=clock)
         else:
             self.stable = get_core_facade()
         self.dynamic = dynamic if dynamic is not None else get_dynamic_bundle()
 
         try:
-            from agenthexcore.engine.domain.stable.services.aaif_governance import (
-                AAIFGovernanceDefault,
-            )
-
-            self._aaif = AAIFGovernanceDefault()
+            self._aaif = get_default_governance()
         except Exception:
             self._aaif = None
 
         try:
-            from agenthexcore.engine.domain.dynamic.services.circuit_breaker_store import (
-                CircuitBreakerStateStore,
-            )
-
-            self._cb_store = CircuitBreakerStateStore(redis_url=cb_redis_url)
+            self._cb_store = get_circuit_breaker_store(redis_url=cb_redis_url)
         except Exception:
             self._cb_store = None
 
@@ -111,7 +106,7 @@ class EngineOrchestrator:
 
         counters = self._metrics.get("counters", {})
         histograms = self._metrics.get("histograms", {})
-        gauges = self._metrics.get("gauges", {})
+        self._metrics.get("gauges", {})
 
         if counters.get("runs_total"):
             counters["runs_total"].labels(subject=req.subject, status="started").inc()
@@ -122,14 +117,11 @@ class EngineOrchestrator:
             run_ctx: dict[str, Any] = {
                 "owner": req.subject,
                 "authorized_agents": [
-                    a.get("slug", "") if isinstance(a, dict) else getattr(a, "slug", "")
-                    for a in req.available_agents
+                    a.get("slug", "") if isinstance(a, dict) else getattr(a, "slug", "") for a in req.available_agents
                 ],
                 "description": req.user_input,
             }
-            governance_results = [
-                r.to_dict() for r in self._aaif.run_all_checks(run_ctx, req.subject)
-            ]
+            governance_results = [r.to_dict() for r in self._aaif.run_all_checks(run_ctx, req.subject)]
             if counters.get("aaif_checks_total"):
                 for g in governance_results:
                     counters["aaif_checks_total"].labels(
@@ -139,9 +131,7 @@ class EngineOrchestrator:
                     ).inc()
 
         # Step 1: Permission RBAC
-        permission_allowed = self.stable.permission.check(
-            req.subject, "execute", "all"
-        )
+        permission_allowed = self.stable.permission.check(req.subject, "execute", "all")
 
         # Step 2: Quota 多维度检查
         quota_status = await self.stable.quota.check_multi_dimension(
@@ -197,18 +187,14 @@ class EngineOrchestrator:
 
         # Step 3: Planning.build_graph + execute_plan (LangGraph Wave 并行)
         plan = await self.dynamic.planning.build_graph(req.user_input, req.available_agents)
-        exec_result = await self.dynamic.planning.execute_plan(
-            plan, {"session_id": session_id}
-        )
+        exec_result = await self.dynamic.planning.execute_plan(plan, {"session_id": session_id})
 
         # Step 4: Intervention.evaluate (level="all" → L1规则+L2 LLM+L3 人工)
         eval_input: dict[str, Any] = {
             "query": req.user_input,
             "result": str(exec_result.get("execution_trace", {}))[:500],
         }
-        eval_result = await self.dynamic.intervention.evaluate(
-            eval_input, level=req.eval_level
-        )
+        eval_result = await self.dynamic.intervention.evaluate(eval_input, level=req.eval_level)
 
         # Step 5: DataModel.save — 持久化执行 + 评估摘要
         summary_ns = "hexagon_runs"

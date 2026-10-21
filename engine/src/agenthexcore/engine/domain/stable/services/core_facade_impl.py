@@ -88,9 +88,7 @@ class _PermissionAdapter(PermissionPort):
         if not self._resource_allowed(role, resource):
             return False
         risk = self._governance.assess_tool(action)
-        if risk.requires_approval and role not in ("admin",):
-            return False
-        return True
+        return not (risk.requires_approval and role not in ("admin",))
 
 
 class _QuotaAdapter(QuotaPort):

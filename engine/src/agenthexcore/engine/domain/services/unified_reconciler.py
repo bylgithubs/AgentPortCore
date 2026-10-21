@@ -50,6 +50,8 @@ class UnifiedReconciler:
 
         _log.info(
             "UnifiedReconciler done: lease_expired=%d checkpoint_interrupted=%d errors=%d",
-            summary["lease_expired"], summary["checkpoint_interrupted"], len(summary["errors"]),
+            summary["lease_expired"],
+            summary["checkpoint_interrupted"],
+            len(summary["errors"]),
         )
         return summary

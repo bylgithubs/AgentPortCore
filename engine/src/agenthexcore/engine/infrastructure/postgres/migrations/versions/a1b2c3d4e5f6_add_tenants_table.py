@@ -29,14 +29,12 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
 
-    conn = op.get_bind()
-    conn.execute(
+    op.execute(
         sa.text(
             "INSERT INTO tenants (tenant_id, name, plan) VALUES ('default', 'Default Tenant', 'enterprise') "
             "ON CONFLICT (tenant_id) DO NOTHING"
         )
     )
-    conn.commit()
 
 
 def downgrade() -> None:

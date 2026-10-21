@@ -126,7 +126,7 @@ AgentHexCore/
 
 ```python
 # DagPlanBuilder 输出
-plan.waves = [['node_0'], ['node_1', 'node_2', 'node_3'], ['verify']]
+plan.waves = [["node_0"], ["node_1", "node_2", "node_3"], ["verify"]]
 
 # LangGraph StateGraph 自动构建：
 # node_0 → node_1, node_2, node_3（并行）

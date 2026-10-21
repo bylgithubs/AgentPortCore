@@ -74,7 +74,7 @@ def test_port_impl_isinstance_protocol(impl: object, port_protocol: type[Protoco
     ids=[label for _, _, label in ALL_PORTS],
 )
 def test_port_impl_has_all_protocol_methods(impl: object, port_protocol: type[Protocol], label: str) -> None:
-    protocol_hints = get_type_hints(port_protocol, include_extras=True)
+    get_type_hints(port_protocol, include_extras=True)
     protocol_member_names = set(dir(port_protocol))
     excluded = {"__init__", "__new__", "__class__", "__annotations__", "__dict__", "__weakref__"}
     protocol_methods = {
@@ -87,9 +87,7 @@ def test_port_impl_has_all_protocol_methods(impl: object, port_protocol: type[Pr
 
     impl_methods = {name for name in dir(impl) if not name.startswith("_") and callable(getattr(impl, name, None))}
     missing = protocol_methods - impl_methods
-    assert not missing, (
-        f"{label} 的实现 {type(impl).__name__} 缺少 Protocol 方法: {missing}"
-    )
+    assert not missing, f"{label} 的实现 {type(impl).__name__} 缺少 Protocol 方法: {missing}"
 
 
 @pytest.mark.parametrize(
@@ -122,8 +120,7 @@ def test_port_impl_method_signatures_compatible(impl: object, port_protocol: typ
         protocol_params = [p for p in protocol_sig.parameters if p != "self"]
         impl_params = [p for p in impl_sig.parameters if p != "self"]
         assert len(protocol_params) == len(impl_params), (
-            f"{label}.{name} 参数数量不匹配 Protocol: "
-            f"protocol={protocol_params} impl={impl_params}"
+            f"{label}.{name} 参数数量不匹配 Protocol: protocol={protocol_params} impl={impl_params}"
         )
 
 

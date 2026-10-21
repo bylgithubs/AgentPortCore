@@ -16,14 +16,11 @@ async def init_agents() -> None:
 async def init_domain_services() -> None:
     from agenthexcore.engine.agents.registry import agent_registry
     from agenthexcore.engine.application.deps import logger as _app_logger
-    from agenthexcore.engine.domain.stable import agent_market
     from agenthexcore.engine.domain.dynamic import execution_blackboard
-    from agenthexcore.engine.domain.stable import eval_engine
+    from agenthexcore.engine.domain.stable import agent_market, eval_engine, run_verifier, tenant_resolver
     from agenthexcore.engine.domain.stable import set_logger as set_llm_sec_logger
     from agenthexcore.engine.domain.stable import set_logger as set_manifest_logger
     from agenthexcore.engine.domain.stable import set_logger as set_quota_logger
-    from agenthexcore.engine.domain.stable import tenant_resolver
-    from agenthexcore.engine.domain.stable import run_verifier
     from agenthexcore.engine.infrastructure.postgres.agent_stats_repository import get_agent_stats_repository
     from agenthexcore.engine.infrastructure.postgres.tenant_repository import hash_api_key
     from agenthexcore.engine.infrastructure.postgres.tenant_repository import tenant_repository as infra_tenant_repo

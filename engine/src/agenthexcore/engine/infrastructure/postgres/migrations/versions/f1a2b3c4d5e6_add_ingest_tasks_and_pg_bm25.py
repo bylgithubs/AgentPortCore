@@ -1,9 +1,10 @@
-"""ingest tasks and pg_bm25
+"""ingest tasks and pg_search (formerly pg_bm25)
 
 Revision ID: f1a2b3c4d5e6
 Revises: e9a1b2c3d4f5
 Create Date: 2026-10-15 15:00:00.000000
 
+ParadeDB pg18 把 pg_bm25 重构为 pg_search —— 优先 pg_search，回退 pg_bm25，都没有则跳过。
 """
 
 revision = "f1a2b3c4d5e6"
@@ -16,12 +17,12 @@ def upgrade() -> None:
     import sqlalchemy as sa
     from alembic import op
 
-    conn = op.get_bind()
-    try:
-        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_bm25"))
-        conn.commit()
-    except Exception:
-        conn.rollback()
+    for ext_name in ("pg_search", "pg_bm25"):
+        try:
+            op.execute(sa.text(f"CREATE EXTENSION IF NOT EXISTS {ext_name}"))
+            break
+        except Exception:
+            pass
 
     op.create_table(
         "knowledge_ingest_tasks",
@@ -40,6 +41,3 @@ def downgrade() -> None:
     from alembic import op
 
     op.drop_table("knowledge_ingest_tasks")
-    conn = op.get_bind()
-    conn.execute(sa.text("DROP EXTENSION IF EXISTS pg_bm25"))
-    conn.commit()

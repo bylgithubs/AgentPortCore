@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { engineApi } from '@agenthexcore/shared-lib'
+import { engineApi, portApi } from '@agenthexcore/shared-lib'
 import { RunBadge } from '@agenthexcore/engine-ui-kit'
 import type { RunSummary, RunEventItem } from '@agenthexcore/shared-lib'
 
@@ -53,6 +53,34 @@ async function inspectEvents(runId: string) {
   }
 }
 
+const traceModal = ref<any>({})
+const traceLoading = ref(false)
+const showTraceDialog = ref(false)
+const traceSessionId = ref('')
+
+async function inspectTrace(runId: string) {
+  traceSessionId.value = runId
+  traceLoading.value = true
+  showTraceDialog.value = true
+  try {
+    traceModal.value = await portApi.getExecutionTrace(runId)
+  } catch (e: any) {
+    traceModal.value = { error: e?.message || 'Trace 不可用' }
+  } finally {
+    traceLoading.value = false
+  }
+}
+
+async function handleRollback(runId: string) {
+  await ElMessageBox.confirm(`确定对 Run ${runId.slice(0, 16)}… 执行回滚？`, 'Rollback', { type: 'warning' })
+  try {
+    await portApi.rollback({ plan_id: runId, checkpoint: 'manual-rollback' })
+    ElMessage.success('Rollback 已提交')
+  } catch (e: any) {
+    ElMessage.error(e?.message || 'Rollback 失败')
+  }
+}
+
 onMounted(() => {
   const params = new URLSearchParams(window.location.search)
   threadId.value = params.get('thread') || ''
@@ -85,6 +113,8 @@ onMounted(() => {
             <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
               事件
             </el-button>
+            <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
+            <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
             <el-button
               size="small" link type="danger"
               :disabled="['completed', 'failed', 'cancelled'].includes(row.status)"
@@ -107,6 +137,13 @@ onMounted(() => {
         </el-table-column>
         <el-table-column prop="created_at" label="时间" width="180" />
       </el-table>
+    </el-dialog>
+
+    <el-dialog v-model="showTraceDialog" :title="`Execution Trace — ${traceSessionId.slice(0, 16)}…`" width="700px">
+      <div v-loading="traceLoading" style="min-height: 200px">
+        <pre v-if="traceModal && Object.keys(traceModal).length > 0" style="font-size: 12px; background: #f5f7fa; padding: 12px; border-radius: 4px; overflow: auto; max-height: 400px;">{{ JSON.stringify(traceModal, null, 2) }}</pre>
+        <el-empty v-else description="暂无 Trace 数据" />
+      </div>
     </el-dialog>
   </div>
 </template>

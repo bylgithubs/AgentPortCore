@@ -32,9 +32,7 @@ def _import_deepagents():
 
         return deepagents
     except ImportError as e:
-        raise DeepAgentsUnavailableError(
-            "deepagents SDK 未安装。运行: uv add deepagents==0.7.29"
-        ) from e
+        raise DeepAgentsUnavailableError("deepagents SDK 未安装。运行: uv add deepagents==0.7.29") from e
 
 
 class DeepAgentsOrchestrator:
@@ -86,7 +84,7 @@ class DeepAgentsOrchestrator:
                 "agents_count": len(agents),
             }
 
-        da = _import_deepagents()
+        _import_deepagents()
 
         class _DeepAgentTask:
             def __init__(self, sub: dict[str, Any]):

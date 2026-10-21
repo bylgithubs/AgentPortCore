@@ -583,3 +583,17 @@ class SandboxCommandHistory(Base):
     stderr = Column(Text, nullable=True)
     execution_time_ms = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utc_now, index=True)
+
+
+class RunEvent(Base):
+    __tablename__ = "run_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(64), index=True, nullable=False)
+    seq = Column(Integer, nullable=False)
+    event_type = Column(String(128), nullable=False)
+    payload = Column(JSONB, nullable=False)
+    thread_id = Column(String(64), nullable=True, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
+
+    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_run_events_run_id_seq"),)

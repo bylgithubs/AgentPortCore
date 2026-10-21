@@ -4,6 +4,7 @@ Revision ID: h4i5j6k7l8m9
 Revises: g2h3i4j5k6l7
 Create Date: 2026-10-17 19:30:00.000000
 
+如果对应表不存在（尚未创建），跳过不阻断迁移链。
 """
 
 revision = "h4i5j6k7l8m9"
@@ -35,6 +36,18 @@ _TENANT_TABLES = [
 ]
 
 
+def _table_exists(conn, table_name: str) -> bool:
+    import sqlalchemy as sa
+
+    row = conn.execute(
+        sa.text(
+            "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = :name AND table_schema = 'public')"
+        ),
+        {"name": table_name},
+    ).scalar()
+    return bool(row)
+
+
 def upgrade() -> None:
     import sqlalchemy as sa
     from alembic import op
@@ -42,6 +55,8 @@ def upgrade() -> None:
     conn = op.get_bind()
 
     for table in _TENANT_TABLES:
+        if not _table_exists(conn, table):
+            continue
         conn.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
         conn.execute(
             sa.text(
@@ -50,8 +65,6 @@ def upgrade() -> None:
         )
         conn.execute(sa.text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
 
-    conn.commit()
-
 
 def downgrade() -> None:
     import sqlalchemy as sa
@@ -59,6 +72,7 @@ def downgrade() -> None:
 
     conn = op.get_bind()
     for table in reversed(_TENANT_TABLES):
+        if not _table_exists(conn, table):
+            continue
         conn.execute(sa.text(f"DROP POLICY IF EXISTS tenant_isolation ON {table}"))
         conn.execute(sa.text(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY"))
-    conn.commit()

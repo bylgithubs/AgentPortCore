@@ -3,12 +3,12 @@
 链路: Permission RBAC → DagPlanBuilder(复杂度驱动) → LangGraph Wave + checkpoint
       → Intervention(eval_engine + HumanReviewQueue) → DataModel CRUD
 """
+
 from __future__ import annotations
 
 import time
 
 import pytest
-
 from agenthexcore.engine.domain.dynamic import DynamicPortBundle, get_dynamic_bundle
 from agenthexcore.engine.domain.stable import CoreFacade, get_core_facade
 
@@ -76,7 +76,7 @@ class TestDataModelCRUD:
 class TestLangGraphWaveParallel:
     @pytest.mark.asyncio
     async def test_complexity_driven_waves(self, bundle: DynamicPortBundle):
-        simple = await bundle.planning.build_graph("你好", [{"slug": "r"}])
+        await bundle.planning.build_graph("你好", [{"slug": "r"}])
         moderate = await bundle.planning.build_graph("整理信息", [{"slug": "r"}, {"slug": "a"}])
         complex_plan = await bundle.planning.build_graph(
             "多步骤研究报告", [{"slug": "r"}, {"slug": "a"}, {"slug": "b"}, {"slug": "c"}]
@@ -155,9 +155,7 @@ class TestFullHexagonPipeline:
         facade.permission.set_role("sre", "admin")
         assert facade.permission.check("sre", "execute", "all") is True
 
-        plan = await bundle.planning.build_graph(
-            "六边形端到端测试", [{"slug": "r"}, {"slug": "a"}, {"slug": "b"}]
-        )
+        plan = await bundle.planning.build_graph("六边形端到端测试", [{"slug": "r"}, {"slug": "a"}, {"slug": "b"}])
         exec_result = await bundle.planning.execute_plan(plan, {"session_id": "hexagon_e2e_001"})
         assert exec_result["execution_trace"]["node_count"] >= 1
         assert exec_result["execution_trace"]["failed_node_count"] == 0
@@ -167,11 +165,15 @@ class TestFullHexagonPipeline:
         )
         assert 0 <= eval_r["score"] <= 1
 
-        await facade.data_model.save("hexagon_results", "e2e_001", {
-            "waves_count": exec_result["waves_count"],
-            "eval_score": eval_r["score"],
-            "status": exec_result["execution_trace"]["failed_node_count"],
-        })
+        await facade.data_model.save(
+            "hexagon_results",
+            "e2e_001",
+            {
+                "waves_count": exec_result["waves_count"],
+                "eval_score": eval_r["score"],
+                "status": exec_result["execution_trace"]["failed_node_count"],
+            },
+        )
         stored = await facade.data_model.get("hexagon_results", "e2e_001")
         assert stored["waves_count"] == exec_result["waves_count"]
         assert stored["eval_score"] == eval_r["score"]
@@ -217,6 +219,7 @@ class TestHumanReviewAutoAssign:
     @pytest.mark.asyncio
     async def test_round_robin_distribution(self):
         from agenthexcore.engine.domain.services.evaluation_framework import HumanReviewQueue
+
         q = HumanReviewQueue()
         q.set_reviewer_pool(["r1", "r2", "r3"])
         expected = ["r1", "r2", "r3", "r1", "r2", "r3"]
@@ -247,6 +250,7 @@ class TestCircuitBreaker:
     @pytest.mark.asyncio
     async def test_normal_operation_no_circuit(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         r = await port.evaluate({"query": "q", "result": "y" * 200}, level="l2")
         assert r["status"] in ("pass", "fail")
@@ -255,6 +259,7 @@ class TestCircuitBreaker:
     @pytest.mark.asyncio
     async def test_circuit_opens_after_threshold(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False, eval_timeout=0.001)
         port._cb_failures["L2"] = 3
         port._cb_open_until["L2"] = 9999999999
@@ -264,9 +269,12 @@ class TestCircuitBreaker:
 
     def test_half_open_allows_one_probe_then_rejects_second(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
-        import time as _t; _t.sleep(0.01)
+        import time as _t
+
+        _t.sleep(0.01)
         assert port._cb_state("L2") == "half_open"
         assert port._cb_allow("L2") is True
         assert port._cb_probes_open["L2"] is True
@@ -274,6 +282,7 @@ class TestCircuitBreaker:
 
     def test_three_failures_open_circuit(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         assert port._cb_state("L2") == "closed"
         port._cb_record_failure("L2")
@@ -284,24 +293,31 @@ class TestCircuitBreaker:
 
     def test_half_open_probe_failure_reopens_circuit(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
-        import time as _t; _t.sleep(0.01)
+        import time as _t
+
+        _t.sleep(0.01)
         port._cb_allow("L2")
         port._cb_record_failure("L2")
         assert port._cb_state("L2") == "open"
 
     def test_half_open_probe_success_resets_to_closed(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
-        import time as _t; _t.sleep(0.01)
+        import time as _t
+
+        _t.sleep(0.01)
         port._cb_allow("L2")
         port._cb_reset("L2")
         assert port._cb_state("L2") == "closed"
 
     def test_get_circuit_state_returns_complete_snapshot(self):
         from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+
         port = InterventionPortImpl(auto_assign=False)
         port._cb_failures["L3"] = 1
         port._cb_open_until["L3"] = 9999999999

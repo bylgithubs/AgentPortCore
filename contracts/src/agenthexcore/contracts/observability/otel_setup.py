@@ -16,28 +16,26 @@ from typing import Optional
 
 
 def setup_otel(
-    service_name: Optional[str] = None,
-    endpoint: Optional[str] = None,
+    service_name: str | None = None,
+    endpoint: str | None = None,
 ) -> bool:
     enabled = os.environ.get("OTEL_ENABLED", "false").lower() == "true"
     if not enabled:
         return False
 
     _service_name = service_name or os.environ.get("OTEL_SERVICE_NAME", "agenthexcore")
-    _endpoint = endpoint or os.environ.get(
-        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"
-    )
+    _endpoint = endpoint or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
 
     try:
         from opentelemetry import trace
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
         from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
             OTLPSpanExporter,
         )
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
         from opentelemetry.instrumentation.logging import LoggingInstrumentor
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
     except ImportError:
         return False
 

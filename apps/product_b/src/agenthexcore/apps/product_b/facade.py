@@ -45,7 +45,11 @@ class ProductBFacade:
     ) -> RunResponse:
         """Knowledge QA - deterministic pipeline: KnowledgePort -> RAG Agent -> Response."""
         agents = knowledge_agents or [
-            {"slug": "knowledge_retriever", "name": "KnowledgeRetrieverAgent", "capabilities": ["vector_search", "rerank"]},
+            {
+                "slug": "knowledge_retriever",
+                "name": "KnowledgeRetrieverAgent",
+                "capabilities": ["vector_search", "rerank"],
+            },
             {"slug": "rag_responder", "name": "RAGResponderAgent", "capabilities": ["synthesize", "citation"]},
         ]
         req = RunRequest(
@@ -63,7 +67,6 @@ class ProductBFacade:
         source_config: dict[str, Any] | None = None,
     ) -> RunResponse:
         """Multi-source QA - orchestrate vector store + keyword search + knowledge graph fusion."""
-        source = source_config or {"vector_store": True, "keyword": True, "graph": True}
         agents = [
             {"slug": "vector_search", "name": "VectorSearchAgent", "sources": ["vector_store"]},
             {"slug": "keyword_search", "name": "KeywordSearchAgent", "sources": ["keyword"]},

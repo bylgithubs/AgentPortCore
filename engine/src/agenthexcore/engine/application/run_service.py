@@ -38,6 +38,7 @@ warnings.warn(
     stacklevel=2,
 )
 
+
 @dataclass
 class RunApplicationService:
     run_repository: RunRepositoryPort | None = None
@@ -63,7 +64,7 @@ class RunApplicationService:
     embeddings: EmbeddingsPort | None = None
     db_manager: Any = None
 
-    def ensure(self) -> "RunApplicationService":
+    def ensure(self) -> RunApplicationService:
         from agenthexcore.engine.application import deps as _deps
 
         if self.run_repository is None:

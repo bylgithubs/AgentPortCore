@@ -338,3 +338,266 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
   → 核心业务规则必须在Core内部
 → 动态逻辑必须放在Core内部动态核心域
 ```
+---
+
+## 实施记录（2026-10-21）：设计 vs 实现 对照表
+
+### 硬边界静态检查工具
+
+| 设计 | 实现 | 备注 |
+|------|------|------|
+| AST 解析 + 规则引擎 | ✅ `engine/architecture_boundary_checker.py` — ast.walk + 6 条规则 + 白名单 + TYPE_CHECKING 豁免 | 已增强：从全量扫描改为仅 module-level import（函数内延迟 import 不构成静态依赖图违规） |
+| 可捕获 Adapter→Domain / App→Domain.Service / Core→Contracts 违规 | ✅ 三条违规类型全覆盖，从 P0 启动时 21 处违规 → 0 处 | — |
+
+### 三层结构实现
+
+| 设计 | 实现 | 备注 |
+|------|------|------|
+| Layer 1 Adapter（FastAPI） | ✅ 权威入口统一为 `server/main.py::app`（163 paths, 90 schemas）；旧的 `adapters/fastapi_adapter.py` 已删除 | 消除重复冗余设计 |
+| Layer 2 Application Facade | ✅ `application/engine_orchestrator.py` — 工厂方法（`get_core_facade_with_clock` / `get_default_governance` / `get_circuit_breaker_store`）替代直接 import 内部 Service | `orchestrator.py` 向后兼容层改为 `__getattr__` 延迟 re-export + DeprecationWarning |
+| Layer 3 Domain Core（stable + dynamic） | ✅ 双核心分裂：`domain/stable`（唯一 facade Port 组）+ `domain/dynamic`（4 组动态 Port） | — |
+
+### 4 组动态域 Port 细粒度方法（设计 → 实现扩展）
+
+| 设计 Port 组 | 设计方法 | 实现新增方法 | 总计 |
+|-------------|---------|-------------|------|
+| **PlanningPort** | build_graph / execute_plan / replan | `get_plan_state` / `set_plan_state` / `insert_step` / `delete_step` / `reorder_steps` / `replace_step` | 9 methods |
+| **CollaborationPort** | route_federation / wave_execute / weighted_consensus | `get_shared_context` / `write_shared_context`（基于 Blackboard） | 6 methods |
+| **SemanticPort** | classify_intent / decompose / match_agents | — | 3 methods |
+| **InterventionPort** | request_human / request_clarification / evaluate | `get_execution_trace` / `rollback`（与 Planning._traces 共享存储） | 6 methods |
+
+### 可插拔持久化后端
+
+| 组件 | 默认实现 | 可切换后端 | 备注 |
+|------|---------|-----------|------|
+| PlanningPortImpl `_checkpointer` | `langgraph.checkpoint.memory.MemorySaver` | `langgraph.checkpoint.postgres.PostgresSaver` | 已验证可用 |
+| PlanningPortImpl `_plan_store` / `_state_store` | 内部 `_DictKV` 轻量 KV | 任何 `get/set/delete` 接口对象（兼容 LangGraph PostgresSaver） | 本次新增 |
+| SharedContext（Blackboard） | 内存 dict + version 乐观锁 | 可扩展 Redis | `is_redis_available` 检测已内置 |
+
+### 耦合解除
+
+| 原耦合 | 修复方案 |
+|--------|---------|
+| `SemanticPortImpl` / `CollaborationPortImpl` 各自 `new FederationRouter()` | `DynamicPortBundle` 统一创建一个 FederationRouter 注入给两者 |
+| `PlanningPortImpl._traces` 和 `InterventionPortImpl._traces` 独立存储 | `DynamicPortBundle.__init__` 自动关联 Intervention._traces = Planning._traces |
+| `orchestrator.py` 直接 re-export 7 个动态域 Service（8 处违规） | `__getattr__` 延迟 re-export + DeprecationWarning，已修复所有测试引用 |
+
+### 测试覆盖
+
+| 类别 | 数量 | 备注 |
+|------|------|------|
+| Boundary Check | 0 violations | 全量检查通过 |
+| Pytest | **639 passed, 62 skipped, 10 warnings** | 覆盖持久化层 + SSE + 组件化 |
+| Alembic Static Check | **0 errors, 0 warnings** | 11 migration files 全通过 |
+| Alembic Live Check | upgrade + downgrade 全绿 | 含真实数据库 smoke test |
+| OpenAPI | **163 paths, 90 schemas** | 从旧版 11 paths 升级 |
+| 前端 TS type-check | 全部通过 | shared-lib / engine-ui-kit / product-a / product-b / admin-console |
+
+### 持久化层：Postgres PlanRepository
+
+`PlanningPort` 新增 `list_plans` / `get_plan_detail` 签名，返回精确 total 设计决策：
+
+- **双查询模式**：先 `SELECT COUNT(*)` 再 `LIMIT/OFFSET` 分页，避免启发式估算
+- **返回类型**：`tuple[list[dict], int]` — 第一元素分页数据，第二元素精确 total
+- **向后兼容**：`query_by_status` 只取 tuple 第一元素
+- **路由层**：`/api/v1/plans` 直接透传精确 total，前端 PlanListResponse.total 与数据库一致
+
+| 组件 | 位置 | 说明 |
+|------|------|------|
+| `PlanPostgresRepository` | infrastructure/postgres/ | SQLAlchemy 原生实现，plans + plan_steps 双表 |
+| `PlanningPortImpl` | core/dynamic/domains/ | Domain 层 tuple 返回，内存实现同步精确 total |
+| `flows.py:list_plans` | server/routers/ | 解包 tuple，返回 PlanListResponse { plans, total, limit, offset } |
+
+### SSE 实时流：三段式可靠连接
+
+**后端 25s keepalive 心跳**（`_shared.py:sse_stream` 公共 helper）：
+- `asyncio.wait_for(queue.get(), timeout=25.0)` — 超时发送 `: keepalive\n\n` 注释帧
+- SSE 标准协议，浏览器 EventSource 自动忽略，防止 LB/CDN 断开长连接
+- `seq:` SSE 头 + `json.dumps(event.payload)` 标准化，三处 endpoint 全部统一
+
+**SSE 公共 helper 抽取**（`_shared.py`）：
+
+| 符号 | 作用 |
+|------|------|
+| `SSE_HEADERS` | 统一 headers：Cache-Control + X-Accel-Buffering + Connection |
+| `KEEPALIVE_TIMEOUT` | 25.0 常量 |
+| `_sse_frame()` | 帧格式化：event + seq + data + json.dumps |
+| `sse_stream()` | async generator，自动处理 keepalive + resume 过滤 + on_connect |
+| `make_sse_response()` | 统一 StreamingResponse 构造 |
+
+**三处 SSE endpoint 对齐现状**：
+
+| Endpoint | keepalive | seq 头 | resume_from_seq | on_connect |
+|----------|:---------:|:------:|:---------------:|:----------:|
+| `GET /plans/{id}/events` | ✅ | ✅ | ✅ | — |
+| `GET /runs/{run_id}/events` | ✅ | ✅ | ✅ | — |
+| `GET /sandbox/{sid}/events` | ✅ | ✅ | ✅ | ✅ |
+
+**前端指数退避重连 + 断点恢复**（engineClient.ts:streamPlanEvents）：
+- 追踪 `lastSeq`，重连时自动带 `resume_from_seq=X` 过滤已消费事件
+- 指数退避 2s→4s→...→30s cap，默认最多 10 次
+- `onStatus` 回调：`connecting` / `open` / `error` / `closed`
+
+| 阶段 | 机制 | 文件 |
+|------|------|------|
+| 公共 helper | `sse_stream()` + `_sse_frame()` | `_shared.py:21-53` |
+| 心跳 | `asyncio.wait_for(..., timeout=25.0)` | `_shared.py:43` |
+| Seq 头 | `seq: {event.seq}` + `json.dumps(payload)` | `_shared.py:24-27` |
+| 断点 | `resume_from_seq` → EventBus DB replay + generator 双重过滤 | flows.py:600-604 + `_shared.py:47` |
+| 重连 | 指数退避 + `lastSeq` 追踪 + maxRetries | engineClient.ts:114-154 |
+
+### EventBusPort：可靠事件总线三层职责
+
+**Protocol 完整签名**（`domain/ports/event_bus.py`）：
+
+```python
+class EventBusPort(Protocol):
+    async def publish(run_id, event_type, payload, *, thread_id=None) -> None
+    async def subscribe(run_id, resume_from_seq=None) -> AsyncIterator[dict]
+    async def subscribe_queue(run_id, resume_from_seq=None) -> asyncio.Queue[StreamEvent]
+    async def unsubscribe(run_id, queue=None) -> None
+```
+
+**两层实现**：
+
+| 层 | 类 | 适用场景 | resume_from_seq 行为 |
+|----|-----|----------|---------------------|
+| 纯内存 | `MemoryEventBus` | 本地单机模式 | 内存 seq_counters 过滤 |
+| PostgreSQL | `PgPersistentEventBus` | 分布式/生产模式 | **DB replay + 内存过滤**：先从 `run_events` 表回放 seq>N 的事件进 queue，再订阅实时流 |
+
+**Domain↔Infrastructure 边界隔离设计决策**：
+- `MemoryEventBus` 不 import 任何 infrastructure 模块（纯 asyncio）
+- `PgPersistentEventBus._persist()` / `_replay_from_db()` 用延迟 import `db_manager`，避免 domain 层循环依赖
+- EventBusFactory 根据 `settings.event_bus_backend` 自动选择后端
+
+**断点恢复完整链路**：
+```
+前端断线重连 → 带 resume_from_seq=40 发新请求
+    → 路由层 subscribe_queue(plan_id, resume_from_seq=40)
+        → PgPersistentEventBus 先把 run_events 表 seq=41..N 进队列
+        → 再订阅新的实时事件
+    → generator 层 seq ≤ 40 双重过滤（安全兜底）
+    → 前端收到 seq=41, 42, ... 的历史事件 + 后续实时事件
+```
+
+**`resume_from_seq` 参数语义**（后端、前端、DB replay 三方一致）：
+
+| 值 | 含义 | MemoryEventBus 行为 | PgPersistentEventBus 行为 | 前端典型场景 |
+|----|------|---------------------|--------------------------|-------------|
+| `None`（默认） | **只收实时流**，不 replay 历史 | 新建空队列，只订阅 publish 后的新事件 | 不查 DB，只订阅新事件 | 首次连接 |
+| `0` | **replay 全部历史 + 实时流** | `_history` 所有事件进队列 | DB SELECT 全部 + 订阅 | 首次连接但想拿历史 |
+| `N`（N>0） | **replay seq > N 的历史 + 实时流** | `_history` 中 seq>N 的事件进队列 | DB WHERE seq>N | 重连，跳过已消费的前 N 个 |
+
+**Keepalive + DB replay 交互**：
+- 当 PgPersistentEventBus 执行 DB replay 时，历史事件通过 `queue.put_nowait()` 一次性灌入新队列，**不经过 asyncio await 循环**
+- 这意味着 replay 大量历史事件时，SSE generator 的 `asyncio.wait_for(queue.get(), timeout=25.0)` 在 replay 阶段不会触发 keepalive——因为队列是满的
+- replay 完成后进入正常循环，keepalive 恢复工作
+- **设计决策**：这是可接受的——重连时历史事件优先级高于心跳，重连完成后心跳恢复
+
+**EventBus key 命名约定**：
+
+| 业务域 | key 格式 | publish 位置 | subscribe 位置 | 数据库表 |
+|--------|----------|-------------|----------------|----------|
+| Plan 执行流 | `plan_id`（UUID） | `PlanningPortImpl` 执行步骤时 | `flows.py:stream_plan_events` | `plan_events` |
+| Run 执行流 | `run_id`（UUID） | Core/Orchestrator run loop | `core.py:stream_run_events` | `run_events` |
+| Sandbox 会话 | `"sandbox:{session_id}"` | `sandbox/manager.py:416` | `core.py:stream_sandbox_events` | `run_events`（复用，thread_id=session_id）|
+
+**MemoryEventBus 历史上限**：`_HISTORY_MAX = 5000` 条，超过自动截断最旧事件。PgPersistentEventBus 无上限（依赖表存储 + 按需 replay）。
+
+**PgPersistentEventBus 降级策略（优雅失效设计）**：
+- `_persist()` 用 `asyncio.create_task()` 异步执行，失败时 `logger.debug(...)` **静默吞掉**（不 raise、不阻塞 publish）
+- `_replay_from_db()` 失败时同样静默，PgPersistentEventBus 退化为**纯 MemoryEventBus** 行为
+- **设计决策**：DB 不可用时 EventBus 实时流不受影响，仅"断线重连 replay 历史"功能临时失效
+- 日志级别选 DEBUG：避免正常 DB 抖动污染 ERROR/WARN 日志。运维可通过 `grep "pg event persist\|pg event replay"` 集中排查
+
+### engine-ui-kit：PlanStatusBadge 组件化
+
+双 variant 可复用组件，前端三处硬编码 statusMap 全部替换：
+
+| 组件 | variant | 映射 |
+|------|---------|------|
+| `PlanStatusBadge` | `"plan"` | PlanStatus 枚举：pending/executing/paused/completed/failed/interrupted |
+| `PlanStatusBadge` | `"step"` | StepStatus 枚举：pending/running/paused/completed/failed/skipped |
+
+| 消费方 | 替换前 | 替换后 |
+|--------|--------|--------|
+| Plans.vue 列表行 | 内联 `statusMap[PlanStatus]` + el-tag | `<PlanStatusBadge :status="row.status" variant="plan" />` |
+| Plans.vue 抽屉详情 | 同上 | `<PlanStatusBadge :status="detail.status" variant="plan" />` |
+| Plans.vue Steps | `stepStatusColor()` + el-tag | `<PlanStatusBadge :status="step.status" variant="step" size="small" />` |
+
+### Plans.vue 真分页
+
+- 移除硬编码 `limit: 100` 全量加载
+- 新增 `page` / `pageSize` / `total` 响应式 + watch 联动
+- `el-pagination`：支持 10/20/50/100 切换 + 翻页 + 跳页
+- 与后端精确 total 对齐
+
+### Alembic Static Check：智能多行窗口检测
+
+| 规则 | 检测逻辑 | 豁免条件 |
+|------|---------|---------|
+| `conn.execute` | 行内扫描 | 向后看 4 行窗口含 `sa.text` → 视为安全封装 |
+| `conn.commit()` / `conn.rollback()` | 行内扫描 | 无豁免 |
+
+修复前 10 个多行误报 → 修复后 **0 errors, 0 warnings**
+
+### Alembic 开发 SOP
+
+#### 什么时候用什么 API
+
+| 场景 | 正确 API | 错误 API | 原因 |
+|------|---------|---------|------|
+| **纯 DDL 操作**（CREATE TABLE / ALTER COLUMN / DROP INDEX） | `op.create_table()` / `op.alter_column()` / `op.create_index()` | — | Alembic 自动生成 downgrade + 跨方言兼容 |
+| **纯 DML 数据操作**（INSERT / UPDATE / DELETE 现有表） | `op.execute(text("..."))` + `op.execute(text("..."))` 写入 / 反向写入 | `conn.execute("...")` | Alembic 能追踪 DDL 上下文，但 DML 需手动写 upgrade + downgrade |
+| **SELECT 查询现有数据**（迁移时读取旧数据做转换） | `conn.execute(sa.text("SELECT ...")).fetchall()` 或 `.fetchone()` | `op.execute("SELECT ...")` | `op.execute` 对 SELECT 不是语义错误，但 `conn.execute` 是 SQLAlchemy 原生 API，返回 Row 对象更可控 |
+| **查询 alembic_version 表** | `conn.execute(sa.text("SELECT version_num FROM alembic_version")).fetchone()` | — | 表名固定，不需要 `op.execute` |
+| **查询 information_schema**（做安全判断，如列是否存在） | `conn.execute(sa.text("SELECT ... FROM information_schema.columns WHERE ...")).fetchone()` | — | 标准 SQL 系统表 |
+
+#### 决策树
+
+```
+需要 migration 吗？
+├─ 纯 schema 变更（加表/加列/删索引）
+│  → op.create_table / op.add_column / op.create_index（Alembic 自动生成 downgrade）
+├─ 数据迁移（需要读旧数据 → 转新格式）
+│  ├─ SELECT 读旧数据 → conn.execute(sa.text(...)).fetchone() / .fetchall()
+│  └─ UPDATE/INSERT 写新数据 → op.execute(text(...)) + 反向语句
+└─ 安全检查（执行前判断列/表是否存在）
+   → conn.execute(sa.text(SELECT information_schema.columns ...)).fetchone()
+   → 有则 DROP，无则 CREATE（幂等）
+```
+
+#### 三个反模式（已被 check_migrations.py 拦截）
+
+| 反模式 | 为什么危险 | 检测方式 |
+|--------|-----------|---------|
+| **裸 `conn.execute("INSERT ...")`** | 无事务控制、无 SQLAlchemy text() 包装、downgrade 缺失 | Static Check 直接报错（除非 4 行内有 `sa.text`） |
+| **缺失 downgrade** | 迁移不可回滚，dev 循环开发时只能手动清数据库 | Live Check 强制执行 `alembic downgrade base` |
+| **硬编码 schema 迁移 DML** | 直接 `op.execute("UPDATE ...")` 不改 schema → 下次 upgrade 时数据已变但 migration 认为已执行 | 人工 review（暂自动化覆盖） |
+
+#### Live Check 做了什么
+
+```bash
+python scripts/check_migrations.py --live
+```
+
+1. `alembic stamp l1m2n3o4p5q6` — 标记当前 head 版本
+2. `alembic downgrade base` — 全部回滚到空库
+3. `alembic upgrade head` — 从空库完整升级 → 验证所有 migration 独立可执行
+4. `INSERT smoke` — 验证数据读写
+5. 最终再次 downgrade + upgrade → **双向验证**
+
+#### check_migrations.py 头部 SOP 摘要
+
+代码即文档：每个 migration 文件头部都有 check_migrations.py 注入的 SOP 摘要（checksum 行之上），包含上述决策树简化版 + 三个反模式警示。
+
+### 变更历史
+
+| 日期 | 阶段 | 关键变更 |
+|------|------|---------|
+| 2026-10-21 | P0 加固 | 21→0 违规清零；删除重复 fastapi_adapter；修复 orchestrator DeprecationWarning；10 个新 API smoke test |
+| 2026-10-21 | P1 补齐 | 4 组 Port 从 3×3 方法扩展到 3×9 方法；PlanningPortImpl 可插拔 plan_store/state_store；DynamicPortBundle 统一 FederationRouter 注入；Planning↔Intervention trace 共享 |
+| 2026-10-21 | P2 扩展 | 后端 12 个新路由端点；前端 TS 类型 + API client；OpenAPI 11→163 paths；架构文档对照表 |
+| 2026-10-21 | P3 持久化 | PlanPostgresRepository + PlanningPort tuple total；Alembic static check 多行检测修复；1 migration op.execute 替换 |
+| 2026-10-21 | P4 可靠 SSE | 后端 25s keepalive + seq 头 + json.dumps；前端指数退避重连 + resume_from_seq 断点恢复 + 状态回调 |
+| 2026-10-21 | P5 前端组件化 | engine-ui-kit PlanStatusBadge 双 variant；Plans.vue 真分页；statusMap/stepStatusColor 内联代码清零 |

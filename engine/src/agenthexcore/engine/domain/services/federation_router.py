@@ -14,13 +14,14 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-try:
-    from agenthexcore.contracts.observability.metrics import ensure_metrics as _ensure
-    _METRICS_HIST = _ensure_metrics = _ensure()["histograms"].get("federation_router_duration")
-except Exception:
-    _ensure_metrics = None
-    _METRICS_HIST = None
 
+def _get_fed_hist():
+    try:
+        from agenthexcore.contracts.observability.metrics import ensure_metrics as _ensure
+
+        return _ensure()["histograms"].get("federation_router_duration")
+    except Exception:
+        return None
 
 
 @dataclass
@@ -53,8 +54,12 @@ class FederationRouter:
 
     def register(self, endpoint: EngineEndpoint) -> None:
         self._endpoints[endpoint.engine_id] = endpoint
-        self._logger.info("FederationRouter registered engine=%s type=%s at %s",
-                          endpoint.engine_id, endpoint.engine_type, endpoint.base_url)
+        self._logger.info(
+            "FederationRouter registered engine=%s type=%s at %s",
+            endpoint.engine_id,
+            endpoint.engine_type,
+            endpoint.base_url,
+        )
 
     def unregister(self, engine_id: str) -> None:
         self._endpoints.pop(engine_id, None)
@@ -107,7 +112,8 @@ class FederationRouter:
                 return ep
 
         exact_match = [
-            e for e in self._endpoints.values()
+            e
+            for e in self._endpoints.values()
             if e.healthy and (e.engine_type == agent_type or e.engine_type == "general")
         ]
 
@@ -126,11 +132,15 @@ class FederationRouter:
         self._assign(chosen)
         self._logger.info(
             "FederationRouter routed task=%s type=%s → engine=%s url=%s",
-            task_desc, agent_type, chosen.engine_id, chosen.base_url,
+            task_desc,
+            agent_type,
+            chosen.engine_id,
+            chosen.base_url,
         )
-        if _METRICS_HIST is not None:
+        hist = _get_fed_hist()
+        if hist is not None:
             try:
-                _METRICS_HIST.labels(level="L4").observe(time.time() - _t0)
+                hist.labels(level="L4").observe(time.time() - _t0)
             except Exception:
                 pass
         return chosen

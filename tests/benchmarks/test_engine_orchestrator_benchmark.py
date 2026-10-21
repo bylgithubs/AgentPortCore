@@ -10,8 +10,9 @@
 from __future__ import annotations
 
 import asyncio
-import time
 import statistics
+import time
+
 import pytest
 
 
@@ -49,25 +50,27 @@ class TestOrchestratorLatency:
             eval_level="l1",
         )
         min_t, mean_t, max_t = await _time_async(orch.run, req, runs=5)
-        print(f"\n[L1 single run] min={min_t*1000:.1f}ms mean={mean_t*1000:.1f}ms max={max_t*1000:.1f}ms (5 runs)")
-        assert mean_t < 2.0, f"L1 single run 均值 {mean_t*1000:.0f}ms > 2s 阈值"
+        print(
+            f"\n[L1 single run] min={min_t * 1000:.1f}ms mean={mean_t * 1000:.1f}ms max={max_t * 1000:.1f}ms (5 runs)"
+        )
+        assert mean_t < 2.0, f"L1 single run 均值 {mean_t * 1000:.0f}ms > 2s 阈值"
 
 
 class TestQuotaThroughput:
     @pytest.mark.asyncio
     async def test_multi_dimension_check_throughput(self):
-        from agenthexcore.engine.domain.stable.services.core_facade_impl import (
-            _QuotaAdapter,
-            TokenGovernor,
-        )
         from agenthexcore.engine.domain.stable.ports.clock import SystemClock
+        from agenthexcore.engine.domain.stable.services.core_facade_impl import (
+            TokenGovernor,
+            _QuotaAdapter,
+        )
 
         qa = _QuotaAdapter(TokenGovernor(), clock=SystemClock())
-        min_t, mean_t, max_t = await _time_async(
-            qa.check_multi_dimension, "bench-agent", runs=200, tokens=100, calls=1
+        min_t, mean_t, max_t = await _time_async(qa.check_multi_dimension, "bench-agent", runs=200, tokens=100, calls=1)
+        print(
+            f"\n[Quota multi-dim async] min={min_t * 1e6:.0f}μs mean={mean_t * 1e6:.0f}μs max={max_t * 1e6:.0f}μs (200 runs)"
         )
-        print(f"\n[Quota multi-dim async] min={min_t*1e6:.0f}μs mean={mean_t*1e6:.0f}μs max={max_t*1e6:.0f}μs (200 runs)")
-        assert mean_t < 0.01, f"Quota check 均值 {mean_t*1e6:.0f}μs > 10ms 阈值"
+        assert mean_t < 0.01, f"Quota check 均值 {mean_t * 1e6:.0f}μs > 10ms 阈值"
 
 
 class TestCircuitBreakerRecoveryTime:
@@ -102,8 +105,10 @@ class TestWaveReducerThroughput:
             reducer.reduce("metadata", existing["metadata"], new_val["metadata"])
 
         min_t, mean_t, max_t = _time_sync(bench, runs=10000)
-        print(f"\n[WaveReducer per-field] min={min_t*1e6:.2f}μs mean={mean_t*1e6:.2f}μs max={max_t*1e6:.2f}μs (10K runs)")
-        assert mean_t < 0.0001, f"Reducer 均值 {mean_t*1e6:.2f}μs > 100μs 阈值"
+        print(
+            f"\n[WaveReducer per-field] min={min_t * 1e6:.2f}μs mean={mean_t * 1e6:.2f}μs max={max_t * 1e6:.2f}μs (10K runs)"
+        )
+        assert mean_t < 0.0001, f"Reducer 均值 {mean_t * 1e6:.2f}μs > 100μs 阈值"
 
 
 class TestAAIFGovernanceThroughput:
@@ -116,5 +121,5 @@ class TestAAIFGovernanceThroughput:
         ctx = {"owner": "team_x", "description": "调研竞品分析方案", "authorized_agents": ["analyst"]}
 
         min_t, mean_t, max_t = _time_sync(gov.run_all_checks, ctx, "analyst", runs=5000)
-        print(f"\n[AAIF run_all] min={min_t*1e6:.1f}μs mean={mean_t*1e6:.1f}μs max={max_t*1e6:.1f}μs (5K runs)")
-        assert mean_t < 0.0005, f"AAIF 均值 {mean_t*1e6:.1f}μs > 500μs 阈值"
+        print(f"\n[AAIF run_all] min={min_t * 1e6:.1f}μs mean={mean_t * 1e6:.1f}μs max={max_t * 1e6:.1f}μs (5K runs)")
+        assert mean_t < 0.0005, f"AAIF 均值 {mean_t * 1e6:.1f}μs > 500μs 阈值"

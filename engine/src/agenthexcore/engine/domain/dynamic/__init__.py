@@ -4,6 +4,10 @@ from agenthexcore.engine.domain.dynamic.ports.port_groups import (
     PlanningPort,
     SemanticPort,
 )
+from agenthexcore.engine.domain.dynamic.services.circuit_breaker_store import (
+    CircuitBreakerStateStore,
+    get_circuit_breaker_store,
+)
 from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
     CollaborationPortImpl,
     DynamicPortBundle,
@@ -14,10 +18,10 @@ from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
 )
 from agenthexcore.engine.domain.services.blackboard import BlackboardEntry, ExecutionBlackboard
 from agenthexcore.engine.domain.services.bounded_collaboration import (
-    BoundedCollaborator,
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
     BoundedCollaborationResult,
+    BoundedCollaborator,
     CollaborationState,
 )
 from agenthexcore.engine.domain.services.complexity_estimator import ComplexityAssessment, ComplexityEstimator
@@ -28,11 +32,12 @@ from agenthexcore.engine.domain.value_objects.agent_capability import Complexity
 
 __all__ = [
     "BlackboardEntry",
-    "BuildPlanInput",
-    "BoundedCollaborator",
     "BoundedCollaborationConfig",
     "BoundedCollaborationOrchestrator",
     "BoundedCollaborationResult",
+    "BoundedCollaborator",
+    "BuildPlanInput",
+    "CircuitBreakerStateStore",
     "CollaborationPort",
     "CollaborationPortImpl",
     "CollaborationState",
@@ -51,5 +56,6 @@ __all__ = [
     "Replanner",
     "SemanticPort",
     "SemanticPortImpl",
+    "get_circuit_breaker_store",
     "get_dynamic_bundle",
 ]

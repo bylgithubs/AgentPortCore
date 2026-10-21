@@ -26,24 +26,51 @@ class DatabaseManager:
     def __init__(self) -> None:
         self._engine = None
         self._session_factory: async_sessionmaker[AsyncSession] | None = None
-        self._lock = asyncio.Lock()
+        self._lock: asyncio.Lock | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def ensure_initialized(self) -> None:
+        current_loop = asyncio.get_running_loop()
+        if self._engine is not None and self._loop is not None and current_loop is not self._loop:
+            from loguru import logger as _logger
+
+            _logger.debug("Engine bound to a different event loop — recreating")
+            self._engine = None
+            self._session_factory = None
+            self._lock = None
+            self._loop = None
         if self._engine is not None:
             return
+        if self._lock is None:
+            self._lock = asyncio.Lock()
         async with self._lock:
             if self._engine is not None:
                 return
-            settings = get_settings()
-            self._engine = create_async_engine(
-                settings.database_url,
-                pool_size=settings.database_pool_size,
-                max_overflow=settings.database_max_overflow,
-                pool_pre_ping=settings.database_pool_pre_ping,
-                pool_recycle=settings.database_pool_recycle_seconds,
-                echo=False,
-            )
-            statement_timeout_ms = settings.database_statement_timeout_ms
+            import os as _os
+
+            _url_from_env = _os.environ.get("DATABASE_URL", "")
+            if _url_from_env:
+                url = _url_from_env
+            else:
+                url = get_settings().database_url
+            is_sqlite = url.startswith("sqlite")
+            engine_kwargs: dict[str, object] = {"echo": False}
+            if not is_sqlite:
+                settings = get_settings()
+                engine_kwargs.update(
+                    {
+                        "pool_size": settings.database_pool_size,
+                        "max_overflow": settings.database_max_overflow,
+                        "pool_pre_ping": settings.database_pool_pre_ping,
+                        "pool_recycle": settings.database_pool_recycle_seconds,
+                    }
+                )
+            self._engine = create_async_engine(url, **engine_kwargs)
+            statement_timeout_ms = 30000
+            try:
+                statement_timeout_ms = get_settings().database_statement_timeout_ms
+            except Exception:
+                pass
 
             @event.listens_for(self._engine.sync_engine, "connect")
             def _set_statement_timeout(dbapi_connection, connection_record):
@@ -59,6 +86,7 @@ class DatabaseManager:
                 class_=AsyncSession,
                 expire_on_commit=False,
             )
+            self._loop = asyncio.get_running_loop()
 
             try:
                 import agenthexcore.engine.infrastructure.postgres.models
@@ -75,13 +103,15 @@ class DatabaseManager:
                         "engine/src/agenthexcore/engine/infrastructure/postgres/migrations",
                     )
                     _alembic_cfg.set_main_option("prepend_sys_path", ".")
-                    _sync_url = settings.database_url.replace("+asyncpg", "+psycopg")
+                    _alembic_cfg.set_main_option("path_separator", "os")
+                    _sync_url = url.replace("+asyncpg", "+psycopg")
                     _alembic_cfg.set_main_option("sqlalchemy.url", _sync_url)
 
-                    def _run_alembic():
+                    def _run_alembic() -> None:
                         _alembic_cmd.upgrade(_alembic_cfg, "head")
 
-                    await self._engine.run_sync(lambda _: _run_alembic())
+                    loop = asyncio.get_event_loop()
+                    await loop.run_in_executor(None, _run_alembic)
                     _logger.info("Schema migrated via Alembic upgrade head")
                     migrated = True
                 except Exception as _alembic_exc:

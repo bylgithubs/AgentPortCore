@@ -12,6 +12,7 @@ LangGraph 1.2 StateGraph Wave 级并行：
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Annotated, Any, TypedDict
 
@@ -21,6 +22,7 @@ from agenthexcore.engine.domain.dynamic.ports.port_groups import (
     PlanningPort,
     SemanticPort,
 )
+from agenthexcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
 from agenthexcore.engine.domain.services.blackboard import ExecutionBlackboard
 from agenthexcore.engine.domain.services.bounded_collaboration import BoundedCollaborationOrchestrator
 from agenthexcore.engine.domain.services.complexity_estimator import ComplexityEstimator
@@ -28,6 +30,7 @@ from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
 from agenthexcore.engine.domain.services.evaluation_framework import HumanReviewQueue, eval_engine
 from agenthexcore.engine.domain.services.federation_router import FederationRouter
 from agenthexcore.engine.domain.services.replanner import Replanner
+from loguru import logger
 
 
 def _merge_dict_reducer(a: dict | None, b: dict | None) -> dict:
@@ -72,37 +75,43 @@ def _build_wave_parallel_state_graph(dag_plan: Any, checkpointer: Any = None):
             while attempts <= MAX_RETRIES:
                 attempts += 1
                 try:
-                    trace_entries.append({
-                        "node_id": node_id,
-                        "wave": wave,
-                        "attempt": attempts,
-                        "timestamp": start,
-                        "event": "start",
-                    })
+                    trace_entries.append(
+                        {
+                            "node_id": node_id,
+                            "wave": wave,
+                            "attempt": attempts,
+                            "timestamp": start,
+                            "event": "start",
+                        }
+                    )
                     results[node_id] = {
                         "status": "completed",
                         "node_id": node_id,
                         "wave": wave,
                         "attempts": attempts,
                     }
-                    trace_entries.append({
-                        "node_id": node_id,
-                        "wave": wave,
-                        "attempt": attempts,
-                        "duration_ms": round((time.time() - start) * 1000, 2),
-                        "event": "complete",
-                    })
+                    trace_entries.append(
+                        {
+                            "node_id": node_id,
+                            "wave": wave,
+                            "attempt": attempts,
+                            "duration_ms": round((time.time() - start) * 1000, 2),
+                            "event": "complete",
+                        }
+                    )
                     last_error = None
                     break
                 except Exception as exc:
                     last_error = str(exc)
-                    trace_entries.append({
-                        "node_id": node_id,
-                        "wave": wave,
-                        "attempt": attempts,
-                        "error": last_error,
-                        "event": "retry" if attempts <= MAX_RETRIES else "failed",
-                    })
+                    trace_entries.append(
+                        {
+                            "node_id": node_id,
+                            "wave": wave,
+                            "attempt": attempts,
+                            "error": last_error,
+                            "event": "retry" if attempts <= MAX_RETRIES else "failed",
+                        }
+                    )
                     if attempts > MAX_RETRIES:
                         results[node_id] = {
                             "status": "failed",
@@ -113,6 +122,7 @@ def _build_wave_parallel_state_graph(dag_plan: Any, checkpointer: Any = None):
                         }
 
             return {"step_results": results, "execution_trace": trace_entries}
+
         return _executor
 
     if waves:
@@ -145,38 +155,127 @@ def _to_langgraph_initial_state(dag_plan: Any) -> dict[str, Any]:
     nodes = []
     if hasattr(dag_plan, "nodes"):
         for n in dag_plan.nodes:
-            nodes.append({
-                "node_id": getattr(n, "node_id", "unknown"),
-                "agent_slug": getattr(n, "agent_slug", "?"),
-                "depends_on": getattr(n, "depends_on", []),
-            })
+            nodes.append(
+                {
+                    "node_id": getattr(n, "node_id", "unknown"),
+                    "agent_slug": getattr(n, "agent_slug", "?"),
+                    "depends_on": getattr(n, "depends_on", []),
+                }
+            )
     return {"dag_nodes": nodes, "step_results": {}, "execution_trace": [], "current_wave": 0}
 
 
-try:
-    from agenthexcore.contracts.observability.metrics import ensure_metrics as _cb_em
-    _CB_METRICS = _cb_em()
-    _CB_STATE_CNTR = _CB_METRICS["counters"].get("circuit_breaker_state")
-    _CB_FAIL_CNTR = _CB_METRICS["counters"].get("circuit_breaker_failures_total")
-except Exception:
-    _CB_STATE_CNTR = None
-    _CB_FAIL_CNTR = None
+def _get_cb_metrics():
+    try:
+        from agenthexcore.contracts.observability.metrics import ensure_metrics as _cb_em
+
+        _m = _cb_em()
+        return (
+            _m["counters"].get("circuit_breaker_state"),
+            _m["counters"].get("circuit_breaker_failures_total"),
+        )
+    except Exception:
+        return None, None
 
 
 def _cb_emit_state(level_key: str, new_state: str) -> None:
-    if _CB_STATE_CNTR is not None:
+    counter, _ = _get_cb_metrics()
+    if counter is not None:
         try:
-            _CB_STATE_CNTR.labels(level=level_key, state=new_state).inc()
+            counter.labels(level=level_key, state=new_state).inc()
         except Exception:
             pass
 
 
 def _cb_emit_failure(level_key: str) -> None:
-    if _CB_FAIL_CNTR is not None:
+    _, counter = _get_cb_metrics()
+    if counter is not None:
         try:
-            _CB_FAIL_CNTR.labels(level=level_key).inc()
+            counter.labels(level=level_key).inc()
         except Exception:
             pass
+
+
+class _DictKV:
+    """轻量级 KV 存储 — 默认实现，接口兼容 LangGraph checkpointer 的 get/put 语义。"""
+
+    def __init__(self) -> None:
+        self._d: dict[str, Any] = {}
+
+    def get(self, key: str) -> Any:
+        return self._d.get(key)
+
+    def set(self, key: str, value: Any) -> None:
+        self._d[key] = value
+
+    def delete(self, key: str) -> None:
+        self._d.pop(key, None)
+
+    def snapshot(self) -> dict[str, Any]:
+        return dict(self._d)
+
+
+def _wrap_kv_backend(backend: Any) -> _DictKV:
+    """backend 默认 None → _DictKV; 用户传入自有 KV → 原样使用。
+
+    LangGraph CheckpointSaver (put + get_tuple) 不自动包装 — LangGraph saver 存的是 Graph State,
+    不适合 Domain 任意 KV 存储。若需 LangGraph saver 集成, 请显式使用 LangGraphSaverKV 包装。
+    """
+    if backend is None:
+        return _DictKV()
+    return backend
+
+
+class LangGraphSaverKV:
+    """LangGraph CheckpointSaver 适配器 — 高级用户显式使用。
+
+    核心洞察: channel_values 是 LangGraph Graph State 内部专用(会被 put 覆盖),
+    而 metadata 字段会被原样持久化 — 用 metadata 做 Domain KV 存储桥接层。
+
+    适配 MemorySaver / PostgresSaver / AsyncPostgresSaver / SqliteSaver 全部类型,
+    生产场景推荐 PostgresSaver (thread 级唯一键, 多节点安全)。
+    """
+
+    METADATA_KEY = "__domain_value__"
+
+    def __init__(self, saver: Any, thread_id_prefix: str = "domain-") -> None:
+        self._saver = saver
+        self._prefix = thread_id_prefix
+
+    def _to_config(self, key: str) -> dict:
+        return {
+            "configurable": {
+                "thread_id": f"{self._prefix}{key}",
+                "checkpoint_ns": "",
+                "checkpoint_id": None,
+            }
+        }
+
+    def get(self, key: str) -> Any:
+        try:
+            ct = self._saver.get_tuple(self._to_config(key))
+            if ct is None:
+                return None
+            md = ct.metadata or {}
+            return md.get(self.METADATA_KEY)
+        except Exception:
+            return None
+
+    def set(self, key: str, value: Any) -> None:
+        from langgraph.checkpoint.base import empty_checkpoint
+
+        ckpt = empty_checkpoint()
+        self._saver.put(self._to_config(key), ckpt, {self.METADATA_KEY: value}, {})
+
+    def delete(self, key: str) -> None:
+        if hasattr(self._saver, "delete_thread"):
+            try:
+                self._saver.delete_thread(self._to_config(key)["configurable"]["thread_id"])
+            except Exception:
+                pass
+
+    def snapshot(self) -> dict[str, Any]:
+        return {}
 
 
 class PlanningPortImpl(PlanningPort):
@@ -186,15 +285,79 @@ class PlanningPortImpl(PlanningPort):
         replanner: Replanner | None = None,
         checkpointer: Any = None,
         complexity_estimator: ComplexityEstimator | None = None,
+        plan_store_backend: Any = None,
+        state_store_backend: Any = None,
+        redis_url: str | None = None,
+        postgres_url: str | None = None,
     ) -> None:
         self._builder = plan_builder or DagPlanBuilder()
         self._replanner = replanner or Replanner()
         self._estimator = complexity_estimator or ComplexityEstimator()
         self._compiled_graphs: dict[str, tuple[Any, Any]] = {}
+        self._plan_store = _wrap_kv_backend(plan_store_backend)
+        self._state_store = _wrap_kv_backend(state_store_backend)
+        self._traces: dict[str, dict[str, Any]] = {}
         if checkpointer is None:
             from langgraph.checkpoint.memory import MemorySaver
+
             checkpointer = MemorySaver()
         self._checkpointer = checkpointer
+        self._plan_locks: dict[str, threading.Lock] = {}
+        self._redis = None
+        if redis_url:
+            try:
+                import redis
+
+                r = redis.Redis.from_url(redis_url, decode_responses=True)
+                r.ping()
+                self._redis = r
+            except Exception:
+                self._redis = None
+        self._pg_repo = None
+        if postgres_url:
+            try:
+                from agenthexcore.engine.infrastructure.postgres.plan_repository import PlanPostgresRepository
+
+                self._pg_repo = PlanPostgresRepository(postgres_url)
+            except Exception as exc:
+                logger.debug(f"PlanningPortImpl: Postgres plan repo init failed ({exc})")
+
+    def _try_publish_event(self, plan_id: str, event_type: str, payload: dict[str, Any]) -> None:
+        try:
+            from agenthexcore.engine.application.deps import event_bus
+            from agenthexcore.engine.infrastructure.asyncio_utils import safe_create_task
+
+            safe_create_task(
+                event_bus.publish(plan_id, event_type, payload),
+                name=f"plan_event:{plan_id}:{event_type}",
+            )
+        except Exception:
+            pass
+
+    def _get_plan_lock(self, plan_id: str) -> threading.Lock:
+        if plan_id not in self._plan_locks:
+            self._plan_locks[plan_id] = threading.Lock()
+        return self._plan_locks[plan_id]
+
+    def _acquire_redis_lock(self, plan_id: str, ttl: float = 10.0) -> str | None:
+        if self._redis is None:
+            return None
+        import uuid
+
+        token = uuid.uuid4().hex
+        key = f"plan:lock:{plan_id}"
+        ok = self._redis.set(key, token, nx=True, ex=int(ttl))
+        return token if ok else None
+
+    def _release_redis_lock(self, plan_id: str, token: str) -> None:
+        if self._redis is None or token is None:
+            return
+        key = f"plan:lock:{plan_id}"
+        script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+        try:
+            self._redis.eval(script, 1, key, token)
+        except Exception:
+            pass
 
     async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any:
         from agenthexcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel
@@ -212,6 +375,93 @@ class PlanningPortImpl(PlanningPort):
         compiled = _build_wave_parallel_state_graph(dag_plan, checkpointer=self._checkpointer)
         self._compiled_graphs[intent] = (dag_plan, compiled)
         return dag_plan
+
+    # ── PlanEntity ↔ DagPlan / step_results 同步 ──────────────────
+
+    def _build_plan_entity_from_dag(self, plan_id: str, dag_plan: Any) -> PlanEntity:
+        existing = self._load_plan(plan_id)
+        if existing.step_count > 0:
+            return existing
+
+        dag_nodes = getattr(dag_plan, "nodes", [])
+        waves = getattr(dag_plan, "waves", [])
+
+        step_status_map: dict[str, StepStatus] = {}
+        wave_of: dict[str, int] = {}
+        for wi, wave in enumerate(waves):
+            for nid in wave:
+                wave_of[nid] = wi
+
+        for node in dag_nodes:
+            nid = getattr(node, "node_id", str(id(node)))
+            wave = wave_of.get(nid, 0)
+            step_status_map[nid] = StepStatus(getattr(node, "status", "pending") or "pending")
+
+        steps: list[PlanStep] = []
+        for node in dag_nodes:
+            nid = getattr(node, "node_id", str(id(node)))
+            steps.append(
+                PlanStep(
+                    step_id=nid,
+                    agent=getattr(node, "agent_slug", None),
+                    description=getattr(node, "description", None),
+                    status=step_status_map.get(nid, StepStatus.PENDING),
+                    depends_on=list(getattr(node, "depends_on", [])),
+                    result=getattr(node, "result", None),
+                    error=getattr(node, "error", None),
+                    latency_ms=getattr(node, "latency_ms", None),
+                    wave=wave_of.get(nid, 0),
+                )
+            )
+
+        verify_id = getattr(getattr(dag_plan, "verify_node", None), "node_id", None)
+
+        return PlanEntity(
+            plan_id=plan_id,
+            steps=steps,
+            waves=[list(w) for w in waves],
+            plan_type=getattr(dag_plan, "plan_type", "dag"),
+            complexity_level=getattr(dag_plan, "complexity_level", "L2"),
+            verify_step_id=verify_id,
+        )
+
+    def _sync_from_execution(
+        self,
+        plan_id: str,
+        dag_plan: Any,
+        step_results: dict[str, Any],
+        failed_nodes: list[str],
+    ) -> PlanEntity:
+        entity = self._build_plan_entity_from_dag(plan_id, dag_plan)
+
+        for step_id, result in step_results.items():
+            if not isinstance(result, dict):
+                continue
+            raw_status = result.get("status", "completed")
+            try:
+                status = StepStatus(raw_status)
+            except ValueError:
+                status = StepStatus.COMPLETED
+            entity.mark_step(
+                step_id,
+                status,
+                result=result if raw_status == "completed" else None,
+                error=result.get("error") if raw_status == "failed" else None,
+            )
+
+        for nid in failed_nodes:
+            entity.mark_step(nid, StepStatus.FAILED, error=step_results.get(nid, {}).get("error"))
+
+        if failed_nodes:
+            entity.status = PlanStatus.FAILED
+        elif len(step_results) >= entity.step_count:
+            entity.status = PlanStatus.COMPLETED
+        else:
+            entity.status = PlanStatus.EXECUTING
+
+        self._save_plan(plan_id, entity)
+        self.set_plan_state(plan_id, entity.status.value)
+        return entity
 
     async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]:
         from agenthexcore.engine.domain.entities.dag_session import DagSession
@@ -235,6 +485,11 @@ class PlanningPortImpl(PlanningPort):
         step_results = result.get("step_results", {})
         failed_nodes = [nid for nid, v in step_results.items() if isinstance(v, dict) and v.get("status") == "failed"]
 
+        try:
+            self._sync_from_execution(thread_id, dag_plan, step_results, failed_nodes)
+        except Exception as _exc:
+            logger.debug(f"plan-entity sync skipped (initial): {_exc}")
+
         replan_info: dict[str, Any] | None = None
         if failed_nodes and hasattr(dag_plan, "nodes"):
             dag_session = DagSession(dag_thread_id=thread_id, dag_plan=dag_plan)
@@ -256,7 +511,14 @@ class PlanningPortImpl(PlanningPort):
                 waves_info = getattr(new_plan, "waves", [])
                 trace = result.get("execution_trace", [])
                 step_results = result.get("step_results", {})
-                failed_nodes = [nid for nid, v in step_results.items() if isinstance(v, dict) and v.get("status") == "failed"]
+                failed_nodes = [
+                    nid for nid, v in step_results.items() if isinstance(v, dict) and v.get("status") == "failed"
+                ]
+
+                try:
+                    self._sync_from_execution(thread_id, dag_plan, step_results, failed_nodes)
+                except Exception as _exc:
+                    logger.debug(f"plan-entity sync skipped (replan): {_exc}")
 
         exec_trace = {
             "total_duration_ms": total_ms,
@@ -269,6 +531,8 @@ class PlanningPortImpl(PlanningPort):
             "replanned": replan_info,
         }
 
+        self._traces[thread_id] = exec_trace
+
         return {
             "plan_type": "langgraph_wave_parallel",
             "waves_count": len(waves_info),
@@ -280,6 +544,169 @@ class PlanningPortImpl(PlanningPort):
 
     async def replan(self, session_id: str, failed_node_id: str, reason: str) -> Any:
         return self._replanner.replan(session_id, failed_node_id, reason)
+
+    # ── PlanEntity 序列化层 ──────────────────────────────────────
+
+    def _load_plan(self, plan_id: str) -> PlanEntity:
+        raw = self._plan_store.get(plan_id)
+        if raw is None:
+            return PlanEntity(plan_id=plan_id)
+        if isinstance(raw, PlanEntity):
+            return raw
+        if isinstance(raw, dict) and "steps" in raw:
+            return PlanEntity.from_bare_dict(raw)
+        return PlanEntity(plan_id=plan_id)
+
+    def _save_plan(self, plan_id: str, entity: PlanEntity) -> None:
+        entity.plan_id = plan_id
+        bare = entity.to_bare_dict()
+        self._plan_store.set(plan_id, bare)
+        if self._pg_repo is not None:
+            try:
+                self._pg_repo.upsert_plan(plan_id, bare)
+            except Exception as exc:
+                logger.debug(f"PlanningPortImpl._save_plan: PG upsert failed ({exc})")
+
+    # ── Planning Port 方法 ───────────────────────────────────────
+
+    def get_plan_state(self, plan_id: str) -> str:
+        return self._state_store.get(plan_id) or PlanStatus.PENDING.value
+
+    def set_plan_state(self, plan_id: str, state: str) -> None:
+        valid = [s.value for s in PlanStatus]
+        state_val = state if state in valid else PlanStatus.PENDING.value
+        self._state_store.set(plan_id, state_val)
+        entity = self._load_plan(plan_id)
+        entity.status = PlanStatus(state_val)
+        self._save_plan(plan_id, entity)
+        self._try_publish_event(plan_id, "plan_status_changed", {"plan_id": plan_id, "status": state_val})
+
+    def insert_step(self, plan_id: str, step: dict[str, Any], after_step_id: str | None = None) -> str:
+        rtoken = self._acquire_redis_lock(plan_id)
+        lk = self._get_plan_lock(plan_id)
+        lk.acquire()
+        try:
+            entity = self._load_plan(plan_id)
+            explicit_id = step.get("step_id")
+            if explicit_id and explicit_id not in entity.step_ids:
+                new_id = explicit_id
+            else:
+                used = {s.step_id for s in entity.steps}
+                n = entity.step_count + 1
+                while f"step_{n}" in used:
+                    n += 1
+                new_id = explicit_id or f"step_{n}"
+            step = {**step, "step_id": new_id}
+            entity.insert_step(step, after_step_id)
+            self._save_plan(plan_id, entity)
+            self._try_publish_event(plan_id, "step_inserted", {"plan_id": plan_id, "step_id": new_id, "step": step})
+            return new_id
+        finally:
+            lk.release()
+            self._release_redis_lock(plan_id, rtoken)
+
+    def delete_step(self, plan_id: str, step_id: str) -> bool:
+        rtoken = self._acquire_redis_lock(plan_id)
+        lk = self._get_plan_lock(plan_id)
+        lk.acquire()
+        try:
+            entity = self._load_plan(plan_id)
+            ok = entity.delete_step(step_id)
+            if ok:
+                self._save_plan(plan_id, entity)
+                self._try_publish_event(plan_id, "step_deleted", {"plan_id": plan_id, "step_id": step_id})
+            return ok
+        finally:
+            lk.release()
+            self._release_redis_lock(plan_id, rtoken)
+
+    def reorder_steps(self, plan_id: str, new_order: list[str]) -> None:
+        rtoken = self._acquire_redis_lock(plan_id)
+        lk = self._get_plan_lock(plan_id)
+        lk.acquire()
+        try:
+            entity = self._load_plan(plan_id)
+            entity.reorder_steps(new_order)
+            self._save_plan(plan_id, entity)
+            self._try_publish_event(plan_id, "steps_reordered", {"plan_id": plan_id, "order": new_order})
+        finally:
+            lk.release()
+            self._release_redis_lock(plan_id, rtoken)
+
+    def replace_step(self, plan_id: str, step_id: str, new_step: dict[str, Any]) -> bool:
+        rtoken = self._acquire_redis_lock(plan_id)
+        lk = self._get_plan_lock(plan_id)
+        lk.acquire()
+        try:
+            entity = self._load_plan(plan_id)
+            ok = entity.replace_step(step_id, new_step)
+            if ok:
+                self._save_plan(plan_id, entity)
+                self._try_publish_event(
+                    plan_id, "step_replaced", {"plan_id": plan_id, "step_id": step_id, "new_step": new_step}
+                )
+            return ok
+        finally:
+            lk.release()
+            self._release_redis_lock(plan_id, rtoken)
+
+    def cleanup(self, plan_id: str, thread_id: str | None = None) -> None:
+        self._plan_store.delete(plan_id)
+        self._state_store.delete(plan_id)
+        self._traces.pop(plan_id, None)
+        self._compiled_graphs.pop(plan_id, None)
+        self._plan_locks.pop(plan_id, None)
+        if self._pg_repo is not None:
+            try:
+                self._pg_repo.delete_plan(plan_id)
+            except Exception as exc:
+                logger.debug(f"cleanup: PG delete failed ({exc})")
+        if thread_id and self._checkpointer is not None:
+            try:
+                if hasattr(self._checkpointer, "adelete_thread"):
+                    import asyncio
+
+                    asyncio.get_event_loop().create_task(self._checkpointer.adelete_thread(thread_id))
+                elif hasattr(self._checkpointer, "delete_thread"):
+                    self._checkpointer.delete_thread(thread_id)
+            except Exception as exc:
+                logger.debug(f"cleanup: checkpoint thread delete failed ({exc})")
+        self._try_publish_event(plan_id, "plan_cleaned", {"plan_id": plan_id})
+
+    def list_plans(
+        self,
+        status: str | None = None,
+        complexity: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        if self._pg_repo is not None:
+            return self._pg_repo.list_plans(status=status, complexity=complexity, limit=limit, offset=offset)
+        all_rows: list[dict[str, Any]] = []
+        for plan_id in sorted(self._plan_store.keys()):
+            entity = self._plan_store.get(plan_id)
+            if entity is None:
+                continue
+            if status is not None and entity.status != status:
+                continue
+            bare = entity.to_bare_dict()
+            bare["plan_id"] = plan_id
+            bare["n_steps"] = entity.step_count
+            all_rows.append(bare)
+        total = len(all_rows)
+        return all_rows[offset : offset + limit], total
+
+    def get_plan_detail(self, plan_id: str) -> dict[str, Any] | None:
+        if self._pg_repo is not None:
+            detail = self._pg_repo.get_plan_detail(plan_id)
+            if detail is not None:
+                return detail
+        entity = self._plan_store.get(plan_id)
+        if entity is None:
+            return None
+        bare = entity.to_bare_dict()
+        bare["plan_id"] = plan_id
+        return bare
 
 
 class CollaborationPortImpl(CollaborationPort):
@@ -310,6 +737,18 @@ class CollaborationPortImpl(CollaborationPort):
         total_weight = sum(weights.values()) or 1.0
         score_sum = sum(weights.get(str(i), 0.0) * float(p.get("score", 0.0)) for i, p in enumerate(proposals))
         return score_sum / total_weight
+
+    def get_shared_context(self, run_id: str, key: str | None = None, default: Any = None) -> Any:
+        if key is None:
+            return self._blackboard.read_all(run_id=run_id)
+        return self._blackboard.read(run_id=run_id, key=key, default=default)
+
+    def write_shared_context(
+        self, run_id: str, key: str, value: Any, writer: str, expected_version: int | None = None
+    ) -> bool:
+        return self._blackboard.write(
+            run_id=run_id, key=key, value=value, writer=writer, expected_version=expected_version
+        )
 
 
 class SemanticPortImpl(SemanticPort):
@@ -394,6 +833,7 @@ class InterventionPortImpl(InterventionPort):
         self._cb_failures: dict[str, int] = {}
         self._cb_open_until: dict[str, float] = {}
         self._cb_probes_open: dict[str, bool] = {}
+        self._traces: dict[str, dict[str, Any]] = {}
 
     def _cb_state(self, level_key: str) -> str:
         now = time.time()
@@ -487,7 +927,9 @@ class InterventionPortImpl(InterventionPort):
 
     async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]:
         run_id = f"port_eval_{abs(hash(str(output))) % 10**8}"
-        result_str = str(output) if not isinstance(output, dict) else output.get("result", output.get("output", str(output)))
+        result_str = (
+            str(output) if not isinstance(output, dict) else output.get("result", output.get("output", str(output)))
+        )
         query = output.get("query", "") if isinstance(output, dict) else ""
         if not query:
             query = "port_intervention_eval"
@@ -499,12 +941,14 @@ class InterventionPortImpl(InterventionPort):
         response: dict[str, Any] = {"level": level}
 
         if not self._cb_allow(level_key):
-            response.update({
-                "score": 0.5,
-                "status": "circuit_open",
-                "degraded_to": "l1_rules",
-                "fallback": True,
-            })
+            response.update(
+                {
+                    "score": 0.5,
+                    "status": "circuit_open",
+                    "degraded_to": "l1_rules",
+                    "fallback": True,
+                }
+            )
         else:
             try:
                 results = await asyncio.wait_for(
@@ -518,16 +962,18 @@ class InterventionPortImpl(InterventionPort):
                 )
                 overall_pass = all(r.passed for r in results) if results else True
                 avg_score = sum(r.quality_score for r in results) / len(results) if results else 0.5
-                response.update({
-                    "score": round(avg_score, 3),
-                    "status": "pass" if overall_pass else "fail",
-                    "details": [
-                        {"level": str(r.level), "passed": r.passed, "score": r.quality_score, "mode": r.judge_mode}
-                        for r in results
-                    ],
-                })
+                response.update(
+                    {
+                        "score": round(avg_score, 3),
+                        "status": "pass" if overall_pass else "fail",
+                        "details": [
+                            {"level": str(r.level), "passed": r.passed, "score": r.quality_score, "mode": r.judge_mode}
+                            for r in results
+                        ],
+                    }
+                )
                 self._cb_reset(level_key)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self._cb_record_failure(level_key)
                 response.update({"score": 0.5, "status": "timeout", "fallback": True, "timeout_s": self._eval_timeout})
             except Exception:
@@ -551,9 +997,24 @@ class InterventionPortImpl(InterventionPort):
 
         return response
 
+    def get_execution_trace(self, session_id: str) -> dict[str, Any]:
+        return self._traces.get(session_id, {})
+
+    def rollback(self, plan_id: str, checkpoint: str) -> bool:
+        traces_for_plan = {sid: t for sid, t in self._traces.items() if sid.startswith(plan_id)}
+        if not traces_for_plan:
+            return False
+        for sid in traces_for_plan:
+            del self._traces[sid]
+        return True
+
 
 class DynamicPortBundle:
-    """动态域 4 组 Port 聚合容器 — 稳定域 CoreFacade 的动态域配对。"""
+    """动态域 4 组 Port 聚合容器 — 稳定域 CoreFacade 的动态域配对。
+
+    统一注入 FederationRouter 实例，消除 CollaborationPortImpl 和
+    SemanticPortImpl 各自 new 一个 Router 的隐式耦合。
+    """
 
     def __init__(
         self,
@@ -561,11 +1022,20 @@ class DynamicPortBundle:
         collaboration: CollaborationPort | None = None,
         semantic: SemanticPort | None = None,
         intervention: InterventionPort | None = None,
+        federation_router: FederationRouter | None = None,
     ) -> None:
+        self._federation_router = federation_router or FederationRouter()
         self.planning = planning or PlanningPortImpl()
-        self.collaboration = collaboration or CollaborationPortImpl()
-        self.semantic = semantic or SemanticPortImpl()
+        self.collaboration = collaboration or CollaborationPortImpl(
+            federation_router=self._federation_router,
+        )
+        self.semantic = semantic or SemanticPortImpl(
+            federation_router=self._federation_router,
+        )
         self.intervention = intervention or InterventionPortImpl()
+        shared_traces = getattr(self.planning, "_traces", None)
+        if shared_traces is not None and hasattr(self.intervention, "_traces"):
+            self.intervention._traces = shared_traces
 
 
 _dynamic_bundle_singleton: DynamicPortBundle | None = None
@@ -579,10 +1049,10 @@ def get_dynamic_bundle() -> DynamicPortBundle:
 
 
 __all__ = [
+    "CollaborationPortImpl",
     "DynamicPortBundle",
     "InterventionPortImpl",
     "PlanningPortImpl",
-    "CollaborationPortImpl",
     "SemanticPortImpl",
     "get_dynamic_bundle",
 ]

@@ -80,8 +80,8 @@ def init_deps() -> None:
             return
 
         from agenthexcore.engine.agents.registry import agent_registry as _unified_agent_registry
-        from agenthexcore.engine.config.settings import get_settings as _get_settings
         from agenthexcore.engine.application.runtime_config import set_runtime_config as _set_runtime_config
+        from agenthexcore.engine.config.settings import get_settings as _get_settings
         from agenthexcore.engine.infrastructure import PostgresRunRepository, get_llm_gateway
         from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _inf_scheduler
         from agenthexcore.engine.infrastructure.embeddings.adapter import get_embeddings_adapter
@@ -97,7 +97,9 @@ def init_deps() -> None:
         from agenthexcore.engine.infrastructure.postgres.database import db_manager as _inf_db_manager
         from agenthexcore.engine.infrastructure.postgres.lease_manager import WORKER_ID
         from agenthexcore.engine.infrastructure.postgres.lease_manager_adapter import PostgresLeaseManager
-        from agenthexcore.engine.infrastructure.postgres.manifest_repository_adapter import PostgresAgentManifestRepository
+        from agenthexcore.engine.infrastructure.postgres.manifest_repository_adapter import (
+            PostgresAgentManifestRepository,
+        )
         from agenthexcore.engine.infrastructure.postgres.message_repository import (
             PostgresConversationRepository,
             PostgresMessageRepository,
@@ -291,4 +293,6 @@ def __getattr__(name: str) -> Any:
     }
     if name in mapping and mapping[name] is not None:
         return mapping[name]
-    raise AttributeError(f"module 'agenthexcore.application.deps' has no attribute {name!r} — did you call init_deps()?")
+    raise AttributeError(
+        f"module 'agenthexcore.application.deps' has no attribute {name!r} — did you call init_deps()?"
+    )

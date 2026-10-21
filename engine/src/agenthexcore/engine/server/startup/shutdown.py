@@ -4,35 +4,56 @@ from loguru import logger
 
 
 async def shutdown_all() -> None:
-    from agenthexcore.engine.domain.stable import agent_market
-    from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler
-    from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
-    from agenthexcore.engine.infrastructure.postgres.database import db_manager
-
     try:
+        from agenthexcore.engine.domain.stable import agent_market
+
         await agent_market.shutdown()
+    except ImportError:
+        pass
     except Exception as exc:
         logger.debug(f"agent_market shutdown error: {exc}")
 
-    await scheduler.stop()
+    try:
+        from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler
+
+        await scheduler.stop()
+    except ImportError:
+        pass
+    except Exception as exc:
+        logger.debug(f"scheduler stop error: {exc}")
 
     try:
         from agenthexcore.engine.infrastructure.federation import p2p_router as p2p
 
         await p2p.stop()
-    except Exception as exc:
-        logger.debug(f"P2P router stop error: {exc}")
     except ImportError:
         pass
+    except Exception as exc:
+        logger.debug(f"P2P router stop error: {exc}")
 
     try:
         from agenthexcore.engine.infrastructure.federation import gateway as federation_gw
 
         await federation_gw.stop()
-    except Exception as exc:
-        logger.debug(f"Federation gateway stop error: {exc}")
     except ImportError:
         pass
+    except Exception as exc:
+        logger.debug(f"Federation gateway stop error: {exc}")
 
-    tracer.flush()
-    await db_manager.close()
+    try:
+        from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+        tracer.flush()
+    except ImportError:
+        pass
+    except Exception as exc:
+        logger.debug(f"tracer flush error: {exc}")
+
+    try:
+        from agenthexcore.engine.infrastructure.postgres.database import db_manager
+
+        await db_manager.close()
+    except ImportError:
+        pass
+    except Exception as exc:
+        logger.debug(f"db_manager close error: {exc}")

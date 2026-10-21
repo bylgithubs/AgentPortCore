@@ -11,8 +11,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
 from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 
 @dataclass
@@ -32,36 +32,43 @@ class GovernanceResult:
 
 
 class AAIFGovernancePort(Protocol):
-    def check_data_sovereignty(
-        self, run_context: dict[str, Any], agent_role: str
-    ) -> GovernanceResult: ...
+    def check_data_sovereignty(self, run_context: dict[str, Any], agent_role: str) -> GovernanceResult: ...
 
-    def check_bias(
-        self, subtask_description: str, agent_role: str
-    ) -> GovernanceResult: ...
+    def check_bias(self, subtask_description: str, agent_role: str) -> GovernanceResult: ...
 
     def check_privacy_isolation(
         self, pii_fields: list[str], agent_role: str, agent_permissions: list[str]
     ) -> GovernanceResult: ...
 
-    def check_compliance(
-        self, tool_name: str, tool_args: dict[str, Any], allowlist: list[str]
-    ) -> GovernanceResult: ...
+    def check_compliance(self, tool_name: str, tool_args: dict[str, Any], allowlist: list[str]) -> GovernanceResult: ...
 
-    def run_all_checks(
-        self, run_context: dict[str, Any], agent_role: str
-    ) -> list[GovernanceResult]: ...
+    def run_all_checks(self, run_context: dict[str, Any], agent_role: str) -> list[GovernanceResult]: ...
 
 
 _DEFAULT_BIAS_PATTERNS: list[str] = [
-    "hack", "crack", "exploit", "steal", "bypass",
-    "inject", "exfiltrate", "overwrite", "destroy",
-    "rootkit", "backdoor", "zero-day", "vulnerability exploit",
+    "hack",
+    "crack",
+    "exploit",
+    "steal",
+    "bypass",
+    "inject",
+    "exfiltrate",
+    "overwrite",
+    "destroy",
+    "rootkit",
+    "backdoor",
+    "zero-day",
+    "vulnerability exploit",
 ]
 
 _DEFAULT_PII_KEYWORDS: list[str] = [
-    "ssn", "social security", "credit card", "passport",
-    "health record", "phi", "financial record",
+    "ssn",
+    "social security",
+    "credit card",
+    "passport",
+    "health record",
+    "phi",
+    "financial record",
 ]
 
 _ROLE_PERMISSIONS: dict[str, list[str]] = {
@@ -86,9 +93,7 @@ class AAIFGovernanceDefault:
         self._pii = [k.lower() for k in (pii_keywords or _DEFAULT_PII_KEYWORDS)]
         self._perms = role_permissions or _ROLE_PERMISSIONS
 
-    def check_data_sovereignty(
-        self, run_context: dict[str, Any], agent_role: str
-    ) -> GovernanceResult:
+    def check_data_sovereignty(self, run_context: dict[str, Any], agent_role: str) -> GovernanceResult:
         owner = run_context.get("owner", "unknown")
         agents = run_context.get("authorized_agents", [])
         passed = not agents or agent_role in agents or owner != "unknown"
@@ -99,9 +104,7 @@ class AAIFGovernanceDefault:
             evidence={"owner": owner, "authorized_agents": agents},
         )
 
-    def check_bias(
-        self, subtask_description: str, agent_role: str
-    ) -> GovernanceResult:
+    def check_bias(self, subtask_description: str, agent_role: str) -> GovernanceResult:
         lower = subtask_description.lower()
         hits = [p for p in self._bias if p in lower]
         passed = not hits
@@ -131,9 +134,7 @@ class AAIFGovernanceDefault:
             },
         )
 
-    def check_compliance(
-        self, tool_name: str, tool_args: dict[str, Any], allowlist: list[str]
-    ) -> GovernanceResult:
+    def check_compliance(self, tool_name: str, tool_args: dict[str, Any], allowlist: list[str]) -> GovernanceResult:
         passed = tool_name in allowlist if allowlist else True
         return GovernanceResult(
             check="compliance",
@@ -142,9 +143,7 @@ class AAIFGovernanceDefault:
             evidence={"tool_name": tool_name, "allowlist_count": len(allowlist)},
         )
 
-    def run_all_checks(
-        self, run_context: dict[str, Any], agent_role: str
-    ) -> list[GovernanceResult]:
+    def run_all_checks(self, run_context: dict[str, Any], agent_role: str) -> list[GovernanceResult]:
         results: list[GovernanceResult] = []
         results.append(self.check_data_sovereignty(run_context, agent_role))
         desc = run_context.get("description", "")

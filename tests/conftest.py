@@ -1,4 +1,7 @@
 import asyncio
+import os
+
+os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite://")
 
 import pytest
 
@@ -6,11 +9,26 @@ pytest_plugins = ["pytest_asyncio"]
 
 
 def _check_postgres():
+    _db_url = os.environ.get("DATABASE_URL", "")
+    if not (_db_url.startswith("postgresql") or _db_url.startswith("postgres")):
+        return False
+    try:
+        from sqlalchemy import make_url
+
+        u = make_url(_db_url)
+        host = u.host or "localhost"
+        port = u.port or 5432
+        user = u.username or "postgres"
+        pwd = u.password or ""
+        db = u.database or "postgres"
+    except Exception:
+        return False
+
     try:
         import asyncpg
 
         async def _try():
-            conn = await asyncpg.connect(timeout=3)
+            conn = await asyncpg.connect(host=host, port=port, user=user, password=pwd, database=db, timeout=3)
             await conn.close()
 
         asyncio.run(_try())

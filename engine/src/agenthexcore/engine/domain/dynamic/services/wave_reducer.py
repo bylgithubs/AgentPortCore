@@ -9,8 +9,8 @@ Reducer 定义如何合并冲突写入。支持三种策略:
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
-
+from collections.abc import Callable
+from typing import Any, Optional
 
 ReducerFn = Callable[[Any, Any], Any]
 
@@ -51,7 +51,7 @@ class WaveReducer:
         "merge_dict": merge_dict,
     }
 
-    def __init__(self, field_strategies: Optional[dict[str, str | ReducerFn]] = None) -> None:
+    def __init__(self, field_strategies: dict[str, str | ReducerFn] | None = None) -> None:
         self._field_reducers: dict[str, ReducerFn] = {}
         if field_strategies:
             for field_name, strategy in field_strategies.items():

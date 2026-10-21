@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-
 # ── Stable Core 5 Port Groups ──────────────────────────────────────────────
+
 
 @runtime_checkable
 class PermissionPort(Protocol):
@@ -78,6 +78,7 @@ class CoreFacadePort(Protocol):
 
 # ── Dynamic Core 4 Port Groups ──────────────────────────────────────────────
 
+
 @runtime_checkable
 class PlanningPort(Protocol):
     async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any: ...
@@ -121,8 +122,8 @@ class DynamicPortBundlePort(Protocol):
 
 
 __all__ = [
-    "CoreFacadePort",
     "ConsistencyPort",
+    "CoreFacadePort",
     "DataModelPort",
     "DynamicCollaborationPort",
     "DynamicPortBundlePort",

@@ -767,7 +767,7 @@ class SandboxManager:
         enhanced = getattr(session, "_enhanced", None)
         if enhanced is None:
             raise RuntimeError("file listing only available for local mode sessions")
-        return enhanced.workspace.list_files(relative_path, recursive=recursive)
+        return enhanced.workspace.list_files(recursive=recursive)
 
     def read_session_file(self, session_id: str, relative_path: str, *, as_bytes: bool = False) -> str | bytes:
         session = self._sessions.get(session_id)

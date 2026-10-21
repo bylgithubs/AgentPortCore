@@ -2,13 +2,29 @@ from __future__ import annotations
 
 from agenthexcore.contracts.dag_session import DagSessionPort
 from agenthexcore.engine.domain.entities.dag import DagPlan, DagSession
-from agenthexcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
 from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 
+def _get_dag_plan_builder():
+    from agenthexcore.engine.domain.services.dag_plan_builder import DagPlanBuilder
+
+    return DagPlanBuilder()
+
+
+def _make_build_plan_input(query: str, primary_agent: str, plan_type: str, complexity_level):
+    from agenthexcore.engine.domain.services.dag_plan_builder import BuildPlanInput
+
+    return BuildPlanInput(
+        query=query,
+        primary_agent=primary_agent,
+        plan_type=plan_type,
+        complexity_level=complexity_level,
+    )
+
+
 class DagSessionAdapter(DagSessionPort):
-    def __init__(self, plan_builder: DagPlanBuilder | None = None) -> None:
-        self._builder = plan_builder or DagPlanBuilder()
+    def __init__(self, plan_builder=None) -> None:
+        self._builder = plan_builder or _get_dag_plan_builder()
         self._sessions: dict[str, DagSession] = {}
 
     async def create_session(self, dag_thread_id: str, plan_data: dict) -> str:
@@ -16,7 +32,7 @@ class DagSessionAdapter(DagSessionPort):
             plan = plan_data
         else:
             plan = self._builder.build(
-                BuildPlanInput(
+                _make_build_plan_input(
                     query=plan_data.get("query", ""),
                     primary_agent=plan_data.get("primary_agent", "primary"),
                     plan_type=plan_data.get("plan_type", "dag"),

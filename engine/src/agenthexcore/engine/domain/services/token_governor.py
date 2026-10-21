@@ -70,7 +70,11 @@ class TokenGovernor:
         if budget.would_exceed(category, estimated_tokens):
             _log.warning(
                 "TokenGovernor REJECT run=%s cat=%s need=%d remaining=%d cat_budget=%d",
-                run_id, category, estimated_tokens, budget.remaining, budget.category_budget(category),
+                run_id,
+                category,
+                estimated_tokens,
+                budget.remaining,
+                budget.category_budget(category),
             )
             return False, 0
 
