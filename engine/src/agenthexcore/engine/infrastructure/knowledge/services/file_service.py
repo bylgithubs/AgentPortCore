@@ -63,7 +63,7 @@ class KnowledgeFileService:
 
         async with db_manager.session(uid=uid) as db:
             kb_result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
             )
             kb_model = kb_result.scalar_one_or_none()
             if kb_model is None:
@@ -198,7 +198,7 @@ class KnowledgeFileService:
             chunk_result = await db.execute(
                 select(ChunkModel.id).where(
                     ChunkModel.file_id == file_id,
-                    not ChunkModel.is_deleted,
+                    ~ChunkModel.is_deleted,
                 )
             )
             current_chunk_ids = [r[0] for r in chunk_result.all()]
@@ -306,7 +306,7 @@ class KnowledgeFileService:
                                 select(ChunkModel.id).where(
                                     ChunkModel.file_id == file_id,
                                     ChunkModel.uid == uid,
-                                    not ChunkModel.is_deleted,
+                                    ~ChunkModel.is_deleted,
                                 )
                             )
                         ).all()
@@ -333,7 +333,7 @@ class KnowledgeFileService:
                     update(ChunkModel)
                     .where(ChunkModel.file_id == file_id)
                     .where(ChunkModel.uid == uid)
-                    .where(not ChunkModel.is_deleted)
+                    .where(~ChunkModel.is_deleted)
                     .values(is_deleted=True)
                 )
                 await db.execute(

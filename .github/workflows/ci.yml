@@ -147,7 +147,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: paradedb/paradedb:pg18
         env:
           POSTGRES_USER: agenthexcore
           POSTGRES_PASSWORD: agenthexcore

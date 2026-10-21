@@ -16,7 +16,7 @@ from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
     SemanticPortImpl,
     get_dynamic_bundle,
 )
-from agenthexcore.engine.domain.services.blackboard import BlackboardEntry, ExecutionBlackboard
+from agenthexcore.engine.domain.services.blackboard import BlackboardEntry, ExecutionBlackboard, execution_blackboard
 from agenthexcore.engine.domain.services.bounded_collaboration import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
@@ -48,6 +48,7 @@ __all__ = [
     "DynamicPortBundle",
     "EngineEndpoint",
     "ExecutionBlackboard",
+    "execution_blackboard",
     "FederationRouter",
     "InterventionPort",
     "InterventionPortImpl",

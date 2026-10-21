@@ -84,7 +84,7 @@ async def graph_retrieve(
 
         async with db_manager.read_session(uid=uid) as db:
             stmt = select(KnowledgeChunk).where(
-                not KnowledgeChunk.is_deleted,
+                ~KnowledgeChunk.is_deleted,
             )
             if kb_ids:
                 stmt = stmt.where(KnowledgeChunk.kb_id.in_(kb_ids))

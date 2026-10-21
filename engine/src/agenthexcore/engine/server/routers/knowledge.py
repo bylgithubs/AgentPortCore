@@ -184,7 +184,7 @@ async def list_file_chunks(kb_id: str, file_id: str, uid: str = "default-user") 
                 KnowledgeChunk.kb_id == kb_id,
                 KnowledgeChunk.file_id == file_id,
                 KnowledgeChunk.uid == uid,
-                not KnowledgeChunk.is_deleted,
+                ~KnowledgeChunk.is_deleted,
             )
             .order_by(KnowledgeChunk.chunk_index)
         )

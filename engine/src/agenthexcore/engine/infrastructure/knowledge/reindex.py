@@ -114,7 +114,7 @@ async def _run_reindex(task_id: str, kb_id: str, uid: str, target_model: str, ol
     async with db_manager.read_session() as db:
         result = await db.execute(
             select(KnowledgeChunk.id, KnowledgeChunk.content).where(
-                KnowledgeChunk.kb_id == kb_id, not KnowledgeChunk.is_deleted
+                KnowledgeChunk.kb_id == kb_id, ~KnowledgeChunk.is_deleted
             )
         )
         rows = list(result.all())

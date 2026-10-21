@@ -26,9 +26,22 @@ class LLMProviderConfig(BaseModel):
 
 def _default_llm_providers() -> dict[str, LLMProviderConfig]:
     return {
-        "dashscope": LLMProviderConfig(
-            model="deepseek-v4-flash-0731",
+        "deepseek": LLMProviderConfig(
+            model="deepseek-chat",
             api_key=None,
+            base_url="https://api.deepseek.com",
+        ),
+        "dashscope": LLMProviderConfig(
+            model="qwen-plus",
+            api_key=None,
+        ),
+        "openai": LLMProviderConfig(
+            model="gpt-4o-mini",
+            api_key=None,
+        ),
+        "ollama": LLMProviderConfig(
+            model="qwen2.5:7b",
+            base_url="http://localhost:11434",
         ),
     }
 
@@ -37,7 +50,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # ── Database ──────────────────────────────────────────────────────
-    database_url: str = Field(default="postgresql+asyncpg://postgres:postgres@localhost:5432/agenthexcore")
+    database_url: str = Field(default="postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore")
     database_pool_size: int = Field(default=20)
     database_max_overflow: int = Field(default=10)
     database_pool_pre_ping: bool = Field(default=True)
@@ -93,7 +106,9 @@ class Settings(BaseSettings):
     def _inject_provider_api_keys_from_env(self) -> Settings:
         env_map = {
             "dashscope": "DASHSCOPE_API_KEY",
+            "deepseek": "DEEPSEEK_API_KEY",
             "openai": "OPENAI_API_KEY",
+            "anthropic": "ANTHROPIC_API_KEY",
         }
         for name, env_var in env_map.items():
             key = os.environ.get(env_var)

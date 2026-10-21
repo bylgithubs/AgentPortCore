@@ -194,7 +194,7 @@ async def _query_pg_bm25(
 
     from sqlalchemy import select
 
-    stmt = select(Chunk, rank_col.label("bm25_score")).where(not Chunk.is_deleted)
+    stmt = select(Chunk, rank_col.label("bm25_score")).where(~Chunk.is_deleted)
     if kb_ids:
         stmt = stmt.where(Chunk.kb_id.in_(kb_ids))
     if uid:
@@ -248,7 +248,7 @@ async def _query_ts_rank(
 
     from sqlalchemy import select
 
-    stmt = select(Chunk, rank_col.label("bm25_score")).where(not Chunk.is_deleted)
+    stmt = select(Chunk, rank_col.label("bm25_score")).where(~Chunk.is_deleted)
     if kb_ids:
         stmt = stmt.where(Chunk.kb_id.in_(kb_ids))
     if uid:

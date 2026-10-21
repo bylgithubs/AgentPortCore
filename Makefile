@@ -45,7 +45,7 @@ PG_CONTAINER := agenthexcore-postgres
   load-test benchmark-cp benchmark-scheduler benchmark-sandbox \
   docker-build docker-push pre-commit-install pre-commit-run chaos-test \
         postgres-nuke migrate backend-api backend-worker backend-all \
-        backend-kill mcp-server-start mcp-tools-list \
+        backend-kill stop mcp-server-start mcp-tools-list \
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean db-setup db-reset format check verify
@@ -65,8 +65,8 @@ help: ## 显示可用命令
 init: init-backend init-frontend postgres-up migrate ## 一键完成全部环境初始化
 
 init-backend: ## 安装所有 Python workspace 包
-	@echo "$(CYAN)▶ uv sync --all-extras$(RESET)"
-	$(UV) sync --all-extras
+	@echo "$(CYAN)▶ uv sync --all-extras --all-groups$(RESET)"
+	$(UV) sync --all-extras --all-groups
 
 init-frontend: ## 安装前端依赖
 	@echo "$(CYAN)▶ pnpm install$(RESET)"
@@ -85,7 +85,10 @@ postgres-up: ## 启动 Postgres docker 容器
 			-e POSTGRES_USER=agenthexcore \
 			-e POSTGRES_PASSWORD=agenthexcore \
 			-e POSTGRES_DB=agenthexcore \
-			-p $(PG_PORT):5432 postgres:16; \
+			-p $(PG_PORT):5432 \
+			-v agenthexcore-pgdata:/var/lib/postgresql/data \
+			-v $(CURDIR)/scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql:ro \
+			paradedb/paradedb:pg18; \
 	fi
 	@echo "$(GREEN)✔ Postgres -> localhost:$(PG_PORT)$(RESET)"
 
@@ -137,6 +140,15 @@ backend-kill: ## 停止所有后端进程
 	-@pkill -f "agenthexcore.engine.worker" 2>/dev/null || true
 	-@pkill -f "agenthexcore.mcp_ecosystem" 2>/dev/null || true
 	@echo "$(GREEN)✔ 所有后端进程已终止$(RESET)"
+
+stop: backend-kill ## 停止后端 + 前端（vite/node/concurrently）
+	-@pkill -f "vite" 2>/dev/null || true
+	-@pkill -f "concurrently" 2>/dev/null || true
+	-@for port in $(API_PORT) $(WORKER_PORT) $(PRODUCTA_PORT) $(FRONTEND_PORT) 5173 5174 5181 5175 5176; do \
+		pids=$$(lsof -ti :$$port 2>/dev/null); \
+		if [ -n "$$pids" ]; then kill -9 $$pids 2>/dev/null || true; fi; \
+	done
+	@echo "$(GREEN)✔ 前后端所有进程已终止$(RESET)"
 
 mcp-server-start: ## 启动 Layer5 MCP 外置服务 (stdio)
 	$(PYTHON) -c "import asyncio; from agenthexcore.mcp_ecosystem import MCPServerRunner, echo_tool, health_tool, OCRTool, VisionTool, ImageGenTool; async def m():\n    r = MCPServerRunner(); r.register_tool('echo', echo_tool); r.register_tool('health', health_tool); r.register_tool('ocr', OCRTool().execute); r.register_tool('vision_analyze', VisionTool().analyze); r.register_tool('image_generate', ImageGenTool().generate); await r.start(); print(f'MCP Server ready: tools={r.list_tools()}');\n    while True: await asyncio.sleep(3600)\nasyncio.run(m())"
@@ -218,13 +230,15 @@ clean: backend-kill ## 清理临时文件、缓存、进程
 # ═══════════════════════════════════════════════════════════════════════
 #  九、数据库运维 (本地 psql)
 # ═══════════════════════════════════════════════════════════════════════
-db-setup: ## 本地 psql 创建数据库 + vector 扩展
-	@echo "$(CYAN)▶ psql: create database agenthexcore if not exists + vector extension$(RESET)"
+db-setup: ## 本地 psql 创建数据库 + ParadeDB 扩展
+	@echo "$(CYAN)▶ psql: create database agenthexcore + ParadeDB extensions (vector / pg_search / pg_trgm)$(RESET)"
 	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agenthexcore'" | grep -q 1 2>/dev/null || \
 		psql -c "CREATE DATABASE agenthexcore;" 2>/dev/null || true
-	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || \
-		echo "$(YELLOW)  vector 扩展需 Postgres 15+ + pgvector, 跳过$(RESET)"
-	@echo "$(GREEN)✔ db-setup 完成$(RESET)"
+	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || true
+	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS pg_search;" 2>/dev/null || true
+	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" 2>/dev/null || \
+		echo "$(YELLOW)  未检测到 pg_trgm (普通 Postgres 也自带)，跳过$(RESET)"
+	@echo "$(GREEN)✔ db-setup 完成（ParadeDB pg18 推荐容器启动后自动初始化）$(RESET)"
 
 db-reset: postgres-nuke postgres-up migrate ## 一键重置 Postgres + 重新迁移
 	@echo "$(GREEN)✔ db-reset 完成 (容器重建 + alembic upgrade head)$(RESET)"

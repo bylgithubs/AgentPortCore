@@ -109,7 +109,7 @@ class ChatbotAgent(BaseAgent):
 
         @tool
         async def kb_search(query: str, kb_id: str = "default", top_k: int = 5) -> str:
-            """从 PostgreSQL pgvector 知识库检索相关内容。"""
+            """从 ParadeDB 知识库（pgvector + pg_search 混合检索）检索相关内容。"""
             from agenthexcore.engine.application.deps import knowledge_base
 
             try:

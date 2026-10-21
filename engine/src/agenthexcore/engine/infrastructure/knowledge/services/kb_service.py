@@ -63,7 +63,7 @@ class KnowledgeBaseService:
     async def get_kb(self, kb_id: str, *, uid: str) -> KnowledgeBase | None:
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             return kb_model_to_domain(model) if model else None
@@ -75,7 +75,7 @@ class KnowledgeBaseService:
         project_id: int | None = None,
     ) -> list[KnowledgeBase]:
         async with db_manager.read_session(uid=uid) as db:
-            stmt = select(KBModel).where(KBModel.uid == uid, not KBModel.is_deleted)
+            stmt = select(KBModel).where(KBModel.uid == uid, ~KBModel.is_deleted)
             if project_id is not None:
                 stmt = stmt.where(KBModel.project_id == project_id)
             result = await db.execute(stmt)
@@ -113,7 +113,7 @@ class KnowledgeBaseService:
 
         async with db_manager.session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             if model is None:
@@ -151,7 +151,7 @@ class KnowledgeBaseService:
     async def delete_kb(self, kb_id: str, *, uid: str, hard: bool = False) -> None:
         async with db_manager.session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
             )
             model = result.scalar_one_or_none()
             if model is None:
@@ -192,12 +192,12 @@ class KnowledgeBaseService:
 
         async with db_manager.read_session(uid=uid) as db:
             kb_result = await db.execute(
-                select(func.count(KBModel.id)).where(KBModel.uid == uid, not KBModel.is_deleted)
+                select(func.count(KBModel.id)).where(KBModel.uid == uid, ~KBModel.is_deleted)
             )
             kb_count = kb_result.scalar() or 0
 
             chunk_result = await db.execute(
-                select(func.count(ChunkModel.id)).where(ChunkModel.uid == uid, not ChunkModel.is_deleted)
+                select(func.count(ChunkModel.id)).where(ChunkModel.uid == uid, ~ChunkModel.is_deleted)
             )
             total_chunks = chunk_result.scalar() or 0
 

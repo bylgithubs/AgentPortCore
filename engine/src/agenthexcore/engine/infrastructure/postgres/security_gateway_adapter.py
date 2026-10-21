@@ -25,7 +25,7 @@ async def _ensure_user_exists(uid: str) -> None:
 async def verify_user_access(uid: str) -> SecurityResult:
     await _ensure_user_exists(uid)
     async with db_manager.read_session() as db:
-        result = await db.execute(select(AppUser).where(AppUser.uid == uid, not AppUser.is_deleted))
+        result = await db.execute(select(AppUser).where(AppUser.uid == uid, ~AppUser.is_deleted))
         if result.scalar_one_or_none() is None:
             return SecurityResult(passed=False, level="user", details={"uid": uid, "reason": "user_not_found"})
     return SecurityResult(passed=True, level="user")
@@ -34,7 +34,7 @@ async def verify_user_access(uid: str) -> SecurityResult:
 async def verify_project_access(uid: str, project_id: int | None) -> SecurityResult:
     if project_id is None:
         async with db_manager.session() as db:
-            default_proj = await db.execute(select(Project).where(Project.uid == uid, not Project.is_deleted).limit(1))
+            default_proj = await db.execute(select(Project).where(Project.uid == uid, ~Project.is_deleted).limit(1))
             existing = default_proj.scalar_one_or_none()
             if existing:
                 return SecurityResult(passed=True, level="project", details={"project_id": existing.id})
@@ -45,7 +45,7 @@ async def verify_project_access(uid: str, project_id: int | None) -> SecurityRes
 
     async with db_manager.read_session() as db:
         result = await db.execute(
-            select(Project).where(Project.id == project_id, Project.uid == uid, not Project.is_deleted)
+            select(Project).where(Project.id == project_id, Project.uid == uid, ~Project.is_deleted)
         )
         if result.scalar_one_or_none() is None:
             return SecurityResult(

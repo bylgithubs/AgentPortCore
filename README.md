@@ -187,7 +187,7 @@ uv run pytest tests/ -q
 | 语言 | Python 3.13+ / TypeScript 5.x |
 | 后端框架 | FastAPI + **LangGraph 1.2+** + LangChain 0.4+ |
 | 前端框架 | Vue 3.x + Vite + pnpm workspace |
-| 数据库 | PostgreSQL 16 + pgvector |
+| 数据库 | ParadeDB pg18 |
 | ORM | SQLAlchemy 2.0 async |
 | 包管理 | uv workspace (后端) / pnpm workspace (前端) |
 | 可观测性 | OpenTelemetry / Prometheus |

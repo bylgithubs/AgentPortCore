@@ -2,7 +2,15 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { engineApi } from '@agenthexcore/shared-lib'
-import type { RunResponse, RunEventItem } from '@agenthexcore/shared-lib'
+
+
+interface CreateRunResponse {
+  run_id: string
+  thread_id: string
+  created: boolean
+}
+
+type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -60,50 +68,41 @@ async function scrollToBottom() {
   }
 }
 
-function extractAssistantText(events: RunEventItem[]): string {
-  const completed = events.find((e) => e.event_type === 'run_completed')
-  if (!completed?.payload) return ''
-  const p = completed.payload
-
-  if (typeof p === 'string') return p
-  if (typeof p.result === 'string') return p.result
-  if (Array.isArray(p.messages)) {
-    const last = p.messages.filter((m: any) => m?.role === 'assistant').pop()
+function extractAssistantText(data: any): string {
+  if (!data) return ''
+  if (typeof data === 'string') return data
+  const payload = data.payload || data
+  if (typeof payload === 'string') return payload
+  if (typeof payload.content === 'string') return payload.content
+  if (typeof payload.result === 'string') return payload.result
+  if (Array.isArray(payload.messages)) {
+    const last = payload.messages.filter((m: any) => m?.role === 'assistant').pop()
     if (typeof last?.content === 'string') return last.content
   }
-  if (typeof p.output === 'string') return p.output
-  if (typeof p.response === 'string') return p.response
-
-  try { return JSON.stringify(p, null, 2) } catch { return String(p) }
+  if (typeof payload.output === 'string') return payload.output
+  return ''
 }
 
 function startSSE(runId: string, onData: (chunk: string) => void, onDone: () => void) {
   try {
     return engineApi.streamRun(
       runId,
-      (event: any) => {
-        const raw = typeof event === 'string' ? event : JSON.stringify(event)
-        const parsed = parseSSEEvent(raw)
-        if (parsed?.delta) onData(parsed.delta)
-        if (parsed?.done || parsed?.event_type === 'run_completed') onDone()
+      (data: any, eventName?: string) => {
+        if (!eventName) return
+        const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
+        if (terminalEvents.includes(eventName)) { onDone(); return }
+        if (eventName === 'chat_model_stream' || eventName === 'loading') {
+          const chunk = extractAssistantText(data)
+          if (chunk) onData(chunk)
+        } else if (eventName === 'assistant_message') {
+          const full = extractAssistantText(data)
+          if (full) onData(full)
+        }
       },
     )
   } catch {
     return null
   }
-}
-
-function parseSSEEvent(raw: string): { delta?: string; done?: boolean; event_type?: string } | null {
-  try {
-    const data = JSON.parse(raw)
-    if (data.event_type === 'run_completed') return { event_type: data.event_type, done: true }
-    const payload = data.payload || data
-    if (typeof payload.content === 'string' && data.event_type === 'message_delta') {
-      return { delta: payload.content }
-    }
-    if (payload.chunk) return { delta: String(payload.chunk) }
-  } catch {}
-  return null
 }
 
 async function sendMessage() {
@@ -122,23 +121,17 @@ async function sendMessage() {
   scrollToBottom()
 
   try {
-    const resp: RunResponse = await engineApi.createRun({
+    const resp = await engineApi.createRun({
       agent_slug: agentSlug.value,
-      conversation_thread_id: threadId.value,
+      thread_id: threadId.value,
       uid: uid.value,
-      input: { message: text },
-    })
+      message: text,
+    } as any) as unknown as CreateRunResponse
 
-    messages.value[pendingIdx].runId = resp.id
+    messages.value[pendingIdx].runId = resp.run_id
     messages.value[pendingIdx].status = 'running'
 
-    let run = resp
-    while (run.status === 'queued') {
-      await new Promise((r) => setTimeout(r, 1000))
-      run = await engineApi.getRun(resp.id)
-    }
-
-    const streamCloser = startSSE(resp.id,
+    const streamCloser = startSSE(resp.run_id,
       (delta) => {
         if (messages.value[pendingIdx].status !== 'streaming') {
           messages.value[pendingIdx].status = 'streaming'
@@ -152,19 +145,16 @@ async function sendMessage() {
     )
     if (streamCloser) closeStream = streamCloser
 
+    let run: any = await engineApi.getRun(resp.run_id)
     while (run.status === 'queued' || run.status === 'running') {
       await new Promise((r) => setTimeout(r, 1500))
-      run = await engineApi.getRun(resp.id)
+      run = await engineApi.getRun(resp.run_id)
     }
 
     if (streamCloser) { streamCloser(); closeStream = null }
 
     if (run.status === 'completed') {
-      const events = await engineApi.listRunEvents(resp.id, 100)
-      const finalContent = extractAssistantText(events)
-      if (finalContent && !messages.value[pendingIdx].content) {
-        messages.value[pendingIdx].content = finalContent
-      } else if (!messages.value[pendingIdx].content) {
+      if (!messages.value[pendingIdx].content) {
         messages.value[pendingIdx].content = '✅ 执行完成（无输出内容）'
       }
       messages.value[pendingIdx].status = 'completed'

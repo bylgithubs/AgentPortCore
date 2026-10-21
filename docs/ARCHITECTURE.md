@@ -47,7 +47,7 @@
          │
          ▼
 ┌──────────────────────┐
-│ PostgreSQL 16+       │
+│ ParadeDB pg18       │
 │ (持久化 + CAS + 事件) │
 └──────────────────────┘
 ```
@@ -245,10 +245,10 @@ server.request_handlers[CallToolRequest] = call_tool_handler
         └────┬─────┘ └────┬─────┘ └────┬─────┘
              │            │            │
         ┌────┴────────────┴────────────┴─────┐
-        │         PostgreSQL 16+              │
+        │         ParadeDB pg18              │
         │  ├── agenthexcore schema (引擎表)       │
         │  ├── product_a schema (产品表)       │
-        │  └── pgvector / pg_bm25 / pg_trgm    │
+        │  └── pgvector 兼容 / pg_search / pg_trgm    │
         └────┬────────────┬────────────┬─────┘
              │            │            │
         ┌────┴─────┐ ┌────┴─────┐ ┌────┴─────┐
@@ -265,7 +265,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 |----|------|-----------|
 | 语言 | Python 3.13+ / TypeScript | Python 3.14 / TS 5.6.3 |
 | 后端框架 | FastAPI + LangGraph + LangChain | FastAPI 0.115 / LangGraph 1.2.16 / LangChain 1.3 |
-| 数据库 | PostgreSQL 16 + pgvector | pgvector 0.3 |
+| 数据库 | ParadeDB pg18 | ParadeDB pg18 (内置 pgvector 兼容层 + pg_search) |
 | ORM | SQLAlchemy 2.0 async | 2.0 |
 | 包管理 | uv workspace (backend) / pnpm workspaces (frontend) | uv 最新 / pnpm 最新 |
 | 异步 | asyncpg / httpx / sse-starlette | asyncpg 0.30 / httpx 0.27 |

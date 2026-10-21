@@ -96,7 +96,7 @@ class PostgresACLAdapter(ACLPort):
                 owner_stmt = select(KnowledgeBase.id).where(
                     KnowledgeBase.id.in_(kb_ids),
                     KnowledgeBase.uid == uid,
-                    not KnowledgeBase.is_deleted,
+                    ~KnowledgeBase.is_deleted,
                 )
                 owner_result = await db.execute(owner_stmt)
                 owner_rows = owner_result.scalars().all()

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: paradedb/paradedb:pg18
     environment:
       POSTGRES_DB: agenthexcore
       POSTGRES_USER: agenthexcore

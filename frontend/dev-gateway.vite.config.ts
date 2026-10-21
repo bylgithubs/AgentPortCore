@@ -19,6 +19,16 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
+      '^/api/engine': {
+        target: ENGINE_TARGET,
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/engine/, ''),
+      },
+      '^/api/product': {
+        target: 'http://localhost:5060',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/product/, ''),
+      },
       '^/admin': {
         target: 'http://localhost:5174',
         changeOrigin: true,

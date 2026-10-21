@@ -5,103 +5,109 @@ export const engineApi = {
   health: () => engineClient.get<EngineHealth>('/health').then(r => r.data),
 
   createRun: (req: RunRequest) =>
-    engineClient.post<RunResponse>('/api/v1/runs', req).then(r => r.data),
+    engineClient.post<RunResponse>('/v1/runs', req).then(r => r.data),
 
   getRun: (id: string) =>
-    engineClient.get<RunResponse>(`/api/v1/runs/${id}`).then(r => r.data),
+    engineClient.get<RunResponse>(`/v1/runs/${id}`).then(r => r.data),
 
   listRuns: (threadId: string, limit = 50) =>
     engineClient
-      .get<RunSummary[]>('/api/v1/runs', { params: { thread_id: threadId, limit } })
+      .get<RunSummary[]>('/v1/runs', { params: { thread_id: threadId, limit } })
       .then(r => r.data),
 
   cancelRun: (id: string, reason?: string) =>
     engineClient
-      .post(`/api/v1/runs/${id}/cancel`, null, { params: { reason } })
+      .post(`/v1/runs/${id}/cancel`, null, { params: { reason } })
       .then(r => r.data),
 
   listRunEvents: (id: string, limit = 100) =>
     engineClient
-      .get<RunEventItem[]>(`/api/v1/runs/${id}/events`, { params: { limit } })
+      .get<RunEventItem[]>(`/v1/runs/${id}/events`, { params: { limit } })
       .then(r => r.data),
 
   listAgents: () =>
-    engineClient.get<{ agents: AgentInfo[] }>('/api/v1/agents').then(r => r.data),
+    engineClient.get<{ agents: AgentInfo[] }>('/v1/agents').then(r => r.data),
 
   getAgent: (slug: string) =>
-    engineClient.get<AgentInfo>(`/api/v1/agents/${slug}`).then(r => r.data),
+    engineClient.get<AgentInfo>(`/v1/agents/${slug}`).then(r => r.data),
 
-  streamRun: (runId: string, onEvent: (event: any) => void, resumeFrom?: number) => {
-    const url = `/api/engine/api/v1/runs/${runId}/stream`
+  streamRun: (runId: string, onEvent: (event: any, eventName?: string) => void, resumeFrom?: number) => {
+    const url = `/api/engine/v1/runs/${runId}/events`
     const params = resumeFrom !== undefined ? `resume_from_seq=${resumeFrom}` : ''
     const fullUrl = params ? `${url}?${params}` : url
 
     const es = new EventSource(fullUrl)
-    es.onmessage = (e) => {
-      try {
-        onEvent(JSON.parse(e.data))
-      } catch {
-        onEvent({ data: e.data })
-      }
+    const handle = (eventName: string) => (e: MessageEvent) => {
+      let data: any = e.data
+      try { data = JSON.parse(e.data) } catch { /* raw string */ }
+      onEvent(data, eventName)
     }
+    const eventNames = [
+      'message', 'agent_start', 'agent_end',
+      'run_created', 'run_started', 'run_completed', 'run_failed', 'run_cancelled', 'run_interrupted',
+      'step_created', 'step_started', 'step_completed', 'step_failed',
+      'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
+      'tool_start', 'tool_end', 'custom',
+    ]
+    eventNames.forEach(name => es.addEventListener(name, handle(name)))
     return () => es.close()
   },
 }
 export const flowApi = {
-  list: () => engineClient.get<{ flows: any[] }>('/api/v1/flows').then(r => r.data),
+  list: () => engineClient.get<{ flows: any[] }>('/v1/flows').then(r => r.data),
 
   get: (flowId: string, version?: string) =>
-    engineClient.get<any>(`/api/v1/flows/${flowId}`, { params: { version } }).then(r => r.data),
+    engineClient.get<any>(`/v1/flows/${flowId}`, { params: { version } }).then(r => r.data),
 
   create: (req: any) =>
-    engineClient.post<any>('/api/v1/flows', req).then(r => r.data),
+    engineClient.post<any>('/v1/flows', req).then(r => r.data),
 
   update: (flowId: string, req: any) =>
-    engineClient.put<any>(`/api/v1/flows/${flowId}`, req).then(r => r.data),
+    engineClient.put<any>(`/v1/flows/${flowId}`, req).then(r => r.data),
 
   delete: (flowId: string, version?: string) =>
-    engineClient.delete(`/api/v1/flows/${flowId}`, { params: { version } }).then(r => r.data),
+    engineClient.delete(`/v1/flows/${flowId}`, { params: { version } }).then(r => r.data),
 
   run: (flowId: string, req: any) =>
-    engineClient.post<any>(`/api/v1/flows/${flowId}/run`, req).then(r => r.data),
+    engineClient.post<any>(`/v1/flows/${flowId}/run`, req).then(r => r.data),
 }
 
 export const portApi = {
   getPlanState: (planId: string) =>
-    engineClient.get<PlanStateResponse>(`/api/v1/plans/${planId}/state`).then(r => r.data),
+    engineClient.get<PlanStateResponse>(`/v1/plans/${planId}/state`).then(r => r.data),
 
   setPlanState: (planId: string, state: PlanState) =>
-    engineClient.put(`/api/v1/plans/${planId}/state`, null, { params: { state } }).then(r => r.data),
+    engineClient.put(`/v1/plans/${planId}/state`, null, { params: { state } }).then(r => r.data),
 
   insertPlanStep: (planId: string, req: PlanModifierRequest) =>
-    engineClient.post<PlanModifierResponse>(`/api/v1/plans/${planId}/steps`, req).then(r => r.data),
+    engineClient.post<PlanModifierResponse>(`/v1/plans/${planId}/steps`, req).then(r => r.data),
 
   deletePlanStep: (planId: string, stepId: string) =>
-    engineClient.delete<PlanModifierResponse>(`/api/v1/plans/${planId}/steps/${stepId}`).then(r => r.data),
+    engineClient.delete<PlanModifierResponse>(`/v1/plans/${planId}/steps/${stepId}`).then(r => r.data),
 
   reorderPlanSteps: (planId: string, newOrder: string[]) =>
-    engineClient.put(`/api/v1/plans/${planId}/steps/reorder`, { new_order: newOrder }).then(r => r.data),
+    engineClient.put(`/v1/plans/${planId}/steps/reorder`, { new_order: newOrder }).then(r => r.data),
 
   replacePlanStep: (planId: string, stepId: string, req: PlanModifierRequest) =>
-    engineClient.put<PlanModifierResponse>(`/api/v1/plans/${planId}/steps/${stepId}`, req).then(r => r.data),
+    engineClient.put<PlanModifierResponse>(`/v1/plans/${planId}/steps/${stepId}`, req).then(r => r.data),
 
   readSharedContext: (runId: string, key?: string) =>
-    engineClient.get<SharedContextResponse>(`/api/v1/shared-context/${runId}`, { params: { key } }).then(r => r.data),
+    engineClient.get<SharedContextResponse>(`/v1/shared-context/${runId}`, { params: { key } }).then(r => r.data),
 
   writeSharedContext: (runId: string, req: { key: string; value: any; writer: string; expected_version?: number | null }) =>
-    engineClient.post(`/api/v1/shared-context/${runId}`, req).then(r => r.data),
+    engineClient.post(`/v1/shared-context/${runId}`, req).then(r => r.data),
 
   getExecutionTrace: (sessionId: string) =>
-    engineClient.get<ExecutionTraceResponse>(`/api/v1/execution-trace/${sessionId}`).then(r => r.data),
+    engineClient.get<ExecutionTraceResponse>(`/v1/execution-trace/${sessionId}`).then(r => r.data),
 
   rollback: (req: RollbackRequest) =>
-    engineClient.post<RollbackResponse>('/api/v1/rollback', req).then(r => r.data),
+    engineClient.post<RollbackResponse>('/v1/rollback', req).then(r => r.data),
 
   listPlans: (params?: { status?: string; complexity?: string; limit?: number; offset?: number }) =>
-    engineClient.get<PlanListResponse>('/api/v1/plans', { params }).then(r => r.data),
+    engineClient.get<PlanListResponse>('/v1/plans', { params }).then(r => r.data),
 
   getPlanDetail: (planId: string) =>
-    engineClient.get<PlanDetailResponse>(`/api/v1/plans/${planId}`).then(r => r.data),
+    engineClient.get<PlanDetailResponse>(`/v1/plans/${planId}`).then(r => r.data),
 
   streamPlanEvents: (
     planId: string,
@@ -110,7 +116,7 @@ export const portApi = {
     options?: { maxRetries?: number; onStatus?: (s: 'connecting' | 'open' | 'closed' | 'error') => void }
   ) => {
     const baseURL = engineClient.defaults.baseURL || ''
-    const url = `${baseURL}/api/v1/plans/${planId}/events`
+    const url = `${baseURL}/v1/plans/${planId}/events`
     let lastSeq = resumeFrom ?? -1
     let es: EventSource | null = null
     let retryCount = 0

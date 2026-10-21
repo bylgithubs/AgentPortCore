@@ -1,4 +1,4 @@
-from agenthexcore.engine.domain.services.agent_market import AgentMarket, AgentMarketCandidate
+from agenthexcore.engine.domain.services.agent_market import AgentMarket, AgentMarketCandidate, agent_market
 from agenthexcore.engine.domain.services.evaluation_framework import (
     EvalLevel,
     EvaluationCriterion,
@@ -18,12 +18,15 @@ from agenthexcore.engine.domain.services.governance import (
     RiskLevel,
     governance,
 )
+from agenthexcore.engine.domain.services.llm_security import set_logger as _set_llm_sec_logger
 from agenthexcore.engine.domain.services.manifest import Fingerprint, ManifestComputer
 from agenthexcore.engine.domain.services.manifest_loader import load_agent_manifest_yaml, load_all_agent_manifests
-from agenthexcore.engine.domain.services.quota_enforcer import TenantResolver
+from agenthexcore.engine.domain.services.manifest_loader import set_logger as _set_manifest_logger
+from agenthexcore.engine.domain.services.quota_enforcer import TenantResolver, tenant_resolver
+from agenthexcore.engine.domain.services.quota_enforcer import set_logger as _set_quota_logger
 from agenthexcore.engine.domain.services.token_governor import TokenBudget, TokenGovernor
 from agenthexcore.engine.domain.services.unified_reconciler import UnifiedReconciler
-from agenthexcore.engine.domain.services.verifier import RunVerifier, Verdict
+from agenthexcore.engine.domain.services.verifier import RunVerifier, Verdict, run_verifier
 from agenthexcore.engine.domain.stable.ports.core_facade import (
     ConsistencyPort,
     CoreFacadePort,
@@ -70,12 +73,16 @@ __all__ = [
     "TokenGovernor",
     "UnifiedReconciler",
     "Verdict",
+    "agent_market",
     "eval_engine",
     "get_core_facade",
     "get_default_governance",
     "governance",
     "load_agent_manifest_yaml",
     "load_all_agent_manifests",
+    "run_verifier",
+    "set_logger",
+    "tenant_resolver",
 ]
 
 
@@ -84,3 +91,9 @@ def get_core_facade_with_clock(clock=None) -> CoreFacade:
     from agenthexcore.engine.domain.stable.services.core_facade_impl import CoreFacade as _CF
 
     return _CF(clock=clock)
+
+
+def set_logger(logger):
+    _set_llm_sec_logger(logger)
+    _set_manifest_logger(logger)
+    _set_quota_logger(logger)

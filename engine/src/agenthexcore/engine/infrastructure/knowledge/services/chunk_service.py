@@ -35,7 +35,7 @@ class KnowledgeChunkService:
 
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
-                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, not KBModel.is_deleted)
+                select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
             )
             kb_model = result.scalar_one_or_none()
             if kb_model is None:
@@ -130,7 +130,7 @@ class KnowledgeChunkService:
                     ChunkModel.id == chunk_id,
                     ChunkModel.kb_id == kb_id,
                     ChunkModel.uid == uid,
-                    not ChunkModel.is_deleted,
+                    ~ChunkModel.is_deleted,
                 )
             )
             model = result.scalar_one_or_none()

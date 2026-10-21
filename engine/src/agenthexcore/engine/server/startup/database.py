@@ -19,6 +19,6 @@ async def init_database() -> None:
         from agenthexcore.engine.server.startup.knowledge import init_knowledge_extensions
 
         await init_knowledge_extensions()
-        logger.info("pgvector extension verified")
+        logger.info("ParadeDB vector + pg_search extensions verified")
     except Exception as exc:
-        logger.warning(f"pgvector extension not available, vector search disabled: {exc}")
+        logger.warning(f"ParadeDB knowledge extensions not available, vector search disabled: {exc}")

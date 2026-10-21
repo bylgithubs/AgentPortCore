@@ -11,6 +11,14 @@ members = [
 [tool.uv]
 package = false
 
+[tool.uv.sources]
+agenthexcore-contracts = { workspace = true }
+agenthexcore-shared = { workspace = true }
+agenthexcore-engine = { workspace = true }
+agenthexcore-apps-product-a = { workspace = true }
+agenthexcore-apps-product-b = { workspace = true }
+agenthexcore-mcp_ecosystem = { workspace = true }
+
 [project]
 name = "agenthexcore"
 version = "0.1.0"
@@ -19,6 +27,7 @@ requires-python = ">=3.13"
 readme = "README.md"
 license = { text = "MIT" }
 dependencies = [
+    "dashscope>=2.0.1",
     "langchain-community>=0.4.2",
     "opentelemetry-api>=1.45.1",
     "opentelemetry-exporter-otlp>=1.45.1",
@@ -28,6 +37,14 @@ dependencies = [
 ]
 
 [dependency-groups]
+workspace = [
+    "agenthexcore-contracts",
+    "agenthexcore-shared",
+    "agenthexcore-engine",
+    "agenthexcore-apps-product-a",
+    "agenthexcore-apps-product-b",
+    "agenthexcore-mcp_ecosystem",
+]
 dev = [
     "httpx>=0.28.1",
     "pip>=26.2.1",

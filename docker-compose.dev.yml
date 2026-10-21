@@ -2,7 +2,7 @@
 # Usage: docker compose -f docker-compose.dev.yml up
 services:
   postgres:
-    image: postgres:16
+    image: paradedb/paradedb:pg18
     environment:
       POSTGRES_DB: agenthexcore
       POSTGRES_USER: agenthexcore

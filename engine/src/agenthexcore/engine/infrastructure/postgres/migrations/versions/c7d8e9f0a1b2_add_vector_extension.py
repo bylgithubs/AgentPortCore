@@ -1,10 +1,11 @@
-"""vector extension for pgvector
+"""vector extension (pgvector-compatible, native in ParadeDB pg18)
 
 Revision ID: c7d8e9f0a1b2
 Revises: a1b2c3d4e5f6
 Create Date: 2026-10-15 12:05:00.000000
 
-pgvector 在 ParadeDB / 某些云 Postgres 中不可用 —— 静默跳过不阻断迁移。
+ParadeDB pg18 原生提供 pgvector 兼容的 vector 扩展（pg_search + vector 协议）。
+CREATE EXTENSION IF NOT EXISTS 幂等安全，对纯 Postgres 场景也生效。
 """
 
 revision = "c7d8e9f0a1b2"

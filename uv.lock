@@ -22,6 +22,7 @@ name = "agenthexcore"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "dashscope" },
     { name = "langchain-community" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
@@ -38,9 +39,18 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+workspace = [
+    { name = "agenthexcore-apps-product-a" },
+    { name = "agenthexcore-apps-product-b" },
+    { name = "agenthexcore-contracts" },
+    { name = "agenthexcore-engine" },
+    { name = "agenthexcore-mcp-ecosystem" },
+    { name = "agenthexcore-shared" },
+]
 
 [package.metadata]
 requires-dist = [
+    { name = "dashscope", specifier = ">=2.0.1" },
     { name = "langchain-community", specifier = ">=0.4.2" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp", specifier = ">=1.45.1" },
@@ -56,6 +66,14 @@ dev = [
     { name = "prometheus-client", specifier = ">=0.26.0" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
+]
+workspace = [
+    { name = "agenthexcore-apps-product-a", editable = "apps/product_a" },
+    { name = "agenthexcore-apps-product-b", editable = "apps/product_b" },
+    { name = "agenthexcore-contracts", editable = "contracts" },
+    { name = "agenthexcore-engine", editable = "engine" },
+    { name = "agenthexcore-mcp-ecosystem", editable = "mcp_ecosystem" },
+    { name = "agenthexcore-shared", editable = "shared" },
 ]
 
 [[package]]
@@ -221,7 +239,7 @@ skills = [
 [package.metadata]
 requires-dist = [
     { name = "agenthexcore-contracts", editable = "contracts" },
-    { name = "agenthexcore-engine", extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev"], marker = "extra == 'all'" },
+    { name = "agenthexcore-engine", extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev"], marker = "extra == 'all'", editable = "engine" },
     { name = "agenthexcore-shared", editable = "shared" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "argon2-cffi", specifier = ">=25.1" },
@@ -1144,6 +1162,34 @@ nvrtc = [
 ]
 nvtx = [
     { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+]
+
+[[package]]
+name = "dashscope"
+version = "2.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "certifi" },
+    { name = "cryptography" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "httpx-sse" },
+    { name = "opentelemetry-sdk" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "tenacity" },
+    { name = "tiktoken" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "websocket-client" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/da/8c/e5bce8eaf558fad2f36e7c0d6dfcc53eefe9d04411e5a59274d236c71be3/dashscope-2.0.1.tar.gz", hash = "sha256:31d93dbddaa9ecddaf43099c9f75e4d204cd54cbd78f70253199ff799e157552", size = 2122480, upload-time = "2026-10-21T07:45:50.049Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/0a/e6ba68790d8086e3759d3268593a92386b2bebf2aace9cb852ec47cfb527/dashscope-2.0.1-py3-none-any.whl", hash = "sha256:32b9b6ca6d62e49f95bd1f9f2ab9b76f63c2ea6dd20efcef5a2177ae60717afe", size = 2423607, upload-time = "2026-10-21T07:45:47.65Z" },
 ]
 
 [[package]]
@@ -4750,6 +4796,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/78/cd/0e028d8b7d906d51acdac537334fbe85f8284f2a8147d48bc9403af77a0d/wcmatch-11.1.tar.gz", hash = "sha256:f2b6f0fad6f5e2571498723fcb3c8facdd0fba0dcc139f31d32f592eb648153e", size = 129091, upload-time = "2026-10-10T13:10:54.573Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/22/c4adda5a3754b7fc9429a544a0673fa6922fdd7808eab09abe18616f6e38/wcmatch-11.1-py3-none-any.whl", hash = "sha256:2863afee97a7dd62e64f7feada864848c1a5e31cb331b3aa530fa1300d2d5d3c", size = 43417, upload-time = "2026-10-10T13:10:52.939Z" },
+]
+
+[[package]]
+name = "websocket-client"
+version = "1.9.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/cb/a5abcc2891249f393827c650c6296660ce40374ac22d99ab9aea41f9d2a2/websocket_client-1.9.2.tar.gz", hash = "sha256:0fcb57545848be86992e128218fd96dd87a6769ffdb1a968dff79632b85604d0", size = 84110, upload-time = "2026-08-31T14:08:40.964Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d5/d2/cc4dc1271e464942db7ee278baae2daa99ee77cb2af744025c04da585a3e/websocket_client-1.9.2-py3-none-any.whl", hash = "sha256:e1a673830a9c7bfa47b1cd3d5e4178f4c9651d80a4eab02c9c23a1c3ec6250ce", size = 95786, upload-time = "2026-08-31T14:08:39.899Z" },
 ]
 
 [[package]]
