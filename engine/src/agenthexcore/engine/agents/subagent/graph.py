@@ -46,7 +46,7 @@ class SubAgent(BaseAgent):
 
     name = "子智能体"
     description = "由主Agent派生的专用执行单元，聚焦单一子任务"
-    capabilities = ["chat", "tools"]
+    capabilities = ["chat", "tools", "knowledge_query", "multimodal"]
 
     async def _build_graph(self, context: dict) -> Any:
         from agenthexcore.engine.application.deps import llm_factory
@@ -60,6 +60,12 @@ class SubAgent(BaseAgent):
         model = llm_factory.create_llm(model=model_name, temperature=temperature)
 
         tools = list(context.get("tools") or [])
+
+        if not context.get("skip_default_domain_tools"):
+            from agenthexcore.engine.agents.domain_tools import inject_domain_tools
+
+            uid = context.get("uid") or "default-user"
+            tools = inject_domain_tools(tools, uid=uid, skip=disabled)
 
         graph = create_react_agent(
             model=model,

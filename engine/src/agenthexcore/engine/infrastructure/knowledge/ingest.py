@@ -225,8 +225,8 @@ class FileIngestor:
                 self._cleanup_temp(local_path, file_path)
                 return result
 
-            if progress_callback:
-                await progress_callback(10)
+                if progress_callback:
+                    await progress_callback(100)
 
             try:
                 text = await parser.parse(local_path)
@@ -263,6 +263,31 @@ class FileIngestor:
                 logger.error(result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
+
+            try:
+                from agenthexcore.engine.config.settings import get_settings
+
+                _s = get_settings()
+                _dedup_enabled = getattr(_s, "knowledge_auto_dedup_enabled", True)
+                _semantic_threshold = getattr(_s, "knowledge_auto_dedup_threshold", 0.95)
+                if _dedup_enabled:
+                    from agenthexcore.engine.infrastructure.knowledge.dedup import dedup_pipeline
+
+                    _dedup = await dedup_pipeline(
+                        text_chunks,
+                        kb_id=kb_id,
+                        uid=uid,
+                        semantic_threshold=_semantic_threshold,
+                        enable_semantic=True,
+                    )
+                    if _dedup.exact_removed > 0 or _dedup.semantic_removed > 0:
+                        logger.info(
+                            f"dedup: {_dedup.total_input} -> {_dedup.kept} "
+                            f"(exact={_dedup.exact_removed}, semantic={_dedup.semantic_removed})"
+                        )
+                        text_chunks = text_chunks[: _dedup.kept]
+            except Exception as exc:
+                logger.debug(f"dedup pipeline skipped: {exc}")
 
             total_tokens = sum(_estimate_tokens(c.content) for c in text_chunks)
             result.token_count = total_tokens
@@ -325,8 +350,101 @@ class FileIngestor:
                 span.set_attr("file_id", file_id)
                 span.set_attr("chunks_written", result.chunks_written)
 
+                try:
+                    from agenthexcore.engine.config.settings import get_settings
+
+                    _s = get_settings()
+                    _kg_enabled = getattr(_s, "knowledge_graph_enabled", True)
+                    if _kg_enabled:
+                        from agenthexcore.engine.infrastructure.knowledge.graph.service import (
+                            extract_and_persist_graph_for_file,
+                        )
+
+                        _kg_result = await extract_and_persist_graph_for_file(
+                            kb_id=kb_id,
+                            uid=uid,
+                            file_id=file_id,
+                            file_name=file_name or file_path.split("/")[-1],
+                            chunks=text_chunks,
+                            enabled=True,
+                        )
+                        if _kg_result.get("entities", 0) > 0:
+                            result.extra_metadata["graph_entities"] = _kg_result["entities"]
+                            result.extra_metadata["graph_relations"] = _kg_result.get("relations", 0)
+                except Exception as exc:
+                    logger.debug(f"graph extraction skipped for {file_id}: {exc}")
+                except Exception as exc:
+                    logger.debug(f"graph extraction skipped for {file_id}: {exc}")
+
+                try:
+                    quality = await _assess_file_quality(text_chunks, total_tokens)
+                    result.extra_metadata["quality"] = quality
+                    if quality["warnings"]:
+                        logger.warning(
+                            f"Ingest quality warnings for {file_id}: {quality['warnings']} "
+                            f"(score={quality['quality_score']})"
+                        )
+                except Exception as exc:
+                    logger.debug(f"quality assessment skipped for {file_id}: {exc}")
+
+                if detected_mime and (detected_mime.startswith("image/") or detected_mime.startswith("audio/")):
+                    try:
+                        mm_result = await _run_multimodal_enrichment(
+                            detected_mime=detected_mime,
+                            local_path=local_path or file_path,
+                            kb_id=kb_id,
+                            uid=uid,
+                            file_id=file_id,
+                            file_name=file_name or file_path.split("/")[-1],
+                        )
+                        if mm_result.get("enriched"):
+                            result.extra_metadata["multimodal"] = {
+                                k: v for k, v in mm_result.items() if k != "enriched"
+                            }
+
+                            from agenthexcore.engine.config.settings import get_settings as _gs
+
+                            _s = _gs()
+                            if getattr(_s, "knowledge_multimodal_enrich_to_chunks", True):
+                                mm_texts: list[tuple[str, str]] = []
+                                if mm_result.get("ocr_text"):
+                                    mm_texts.append(("ocr", mm_result["ocr_text"]))
+                                if mm_result.get("vision_summary"):
+                                    mm_texts.append(("vision", mm_result["vision_summary"]))
+                                if mm_result.get("audio_transcript"):
+                                    mm_texts.append(("asr", mm_result["audio_transcript"]))
+
+                                if mm_texts:
+                                    from agenthexcore.engine.domain.ports.knowledge_base import ChunkInput
+
+                                    mm_extra_chunks = [
+                                        ChunkInput(
+                                            content=text,
+                                            chunk_index=len(text_chunks) + idx,
+                                            metadata={
+                                                **(extra_metadata or {}),
+                                                "file_id": file_id,
+                                                "file_name": file_name or file_path.split("/")[-1],
+                                                "source": "multimodal_enrichment",
+                                                "mm_type": mm_type,
+                                                "token_count": _estimate_tokens(text),
+                                            },
+                                        )
+                                        for idx, (mm_type, text) in enumerate(mm_texts)
+                                    ]
+                                    mm_written = await kb_adapter.add_chunks(
+                                        kb_id=kb_id,
+                                        chunks=mm_extra_chunks,
+                                        uid=uid,
+                                    )
+                                    result.chunks_written = (result.chunks_written or 0) + len(mm_written)
+                                    result.extra_metadata["multimodal"]["chunks_added"] = len(mm_written)
+                    except Exception as exc:
+                        logger.debug(f"multimodal enrichment skipped for {file_id}: {exc}")
+
                 if progress_callback:
                     await progress_callback(100)
+
 
                 try:
                     await kb_adapter.snapshot_file_version(
@@ -367,3 +485,138 @@ class FileIngestor:
             return
         with contextlib.suppress(Exception):
             os.unlink(local_path)
+
+async def _assess_file_quality(
+    text_chunks: list[Any],
+    total_tokens: int,
+) -> dict[str, Any]:
+    chunk_count = len(text_chunks)
+    if chunk_count == 0:
+        return {"quality_score": 0.0, "warnings": ["no_chunks"], "chunk_count": 0}
+
+    empty_chunks = 0
+    short_chunks = 0
+    total_chars = 0
+    contents: list[str] = []
+    for c in text_chunks:
+        content = getattr(c, "content", str(c))
+        content = content.strip()
+        contents.append(content)
+        if not content:
+            empty_chunks += 1
+            continue
+        clen = len(content)
+        total_chars += clen
+        if clen < 20:
+            short_chunks += 1
+
+    avg_chars = total_chars / max(1, chunk_count - empty_chunks)
+
+    empty_ratio = empty_chunks / chunk_count
+    short_ratio = short_chunks / chunk_count if chunk_count > 0 else 0
+    dup_ratio = 0.0
+    try:
+        seen: set[str] = set()
+        for txt in contents:
+            key = txt[:80].lower()
+            if key in seen:
+                dup_ratio += 1
+            seen.add(key)
+        dup_ratio = dup_ratio / chunk_count if chunk_count > 0 else 0
+    except Exception:
+        pass
+
+    warnings: list[str] = []
+    if empty_ratio > 0.3:
+        warnings.append(f"high_empty_ratio:{empty_ratio:.2f}")
+    if short_ratio > 0.4:
+        warnings.append(f"many_short_chunks:{short_ratio:.2f}")
+    if dup_ratio > 0.2:
+        warnings.append(f"high_duplication:{dup_ratio:.2f}")
+    if avg_chars < 50:
+        warnings.append(f"very_short_avg:{avg_chars:.0f}")
+
+    quality_score = 1.0 - (empty_ratio * 0.4 + short_ratio * 0.25 + dup_ratio * 0.25)
+    quality_score = max(0.0, min(1.0, quality_score))
+
+    return {
+        "quality_score": round(quality_score, 3),
+        "chunk_count": chunk_count,
+        "avg_chars_per_chunk": round(avg_chars, 1),
+        "empty_ratio": round(empty_ratio, 3),
+        "short_ratio": round(short_ratio, 3),
+        "duplication_ratio": round(dup_ratio, 3),
+        "total_tokens": total_tokens,
+        "warnings": warnings,
+    }
+
+
+async def _run_multimodal_enrichment(
+    *,
+    detected_mime: str,
+    local_path: str,
+    kb_id: str,
+    uid: str,
+    file_id: str,
+    file_name: str,
+) -> dict[str, Any]:
+    import base64
+    import mimetypes
+    from pathlib import Path
+
+    from agenthexcore.engine.config.settings import get_settings
+
+    s = get_settings()
+    enabled = getattr(s, "knowledge_multimodal_auto_enrich", True)
+    if not enabled:
+        return {"enriched": False}
+
+    mime = detected_mime.lower()
+    result: dict[str, Any] = {"enriched": False, "mime": mime}
+
+    data_url = None
+    try:
+        p = Path(local_path)
+        if p.exists():
+            raw = p.read_bytes()
+            guess_mime = mime or (mimetypes.guess_type(str(p))[0] or "application/octet-stream")
+            b64 = base64.b64encode(raw).decode("utf-8")
+            data_url = f"data:{guess_mime};base64,{b64}"
+    except Exception:
+        data_url = None
+
+    if data_url is None:
+        return result
+
+    try:
+        from agenthexcore.engine.infrastructure.multimodal.provider import (
+            get_multimodal_provider,
+        )
+
+        provider = get_multimodal_provider()
+    except Exception as exc:
+        logger.debug(f"multimodal provider unavailable for {file_id}: {exc}")
+        return result
+
+    if mime.startswith("image/"):
+        try:
+            ocr = await provider.ocr(data_url)
+            if ocr and len(ocr.strip()) > 20:
+                result["enriched"] = True
+                result["ocr_text"] = ocr.strip()
+            vision = await provider.vision_analyze(data_url, "Describe this image in detail")
+            if vision and len(vision.strip()) > 10:
+                result["vision_summary"] = vision.strip()
+        except Exception as exc:
+            logger.debug(f"multimodal image enrichment failed for {file_id}: {exc}")
+
+    elif mime.startswith("audio/"):
+        try:
+            transcript = await provider.transcribe(data_url)
+            if transcript and len(transcript.strip()) > 5:
+                result["enriched"] = True
+                result["audio_transcript"] = transcript.strip()
+        except Exception as exc:
+            logger.debug(f"multimodal audio enrichment failed for {file_id}: {exc}")
+
+    return result

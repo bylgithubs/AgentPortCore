@@ -12,6 +12,7 @@ class SourceKind(str, enum.Enum):
     WEBHOOK = "webhook"
     NOTION = "notion"
     DIRECT_UPLOAD = "direct_upload"
+    DATABASE = "database"
 
 
 class KnowledgeSourceRegistry:
@@ -28,9 +29,17 @@ class KnowledgeSourceRegistry:
         return cls._instance
 
     def _register_builtins(self) -> None:
+        from agenthexcore.engine.infrastructure.knowledge.sources.connectors import (
+            DatabaseKnowledgeSource,
+            NotionKnowledgeSource,
+            WebhookKnowledgeSource,
+        )
         from agenthexcore.engine.infrastructure.knowledge.sources.url_source import UrlKnowledgeSource
 
         self.register(UrlKnowledgeSource())
+        self.register(NotionKnowledgeSource())
+        self.register(WebhookKnowledgeSource())
+        self.register(DatabaseKnowledgeSource())
 
     def register(self, source: KnowledgeSource) -> None:
         self._sources[source.kind] = source

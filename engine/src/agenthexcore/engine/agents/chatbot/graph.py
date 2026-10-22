@@ -20,8 +20,33 @@ class ChatbotAgent(BaseAgent):
         from agenthexcore.engine.application.deps import llm_factory
 
         model_name = context.get("model") or "deepseek-v4-flash-0731"
-        system_prompt = context.get("system_prompt", DEFAULT_PROMPT)
         temperature = context.get("temperature", 0.7)
+
+        system_prompt = context.get("system_prompt")
+        if not system_prompt:
+            template_id = context.get("prompt_template_id")
+            scene = context.get("prompt_scene", "chat")
+            uid = context.get("uid") or "default-user"
+            try:
+                from agenthexcore.engine.infrastructure.knowledge.prompt_templates import (
+                    ensure_default_templates,
+                    get_template,
+                    get_template_for_scene,
+                )
+
+                await ensure_default_templates(uid=uid)
+                if template_id:
+                    tpl = await get_template(template_id, uid=uid)
+                else:
+                    tpl = await get_template_for_scene(scene, uid=uid)
+                if tpl:
+                    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import render_template
+
+                    system_prompt = render_template(tpl)
+                    logger.debug(f"loaded prompt template: {tpl['id']} (scene={tpl['scene']})")
+            except Exception as exc:
+                logger.debug(f"prompt template lookup failed: {exc}")
+            system_prompt = system_prompt or DEFAULT_PROMPT
 
         model = llm_factory.create_llm(model=model_name, temperature=temperature)
 

@@ -172,6 +172,14 @@ async def delete_file(kb_id: str, file_id: str, uid: str = "default-user"):
         await adapter.delete_file(kb_id, file_id, uid=uid)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+    try:
+        from agenthexcore.engine.infrastructure.knowledge.graph.service import purge_graph_for_file
+
+        await purge_graph_for_file(kb_id=kb_id, uid=uid, file_id=file_id)
+    except Exception as exc:
+        logger.debug(f"graph cleanup skipped for {file_id}: {exc}")
+
     metrics.incr("knowledge_file_deleted")
     return {"deleted": True, "file_id": file_id}
 
@@ -832,3 +840,314 @@ async def list_ingest_tasks(
         }
         for t in tasks
     ]
+
+
+@router.post("/{kb_id}/benchmarks")
+async def generate_benchmarks(
+    kb_id: str,
+    max_questions: int = 50,
+    uid: str = "default-user",
+) -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import generate_and_save_benchmark
+    from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+    await require_kb_access(kb_id, uid, capability="read")
+    benchmark = await generate_and_save_benchmark(kb_id, uid=uid, max_questions=max_questions)
+    metrics.incr("knowledge_benchmark_generated", labels={"kb_id": kb_id})
+    return {"kb_id": kb_id, "count": len(benchmark), "questions": [{"id": b.id, "query": b.query} for b in benchmark[:10]]}
+
+
+@router.get("/{kb_id}/benchmarks")
+async def list_benchmarks(
+    kb_id: str,
+    limit: int = 200,
+    uid: str = "default-user",
+) -> list[dict]:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import list_benchmarks as _list
+    from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+    await require_kb_access(kb_id, uid, capability="read")
+    return await _list(kb_id, uid=uid, limit=limit)
+
+
+@router.delete("/benchmarks/{benchmark_id}")
+async def delete_benchmark(benchmark_id: str, uid: str = "default-user") -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import delete_benchmark as _delete
+
+    await _delete(benchmark_id, uid=uid)
+    return {"id": benchmark_id, "deleted": True}
+
+
+@router.post("/evaluations")
+async def run_evaluation(
+    req: dict[str, Any],
+    uid: str = "default-user",
+) -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import run_evaluation as _run
+
+    kb_ids = req.get("kb_ids") or req.get("kb_id")
+    if not kb_ids:
+        raise HTTPException(status_code=400, detail="kb_ids or kb_id is required")
+    if isinstance(kb_ids, str):
+        kb_ids = [kb_ids]
+
+    for kid in kb_ids:
+        from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+        await require_kb_access(kid, uid, capability="read")
+
+    run_id = await _run(
+        kb_ids,
+        uid=uid,
+        strategy=req.get("strategy", "hybrid_rerank"),
+        top_k=req.get("top_k", 10),
+        benchmark_id=req.get("benchmark_id"),
+        run_llm_judge=bool(req.get("run_llm_judge", False)),
+        triggered_by=req.get("triggered_by"),
+    )
+    metrics.incr("knowledge_evaluation_run", labels={"strategy": req.get("strategy", "hybrid_rerank")})
+    return {"run_id": run_id, "kb_ids": kb_ids, "strategy": req.get("strategy", "hybrid_rerank")}
+
+
+@router.get("/evaluations")
+async def list_evaluations(
+    kb_id: str | None = None,
+    limit: int = 50,
+    uid: str = "default-user",
+) -> list[dict]:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import list_evaluation_runs
+
+    kb_ids = [kb_id] if kb_id else None
+    return await list_evaluation_runs(kb_ids, uid=uid, limit=limit)
+
+
+@router.get("/evaluations/{run_id}")
+async def get_evaluation(run_id: str, uid: str = "default-user") -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import get_evaluation_run
+
+    result = await get_evaluation_run(run_id, uid=uid)
+    if result is None:
+        raise HTTPException(status_code=404, detail="evaluation run not found")
+    return result
+
+
+@router.post("/evaluations/compare")
+async def run_strategy_comparison(
+    req: dict[str, Any],
+    uid: str = "default-user",
+) -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import run_strategy_comparison_saved
+
+    kb_ids = req.get("kb_ids") or req.get("kb_id")
+    if not kb_ids:
+        raise HTTPException(status_code=400, detail="kb_ids or kb_id is required")
+    if isinstance(kb_ids, str):
+        kb_ids = [kb_ids]
+
+    for kid in kb_ids:
+        from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+        await require_kb_access(kid, uid, capability="read")
+
+    strategies = req.get("strategies")
+    top_k = req.get("top_k", 10)
+
+    run_ids = await run_strategy_comparison_saved(kb_ids, uid=uid, strategies=strategies, top_k=top_k)
+    return {"run_ids": run_ids, "kb_ids": kb_ids, "strategies": strategies or ["hybrid_rerank", "hybrid", "vector", "bm25"]}
+
+@router.get("/ingest-tasks/{task_id}/stream")
+async def stream_ingest_progress(
+    task_id: str,
+    uid: str = "default-user",
+    poll_interval_ms: int = 800,
+    max_duration_seconds: int = 1800,
+) -> Any:
+    import asyncio
+    import json
+    import time
+
+    from sse_starlette.sse import EventSourceResponse
+
+    from agenthexcore.engine.infrastructure.knowledge.ingest_queue import get_ingest_task
+    from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+    initial = await get_ingest_task(task_id)
+    if initial is None:
+        raise HTTPException(status_code=404, detail="ingest task not found")
+    await require_kb_access(initial.kb_id, uid, capability="read")
+
+    async def _event_gen():
+        start = time.time()
+        last_state: dict[str, Any] = {}
+        while True:
+            if time.time() - start > max_duration_seconds:
+                yield {"event": "timeout", "data": json.dumps({"message": "stream timeout"})}
+                break
+
+            task = await get_ingest_task(task_id)
+            if task is None:
+                yield {"event": "error", "data": json.dumps({"message": "task disappeared"})}
+                break
+
+            payload = {
+                "task_id": task.id,
+                "kb_id": task.kb_id,
+                "status": task.status,
+                "progress_percent": task.progress_percent,
+                "chunks_written": task.chunks_written,
+                "file_name": task.file_name,
+                "file_id": task.file_id,
+                "retry_count": task.retry_count,
+                "error_message": task.error_message,
+            }
+
+            if payload != last_state:
+                yield {"event": "progress", "data": json.dumps(payload)}
+                last_state = payload
+
+            if task.status in ("completed", "failed", "cancelled"):
+                yield {"event": task.status, "data": json.dumps(payload)}
+                break
+
+            await asyncio.sleep(poll_interval_ms / 1000.0)
+
+    return EventSourceResponse(_event_gen())
+
+
+# ── Prompt Template Endpoints ──────────────────────────────────────────
+
+@router.get("/prompt-templates")
+async def list_prompt_templates(
+    uid: str = "default-user",
+    scene: str | None = None,
+    limit: int = 100,
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import (
+        ensure_default_templates,
+        list_templates,
+    )
+
+    await ensure_default_templates(uid=uid)
+    return {"templates": await list_templates(uid=uid, scene=scene, limit=limit)}
+
+
+@router.post("/prompt-templates")
+async def create_prompt_template(
+    body: dict[str, Any],
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import create_template
+
+    required = ["name", "template_text"]
+    for r in required:
+        if not body.get(r):
+            raise HTTPException(status_code=400, detail=f"missing required field: {r}")
+
+    return await create_template(
+        uid=uid,
+        name=body["name"],
+        scene=body.get("scene", "chat"),
+        template_text=body["template_text"],
+        description=body.get("description"),
+        context_prefix=body.get("context_prefix"),
+        context_suffix=body.get("context_suffix"),
+        question_prefix=body.get("question_prefix"),
+        variable_schema=body.get("variable_schema"),
+        variables=body.get("variables"),
+    )
+
+
+@router.get("/prompt-templates/{template_id}")
+async def get_prompt_template(
+    template_id: str,
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import get_template
+
+    result = await get_template(template_id, uid=uid)
+    if result is None:
+        raise HTTPException(status_code=404, detail="template not found")
+    return result
+
+
+@router.put("/prompt-templates/{template_id}")
+async def update_prompt_template(
+    template_id: str,
+    body: dict[str, Any],
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import update_template
+
+    result = await update_template(template_id, uid=uid, **body)
+    if result is None:
+        raise HTTPException(status_code=404, detail="template not found")
+    return result
+
+
+@router.delete("/prompt-templates/{template_id}")
+async def delete_prompt_template(
+    template_id: str,
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import delete_template
+
+    ok = await delete_template(template_id, uid=uid)
+    if not ok:
+        raise HTTPException(status_code=404, detail="template not found or is system default")
+    return {"ok": True}
+
+
+@router.get("/prompt-templates/by-scene/{scene}")
+async def get_prompt_template_by_scene(
+    scene: str,
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import (
+        ensure_default_templates,
+        get_template_for_scene,
+    )
+
+    await ensure_default_templates(uid=uid)
+    result = await get_template_for_scene(scene, uid=uid)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"no template for scene: {scene}")
+    return result
+
+
+@router.post("/prompt-templates/render")
+async def render_prompt_template(
+    body: dict[str, Any],
+    uid: str = "default-user",
+) -> Any:
+    from agenthexcore.engine.infrastructure.knowledge.prompt_templates import (
+        get_template_for_scene,
+        render_template,
+    )
+
+    template_id = body.get("template_id")
+    scene = body.get("scene", "chat")
+    context_text = body.get("context_text", "")
+    question = body.get("question", "")
+    extra_vars = body.get("extra_vars")
+
+    if template_id:
+        from agenthexcore.engine.infrastructure.knowledge.prompt_templates import get_template
+
+        template = await get_template(template_id, uid=uid)
+        if template is None:
+            raise HTTPException(status_code=404, detail="template not found")
+    else:
+        from agenthexcore.engine.infrastructure.knowledge.prompt_templates import ensure_default_templates
+
+        await ensure_default_templates(uid=uid)
+        template = await get_template_for_scene(scene, uid=uid)
+        if template is None:
+            raise HTTPException(status_code=404, detail=f"no template for scene: {scene}")
+
+    rendered = render_template(
+        template,
+        context_text=context_text,
+        question=question,
+        extra_vars=extra_vars,
+    )
+    return {"rendered_prompt": rendered, "template_id": template["id"], "scene": template["scene"]}

@@ -107,12 +107,21 @@ class SwarmRouter:
         context: dict | None = None,
         max_handoffs: int = 5,
         config: dict | None = None,
+        inject_domain_tools_flag: bool = True,
     ) -> dict[str, Any]:
         context = context or {}
         config = config or {}
         current_agent_id = start_agent_id
         handoff_count = 0
         handoff_history: list[dict[str, str]] = []
+
+        if inject_domain_tools_flag and not context.get("_domain_tools_injected"):
+            from agenthexcore.engine.agents.domain_tools import inject_domain_tools
+
+            uid = context.get("uid") or "default-user"
+            existing_tools = list(context.get("tools") or [])
+            context["tools"] = inject_domain_tools(existing_tools, uid=uid)
+            context["_domain_tools_injected"] = True
 
         while current_agent_id in self._agents:
             if handoff_count > max_handoffs:

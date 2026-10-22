@@ -433,3 +433,91 @@ export const knowledgeApi = {
   exportMarkdown: (kbId: string) =>
   engineClient.get<string>(`/knowledge/kbs/${kbId}/export/markdown`).then(r => r.data),
 }
+export const multimodalApi = {
+  upload: (file: File, folder = 'general', uid = 'default-user') => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('folder', folder)
+    form.append('uid', uid)
+    return engineClient.post<any>('/multimodal/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } }).then(r => r.data)
+  },
+
+  listObjects: (folder?: string, uid = 'default-user') =>
+    engineClient.get<any[]>('/multimodal/objects', { params: { folder, uid } }).then(r => r.data),
+
+  getObject: (key: string, uid = 'default-user') =>
+    engineClient.get<any>(`/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
+
+  deleteObject: (key: string, uid = 'default-user') =>
+    engineClient.delete(`/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
+
+  ocr: (url: string) =>
+    engineClient.post<{ text?: string; confidence?: number }>('/multimodal/ocr', { url }).then(r => r.data),
+
+  visionAnalyze: (url: string, prompt: string) =>
+    engineClient.post<{ result?: string }>('/multimodal/vision-analyze', { url, prompt }).then(r => r.data),
+
+  transcribe: (url: string) =>
+    engineClient.post<{ text?: string; language?: string }>('/multimodal/transcribe', { url }).then(r => r.data),
+
+  generateImage: (prompt: string, size = 'square_hd') =>
+    engineClient.post<{ url?: string }>('/multimodal/generate-image', { prompt, size }).then(r => r.data),
+}
+
+export const promptTemplateApi = {
+  list: (uid = 'default-user', scene?: string) =>
+    engineClient.get<{ templates: any[] }>('/knowledge/prompt-templates', { params: { uid, scene } }).then(r => r.data),
+
+  get: (templateId: string, uid = 'default-user') =>
+    engineClient.get<any>(`/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
+
+  create: (body: any, uid = 'default-user') =>
+    engineClient.post<any>('/knowledge/prompt-templates', { ...body, uid }).then(r => r.data),
+
+  update: (templateId: string, body: any, uid = 'default-user') =>
+    engineClient.put<any>(`/knowledge/prompt-templates/${templateId}`, { ...body, uid }).then(r => r.data),
+
+  delete: (templateId: string, uid = 'default-user') =>
+    engineClient.delete(`/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
+
+  getByScene: (scene: string, uid = 'default-user') =>
+    engineClient.get<any>(`/knowledge/prompt-templates/by-scene/${scene}`, { params: { uid } }).then(r => r.data),
+
+  render: (body: any, uid = 'default-user') =>
+    engineClient.post<{ rendered_prompt: string; template_id: string; scene: string }>('/knowledge/prompt-templates/render', { ...body, uid }).then(r => r.data),
+}
+
+export const ingestStreamApi = {
+  streamProgress: (taskId: string, callbacks: {
+    onProgress?: (payload: any) => void;
+    onCompleted?: (payload: any) => void;
+    onFailed?: (payload: any) => void;
+    onCancelled?: (payload: any) => void;
+    onError?: (payload: any) => void;
+  }, uid = 'default-user') => {
+    const url = `/api/engine/knowledge/ingest-tasks/${taskId}/stream?uid=${encodeURIComponent(uid)}`
+    const es = new EventSource(url)
+
+    es.addEventListener('progress', (e: MessageEvent) => {
+      try { callbacks.onProgress?.(JSON.parse(e.data)) } catch { callbacks.onProgress?.(e.data) }
+    })
+    es.addEventListener('completed', (e: MessageEvent) => {
+      try { callbacks.onCompleted?.(JSON.parse(e.data)) } catch { callbacks.onCompleted?.(e.data) }
+      es.close()
+    })
+    es.addEventListener('failed', (e: MessageEvent) => {
+      try { callbacks.onFailed?.(JSON.parse(e.data)) } catch { callbacks.onFailed?.(e.data) }
+      es.close()
+    })
+    es.addEventListener('cancelled', (e: MessageEvent) => {
+      try { callbacks.onCancelled?.(JSON.parse(e.data)) } catch { callbacks.onCancelled?.(e.data) }
+      es.close()
+    })
+    es.addEventListener('error', (e: MessageEvent) => {
+      try { callbacks.onError?.(JSON.parse(e.data)) } catch { callbacks.onError?.(e.data) }
+    })
+
+    es.onerror = () => { es.close() }
+    return () => es.close()
+  },
+}

@@ -25,6 +25,7 @@ class RetrieverCircuitBreaker:
 
     - store=None: 纯内存（单实例场景，默认向后兼容）
     - store=<CircuitBreakerStateStore>: 跨节点共享熔断状态（多实例部署场景）
+    - progressive_recovery=True: HALF_OPEN 成功后不是直接 CLOSED，而是逐步收紧失败阈值
     """
 
     def __init__(
@@ -35,17 +36,22 @@ class RetrieverCircuitBreaker:
         recovery_timeout: float = 30.0,
         half_open_max_calls: int = 3,
         store: CircuitBreakerStateStore | None = None,
+        progressive_recovery: bool = True,
+        success_to_close: int = 3,
     ) -> None:
         self.name = name
         self._failure_threshold = failure_threshold
         self._recovery_timeout = recovery_timeout
         self._half_open_max_calls = half_open_max_calls
         self._store = store
+        self._progressive_recovery = progressive_recovery
+        self._success_to_close = success_to_close
 
         self._state = CircuitState.CLOSED
         self._failure_count = 0
         self._last_failure_time: float = 0.0
         self._half_open_calls = 0
+        self._half_open_success = 0
         self._probing = False
         self._lock = asyncio.Lock()
 
@@ -71,6 +77,7 @@ class RetrieverCircuitBreaker:
             if now > timeout_ts:
                 self._state = CircuitState.HALF_OPEN
                 self._half_open_calls = 0
+                self._half_open_success = 0
                 if self._store:
                     self._store.set_state(self.name, CircuitState.HALF_OPEN.value)
                     self._store.reset_half_open_calls(self.name)
@@ -132,14 +139,25 @@ class RetrieverCircuitBreaker:
     async def _on_success(self) -> None:
         async with self._lock:
             if self._state == CircuitState.HALF_OPEN:
-                self._state = CircuitState.CLOSED
-                if self._store:
-                    self._store.set_state(self.name, CircuitState.CLOSED.value)
-                    self._store.reset(self.name)
+                self._half_open_success += 1
+                need = self._success_to_close if self._progressive_recovery else 1
+                if self._half_open_success >= need:
+                    self._state = CircuitState.CLOSED
+                    if self._store:
+                        self._store.set_state(self.name, CircuitState.CLOSED.value)
+                        self._store.reset(self.name)
+                    else:
+                        self._failure_count = 0
+                        self._half_open_calls = 0
+                        self._half_open_success = 0
+                    logger.info(
+                        f"circuit {self.name} CLOSED (progressive recovery success={self._half_open_success}) "
+                        f"{'[distributed]' if self._store else ''}"
+                    )
                 else:
-                    self._failure_count = 0
-                    self._half_open_calls = 0
-                logger.info(f"circuit {self.name} CLOSED (recovered) {'[distributed]' if self._store else ''}")
+                    logger.debug(
+                        f"circuit {self.name} HALF_OPEN success {self._half_open_success}/{need} — still warming up"
+                    )
             elif self._state == CircuitState.CLOSED:
                 if self._store:
                     new_count = max(0, self._store.get_failures(self.name) - 1)
@@ -153,6 +171,7 @@ class RetrieverCircuitBreaker:
         self._failure_count = 0
         self._last_failure_time = 0.0
         self._half_open_calls = 0
+        self._half_open_success = 0
         if self._store:
             self._store.set_state(self.name, CircuitState.CLOSED.value)
             self._store.reset(self.name)

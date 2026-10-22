@@ -108,6 +108,7 @@ async def _parallel_recall(
     filters: dict[str, Any] | None,
     embedding_model: str,
     embedding_dim: int,
+    kb_embedding_models: dict[str, str] | None = None,
 ) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
     s = get_settings()
     tasks: list[asyncio.Task[Any]] = []
@@ -127,6 +128,7 @@ async def _parallel_recall(
                             filters=filters,
                             embedding_model=embedding_model,
                             embedding_dim=embedding_dim,
+                            kb_embedding_models=kb_embedding_models,
                         ),
                     ),
                 )
@@ -449,9 +451,9 @@ async def hybrid_search(
     reranker_enabled: bool = False,
     embedding_model: str | None = None,
     embedding_dim: int | None = None,
-    bm25_weight: float = 0.4,
-    vector_weight: float = 0.6,
-    rrf_k: int = 60,
+    bm25_weight: float | None = None,
+    vector_weight: float | None = None,
+    rrf_k: int | None = None,
     filters: dict[str, Any] | None = None,
 ) -> list[SearchResult]:
     from agenthexcore.engine.infrastructure.knowledge.cache import (
@@ -463,6 +465,27 @@ async def hybrid_search(
 
     settings = get_settings()
 
+    kb_has_parent_child = False
+    kb_embedding_models: dict[str, str] = {}
+    try:
+        from agenthexcore.engine.infrastructure.postgres.database import db_manager
+        from agenthexcore.engine.infrastructure.postgres.models import KnowledgeBase as _KB
+
+        async with db_manager.read_session(uid=uid) as _db:
+            _result = await _db.execute(
+                select(_KB.chunking_strategy, _KB.embedding_model, _KB.id).where(
+                    _KB.id.in_(kb_ids), _KB.uid == uid, ~_KB.is_deleted
+                )
+            )
+            for row in _result.all():
+                _strategy, _emb_model, _kid = row
+                if _strategy == "parent_child":
+                    kb_has_parent_child = True
+                if _emb_model:
+                    kb_embedding_models[_kid] = _emb_model
+    except Exception:
+        kb_has_parent_child = False
+
     resolved_reranker = reranker_enabled
 
     if strategy in ("auto", "router"):
@@ -471,7 +494,8 @@ async def hybrid_search(
             None,
             reranker_enabled=reranker_enabled,
             kb_has_graph=settings.knowledge_graph_retriever_enabled,
-            kb_has_parent_child=True,
+            kb_has_parent_child=kb_has_parent_child,
+            backend=settings.knowledge_query_router_backend,
         )
         _sla_incr("knowledge_search_routed", labels={"route": resolved_strategy})
     else:
@@ -504,11 +528,41 @@ async def hybrid_search(
             pass
 
     settings = get_settings()
-    resolved_embedding_model = embedding_model or settings.knowledge_default_embedding_model
+    resolved_embedding_model = (
+        embedding_model
+        or (next(iter(kb_embedding_models.values()), None) if len(kb_embedding_models) == 1 else None)
+        or settings.knowledge_default_embedding_model
+    )
     resolved_embedding_dim = embedding_dim or settings.knowledge_default_embedding_dim
     dense_top_k = settings.knowledge_dense_recall_top_k
     sparse_top_k = settings.knowledge_sparse_recall_top_k
     rerank_top_k = settings.knowledge_rerank_top_k
+
+    resolved_bm25_w = bm25_weight if bm25_weight is not None else settings.knowledge_bm25_weight
+    resolved_vector_w = vector_weight if vector_weight is not None else settings.knowledge_vector_weight
+    resolved_graph_w = settings.knowledge_graph_weight
+    resolved_trgm_w = settings.knowledge_trgm_weight
+    resolved_rrf_k = rrf_k if rrf_k is not None else settings.knowledge_rrf_k
+
+    if settings.knowledge_adaptive_weights:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.query_router import route_query
+
+            _hint = route_query(
+                query,
+                default_strategy=resolved_strategy,
+                backend=settings.knowledge_query_router_backend,
+            )
+            _signals = _hint.reason
+            if "entity-rich" in _signals or "factual" in _signals:
+                resolved_graph_w = max(resolved_graph_w, 0.25)
+                resolved_vector_w = max(resolved_vector_w, 0.65)
+            if "code" in _signals:
+                resolved_bm25_w = max(resolved_bm25_w, 0.55)
+            if "short" in _signals:
+                resolved_vector_w = min(resolved_vector_w + 0.1, 0.8)
+        except Exception:
+            pass
 
     _sla_incr("knowledge_search_total", labels={"resolved_strategy": resolved_strategy})
     _total_start = time.perf_counter()
@@ -536,19 +590,20 @@ async def hybrid_search(
     use_trgm = resolved_strategy in ("hybrid", "hybrid_rerank", "hybrid_graph")
 
     dense_hits, sparse_hits, graph_hits, trgm_hits = await _parallel_recall(
-        kb_ids=kb_ids,
-        query=query,
-        uid=uid,
-        use_vector=use_vector,
-        use_bm25=use_bm25,
-        use_graph=use_graph,
-        use_trgm=use_trgm,
-        dense_top_k=dense_top_k,
-        sparse_top_k=sparse_top_k,
-        filters=filters,
-        embedding_model=resolved_embedding_model,
-        embedding_dim=resolved_embedding_dim,
-    )
+         kb_ids=kb_ids,
+         query=query,
+         uid=uid,
+         use_vector=use_vector,
+         use_bm25=use_bm25,
+         use_graph=use_graph,
+         use_trgm=use_trgm,
+         dense_top_k=dense_top_k,
+         sparse_top_k=sparse_top_k,
+         filters=filters,
+         embedding_model=resolved_embedding_model,
+         embedding_dim=resolved_embedding_dim,
+         kb_embedding_models=kb_embedding_models if kb_embedding_models else None,
+     )
 
     if resolved_strategy == "vector":
         final_results = [
@@ -571,11 +626,11 @@ async def hybrid_search(
             sparse_hits,
             graph_hits=graph_hits if use_graph else None,
             trgm_hits=trgm_hits if use_trgm else None,
-            k=rrf_k,
-            dense_weight=vector_weight,
-            sparse_weight=bm25_weight,
-            graph_weight=0.15 if use_graph else 0.0,
-            trgm_weight=0.15 if use_trgm else 0.0,
+            k=resolved_rrf_k,
+            dense_weight=resolved_vector_w,
+            sparse_weight=resolved_bm25_w,
+            graph_weight=resolved_graph_w if use_graph else 0.0,
+            trgm_weight=resolved_trgm_w if use_trgm else 0.0,
         )
 
         if resolved_strategy == "hybrid":
@@ -694,7 +749,8 @@ async def hybrid_search(
     )
 
     final_results = _apply_temporal_authority_rerank(final_results)
-    final_results = await _resolve_parent_chunks(final_results, uid=uid)
+    if kb_has_parent_child:
+        final_results = await _resolve_parent_chunks(final_results, uid=uid)
     final_results = _normalize_final_scores(final_results)
 
     if _kb_span is not None:

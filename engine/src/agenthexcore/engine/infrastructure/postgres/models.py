@@ -600,4 +600,69 @@ class RunEvent(Base):
     thread_id = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=utc_now, index=True)
 
-    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_run_events_run_id_seq"),)
+
+class KnowledgeBenchmark(Base):
+    __tablename__ = "knowledge_benchmarks"
+
+    id = Column(String(64), primary_key=True)
+    uid = Column(String(64), index=True, nullable=False)
+    kb_id = Column(String(64), index=True, nullable=False)
+    query = Column(Text, nullable=False)
+    expected_answer = Column(Text, nullable=True)
+    expected_chunk_ids = Column(JSONB, default=list, nullable=False)
+    expected_keywords = Column(JSONB, default=list, nullable=False)
+    difficulty = Column(String(16), default="medium", nullable=False)
+    source_chunk_id = Column(String(64), nullable=True)
+    source_file_id = Column(String(64), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class KnowledgeEvaluationRun(Base):
+    __tablename__ = "knowledge_evaluation_runs"
+
+    id = Column(String(64), primary_key=True)
+    uid = Column(String(64), index=True, nullable=False)
+    kb_ids = Column(JSONB, default=list, nullable=False)
+    strategy = Column(String(32), default="hybrid_rerank", nullable=False)
+    top_k = Column(Integer, default=10, nullable=False)
+    total_queries = Column(Integer, default=0, nullable=False)
+    status = Column(String(32), default="pending", index=True, nullable=False)
+    hits_at_k = Column(JSONB, default=dict, nullable=False)
+    recall_at_k = Column(JSONB, default=dict, nullable=False)
+    mrr = Column(Float, default=0.0, nullable=False)
+    ndcg_at_k = Column(JSONB, default=dict, nullable=False)
+    keyword_recall = Column(Float, default=0.0, nullable=False)
+    avg_latency_ms = Column(Float, default=0.0, nullable=False)
+    llm_judge_avg_overall = Column(Float, default=0.0, nullable=True)
+    llm_judge_avg_faithfulness = Column(Float, default=0.0, nullable=True)
+    llm_judge_avg_completeness = Column(Float, default=0.0, nullable=True)
+    llm_judge_avg_relevance = Column(Float, default=0.0, nullable=True)
+    llm_judge_avg_groundedness = Column(Float, default=0.0, nullable=True)
+    notes = Column(JSONB, default=list, nullable=False)
+    error_message = Column(Text, nullable=True)
+    triggered_by = Column(String(64), nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+class KnowledgePromptTemplate(Base):
+    __tablename__ = "knowledge_prompt_templates"
+
+    id = Column(String(64), primary_key=True)
+    uid = Column(String(64), index=True, nullable=False)
+    name = Column(String(128), nullable=False)
+    description = Column(Text, nullable=True)
+    scene = Column(String(32), default="chat", index=True, nullable=False)
+    template_text = Column(Text, nullable=False)
+    context_prefix = Column(Text, nullable=True)
+    context_suffix = Column(Text, nullable=True)
+    question_prefix = Column(String(32), default="", nullable=True)
+    variable_schema = Column(JSONB, default=dict, nullable=False)
+    variables = Column(JSONB, default=dict, nullable=False)
+    is_default = Column(Boolean, default=False, nullable=False)
+    version = Column(Integer, default=1, nullable=False)
+    is_system = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)

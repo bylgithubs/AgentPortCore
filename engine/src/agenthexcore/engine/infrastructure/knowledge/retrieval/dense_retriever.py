@@ -20,6 +20,7 @@ async def dense_retrieve(
     filters: dict[str, Any] | None = None,
     embedding_model: str | None = None,
     embedding_dim: int | None = None,
+    kb_embedding_models: dict[str, str] | None = None,
 ) -> list[VectorHit]:
     from agenthexcore.engine.config.settings import get_settings
     from agenthexcore.engine.infrastructure.embeddings.service import get_embeddings
@@ -38,6 +39,11 @@ async def dense_retrieve(
         logger.warning(f"dense retrieval embedding failed: {exc}")
         return []
 
+    effective_filters = dict(filters) if filters else {}
+    if kb_embedding_models:
+        effective_filters["_kb_embedding_models"] = kb_embedding_models
+    effective_filters["_query_embedding_model"] = model
+
     store = get_vector_store()
     return await store.search(
         "knowledge_chunks",
@@ -46,5 +52,5 @@ async def dense_retrieve(
         dim=dim,
         kb_ids=kb_ids,
         uid=uid,
-        filters=filters,
+        filters=effective_filters,
     )
