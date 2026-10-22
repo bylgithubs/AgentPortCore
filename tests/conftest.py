@@ -55,7 +55,7 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(scope="session")
 def engine_client():
-    from agenthexcore.engine.server.main import app
+    from agentportcore.engine.server.main import app
     from fastapi.testclient import TestClient
 
     return TestClient(app)

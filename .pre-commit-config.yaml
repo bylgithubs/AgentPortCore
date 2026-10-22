@@ -17,7 +17,7 @@ repos:
     hooks:
       - id: architecture-boundary-check
         name: Architecture Boundary Check (3-Layer Hexagon Iron Law)
-        entry: uv run python -m agenthexcore.engine.architecture_boundary_checker .
+        entry: uv run python -m agentportcore.engine.architecture_boundary_checker .
         language: system
         pass_filenames: false
         always_run: true

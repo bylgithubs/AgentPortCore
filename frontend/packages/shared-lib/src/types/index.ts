@@ -1,4 +1,4 @@
-export * from './agenthexcore.gen'
+export * from './agentportcore.gen'
 
 export interface EngineHealth {
   engine_slug: string

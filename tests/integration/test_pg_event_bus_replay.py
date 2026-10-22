@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from agenthexcore.engine.infrastructure.event_bus.pg_event_bus import PgPersistentEventBus
+from agentportcore.engine.infrastructure.event_bus.pg_event_bus import PgPersistentEventBus
 from sqlalchemy import text
 
 from tests.conftest import PG_AVAILABLE
@@ -30,7 +30,7 @@ pytestmark = [
 
 @pytest.fixture(scope="function")
 async def pg_bus():
-    from agenthexcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
 
     async with db_manager.session() as db:
         await db.execute(
@@ -60,7 +60,7 @@ async def pg_bus():
 
 
 async def test_pg_bus_persists_events_to_db(pg_bus):
-    from agenthexcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
 
     run_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 

@@ -184,7 +184,7 @@ def main() -> int:
 
     cwd = Path(args.cwd)
     mig_dir = (
-        cwd / "engine" / "src" / "agenthexcore" / "engine" / "infrastructure" / "postgres" / "migrations" / "versions"
+        cwd / "engine" / "src" / "agentportcore" / "engine" / "infrastructure" / "postgres" / "migrations" / "versions"
     )
 
     exit_code = 0

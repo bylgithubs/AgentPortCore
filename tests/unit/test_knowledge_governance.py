@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from agenthexcore.engine.infrastructure.knowledge.maintenance import (
+from agentportcore.engine.infrastructure.knowledge.maintenance import (
     apply_authority_rerank,
     apply_temporal_rerank,
 )

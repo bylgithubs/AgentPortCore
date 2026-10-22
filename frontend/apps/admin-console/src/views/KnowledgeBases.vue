@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { knowledgeApi } from '@agenthexcore/shared-lib'
-import type { KnowledgeBase, KnowledgeFile, KnowledgeIngestTask } from '@agenthexcore/shared-lib'
+import { knowledgeApi } from '@agentportcore/shared-lib'
+import type { KnowledgeBase, KnowledgeFile, KnowledgeIngestTask } from '@agentportcore/shared-lib'
 
 const loading = ref(false)
 const kbs = ref<KnowledgeBase[]>([])

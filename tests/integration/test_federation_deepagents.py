@@ -21,11 +21,11 @@ import time
 from unittest.mock import patch
 
 import pytest
-from agenthexcore.engine.domain.dynamic.services.deepagents_adapter import (
+from agentportcore.engine.domain.dynamic.services.deepagents_adapter import (
     DeepAgentsOrchestrator,
     DeepAgentsUnavailableError,
 )
-from agenthexcore.engine.domain.dynamic.services.federation_router import (
+from agentportcore.engine.domain.dynamic.services.federation_router import (
     EngineEndpoint,
     FederationRouter,
 )
@@ -66,7 +66,7 @@ class TestFederationRouterRouting:
         assert chosen.engine_id == FederationRouter.FALLBACK_ENGINE_ID
 
     def test_metrics_histogram_recorded(self) -> None:
-        from agenthexcore.contracts.observability.metrics import ensure_metrics
+        from agentportcore.contracts.observability.metrics import ensure_metrics
 
         ensure_metrics()
         self.router.route_task(task_desc="t1", agent_type="code")
@@ -83,7 +83,7 @@ class TestFederationRouterRouting:
 class TestDeepAgentsFallback:
     def test_fallback_when_sdk_not_installed(self) -> None:
         with patch(
-            "agenthexcore.engine.domain.dynamic.services.deepagents_adapter._import_deepagents",
+            "agentportcore.engine.domain.dynamic.services.deepagents_adapter._import_deepagents",
             side_effect=DeepAgentsUnavailableError("no deepagents"),
         ):
             da = DeepAgentsOrchestrator(auto_install_fallback=True)

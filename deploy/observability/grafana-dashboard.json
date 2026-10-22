@@ -9,7 +9,7 @@
   "liveNow": false,
   "panels": [
     {
-      "title": "AgentHexCore Multi-Engine Overview",
+      "title": "AgentPortCore Multi-Engine Overview",
       "type": "row",
       "panels": [],
       "gridPos": {
@@ -29,12 +29,12 @@
       },
       "targets": [
         {
-          "expr": "agenthexcore_runs_created_total",
-          "legendFormat": "agenthexcore {{agent_slug}}"
+          "expr": "agentportcore_runs_created_total",
+          "legendFormat": "agentportcore {{agent_slug}}"
         },
         {
-          "expr": "agenthexcore_runs_created_total",
-          "legendFormat": "agenthexcore {{agent_slug}}"
+          "expr": "agentportcore_runs_created_total",
+          "legendFormat": "agentportcore {{agent_slug}}"
         }
       ],
       "gridPos": {
@@ -54,8 +54,8 @@
       },
       "targets": [
         {
-          "expr": "agenthexcore_runs_active",
-          "legendFormat": "agenthexcore"
+          "expr": "agentportcore_runs_active",
+          "legendFormat": "agentportcore"
         }
       ],
       "gridPos": {
@@ -75,8 +75,8 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(agenthexcore_run_duration_seconds_bucket[5m]))",
-          "legendFormat": "agenthexcore P95"
+          "expr": "histogram_quantile(0.95, rate(agentportcore_run_duration_seconds_bucket[5m]))",
+          "legendFormat": "agentportcore P95"
         }
       ],
       "gridPos": {
@@ -239,7 +239,7 @@
   ],
   "schemaVersion": 39,
   "tags": [
-    "agenthexcore",
+    "agentportcore",
     "multi-engine"
   ],
   "templating": {
@@ -249,7 +249,7 @@
     "from": "now-1h",
     "to": "now"
   },
-  "title": "AgentHexCore Multi-Engine Dashboard",
-  "uid": "agenthexcore-overview",
+  "title": "AgentPortCore Multi-Engine Dashboard",
+  "uid": "agentportcore-overview",
   "version": 1
 }

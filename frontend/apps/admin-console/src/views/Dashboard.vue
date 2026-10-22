@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useEngineStore } from '@/stores/engine'
-import { flowApi, portApi, type PlanStateResponse } from '@agenthexcore/shared-lib'
+import { flowApi, portApi, type PlanStateResponse } from '@agentportcore/shared-lib'
 
 const store = useEngineStore()
 let timer: ReturnType<typeof setInterval> | null = null
@@ -77,7 +77,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <el-card v-if="store.error" class="error-card" type="error">
       <template #header>连接错误</template>
       <p>{{ store.error }}</p>
-      <p class="hint">确认引擎服务已启动: <code>docker compose up -d agenthexcore-api</code></p>
+      <p class="hint">确认引擎服务已启动: <code>docker compose up -d agentportcore-api</code></p>
     </el-card>
 
     <el-card class="detail-card">

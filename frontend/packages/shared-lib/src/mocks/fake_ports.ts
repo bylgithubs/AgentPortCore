@@ -2,7 +2,7 @@
  * Port 协议 Fake 实现 — 让前端在无后端时独立开发/测试
  *
  * 所有方法返回预定义值或简单模拟，不发起任何网络请求。
- * 可在单元测试中通过 vi.mock('@agenthexcore/shared-lib/mocks') 注入。
+ * 可在单元测试中通过 vi.mock('@agentportcore/shared-lib/mocks') 注入。
  */
 
 import type {
@@ -219,7 +219,7 @@ export function injectCoreFacade(): CoreFacadePort {
       if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
         // eslint-disable-next-line no-console
         console.warn(
-          '[AgentHexCore] CoreFacadePort not provided. Call setupFakePorts(app) in your app entry, or injectCoreFacade() will return a default single instance.'
+          '[AgentPortCore] CoreFacadePort not provided. Call setupFakePorts(app) in your app entry, or injectCoreFacade() will return a default single instance.'
         )
       }
       return getFakeCoreFacade()
@@ -239,7 +239,7 @@ export function injectDynamicBundle(): DynamicPortBundlePort {
       if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
         // eslint-disable-next-line no-console
         console.warn(
-          '[AgentHexCore] DynamicPortBundlePort not provided. Call setupFakePorts(app) in your app entry, or injectDynamicBundle() will return a default single instance.'
+          '[AgentPortCore] DynamicPortBundlePort not provided. Call setupFakePorts(app) in your app entry, or injectDynamicBundle() will return a default single instance.'
         )
       }
       return getFakeDynamicBundle()

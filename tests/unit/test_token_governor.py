@@ -1,5 +1,5 @@
 import pytest
-from agenthexcore.engine.domain.stable import TokenBudget, TokenGovernor
+from agentportcore.engine.domain.stable import TokenBudget, TokenGovernor
 
 
 @pytest.fixture

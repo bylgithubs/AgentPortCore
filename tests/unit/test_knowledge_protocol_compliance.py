@@ -1,10 +1,10 @@
 import pytest
-from agenthexcore.engine.domain.ports.knowledge_base import (
+from agentportcore.engine.domain.ports.knowledge_base import (
     KBSearchPort,
     KBVersionPort,
     KnowledgeBasePort,
 )
-from agenthexcore.engine.infrastructure.knowledge.adapter import PostgresKnowledgeBaseAdapter
+from agentportcore.engine.infrastructure.knowledge.adapter import PostgresKnowledgeBaseAdapter
 
 
 def test_adapter_is_runtime_checkable():
@@ -52,7 +52,7 @@ def test_no_adapter_extra_public_methods():
 
 
 def test_acl_adapter_also_runtime_checkable():
-    from agenthexcore.engine.domain.ports.acl import ACLPort
-    from agenthexcore.engine.infrastructure.knowledge.acl_adapter import PostgresACLAdapter
+    from agentportcore.engine.domain.ports.acl import ACLPort
+    from agentportcore.engine.infrastructure.knowledge.acl_adapter import PostgresACLAdapter
 
     assert isinstance(PostgresACLAdapter(), ACLPort)

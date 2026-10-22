@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agentportcore.fullname" . }}-api
+  labels:
+    {{- include "agentportcore.apiLabels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.api.enabled }}
+  replicas: {{ .Values.replicaCount.api }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "agentportcore.apiLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "agentportcore.apiLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}-api
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.api.repository }}:{{ .Values.image.api.tag }}"
+          imagePullPolicy: {{ .Values.image.api.pullPolicy }}
+          command: ["uvicorn"]
+          args: ["agentportcore.engine.server.main:app", "--host", "0.0.0.0", "--port", "{{ .Values.app.apiPort }}"]
+          env:
+{{- include "agentportcore.env" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.app.apiPort }}
+              protocol: TCP
+            - name: mcp
+              containerPort: {{ .Values.mcp.serverPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- include "agentportcore.healthProbe" . | nindent 12 }}
+          readinessProbe:
+            {{- include "agentportcore.readinessProbe" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.api | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agentportcore.fullname" . }}-api
+  labels:
+    {{- include "agentportcore.apiLabels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.api.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.api.port }}
+      targetPort: http
+      protocol: TCP
+    - name: mcp
+      port: {{ .Values.service.mcp.port }}
+      targetPort: mcp
+      protocol: TCP
+  selector:
+    {{- include "agentportcore.apiLabels" . | nindent 4 }}

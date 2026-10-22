@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agenthexcore.engine.infrastructure.audit.token_budget import CostReport, TokenBudget, TokenBudgetManager
+from agentportcore.engine.infrastructure.audit.token_budget import CostReport, TokenBudget, TokenBudgetManager
 
 
 def _fresh_tbm() -> TokenBudgetManager:

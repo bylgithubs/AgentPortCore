@@ -12,9 +12,9 @@ import asyncio
 import json
 
 import pytest
-from agenthexcore.engine.domain.ports.event_bus import StreamEvent
-from agenthexcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
-from agenthexcore.engine.server.routers._shared import _sse_frame, sse_stream
+from agentportcore.engine.domain.ports.event_bus import StreamEvent
+from agentportcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+from agentportcore.engine.server.routers._shared import _sse_frame, sse_stream
 
 pytestmark = pytest.mark.asyncio
 

@@ -1,4 +1,4 @@
-# AgentHexCore 架构文档
+# AgentPortCore 架构文档
 
 > 分布式多 Agent 编排平台 — 三层六边形架构 + 稳定域/动态域双核心 + PostgreSQL 单库零额外依赖
 
@@ -10,13 +10,13 @@
 ┌──────────────────────────────────────────────────────────────┐
 │ Layer 1: Adapters (外部入口)                                 │
 │  FastAPI REST  /  CLI  /  (预留) SSE Telemetry              │
-│  engine/src/agenthexcore/engine/adapters/                   │
+│  engine/src/agentportcore/engine/adapters/                   │
 │  硬边界: 只 import application.EngineOrchestrator            │
 ├──────────────────────────────────────────────────────────────┤
 │ Layer 2: Application Facade (统一编排入口)                    │
 │  EngineOrchestrator.run() → Permission→Quota→Planning        │
 │    →Execute→Intervention→DataModel 全链路串联                │
-│  contracts/hexagon_ports.py = 唯一契约源 (9 Port Group Protocol) │
+│  contracts/ports.py = 唯一契约源 (9 Port Group Protocol) │
 │  orchestrator.py = 向后兼容 re-export                        │
 ├──────────────────────────────────────────────────────────────┤
 │ Layer 3: Domain Core (稳定域 + 动态域 双核心)                  │
@@ -41,7 +41,7 @@
 │  └───────────────────────────────────────────────────────┘    │
 ├──────────────────────────────────────────────────────────────┤
 │ Layer 0: Contracts + Shared (跨层唯一协议源)                  │
-│  contracts/hexagon_ports.py = 9 Port Group Protocol          │
+│  contracts/ports.py = 9 Port Group Protocol          │
 │  contracts/collaboration.py  = CollaborationPort (旧兼容)    │
 └──────────────────────────────────────────────────────────────┘
          │
@@ -54,7 +54,7 @@
 
 ### 与 AgentOrch 的定位差异
 
-| 维度 | AgentOrch | AgentHexCore |
+| 维度 | AgentOrch | AgentPortCore |
 |------|-----------|-----------|
 | 架构 | 单体全栈 | 三层六边形（contracts + engine{adapter/application/domain{stable,dynamic}} + apps） |
 | 调度 | 单节点 asyncio | CAS Lease 分布式抢占 + PG 事件流 |
@@ -67,7 +67,7 @@
 ## 2. 六边形架构内核
 
 ```
-engine/src/agenthexcore/engine/
+engine/src/agentportcore/engine/
 ├── adapters/                 # Layer 1: 外部入口 (硬边界: 只 import EngineOrchestrator)
 │   ├── fastapi_adapter.py    #   FastAPI REST: /v1/run, /v1/eval, /v1/data/* ...
 │   ├── cli_adapter.py        #   CLI: run / quota / decompose / perms
@@ -159,7 +159,7 @@ engine/src/agenthexcore/engine/
 #### 跨层契约源（双层设计，非重复）
 
 ```
-contracts/hexagon_ports.py   ← Layer2→Layer3 最小跨层契约（Application/Adapter 可见）
+contracts/ports.py   ← Layer2→Layer3 最小跨层契约（Application/Adapter 可见）
 dynamic/ports/port_groups.py ← Core 内部完整接口（含 PlanState 等细粒度方法）
 ```
 
@@ -280,7 +280,7 @@ class RunApplicationService:
 
 ```python
 server = Server(
-    "AgentHexCore",
+    "AgentPortCore",
     version="0.2.0",
 )
 server.request_handlers[ListToolsRequest] = list_tools_handler
@@ -305,7 +305,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
              │            │            │
         ┌────┴────────────┴────────────┴─────┐
         │         ParadeDB pg18              │
-        │  ├── agenthexcore schema (引擎表)       │
+        │  ├── agentportcore schema (引擎表)       │
         │  ├── product_a schema (产品表)       │
         │  └── pgvector 兼容 / pg_search / pg_trgm    │
         └────┬────────────┬────────────┬─────┘

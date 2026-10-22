@@ -2,9 +2,9 @@ services:
   postgres:
     image: paradedb/paradedb:pg18
     environment:
-      POSTGRES_DB: agenthexcore
-      POSTGRES_USER: agenthexcore
-      POSTGRES_PASSWORD: agenthexcore
+      POSTGRES_DB: agentportcore
+      POSTGRES_USER: agentportcore
+      POSTGRES_PASSWORD: agentportcore
     ports:
     - 5432:5432
     volumes:
@@ -13,7 +13,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - pg_isready -U agenthexcore
+      - pg_isready -U agentportcore
       interval: 5s
       timeout: 5s
       retries: 5
@@ -23,13 +23,13 @@ services:
       context: .
       dockerfile: engine/Dockerfile.api
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
     command:
     - python
     - -c
     - 'import asyncio
 
-      from agenthexcore.engine.infrastructure.postgres.database import Database
+      from agentportcore.engine.infrastructure.postgres.database import Database
 
       asyncio.run(Database.run_migrations_up())
 
@@ -40,22 +40,22 @@ services:
       postgres:
         condition: service_healthy
     restart: 'no'
-  agenthexcore-api:
+  agentportcore-api:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
     env_file:
     - .env
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
-      AGENTMESH_PROCESS_ROLE: api
-      AGENTMESH_SCHEDULER_MODE: distributed
-      AGENTMESH_EVENT_BUS_BACKEND: pg_persist
-      AGENTMESH_WORKER_ID: api-1
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PROCESS_ROLE: api
+      AGENTPORTCORE_SCHEDULER_MODE: distributed
+      AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
+      AGENTPORTCORE_WORKER_ID: api-1
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      OTEL_SERVICE_NAME: agenthexcore-api
+      OTEL_SERVICE_NAME: agentportcore-api
     ports:
     - 5050:5050
     depends_on:
@@ -80,7 +80,7 @@ services:
       retries: 5
       start_period: 20s
     restart: on-failure:3
-  agenthexcore-worker:
+  agentportcore-worker:
     deploy:
       replicas: 3
     build:
@@ -89,21 +89,21 @@ services:
     env_file:
     - .env
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
-      AGENTMESH_PROCESS_ROLE: worker
-      AGENTMESH_SCHEDULER_MODE: distributed
-      AGENTMESH_EVENT_BUS_BACKEND: pg_persist
-      AGENTMESH_WORKER_ID: worker-1
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PROCESS_ROLE: worker
+      AGENTPORTCORE_SCHEDULER_MODE: distributed
+      AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
+      AGENTPORTCORE_WORKER_ID: worker-1
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      OTEL_SERVICE_NAME: agenthexcore-worker
+      OTEL_SERVICE_NAME: agentportcore-worker
     depends_on:
       postgres:
         condition: service_healthy
       migration-runner:
         condition: service_completed_successfully
-      agenthexcore-api:
+      agentportcore-api:
         condition: service_healthy
       minio:
         condition: service_healthy
@@ -129,18 +129,18 @@ services:
       context: .
       dockerfile: apps/product_a/Dockerfile
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
-      AGENTMESH_PROCESS_ROLE: api
-      AGENTMESH_SCHEDULER_MODE: local
-      AGENTMESH_EVENT_BUS_BACKEND: memory
-      AGENTMESH_ENGINES_MAP: '{"agenthexcore":"http://agenthexcore-api:5050"}'
-      AGENTMESH_DEFAULT_ENGINE_SLUG: agenthexcore
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PROCESS_ROLE: api
+      AGENTPORTCORE_SCHEDULER_MODE: local
+      AGENTPORTCORE_EVENT_BUS_BACKEND: memory
+      AGENTPORTCORE_ENGINES_MAP: '{"agentportcore":"http://agentportcore-api:5050"}'
+      AGENTPORTCORE_DEFAULT_ENGINE_SLUG: agentportcore
     ports:
     - 8080:8080
     depends_on:
       postgres:
         condition: service_healthy
-      agenthexcore-api:
+      agentportcore-api:
         condition: service_healthy
     restart: on-failure:3
   frontend:
@@ -148,12 +148,12 @@ services:
       context: ./frontend
       dockerfile: deploy/Dockerfile
     environment:
-      ENGINE_UPSTREAM: agenthexcore-api:5050
+      ENGINE_UPSTREAM: agentportcore-api:5050
       PRODUCT_UPSTREAM: product-a:8080
     ports:
     - 80:80
     depends_on:
-      agenthexcore-api:
+      agentportcore-api:
         condition: service_healthy
       product-a:
         condition: service_healthy
@@ -171,7 +171,7 @@ services:
     - --storage.tsdb.path=/prometheus
     - --web.enable-lifecycle
     depends_on:
-      agenthexcore-api:
+      agentportcore-api:
         condition: service_healthy
     restart: always
   grafana:
@@ -180,7 +180,7 @@ services:
     - 3000:3000
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: agenthexcore
+      GF_SECURITY_ADMIN_PASSWORD: agentportcore
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
@@ -247,8 +247,8 @@ services:
     - 9000:9000
     - 9001:9001
     environment:
-      MINIO_ROOT_USER: agenthexcore
-      MINIO_ROOT_PASSWORD: agenthexcore
+      MINIO_ROOT_USER: agentportcore
+      MINIO_ROOT_PASSWORD: agentportcore
       MINIO_BROWSER_REDIRECT_URL: http://localhost:9001
     volumes:
     - minio_data:/data
@@ -271,10 +271,10 @@ services:
       minio:
         condition: service_healthy
     entrypoint: /bin/sh
-    command: "-c \"\n      mc alias set local http://minio:9000 agenthexcore agenthexcore\
-      \ &&\n      mc mb --ignore-existing local/agenthexcore-models &&\n      mc mb\
-      \ --ignore-existing local/agenthexcore-multimodal &&\n      mc mb --ignore-existing\
-      \ local/agenthexcore-kb-files &&\n      echo '=== minio buckets ready ==='\n\
+    command: "-c \"\n      mc alias set local http://minio:9000 agentportcore agentportcore\
+      \ &&\n      mc mb --ignore-existing local/agentportcore-models &&\n      mc mb\
+      \ --ignore-existing local/agentportcore-multimodal &&\n      mc mb --ignore-existing\
+      \ local/agentportcore-kb-files &&\n      echo '=== minio buckets ready ==='\n\
       \      \""
     restart: 'no'
   mineru:

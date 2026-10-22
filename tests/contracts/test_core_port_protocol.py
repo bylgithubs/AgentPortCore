@@ -16,7 +16,7 @@ import inspect
 from typing import Protocol, get_type_hints
 
 import pytest
-from agenthexcore.engine.domain.dynamic import (
+from agentportcore.engine.domain.dynamic import (
     CollaborationPort,
     CollaborationPortImpl,
     DynamicPortBundle,
@@ -28,7 +28,7 @@ from agenthexcore.engine.domain.dynamic import (
     SemanticPortImpl,
     get_dynamic_bundle,
 )
-from agenthexcore.engine.domain.stable import (
+from agentportcore.engine.domain.stable import (
     ConsistencyPort,
     CoreFacade,
     CoreFacadePort,

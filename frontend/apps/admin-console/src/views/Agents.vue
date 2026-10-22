@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { engineApi } from '@agenthexcore/shared-lib'
-import type { AgentInfo } from '@agenthexcore/shared-lib'
+import { engineApi } from '@agentportcore/shared-lib'
+import type { AgentInfo } from '@agentportcore/shared-lib'
 
 const agents = ref<AgentInfo[]>([])
 const loading = ref(false)

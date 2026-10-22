@@ -5,7 +5,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
-import { installErrorHandler } from '@agenthexcore/engine-ui-kit'
+import { installErrorHandler } from '@agentportcore/engine-ui-kit'
 
 const app = createApp(App)
 

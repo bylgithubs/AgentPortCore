@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import pytest
-from agenthexcore.engine.domain.ports.knowledge_base import SearchResult
-from agenthexcore.engine.infrastructure.knowledge.evaluations import (
+from agentportcore.engine.domain.ports.knowledge_base import SearchResult
+from agentportcore.engine.infrastructure.knowledge.evaluations import (
     RelevanceTestCase,
     evaluate_strategy,
     run_strategy_comparison,
     summarize_reports,
 )
-from agenthexcore.engine.infrastructure.knowledge.evaluations.llm_judge import (
+from agentportcore.engine.infrastructure.knowledge.evaluations.llm_judge import (
     LlmJudgeResult,
     summarize_judges,
 )

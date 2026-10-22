@@ -1,4 +1,4 @@
-# AgentHexCore 架构快速入门
+# AgentPortCore 架构快速入门
 
 ## 一句话定位
 
@@ -34,7 +34,7 @@
 
 ```python
 # ✅ 正确：通过 CoreFacadePort 访问
-from agenthexcore.engine.domain.stable import get_core_facade
+from agentportcore.engine.domain.stable import get_core_facade
 
 async def my_use_case():
     facade = get_core_facade()
@@ -43,14 +43,14 @@ async def my_use_case():
     quota_ok = await facade.quota.check("chatbot", cost=10)
 
 # ❌ 错误：直接 import Service 实现
-from agenthexcore.engine.domain.stable.services.governance import GovernanceEngine
+from agentportcore.engine.domain.stable.services.governance import GovernanceEngine
 ```
 
 ### 2. 我要调用动态域能力（规划/协作）
 
 ```python
 # ✅ 正确：通过 DynamicPortBundle 访问
-from agenthexcore.engine.domain.dynamic import get_dynamic_bundle
+from agentportcore.engine.domain.dynamic import get_dynamic_bundle
 
 async def plan_and_execute(intent: str, agents: list):
     bundle = get_dynamic_bundle()
@@ -65,15 +65,15 @@ async def plan_and_execute(intent: str, agents: list):
 ```python
 # 放在 domain/stable/services/ 或 domain/dynamic/services/
 # 内部可以自由 import 同层 Service，但不能跨稳定/动态边界
-from agenthexcore.engine.domain.stable.services.governance import GovernanceEngine  # ✅
-from agenthexcore.engine.domain.dynamic.services.plan_builder import DagPlanBuilder   # ❌ stable 不能 import dynamic
+from agentportcore.engine.domain.stable.services.governance import GovernanceEngine  # ✅
+from agentportcore.engine.domain.dynamic.services.plan_builder import DagPlanBuilder   # ❌ stable 不能 import dynamic
 ```
 
 ### 4. 架构铁律检查
 
 ```bash
 # 本地 pre-commit hook 已集成，每次提交自动运行
-uv run python -m agenthexcore.engine.architecture_boundary_checker .
+uv run python -m agentportcore.engine.architecture_boundary_checker .
 # → BOUNDARY CHECK: PASSED (0 violations)
 ```
 

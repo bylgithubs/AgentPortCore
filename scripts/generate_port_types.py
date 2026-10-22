@@ -1,4 +1,4 @@
-"""从 contracts/hexagon_ports.py 自动生成 frontend TypeScript Port 类型。
+"""从 contracts/ports.py 自动生成 frontend TypeScript Port 类型。
 
 用法:
     uv run python scripts/generate_port_types.py
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONTRACTS_PATH = REPO_ROOT / "contracts/src/agenthexcore/contracts/hexagon_ports.py"
+CONTRACTS_PATH = REPO_ROOT / "contracts/src/agentportcore/contracts/ports.py"
 OUTPUT_PATH = REPO_ROOT / "frontend/packages/shared-lib/src/types/ports.ts"
 
 PY_TO_TS_TYPE = {
@@ -141,7 +141,7 @@ def generate(contracts_path: Path = CONTRACTS_PATH, output_path: Path = OUTPUT_P
  * Manual edits will be overwritten. Run `uv run python scripts/generate_port_types.py` to regenerate.
  *
  * ┌─────────────────────────────────────────────────────────┐
- * │ contracts/hexagon_ports.py (Python Protocol)            │
+ * │ contracts/ports.py (Python Protocol)            │
  * │          ↓  generate_port_types.py                       │
  * │ ports.ts (TypeScript interface)                          │
  * └─────────────────────────────────────────────────────────┘
@@ -200,7 +200,7 @@ def generate(contracts_path: Path = CONTRACTS_PATH, output_path: Path = OUTPUT_P
 if __name__ == "__main__":
     print(f"📖 Reading: {CONTRACTS_PATH}")
     if not CONTRACTS_PATH.exists():
-        print(f"❌ contracts/hexagon_ports.py not found at {CONTRACTS_PATH}")
+        print(f"❌ contracts/ports.py not found at {CONTRACTS_PATH}")
         sys.exit(1)
     
     ts_content = generate()

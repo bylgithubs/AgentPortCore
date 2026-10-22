@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { engineApi, knowledgeApi } from '@agenthexcore/shared-lib'
-import type { KnowledgeBase } from '@agenthexcore/shared-lib'
+import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
+import type { KnowledgeBase } from '@agentportcore/shared-lib'
 
 
 interface CreateRunResponse {

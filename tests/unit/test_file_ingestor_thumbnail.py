@@ -9,7 +9,7 @@ import pytest
 
 @pytest.fixture
 def ingestor():
-    from agenthexcore.engine.infrastructure.knowledge.ingest import FileIngestor
+    from agentportcore.engine.infrastructure.knowledge.ingest import FileIngestor
 
     return FileIngestor()
 
@@ -99,15 +99,15 @@ class TestMaybeGenerateThumbnail:
     @pytest.mark.asyncio
     async def test_image_thumbnail_happy_path(self, ingestor, tiny_png):
         fake_store = MagicMock()
-        fake_store.put = AsyncMock(return_value="s3://agenthexcore-kb-files/kb-1/thumbs/photo.thumb.png")
+        fake_store.put = AsyncMock(return_value="s3://agentportcore-kb-files/kb-1/thumbs/photo.thumb.png")
 
         with patch(
-            "agenthexcore.engine.infrastructure.object_store.factory.get_object_store",
+            "agentportcore.engine.infrastructure.object_store.factory.get_object_store",
             return_value=fake_store,
         ):
             url = await ingestor._maybe_generate_thumbnail(tiny_png, "kb-1", "image")
 
-        assert url == "s3://agenthexcore-kb-files/kb-1/thumbs/photo.thumb.png"
+        assert url == "s3://agentportcore-kb-files/kb-1/thumbs/photo.thumb.png"
         fake_store.put.assert_called_once()
         args = fake_store.put.call_args[0]
         assert "kb/kb-1/thumbs/photo.thumb.png" == args[0]
@@ -121,7 +121,7 @@ class TestMaybeGenerateThumbnail:
             for key in list(sys.modules.keys()):
                 if key == "PIL" or key.startswith("PIL."):
                     del sys.modules[key]
-            from agenthexcore.engine.infrastructure.knowledge.ingest import FileIngestor
+            from agentportcore.engine.infrastructure.knowledge.ingest import FileIngestor
             fi2 = FileIngestor()
             url = await fi2._maybe_generate_thumbnail(tiny_png, "kb-1", "image")
             assert url is None
@@ -135,7 +135,7 @@ class TestMaybeGenerateThumbnail:
         fake_store.put = AsyncMock(side_effect=RuntimeError("minio down"))
 
         with patch(
-            "agenthexcore.engine.infrastructure.object_store.factory.get_object_store",
+            "agentportcore.engine.infrastructure.object_store.factory.get_object_store",
             return_value=fake_store,
         ):
             url = await ingestor._maybe_generate_thumbnail(tiny_png, "kb-1", "image")
@@ -163,7 +163,7 @@ class TestMaybeGenerateThumbnail:
     @pytest.mark.asyncio
     async def test_object_store_factory_raises_fallback_to_none(self, ingestor, tiny_png):
         with patch(
-            "agenthexcore.engine.infrastructure.object_store.factory.get_object_store",
+            "agentportcore.engine.infrastructure.object_store.factory.get_object_store",
             side_effect=ImportError("no object store"),
         ):
             url = await ingestor._maybe_generate_thumbnail(tiny_png, "kb-1", "image")

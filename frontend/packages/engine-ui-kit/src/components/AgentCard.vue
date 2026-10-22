@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { AgentInfo } from '@agenthexcore/shared-lib'
+import type { AgentInfo } from '@agentportcore/shared-lib'
 
 const props = defineProps<{
   agent: AgentInfo

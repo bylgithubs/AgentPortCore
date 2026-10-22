@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agenthexcore.engine.agents.skills.base import SkillManifest, SkillRegistry
+from agentportcore.engine.agents.skills.base import SkillManifest, SkillRegistry
 
 
 def test_skill_registry_register_and_get():
@@ -13,7 +13,7 @@ def test_skill_registry_register_and_get():
         description="A test skill",
         capabilities=["test", "demo"],
     )
-    from agenthexcore.engine.agents.skills.base import SkillRegistration
+    from agentportcore.engine.agents.skills.base import SkillRegistration
 
     registry.register(SkillRegistration(manifest=manifest))
 

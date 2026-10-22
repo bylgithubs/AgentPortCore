@@ -12,9 +12,9 @@ import time
 import uuid
 from typing import Any
 
-from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.contracts.dag_session import DagSessionPort
-from agenthexcore.contracts.token_governor import TokenGovernorPort
+from agentportcore.contracts.collaboration import CollaborationPort
+from agentportcore.contracts.dag_session import DagSessionPort
+from agentportcore.contracts.token_governor import TokenGovernorPort
 
 
 def _now() -> str:
@@ -109,7 +109,7 @@ class DictDagSessionStore(DagSessionPort):
         self._lock = threading.Lock()
 
     async def create_session(self, dag_thread_id: str, dag_plan: Any) -> Any:
-        from agenthexcore.engine.domain.entities.dag import DagSession
+        from agentportcore.engine.domain.entities.dag import DagSession
 
         session = DagSession(dag_thread_id=dag_thread_id, dag_plan=dag_plan)
         with self._lock:

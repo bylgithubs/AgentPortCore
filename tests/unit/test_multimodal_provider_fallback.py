@@ -10,7 +10,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 def provider():
-    from agenthexcore.engine.infrastructure.multimodal.provider import DefaultMultimodalProvider
+    from agentportcore.engine.infrastructure.multimodal.provider import DefaultMultimodalProvider
 
     return DefaultMultimodalProvider(
         ocr_endpoint="http://ocr.example.com/ocr",
@@ -169,7 +169,7 @@ class TestMetricsTimedDecorator:
             def incr(self, name: str, labels=None):
                 recorded.setdefault(name, []).append((1, labels or {}))
 
-        with patch("agenthexcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics()):
+        with patch("agentportcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics()):
             with patch.object(
                 provider, "_download", new_callable=AsyncMock, return_value=b"fake"
             ), patch.object(
@@ -197,7 +197,7 @@ class TestMetricsTimedDecorator:
             def incr(self, name: str, labels=None):
                 recorded.setdefault(name, []).append((1, labels or {}))
 
-        with patch("agenthexcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics()):
+        with patch("agentportcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics()):
             with patch.object(
                 provider, "_download", new_callable=AsyncMock, side_effect=RuntimeError("boom")
             ):

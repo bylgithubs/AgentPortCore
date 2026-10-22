@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from agenthexcore.engine.domain.value_objects.step import StepType
-from agenthexcore.engine.infrastructure.observability.metrics_prometheus import metrics_adapter
-from agenthexcore.engine.infrastructure.observability.step_span_bridge import step_span_bridge
+from agentportcore.engine.domain.value_objects.step import StepType
+from agentportcore.engine.infrastructure.observability.metrics_prometheus import metrics_adapter
+from agentportcore.engine.infrastructure.observability.step_span_bridge import step_span_bridge
 
 
 class TestMetricsPrometheusAdapter:
     def test_render_prometheus_basic(self):
         snapshot = {
-            "counters": {"agenthexcore_run_count": 42, "agenthexcore_tool_calls[tool=shell]": 10},
-            "gauges": {"agenthexcore_active_runs": 5},
+            "counters": {"agentportcore_run_count": 42, "agentportcore_tool_calls[tool=shell]": 10},
+            "gauges": {"agentportcore_active_runs": 5},
             "histograms": {
-                "agenthexcore_run_latency": {
+                "agentportcore_run_latency": {
                     "count": 100,
                     "sum": 5000.0,
                     "avg": 50.0,
@@ -27,20 +27,20 @@ class TestMetricsPrometheusAdapter:
             },
         }
         text = metrics_adapter.render_prometheus(snapshot)
-        assert "agenthexcore_agenthexcore_run_count" in text
+        assert "agentportcore_agentportcore_run_count" in text
         assert "counter" in text
-        assert "agenthexcore_agenthexcore_active_runs" in text
+        assert "agentportcore_agentportcore_active_runs" in text
         assert "gauge" in text
-        assert "agenthexcore_agenthexcore_run_latency_p99" in text
-        assert "agenthexcore_system_total_token_usage" in text
+        assert "agentportcore_agentportcore_run_latency_p99" in text
+        assert "agentportcore_system_total_token_usage" in text
 
     def test_render_prometheus_empty(self):
         text = metrics_adapter.render_prometheus({"counters": {}, "gauges": {}, "histograms": {}, "system": {}})
         assert text.endswith("\n")
 
     def test_sanitize(self):
-        assert metrics_adapter._sanitize("run_count") == "agenthexcore_run_count"
-        assert metrics_adapter._sanitize("tool_calls[tool=shell,run=r1]") == "agenthexcore_tool_calls_tool_shell_run_r1"
+        assert metrics_adapter._sanitize("run_count") == "agentportcore_run_count"
+        assert metrics_adapter._sanitize("tool_calls[tool=shell,run=r1]") == "agentportcore_tool_calls_tool_shell_run_r1"
 
 
 class TestStepSpanBridge:

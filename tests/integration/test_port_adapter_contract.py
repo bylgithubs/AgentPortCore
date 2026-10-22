@@ -13,7 +13,7 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from agenthexcore.engine.domain import ports
+from agentportcore.engine.domain import ports
 
 ADAPTER_PORT_MAP: list[tuple[type, type]] = []
 
@@ -23,17 +23,17 @@ def _register(cls: type, port: type) -> None:
 
 
 def _collect() -> None:
-    from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import AsyncioTaskScheduler
-    from agenthexcore.engine.infrastructure.embeddings.adapter import OpenAIEmbeddingsAdapter
-    from agenthexcore.engine.infrastructure.knowledge.adapter import PostgresKnowledgeBaseAdapter
-    from agenthexcore.engine.infrastructure.llm_gateway.factory_adapter import LangChainLLMFactory
-    from agenthexcore.engine.infrastructure.llm_gateway.provider_gateway import LLMProviderGateway
-    from agenthexcore.engine.infrastructure.observability.logger_adapter import LoguruLogger
-    from agenthexcore.engine.infrastructure.observability.metrics import MetricsCollector as MetricsAdapter
-    from agenthexcore.engine.infrastructure.observability.step_tracer import StepTracer as StepTracerAdapter
-    from agenthexcore.engine.infrastructure.postgres.lease_manager_adapter import PostgresLeaseManager
-    from agenthexcore.engine.infrastructure.postgres.run_repository import PostgresRunRepository
-    from agenthexcore.engine.infrastructure.sandbox.adapter import SandboxAdapter
+    from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import AsyncioTaskScheduler
+    from agentportcore.engine.infrastructure.embeddings.adapter import OpenAIEmbeddingsAdapter
+    from agentportcore.engine.infrastructure.knowledge.adapter import PostgresKnowledgeBaseAdapter
+    from agentportcore.engine.infrastructure.llm_gateway.factory_adapter import LangChainLLMFactory
+    from agentportcore.engine.infrastructure.llm_gateway.provider_gateway import LLMProviderGateway
+    from agentportcore.engine.infrastructure.observability.logger_adapter import LoguruLogger
+    from agentportcore.engine.infrastructure.observability.metrics import MetricsCollector as MetricsAdapter
+    from agentportcore.engine.infrastructure.observability.step_tracer import StepTracer as StepTracerAdapter
+    from agentportcore.engine.infrastructure.postgres.lease_manager_adapter import PostgresLeaseManager
+    from agentportcore.engine.infrastructure.postgres.run_repository import PostgresRunRepository
+    from agentportcore.engine.infrastructure.sandbox.adapter import SandboxAdapter
 
     _register(SandboxAdapter, ports.SandboxPort)
     _register(PostgresKnowledgeBaseAdapter, ports.KnowledgeBasePort)

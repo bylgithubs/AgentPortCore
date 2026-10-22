@@ -13,12 +13,12 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from agenthexcore.contracts.collaboration import CollaborationPort
-from agenthexcore.contracts.dag_session import DagSessionPort
-from agenthexcore.contracts.engine import EnginePort
-from agenthexcore.engine.application.collaboration_adapter import BoundedCollaborationAdapter
-from agenthexcore.engine.application.dag_session_adapter import DagSessionAdapter
-from agenthexcore.engine.application.engine_port_adapter import EnginePortAdapter
+from agentportcore.contracts.collaboration import CollaborationPort
+from agentportcore.contracts.dag_session import DagSessionPort
+from agentportcore.contracts.engine import EnginePort
+from agentportcore.engine.application.collaboration_adapter import BoundedCollaborationAdapter
+from agentportcore.engine.application.dag_session_adapter import DagSessionAdapter
+from agentportcore.engine.application.engine_port_adapter import EnginePortAdapter
 
 ADAPTER_PORT_MAP: list[tuple[type, type]] = [
     (EnginePortAdapter, EnginePort),

@@ -1,7 +1,7 @@
-"""从 AgentHexCore FastAPI Adapter 导出 openapi.json。
+"""从 AgentPortCore FastAPI Adapter 导出 openapi.json。
 
 用法: python frontend/scripts/export_openapi.py <output_path>
-无论 cwd 在 AgentHexCore 根还是 frontend/ 下均可用。
+无论 cwd 在 AgentPortCore 根还是 frontend/ 下均可用。
 """
 
 from __future__ import annotations
@@ -14,11 +14,11 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 for _parent in (_HERE.parent, _HERE.parent.parent):
     _engine_src = _parent / "engine" / "src"
-    if (_engine_src / "agenthexcore").is_dir():
+    if (_engine_src / "agentportcore").is_dir():
         sys.path.insert(0, str(_engine_src))
         break
 
-from agenthexcore.engine.server.main import app
+from agentportcore.engine.server.main import app
 
 
 def main() -> None:

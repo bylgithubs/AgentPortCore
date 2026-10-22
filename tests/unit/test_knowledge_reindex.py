@@ -13,7 +13,7 @@ def _consume_coroutine(coro, **kwargs):
 
 @pytest.mark.asyncio
 async def test_submit_reindex_kb_not_found():
-    from agenthexcore.engine.infrastructure.knowledge import reindex
+    from agentportcore.engine.infrastructure.knowledge import reindex
 
     fake_kb = None
     mock_db = MagicMock()
@@ -22,7 +22,7 @@ async def test_submit_reindex_kb_not_found():
     mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_db)
     mock_session_ctx.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("agenthexcore.engine.infrastructure.postgres.database.db_manager") as mock_dm:
+    with patch("agentportcore.engine.infrastructure.postgres.database.db_manager") as mock_dm:
         mock_dm.session.return_value = mock_session_ctx
         with pytest.raises(ValueError, match="not found"):
             await reindex.submit_reindex(kb_id="missing", uid="u")
@@ -30,7 +30,7 @@ async def test_submit_reindex_kb_not_found():
 
 @pytest.mark.asyncio
 async def test_submit_reindex_success_with_model_change():
-    from agenthexcore.engine.infrastructure.knowledge import reindex
+    from agentportcore.engine.infrastructure.knowledge import reindex
 
     fake_kb = MagicMock()
     fake_kb.embedding_model = "old-model"
@@ -41,9 +41,9 @@ async def test_submit_reindex_success_with_model_change():
     mock_session_ctx.__aexit__ = AsyncMock(return_value=None)
 
     with (
-        patch("agenthexcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
-        patch("agenthexcore.engine.infrastructure.postgres.models.KnowledgeReindexTask") as mock_task_cls,
-        patch("agenthexcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine) as mock_create_task,
+        patch("agentportcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
+        patch("agentportcore.engine.infrastructure.postgres.models.KnowledgeReindexTask") as mock_task_cls,
+        patch("agentportcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine) as mock_create_task,
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1", new_embedding_model="new-model")
@@ -62,7 +62,7 @@ async def test_submit_reindex_success_with_model_change():
 
 @pytest.mark.asyncio
 async def test_submit_reindex_success_no_model_change():
-    from agenthexcore.engine.infrastructure.knowledge import reindex
+    from agentportcore.engine.infrastructure.knowledge import reindex
 
     fake_kb = MagicMock()
     fake_kb.embedding_model = "same-model"
@@ -73,9 +73,9 @@ async def test_submit_reindex_success_no_model_change():
     mock_session_ctx.__aexit__ = AsyncMock(return_value=None)
 
     with (
-        patch("agenthexcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
-        patch("agenthexcore.engine.infrastructure.postgres.models.KnowledgeReindexTask"),
-        patch("agenthexcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine),
+        patch("agentportcore.engine.infrastructure.postgres.database.db_manager") as mock_dm,
+        patch("agentportcore.engine.infrastructure.postgres.models.KnowledgeReindexTask"),
+        patch("agentportcore.engine.infrastructure.knowledge.reindex.safe_create_task", side_effect=_consume_coroutine),
     ):
         mock_dm.session.return_value = mock_session_ctx
         result = await reindex.submit_reindex(kb_id="kb1", uid="u1")
@@ -86,7 +86,7 @@ async def test_submit_reindex_success_no_model_change():
 
 @pytest.mark.asyncio
 async def test_get_reindex_status_not_found():
-    from agenthexcore.engine.infrastructure.knowledge import reindex
+    from agentportcore.engine.infrastructure.knowledge import reindex
 
     with patch.object(reindex, "_load_task_row", AsyncMock(return_value=None)):
         result = await reindex.get_reindex_status("nonexistent")
@@ -95,7 +95,7 @@ async def test_get_reindex_status_not_found():
 
 @pytest.mark.asyncio
 async def test_get_reindex_status_found_with_progress():
-    from agenthexcore.engine.infrastructure.knowledge import reindex
+    from agentportcore.engine.infrastructure.knowledge import reindex
 
     fake_row = MagicMock()
     fake_row.id = "task-1"

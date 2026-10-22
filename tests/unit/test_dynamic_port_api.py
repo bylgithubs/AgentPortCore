@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import pytest
-from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
+from agentportcore.engine.domain.dynamic.services.port_group_impl import (
     CollaborationPortImpl,
     DynamicPortBundle,
     InterventionPortImpl,
@@ -18,7 +18,7 @@ from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
     SemanticPortImpl,
     _DictKV,
 )
-from agenthexcore.engine.domain.dynamic.services.federation_router import FederationRouter
+from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 
 # ═══════════════════════════════════════════════════════════
 # PlanningPortImpl — PlanModifier + PlanState 完整链路
@@ -254,14 +254,14 @@ class _MockSaver:
 
 class TestLangGraphSaverKVAdapter:
     def test_set_get_roundtrip_with_mock_saver(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
 
         kv = LangGraphSaverKV(_MockSaver())
         kv.set("p1", {"name": "plan-a"})
         assert kv.get("p1") == {"name": "plan-a"}
 
     def test_delete(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
 
         kv = LangGraphSaverKV(_MockSaver())
         kv.set("p2", "val")
@@ -269,13 +269,13 @@ class TestLangGraphSaverKVAdapter:
         assert kv.get("p2") is None
 
     def test_nonexistent_get_returns_none(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
 
         kv = LangGraphSaverKV(_MockSaver())
         assert kv.get("ghost") is None
 
     def test_planning_port_with_custom_kv_backend(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl, _DictKV
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl, _DictKV
 
         plan_store = _DictKV()
         state_store = _DictKV()
@@ -289,7 +289,7 @@ class TestLangGraphSaverKVAdapter:
 
     def test_langgraph_memory_saver_kv_roundtrip(self):
         """用真实 MemorySaver 验证 LangGraphSaverKV metadata 桥接方案。"""
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import LangGraphSaverKV
         from langgraph.checkpoint.memory import MemorySaver
 
         saver = MemorySaver()
@@ -349,8 +349,8 @@ class TestPlanEntitySync:
 
     def test_build_plan_entity_from_dag_plan(self):
         """DagPlan dataclass → PlanEntity Pydantic v2 完整转换。"""
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
-        from agenthexcore.engine.domain.entities.dag import DagNode, DagPlan
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
+        from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 
         dag = DagPlan(
             nodes=[
@@ -380,9 +380,9 @@ class TestPlanEntitySync:
 
     def test_sync_from_execution_updates_step_status(self):
         """step_results → PlanStep.status/result/error 正确映射。"""
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
-        from agenthexcore.engine.domain.entities.dag import DagNode, DagPlan
-        from agenthexcore.engine.domain.entities.plan import PlanStatus, StepStatus
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
+        from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
+        from agentportcore.engine.domain.entities.plan import PlanStatus, StepStatus
 
         dag = DagPlan(
             nodes=[
@@ -414,9 +414,9 @@ class TestPlanEntitySync:
 
     def test_sync_all_completed_sets_entity_completed(self):
         """全部 step 完成 → PlanEntity.COMPLETED。"""
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
-        from agenthexcore.engine.domain.entities.dag import DagNode, DagPlan
-        from agenthexcore.engine.domain.entities.plan import PlanStatus
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import PlanningPortImpl
+        from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
+        from agentportcore.engine.domain.entities.plan import PlanStatus
 
         dag = DagPlan(
             nodes=[

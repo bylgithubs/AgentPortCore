@@ -3,8 +3,8 @@ from __future__ import annotations
 import tempfile
 
 import pytest
-from agenthexcore.engine.workspaces.local_sandbox.config import LocalSandboxConfig
-from agenthexcore.engine.workspaces.local_sandbox.session import (
+from agentportcore.engine.workspaces.local_sandbox.config import LocalSandboxConfig
+from agentportcore.engine.workspaces.local_sandbox.session import (
     CommandRecord,
     CommandResult,
     LocalSandboxSession,

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "AgentHexCore",
+    "title": "AgentPortCore",
     "description": "Multi-agent orchestration platform v0.2.0\n\n2026 标准协议栈: AG-UI / A2A / MCP (AAIF 治理框架)\n架构: LangGraph StateGraph + Deep Agents + 自研 Asyncio 调度器 + PostgreSQL 单库\n核心特性: 四层安全闸门 + CAS租约 + DAG自适应执行 + Agent-Flow确定性流程 + LLM动态重规划\n部署: API/Worker 进程分离 + PostgreSQL LISTEN/NOTIFY 分布式调度",
     "version": "0.2.0"
   },
@@ -5877,7 +5877,7 @@
           "platform"
         ],
         "summary": "Protocol Info",
-        "description": "返回 AgentHexCore 支持的协议栈版本信息",
+        "description": "返回 AgentPortCore 支持的协议栈版本信息",
         "operationId": "protocol_info_v1_protocol_get",
         "responses": {
           "200": {
@@ -8329,7 +8329,7 @@
           "protocol"
         ],
         "summary": "A2A Discovery",
-        "description": "A2A Agent Card 发现端点（标准路径）\n\n返回 AgentHexCore 平台作为 A2A Agent 时的完整 Agent Card，\n所有内置 Agent 作为 skills 暴露。",
+        "description": "A2A Agent Card 发现端点（标准路径）\n\n返回 AgentPortCore 平台作为 A2A Agent 时的完整 Agent Card，\n所有内置 Agent 作为 skills 暴露。",
         "operationId": "a2a_discovery_a2a__well_known_agent_json_get",
         "responses": {
           "200": {
@@ -8428,7 +8428,7 @@
           "protocol"
         ],
         "summary": "Mcp Events Stream",
-        "description": "SSE 端点：服务端主动推 notifications/progress 给 MCP client\n\n外部 MCP client 连接此端点订阅 Run 进度。AgentHexCore Run executor\n在每次事件 publish 时，同时通过 event_bus subscribe_queue 把事件\n转发为 MCP notifications/progress 格式的 SSE 消息。\n\nMCP 2026-07-28 规范 Progress 通知方向：\n服务端 ──notifications/progress──► 客户端  （本轮新增，SSE 推）\n客户端 ──notifications/progress──► 服务端  （已完成，接收方向）",
+        "description": "SSE 端点：服务端主动推 notifications/progress 给 MCP client\n\n外部 MCP client 连接此端点订阅 Run 进度。AgentPortCore Run executor\n在每次事件 publish 时，同时通过 event_bus subscribe_queue 把事件\n转发为 MCP notifications/progress 格式的 SSE 消息。\n\nMCP 2026-07-28 规范 Progress 通知方向：\n服务端 ──notifications/progress──► 客户端  （本轮新增，SSE 推）\n客户端 ──notifications/progress──► 服务端  （已完成，接收方向）",
         "operationId": "mcp_events_stream_mcp_events__run_id__get",
         "parameters": [
           {
@@ -9898,7 +9898,7 @@
           "service": {
             "type": "string",
             "title": "Service",
-            "default": "AgentHexCore"
+            "default": "AgentPortCore"
           },
           "version": {
             "type": "string",

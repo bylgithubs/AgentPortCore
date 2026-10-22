@@ -9,16 +9,16 @@ import uuid
 
 import pytest
 
-AGENTMESH_DB_URL = os.environ.get(
-    "AGENTMESH_DB_URL",
-    "postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore",
+AGENTPORTCORE_DB_URL = os.environ.get(
+    "AGENTPORTCORE_DB_URL",
+    "postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore",
 )
 
 
 async def _check_pg_available() -> bool:
     try:
         import asyncpg
-        url = AGENTMESH_DB_URL.replace("postgresql+asyncpg://", "postgresql://")
+        url = AGENTPORTCORE_DB_URL.replace("postgresql+asyncpg://", "postgresql://")
         conn = await asyncpg.connect(url)
         await conn.execute("SELECT 1")
         await conn.close()
@@ -34,7 +34,7 @@ async def test_pg_checkpoint_real_save_load():
     if not await _check_pg_available():
         pytest.skip("Postgres not available")
 
-    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
+    from agentportcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
 
     backend = PgCheckpointBackend()
     backend._use_pg = True
@@ -57,7 +57,7 @@ async def test_pg_langgraph_aput_aget_tuple_real():
     if not await _check_pg_available():
         pytest.skip("Postgres not available")
 
-    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
+    from agentportcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
 
     backend = PgCheckpointBackend()
     backend._use_pg = True
@@ -83,7 +83,7 @@ async def test_pg_direct_stategraph_checkpoint():
     from langgraph.graph import StateGraph, END
     from typing import TypedDict
 
-    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
+    from agentportcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
 
     class S(TypedDict):
         count: int

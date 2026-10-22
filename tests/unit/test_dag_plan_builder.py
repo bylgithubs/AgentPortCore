@@ -1,5 +1,5 @@
-from agenthexcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
-from agenthexcore.engine.domain.value_objects.agent_capability import ComplexityLevel
+from agentportcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
+from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 
 class TestDagPlanBuilder:

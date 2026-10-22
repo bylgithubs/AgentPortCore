@@ -1,0 +1,554 @@
+from __future__ import annotations
+
+from time import time
+
+from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler
+from agentportcore.engine.infrastructure.audit import audit_logger
+from agentportcore.engine.infrastructure.observability.metrics import metrics
+from agentportcore.engine.infrastructure.postgres.database import db_manager
+from agentportcore.engine.infrastructure.postgres.lease_manager import reconcile_expired_run_leases
+from agentportcore.engine.server.constants import SERVER_START_TIME as START_TIME
+from agentportcore.engine.server.schemas import AdminStatsResponse, GraphStatsResponse, SecurityHealthResponse
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+from loguru import logger
+from sqlalchemy import func, select
+
+_token_budget_mgr = None
+
+
+def _get_token_budget_mgr():
+    global _token_budget_mgr
+    if _token_budget_mgr is None:
+        from agentportcore.engine.infrastructure.audit.token_budget import TokenBudgetManager
+
+        _token_budget_mgr = TokenBudgetManager()
+    return _token_budget_mgr
+
+
+router = APIRouter(tags=["platform"])
+
+
+@router.get("/security/health", response_model=SecurityHealthResponse)
+async def security_health_check() -> SecurityHealthResponse:
+    from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import ensure_rls_policies
+
+    try:
+        await ensure_rls_policies()
+        return SecurityHealthResponse(rls="ok", status="healthy")
+    except Exception as exc:
+        return SecurityHealthResponse(rls="unavailable", error=str(exc))
+
+
+@router.get("/admin/stats", response_model=AdminStatsResponse)
+async def admin_stats() -> AdminStatsResponse:
+
+    from agentportcore.engine.agents.base import graph_registry
+    from agentportcore.engine.infrastructure.postgres.models import AgentRun
+
+    sched_stats = scheduler.stats()
+    graph_reg_stats = graph_registry.stats()
+
+    total_runs = 0
+    active_runs = sched_stats["active_tasks"]
+    total_users = 0
+    total_projects = 0
+    total_kbs = 0
+
+    try:
+        async with db_manager.read_session() as db:
+            r1 = await db.execute(select(func.count()).select_from(AgentRun))
+            total_runs = r1.scalar() or 0
+            r2 = await db.execute(select(func.count(func.distinct(AgentRun.uid))).select_from(AgentRun))
+            total_users = r2.scalar() or 0
+            r3 = await db.execute(
+                select(func.count(func.distinct(AgentRun.project_id)))
+                .select_from(AgentRun)
+                .where(AgentRun.project_id.isnot(None))
+            )
+            total_projects = r3.scalar() or 0
+    except Exception as exc:
+        logger.warning(f"admin stats db query failed: {exc}")
+
+    return AdminStatsResponse(
+        total_runs=total_runs,
+        active_runs=active_runs,
+        total_users=total_users,
+        total_projects=total_projects,
+        total_kbs=total_kbs,
+        graph_stats=GraphStatsResponse(
+            total_cached=graph_reg_stats.get("total", 0),
+            hits=graph_reg_stats.get("hits", 0),
+            misses=graph_reg_stats.get("misses", 0),
+            hit_rate=graph_reg_stats.get("hit_rate", 0.0),
+        ),
+        uptime_seconds=time() - START_TIME,
+    )
+
+
+@router.get("/admin/metrics/snapshot")
+async def metrics_snapshot():
+    return metrics.snapshot()
+
+
+@router.get("/config")
+async def get_config():
+    settings = get_settings()
+    return {
+        "tenant_mode": settings.tenant_mode,
+        "scheduler_mode": settings.scheduler_mode,
+        "distributed_backend": settings.distributed_backend,
+        "router_strategy": settings.router_strategy,
+        "router_embedding_weight": settings.router_embedding_weight,
+        "router_keyword_weight": settings.router_keyword_weight,
+        "hybrid_search_enabled": True,
+        "checkpoint_enabled": settings.checkpoint_enabled,
+        "checkpoint_store": settings.checkpoint_store,
+        "mcp_enabled": settings.mcp_enabled,
+        "a2a_enabled": settings.a2a_enabled,
+        "agui_enabled": settings.agui_enabled,
+        "llm_replan_enabled": settings.llm_replan_enabled,
+        "dag_persistence_enabled": settings.dag_persistence_enabled,
+        "agent_market_enabled": settings.agent_market_enabled,
+        "max_parallel_runs": settings.max_parallel_runs,
+        "max_concurrent_runs_per_user": settings.max_concurrent_runs_per_user,
+        "otel_exporter": settings.otel_exporter,
+        "dynamic_agent_registration": settings.dynamic_agent_registration,
+    }
+
+
+# ═══════════════════════════════════════════════════════════
+# MCP (Model Context Protocol) 端点 — Streamable HTTP
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/protocol")
+async def protocol_info():
+    """返回 AgentPortCore 支持的协议栈版本信息"""
+    settings = get_settings()
+    return JSONResponse(
+        content={
+            "version": "1.1.0",
+            "deep_agents": "optional (pip install agentportcore[deep])",
+            "agent_flow_mode": "v1.1.0 new: Agent-Flow deterministic flow + Bounded Collaboration",
+            "protocols": {
+                "ag-ui": {
+                    "enabled": settings.agui_enabled,
+                    "spec_version": "2025-03-26",
+                    "endpoints": [
+                        "/v1/runs/{run_id}/events/ag-ui",
+                    ],
+                },
+                "mcp": {
+                    "enabled": settings.mcp_enabled,
+                    "spec_version": "2025-03-26",
+                    "transport": settings.mcp_server_transport,
+                    "endpoints": [
+                        "POST /mcp",
+                        "GET /mcp/tools",
+                        "GET /mcp/resources",
+                        "GET /mcp/prompts",
+                    ],
+                },
+                "a2a": {
+                    "enabled": settings.a2a_enabled,
+                    "spec_version": "2025-03-26",
+                    "endpoints": [
+                        "GET /a2a/.well-known/agent.json",
+                        "POST /a2a",
+                        "GET /a2a/agents",
+                    ],
+                },
+            },
+        }
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# DAG 恢复与 LLM 重规划端点
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/scheduler/stats")
+async def scheduler_stats():
+    from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _scheduler
+
+    stats = _scheduler.stats()
+    stats["uptime_seconds"] = time() - START_TIME
+    return JSONResponse(content=stats)
+
+
+@router.post("/scheduler/leases/reconcile")
+async def scheduler_reconcile_leases():
+    try:
+        reconciled = await reconcile_expired_run_leases()
+        metrics.incr("lease_reconcile_triggered")
+        return JSONResponse(content={"reconciled_run_ids": reconciled, "count": len(reconciled)})
+    except Exception as exc:
+        return JSONResponse(
+            status_code=503,
+            content={"reconciled_run_ids": [], "count": 0, "reason": f"database unavailable: {exc}"},
+        )
+
+
+@router.get("/audit/events")
+async def audit_events(
+    actor_id: str | None = None,
+    action: str | None = None,
+    resource_type: str | None = None,
+    limit: int = 100,
+):
+    events = audit_logger.list(
+        actor_id=actor_id,
+        action=action,
+        resource_type=resource_type,
+        limit=limit,
+    )
+    return JSONResponse(content={"events": [e.to_dict() for e in events], "count": len(events)})
+
+
+@router.get("/audit/security")
+async def audit_security_events(limit: int = 50):
+    events = audit_logger.security_events(limit=limit)
+    return JSONResponse(content={"security_events": [e.to_dict() for e in events], "count": len(events)})
+
+
+@router.get("/tokens/stats")
+async def token_stats():
+    total = _get_token_budget_mgr().get_total_usage()
+    budgets = {
+        rid: {
+            "limit": b.limit,
+            "input_tokens": b.input_tokens,
+            "output_tokens": b.output_tokens,
+            "remaining": b.remaining(),
+            "model_breakdown": b.model_breakdown,
+        }
+        for rid, b in _get_token_budget_mgr()._budgets.items()
+    }
+    return JSONResponse(
+        content={
+            "total_usage": total,
+            "tracked_runs": len(_get_token_budget_mgr()._budgets),
+            "budgets": budgets,
+        }
+    )
+
+
+@router.get("/tokens/runs/{run_id}")
+async def token_run_usage(run_id: str):
+    budget = _get_token_budget_mgr().get_budget(run_id)
+    if budget is None:
+        raise HTTPException(status_code=404, detail=f"no token budget tracked for run {run_id}")
+    return JSONResponse(
+        content={
+            "run_id": run_id,
+            "limit": budget.limit,
+            "input_tokens": budget.input_tokens,
+            "output_tokens": budget.output_tokens,
+            "remaining": budget.remaining(),
+            "model_breakdown": budget.model_breakdown,
+        }
+    )
+
+
+@router.get("/tokens/cost/{run_id}")
+async def token_cost(run_id: str):
+    report = _get_token_budget_mgr().estimate_cost(run_id)
+    return JSONResponse(
+        content={
+            "run_id": report.run_id,
+            "input_tokens": report.input_tokens,
+            "output_tokens": report.output_tokens,
+            "total_tokens": report.total_tokens,
+            "estimated_cost_usd": round(report.estimated_cost_usd, 6),
+        }
+    )
+
+
+@router.post("/tokens/runs/{run_id}/record")
+async def token_record(run_id: str, req: dict):
+    input_tokens = int(req.get("input_tokens", 0))
+    output_tokens = int(req.get("output_tokens", 0))
+    model = str(req.get("model", ""))
+    ok = _get_token_budget_mgr().record_usage(run_id, input_tokens, output_tokens, model)
+    return JSONResponse(
+        content={
+            "run_id": run_id,
+            "recorded": True,
+            "within_budget": ok,
+            "remaining": _get_token_budget_mgr().get_budget(run_id).remaining(),
+        }
+    )
+
+
+@router.get("/security/tools/{tool_name}")
+async def security_tool_status(tool_name: str):
+    from agentportcore.engine.domain.value_objects.tool_security_gateway import tool_security_gateway
+
+    info = {
+        "tool_name": tool_name,
+        "in_allowlist": tool_name in tool_security_gateway._allowlist if tool_security_gateway._allowlist else None,
+        "in_denylist": tool_name in tool_security_gateway._denylist,
+        "requires_approval": tool_name in tool_security_gateway._require_approval_tools,
+        "has_schema": tool_name in tool_security_gateway._tool_schemas,
+    }
+    return JSONResponse(content=info)
+
+
+# ═══════════════════════════════════════════════════════════
+# Phase 1 新增：IETF Step Trace + 三层 HITL 治理端点
+# ═══════════════════════════════════════════════════════════
+
+
+@router.post("/governance/assess")
+async def governance_assess(req: dict):
+    from agentportcore.engine.domain.stable import governance
+
+    tool_name = req.get("tool_name", "")
+    tool_args = req.get("tool_args") or {}
+    complexity_level = req.get("complexity_level")
+    result = governance.assess_tool(tool_name, tool_args)
+    payload = {
+        "risk_level": result.risk_level.name,
+        "tool_name": result.tool_name,
+        "requires_approval": result.requires_approval,
+        "requires_review": result.requires_review,
+        "reason": result.reason,
+        "threshold": result.threshold,
+        "metadata": result.metadata,
+    }
+    if complexity_level:
+        payload["complexity_risk"] = governance.assess_agent_complexity(
+            complexity_level, req.get("agent_slug", "unknown")
+        ).name
+    metrics.incr("governance_assessments", labels={"risk": result.risk_level.name})
+    return JSONResponse(content=payload)
+
+
+@router.get("/governance/tools/{tool_name}")
+async def governance_tool_risk(tool_name: str):
+    from agentportcore.engine.domain.stable import governance
+
+    result = governance.assess_tool(tool_name, {})
+    return JSONResponse(
+        content={
+            "tool_name": tool_name,
+            "risk_level": result.risk_level.name,
+            "requires_approval": result.requires_approval,
+            "reason": result.reason,
+        }
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# Phase 1 新增：Skill Marketplace + Agent Manifest 端点
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/skills")
+async def list_skills(source: str | None = None, include_inactive: bool = False):
+    from agentportcore.engine.application.use_cases.skill_market import skill_market
+
+    skills = await skill_market.list_all(source=source, include_inactive=include_inactive)
+    return JSONResponse(
+        content={
+            "skills": [
+                {
+                    "id": s.id,
+                    "skill_id": s.skill_id,
+                    "name": s.name,
+                    "description": s.description,
+                    "source": s.source,
+                    "risk_level": s.risk_level,
+                    "requires_approval": s.requires_approval,
+                    "is_active": s.is_active,
+                }
+                for s in skills
+            ],
+            "count": len(skills),
+        }
+    )
+
+
+@router.post("/skills/register")
+async def register_skill(req: dict):
+    from agentportcore.engine.application.use_cases.skill_market import SkillManifest, skill_market
+
+    manifest = SkillManifest(
+        skill_id=req.get("skill_id", ""),
+        name=req.get("name", ""),
+        description=req.get("description", ""),
+        source=req.get("source", "external"),
+        input_schema=req.get("input_schema", {}),
+        output_schema=req.get("output_schema", {}),
+        required_permissions=req.get("required_permissions", []),
+        risk_level=int(req.get("risk_level", 0)),
+        requires_approval=bool(req.get("requires_approval", False)),
+    )
+    sid = await skill_market.register(manifest)
+    metrics.incr("skill_registrations")
+    return JSONResponse(content={"skill_id": manifest.skill_id, "id": sid, "registered": True})
+
+
+@router.patch("/skills/{skill_id}")
+async def toggle_skill(skill_id: str, req: dict):
+    from agentportcore.engine.application.use_cases.skill_market import skill_market
+
+    is_active = bool(req.get("is_active", True))
+    record = await skill_market.toggle_active(skill_id, is_active)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"skill {skill_id} not found")
+    return JSONResponse(
+        content={
+            "skill_id": record.skill_id,
+            "is_active": record.is_active,
+            "toggled": True,
+        }
+    )
+
+
+@router.delete("/skills/{skill_id}")
+async def unregister_skill(skill_id: str):
+    from agentportcore.engine.application.use_cases.skill_market import skill_market
+
+    ok = await skill_market.unregister(skill_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"skill {skill_id} not found")
+    return JSONResponse(content={"skill_id": skill_id, "unregistered": True})
+
+
+@router.get("/manifests")
+async def list_manifests(uid: str | None = None):
+    from agentportcore.engine.application.use_cases.manifest_service import list_manifests
+
+    manifests = await list_manifests(uid=uid)
+    return JSONResponse(
+        content={
+            "manifests": [
+                {
+                    "agent_id": m.agent_id,
+                    "uid": m.uid,
+                    "name": m.name,
+                    "version": m.version,
+                    "description": m.description,
+                    "risk_level": m.risk_level,
+                    "memory_scope": m.memory_scope,
+                    "capabilities": m.capabilities,
+                    "tools": m.tools,
+                }
+                for m in manifests
+            ],
+            "count": len(manifests),
+        }
+    )
+
+
+@router.post("/manifests/save")
+async def save_manifest(req: dict):
+    from agentportcore.engine.application.use_cases.manifest_service import AgentManifestConfig, save_manifest
+
+    config = AgentManifestConfig.from_dict(req)
+    mid = await save_manifest(config)
+    metrics.incr("manifest_saves")
+    return JSONResponse(
+        content={"agent_id": config.agent_id, "id": mid, "saved": True, "fingerprint": config.fingerprint()}
+    )
+
+
+@router.get("/manifests/{agent_id}")
+async def get_manifest(agent_id: str, uid: str = "platform"):
+    from agentportcore.engine.application.use_cases.manifest_service import load_manifest
+
+    manifest = await load_manifest(agent_id, uid=uid)
+    if manifest is None:
+        raise HTTPException(status_code=404, detail=f"manifest for agent {agent_id} not found")
+    return JSONResponse(
+        content={
+            "agent_id": manifest.agent_id,
+            "uid": manifest.uid,
+            "name": manifest.name,
+            "version": manifest.version,
+            "description": manifest.description,
+            "risk_level": manifest.risk_level,
+            "memory_scope": manifest.memory_scope,
+            "capabilities": manifest.capabilities,
+            "tools": manifest.tools,
+            "system_prompt": manifest.system_prompt,
+            "config_json": manifest.config_json,
+        }
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# Phase 1 新增：Webhook 订阅端点
+# ═══════════════════════════════════════════════════════════
+
+
+@router.post("/webhooks/subscriptions")
+async def create_webhook_subscription(req: dict):
+    from agentportcore.engine.interfaces.webhook.service import create_subscription
+
+    sid = await create_subscription(
+        uid=req.get("uid", "platform"),
+        url=req.get("url", ""),
+        event_types=req.get("event_types", ["run.completed", "run.failed"]),
+        secret=req.get("secret"),
+    )
+    metrics.incr("webhook_subscriptions_created")
+    return JSONResponse(content={"subscription_id": sid, "created": True})
+
+
+@router.get("/webhooks/subscriptions")
+async def list_webhook_subscriptions(event_type: str | None = None):
+    from agentportcore.engine.infrastructure.webhook import list_active_subscriptions
+
+    subs = await list_active_subscriptions(event_type=event_type)
+    return JSONResponse(
+        content={
+            "subscriptions": [
+                {
+                    "id": s.id,
+                    "uid": s.uid,
+                    "url": s.url,
+                    "event_types": s.event_types,
+                    "has_secret": bool(s.secret),
+                }
+                for s in subs
+            ],
+            "count": len(subs),
+        }
+    )
+
+
+@router.delete("/webhooks/subscriptions/{sub_id}")
+async def delete_webhook_subscription(sub_id: str, uid: str = "platform"):
+    from agentportcore.engine.interfaces.webhook.service import delete_subscription
+
+    ok = await delete_subscription(sub_id, uid=uid)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"subscription {sub_id} not found")
+    return JSONResponse(content={"subscription_id": sub_id, "deleted": True})
+
+
+@router.post("/webhooks/test")
+async def test_webhook(req: dict):
+    from agentportcore.engine.infrastructure.webhook import deliver_webhook, list_active_subscriptions
+
+    subs = await list_active_subscriptions(event_type="run.completed")
+    results = []
+    for sub in subs[:3]:
+        did = await deliver_webhook(
+            sub,
+            run_id="test-run-id",
+            event_type="run.test",
+            payload={"test": True, "message": req.get("message", "hello from AgentPortCore")},
+        )
+        results.append({"subscription_id": sub.id, "delivery_id": did})
+    return JSONResponse(content={"tested": len(results), "results": results})
+
+
+# ═══════════════════════════════════════════════════════════
+# Phase 1 新增：Memory Auto-Orchestrator 控制端点
+# ═══════════════════════════════════════════════════════════

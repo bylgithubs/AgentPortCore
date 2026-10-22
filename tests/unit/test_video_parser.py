@@ -11,7 +11,7 @@ import pytest
 
 @pytest.fixture
 def parser():
-    from agenthexcore.engine.infrastructure.knowledge.parsers.video_parser import VideoParser
+    from agentportcore.engine.infrastructure.knowledge.parsers.video_parser import VideoParser
 
     return VideoParser()
 
@@ -66,12 +66,12 @@ async def test_ffmpeg_success_but_audio_missing_fallback(mock_run, parser, fake_
 
 
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._extract_and_transcribe",
     new_callable=AsyncMock,
 )
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._sample_and_ocr_frames",
     new_callable=AsyncMock,
 )
@@ -87,12 +87,12 @@ async def test_parse_combines_audio_and_frame_texts(
 
 
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._extract_and_transcribe",
     new_callable=AsyncMock,
 )
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._sample_and_ocr_frames",
     new_callable=AsyncMock,
 )
@@ -107,12 +107,12 @@ async def test_parse_when_both_empty_returns_no_content_message(
 
 
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._extract_and_transcribe",
     new_callable=AsyncMock,
 )
 @patch(
-    "agenthexcore.engine.infrastructure.knowledge.parsers.video_parser."
+    "agentportcore.engine.infrastructure.knowledge.parsers.video_parser."
     "VideoParser._sample_and_ocr_frames",
     new_callable=AsyncMock,
 )

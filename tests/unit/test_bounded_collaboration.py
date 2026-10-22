@@ -1,5 +1,5 @@
 import pytest
-from agenthexcore.engine.domain.dynamic import (
+from agentportcore.engine.domain.dynamic import (
     BoundedCollaborationConfig,
     BoundedCollaborationOrchestrator,
     CollaborationState,

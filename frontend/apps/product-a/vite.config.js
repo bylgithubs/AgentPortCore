@@ -32,7 +32,7 @@ export default defineConfig(function (_a) {
                                 return 'element-plus';
                             if (id.includes('vue-') || id.includes('/pinia'))
                                 return 'vue-vendor';
-                            if (id.includes('@agenthexcore'))
+                            if (id.includes('@agentportcore'))
                                 return 'shared-lib';
                             return 'vendor';
                         }

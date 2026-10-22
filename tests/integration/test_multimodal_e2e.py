@@ -23,7 +23,7 @@ import pytest
 
 class TestContentBlockValidation:
     def test_valid_http_url_blocks(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         clean = validate_content_blocks([
             {"type": "image", "url": "https://cdn.example.com/photo.png", "mime_type": "image/png"},
@@ -38,7 +38,7 @@ class TestContentBlockValidation:
         assert clean[2]["text"] == "hello world"
 
     def test_valid_data_url_blocks(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         clean = validate_content_blocks([
             {"type": "image", "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA"},
@@ -47,25 +47,25 @@ class TestContentBlockValidation:
         assert clean[0]["url"].startswith("data:image")
 
     def test_reject_unknown_type(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         with pytest.raises(ValueError, match="unknown type 'weird'"):
             validate_content_blocks([{"type": "weird", "url": "https://x.com/a"}])
 
     def test_reject_file_protocol(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         with pytest.raises(ValueError, match="must be http"):
             validate_content_blocks([{"type": "image", "url": "file:///etc/passwd"}])
 
     def test_reject_missing_url_for_media(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         with pytest.raises(ValueError, match="url is required"):
             validate_content_blocks([{"type": "image"}])
 
     def test_drop_empty_text_blocks(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         clean = validate_content_blocks([
             {"type": "text", "text": "   "},
@@ -75,13 +75,13 @@ class TestContentBlockValidation:
         assert clean[0]["type"] == "image"
 
     def test_none_input_returns_empty(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         assert validate_content_blocks(None) == []
         assert validate_content_blocks([]) == []
 
     def test_reject_non_list(self):
-        from agenthexcore.engine.domain.entities.message import validate_content_blocks
+        from agentportcore.engine.domain.entities.message import validate_content_blocks
 
         with pytest.raises(ValueError, match="must be a list"):
             validate_content_blocks("not a list")
@@ -94,7 +94,7 @@ class TestContentBlockValidation:
 
 class TestMultimodalSummary:
     def test_summary_with_image_audio_text(self):
-        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
+        from agentportcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
         summary = summarize_multimodal_blocks([
             {"type": "image", "url": "https://x.com/a.png", "mime_type": "image/png"},
@@ -111,7 +111,7 @@ class TestMultimodalSummary:
         assert "audio/mpeg" in summary["mime_types"]
 
     def test_summary_with_data_urls(self):
-        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
+        from agentportcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
         summary = summarize_multimodal_blocks([
             {"type": "image", "url": "data:image/png;base64,abc=="},
@@ -119,7 +119,7 @@ class TestMultimodalSummary:
         assert summary["has_data_urls"] is True
 
     def test_summary_empty(self):
-        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
+        from agentportcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
         assert summarize_multimodal_blocks(None) == {}
         assert summarize_multimodal_blocks([]) == {}
@@ -132,7 +132,7 @@ class TestMultimodalSummary:
 
 class TestImageInputMiddleware:
     def test_extract_image_urls_from_content_blocks(self):
-        from agenthexcore.engine.agents.middlewares.image_input import _extract_image_urls
+        from agentportcore.engine.agents.middlewares.image_input import _extract_image_urls
         from langchain_core.messages import HumanMessage
 
         msg = HumanMessage(content=[
@@ -146,14 +146,14 @@ class TestImageInputMiddleware:
         assert "https://cdn.example.com/diagram.jpg" in urls
 
     def test_extract_no_images(self):
-        from agenthexcore.engine.agents.middlewares.image_input import _extract_image_urls
+        from agentportcore.engine.agents.middlewares.image_input import _extract_image_urls
         from langchain_core.messages import HumanMessage
 
         msg = HumanMessage(content="plain text only")
         assert _extract_image_urls([msg]) == []
 
     def test_replace_images_with_ocr_text(self):
-        from agenthexcore.engine.agents.middlewares.image_input import _replace_images_with_ocr_text
+        from agentportcore.engine.agents.middlewares.image_input import _replace_images_with_ocr_text
         from langchain_core.messages import HumanMessage
 
         msg = HumanMessage(content=[
@@ -188,10 +188,10 @@ class TestMultimodalMetrics:
             def incr(self, name: str, labels=None):
                 recorded.setdefault(name, []).append((1, labels or {}))
 
-        monkeypatch.setattr("agenthexcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics())
+        monkeypatch.setattr("agentportcore.engine.infrastructure.multimodal.provider._metrics", FakeMetrics())
 
         import asyncio
-        from agenthexcore.engine.infrastructure.multimodal.provider import DefaultMultimodalProvider
+        from agentportcore.engine.infrastructure.multimodal.provider import DefaultMultimodalProvider
 
         provider = DefaultMultimodalProvider()
 
@@ -236,7 +236,7 @@ class TestMultimodalRouterReachable:
 class TestRunCreateContentBlocks:
     def test_create_run_content_blocks_schema(self):
         from pydantic import ValidationError
-        from agenthexcore.engine.server.schemas.run_schemas import CreateRunRequest
+        from agentportcore.engine.server.schemas.run_schemas import CreateRunRequest
 
         req = CreateRunRequest(
             uid="u1",
@@ -251,7 +251,7 @@ class TestRunCreateContentBlocks:
         assert req.content_blocks[0]["type"] == "image"
 
     def test_create_run_content_blocks_optional(self):
-        from agenthexcore.engine.server.schemas.run_schemas import CreateRunRequest
+        from agentportcore.engine.server.schemas.run_schemas import CreateRunRequest
 
         req = CreateRunRequest(
             uid="u1",

@@ -9,8 +9,8 @@ from __future__ import annotations
 import time
 
 import pytest
-from agenthexcore.engine.domain.dynamic import DynamicPortBundle, get_dynamic_bundle
-from agenthexcore.engine.domain.stable import CoreFacade, get_core_facade
+from agentportcore.engine.domain.dynamic import DynamicPortBundle, get_dynamic_bundle
+from agentportcore.engine.domain.stable import CoreFacade, get_core_facade
 
 
 @pytest.fixture
@@ -218,7 +218,7 @@ class TestHumanReviewAutoAssign:
 
     @pytest.mark.asyncio
     async def test_round_robin_distribution(self):
-        from agenthexcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue
+        from agentportcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue
 
         q = HumanReviewQueue()
         q.set_reviewer_pool(["r1", "r2", "r3"])
@@ -249,7 +249,7 @@ class TestSemanticDecomposeComplexityDriven:
 class TestCircuitBreaker:
     @pytest.mark.asyncio
     async def test_normal_operation_no_circuit(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         r = await port.evaluate({"query": "q", "result": "y" * 200}, level="l2")
@@ -258,7 +258,7 @@ class TestCircuitBreaker:
 
     @pytest.mark.asyncio
     async def test_circuit_opens_after_threshold(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False, eval_timeout=0.001)
         port._cb_failures["L2"] = 3
@@ -268,7 +268,7 @@ class TestCircuitBreaker:
         assert r.get("degraded_to") == "l1_rules"
 
     def test_half_open_allows_one_probe_then_rejects_second(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
@@ -281,7 +281,7 @@ class TestCircuitBreaker:
         assert port._cb_allow("L2") is False
 
     def test_three_failures_open_circuit(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         assert port._cb_state("L2") == "closed"
@@ -292,7 +292,7 @@ class TestCircuitBreaker:
         assert port._cb_state("L2") == "open"
 
     def test_half_open_probe_failure_reopens_circuit(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
@@ -304,7 +304,7 @@ class TestCircuitBreaker:
         assert port._cb_state("L2") == "open"
 
     def test_half_open_probe_success_resets_to_closed(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         port._cb_open_until["L2"] = 0.001
@@ -316,7 +316,7 @@ class TestCircuitBreaker:
         assert port._cb_state("L2") == "closed"
 
     def test_get_circuit_state_returns_complete_snapshot(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import InterventionPortImpl
 
         port = InterventionPortImpl(auto_assign=False)
         port._cb_failures["L3"] = 1

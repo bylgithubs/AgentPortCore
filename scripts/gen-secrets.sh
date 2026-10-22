@@ -8,7 +8,7 @@ generate_password() {
   openssl rand -base64 32 | tr -d '\n' | cut -c1-32
 }
 
-echo "==> Generating AgentHexCore secrets -> $OUT"
+echo "==> Generating AgentPortCore secrets -> $OUT"
 
 cat > "$POSTGRES_FILE" 2>/dev/null || true
 POSTGRES_FILE="$OUT/langgraph_db_password.txt"
@@ -20,7 +20,7 @@ generate_password > "$POSTGRES_FILE"
 generate_password > "$GRAFANA_FILE"
 
 echo "https://oapi.dingtalk.com/robot/send?access_token=REPLACE_ME" > "$ALERT_FILE"
-echo "${AGENTMESH_LLM_API_KEY:-sk-REPLACE_ME}" > "$LLM_FILE"
+echo "${AGENTPORTCORE_LLM_API_KEY:-sk-REPLACE_ME}" > "$LLM_FILE"
 
 chmod 600 "$OUT"/*.txt
 

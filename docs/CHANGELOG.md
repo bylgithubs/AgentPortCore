@@ -1,4 +1,4 @@
-# AgentHexCore 变更日志
+# AgentPortCore 变更日志
 
 所有重要变更记录在此文件中，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
@@ -57,7 +57,7 @@
 
 - **三层六边形固化**: contracts + adapter + application + domain(stable+dynamic) + apps
 - **六边形领域内核**: domain(纯 Protocol) / infrastructure(适配器) 严格分离
-- **Schema 物理隔离**: agenthexcore(引擎) / product_a(产品) 独立 schema
+- **Schema 物理隔离**: agentportcore(引擎) / product_a(产品) 独立 schema
 
 ### ⚡ 核心机制
 
@@ -83,7 +83,7 @@
 ### 📦 依赖管理
 
 - **pyproject.toml 分层依赖优化**: engine 核心 / optional-dependencies dev 组
-- **新增 agenthexcore CLI 入口**: `[project.scripts] agenthexcore`
+- **新增 agentportcore CLI 入口**: `[project.scripts] agentportcore`
 - **uv workspace 多包管理**: contracts/shared/engine/apps/mcp_ecosystem
 
 ### 🎨 前端 monorepo
@@ -122,16 +122,16 @@
 
 > **三层六边形架构固化 + 双核心 9 端口组完整落地 + Adapter 层 + DeepAgents 集成**
 > 硬边界: Adapter 只 import EngineOrchestrator; Application 编排 stable+dynamic 双核心;
-> contracts/hexagon_ports.py = 唯一 9 Port Group Protocol 契约源
+> contracts/ports.py = 唯一 9 Port Group Protocol 契约源
 
 ### 🏗️ 架构升级
 
 - **Adapter Layer 1 落地**: `engine/adapters/` 目录 — FastAPI REST + CLI 两种外部入口
   - FastAPI: `/v1/run`, `/v1/permissions/check`, `/v1/quota/*`, `/v1/semantic/decompose`, `/v1/eval`, `/v1/data/*`
   - CLI: `run` / `quota` / `decompose` / `perms` 四 subcommand
-  - **硬边界**: adapters 只 import `application.EngineOrchestrator` + `contracts.hexagon_ports`
+  - **硬边界**: adapters 只 import `application.EngineOrchestrator` + `contracts.ports`
 - **Application Facade 统一编排**: `EngineOrchestrator.run()` 全链路串联 Permission → Quota → Planning.build_graph → Planning.execute_plan → Intervention.evaluate(level="all") → DataModel.save
-- **contracts/hexagon_ports.py**: 覆盖 Stable Core 5 Port Group + Dynamic Core 4 Port Group 共 9 组 Protocol
+- **contracts/ports.py**: 覆盖 Stable Core 5 Port Group + Dynamic Core 4 Port Group 共 9 组 Protocol
 - **FederationRouter 增强 v2**: 新增 `route_task(task_desc, agent_type, preferred_engine)` — engine_type 匹配 + 加权负载均衡 + fallback_engine 硬编码
 - **Clock Adapter**: QuotaPort 时钟可注入（ClockPort Protocol + SystemClock + FakeClock）
 

@@ -1,7 +1,7 @@
-# AgentHexCore 独有功能文档
+# AgentPortCore 独有功能文档
 
-> 本文件记录 AgentHexCore 相对于 AgentOrch 的差异化独有功能。
-> AgentOrch 侧重单体全栈 + 插件式 Tool；AgentHexCore 侧重分布式调度 + DAG 编排 + 零额外依赖。
+> 本文件记录 AgentPortCore 相对于 AgentOrch 的差异化独有功能。
+> AgentOrch 侧重单体全栈 + 插件式 Tool；AgentPortCore 侧重分布式调度 + DAG 编排 + 零额外依赖。
 
 ---
 
@@ -74,7 +74,7 @@ waves = build_waves(dag_plan)
 ### 实现细节
 
 ```
-orchestrator/src/agenthexcore/orchestrator/dag_executor.py
+orchestrator/src/agentportcore/orchestrator/dag_executor.py
     ├── build_waves(dag) → list[list[NodeId]]
     ├── execute_wave(session, wave_nodes) → dict[node_id, result]
     └── run_dag(session, dag_plan) → DagResult
@@ -133,7 +133,7 @@ AgentOrch 是单节点架构，所有 Agent 和 Tool 在同一进程内注册。
 
 ### 解决方案
 
-AgentHexCore 通过 contracts 层定义 FederationPort，支持跨节点任务路由：
+AgentPortCore 通过 contracts 层定义 FederationPort，支持跨节点任务路由：
 
 ```python
 class FederationPort(Protocol):
@@ -161,7 +161,7 @@ class FederationPort(Protocol):
 
 ### 与 MCP 的关系
 
-Federation 是 AgentHexCore 内部跨节点协作机制；MCP 是跨平台 Tool/Resource 暴露协议。两者互补：
+Federation 是 AgentPortCore 内部跨节点协作机制；MCP 是跨平台 Tool/Resource 暴露协议。两者互补：
 - MCP Server 可以运行在远程节点
 - Federation 决定哪个节点执行哪个 MCP Tool 调用
 
@@ -180,7 +180,7 @@ AgentOrch 的恢复逻辑分散在各个模块：
 
 ### 解决方案
 
-AgentHexCore 引入 UnifiedReconciler，统一扫描三类异常：
+AgentPortCore 引入 UnifiedReconciler，统一扫描三类异常：
 
 ```python
 class UnifiedReconciler:
@@ -202,7 +202,7 @@ class UnifiedReconciler:
 
 ## 功能对比矩阵
 
-| 功能 | AgentOrch | AgentHexCore | 优势 |
+| 功能 | AgentOrch | AgentPortCore | 优势 |
 |------|-----------|-----------|------|
 | 调度机制 | asyncio 单节点 | CAS Lease 分布式 | 可横向扩展 |
 | DAG 执行 | 串行 Agent-Flow | Wave 并行 | 利用独立节点并行 |

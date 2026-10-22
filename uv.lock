@@ -8,17 +8,17 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "agenthexcore",
-    "agenthexcore-apps-product-a",
-    "agenthexcore-apps-product-b",
-    "agenthexcore-contracts",
-    "agenthexcore-engine",
-    "agenthexcore-mcp-ecosystem",
-    "agenthexcore-shared",
+    "agentportcore",
+    "agentportcore-apps-product-a",
+    "agentportcore-apps-product-b",
+    "agentportcore-contracts",
+    "agentportcore-engine",
+    "agentportcore-mcp-ecosystem",
+    "agentportcore-shared",
 ]
 
 [[package]]
-name = "agenthexcore"
+name = "agentportcore"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
@@ -41,12 +41,12 @@ dev = [
     { name = "pytest-asyncio" },
 ]
 workspace = [
-    { name = "agenthexcore-apps-product-a" },
-    { name = "agenthexcore-apps-product-b" },
-    { name = "agenthexcore-contracts" },
-    { name = "agenthexcore-engine" },
-    { name = "agenthexcore-mcp-ecosystem" },
-    { name = "agenthexcore-shared" },
+    { name = "agentportcore-apps-product-a" },
+    { name = "agentportcore-apps-product-b" },
+    { name = "agentportcore-contracts" },
+    { name = "agentportcore-engine" },
+    { name = "agentportcore-mcp-ecosystem" },
+    { name = "agentportcore-shared" },
 ]
 
 [package.metadata]
@@ -70,21 +70,21 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
 ]
 workspace = [
-    { name = "agenthexcore-apps-product-a", editable = "apps/product_a" },
-    { name = "agenthexcore-apps-product-b", editable = "apps/product_b" },
-    { name = "agenthexcore-contracts", editable = "contracts" },
-    { name = "agenthexcore-engine", editable = "engine" },
-    { name = "agenthexcore-mcp-ecosystem", editable = "mcp_ecosystem" },
-    { name = "agenthexcore-shared", editable = "shared" },
+    { name = "agentportcore-apps-product-a", editable = "apps/product_a" },
+    { name = "agentportcore-apps-product-b", editable = "apps/product_b" },
+    { name = "agentportcore-contracts", editable = "contracts" },
+    { name = "agentportcore-engine", editable = "engine" },
+    { name = "agentportcore-mcp-ecosystem", editable = "mcp_ecosystem" },
+    { name = "agentportcore-shared", editable = "shared" },
 ]
 
 [[package]]
-name = "agenthexcore-apps-product-a"
+name = "agentportcore-apps-product-a"
 version = "0.1.0"
 source = { editable = "apps/product_a" }
 dependencies = [
-    { name = "agenthexcore-contracts" },
-    { name = "agenthexcore-shared" },
+    { name = "agentportcore-contracts" },
+    { name = "agentportcore-shared" },
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "fastapi" },
@@ -98,8 +98,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agenthexcore-contracts", editable = "contracts" },
-    { name = "agenthexcore-shared", editable = "shared" },
+    { name = "agentportcore-contracts", editable = "contracts" },
+    { name = "agentportcore-shared", editable = "shared" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
@@ -112,28 +112,28 @@ requires-dist = [
 ]
 
 [[package]]
-name = "agenthexcore-apps-product-b"
+name = "agentportcore-apps-product-b"
 version = "0.1.0"
 source = { editable = "apps/product_b" }
 dependencies = [
-    { name = "agenthexcore-contracts" },
-    { name = "agenthexcore-engine" },
-    { name = "agenthexcore-shared" },
+    { name = "agentportcore-contracts" },
+    { name = "agentportcore-engine" },
+    { name = "agentportcore-shared" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "agenthexcore-contracts", editable = "contracts" },
-    { name = "agenthexcore-engine", editable = "engine" },
-    { name = "agenthexcore-shared", editable = "shared" },
+    { name = "agentportcore-contracts", editable = "contracts" },
+    { name = "agentportcore-engine", editable = "engine" },
+    { name = "agentportcore-shared", editable = "shared" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.5" },
 ]
 
 [[package]]
-name = "agenthexcore-contracts"
+name = "agentportcore-contracts"
 version = "0.1.0"
 source = { editable = "contracts" }
 dependencies = [
@@ -148,12 +148,12 @@ requires-dist = [
 ]
 
 [[package]]
-name = "agenthexcore-engine"
+name = "agentportcore-engine"
 version = "0.2.0"
 source = { editable = "engine" }
 dependencies = [
-    { name = "agenthexcore-contracts" },
-    { name = "agenthexcore-shared" },
+    { name = "agentportcore-contracts" },
+    { name = "agentportcore-shared" },
     { name = "alembic" },
     { name = "argon2-cffi" },
     { name = "asyncpg" },
@@ -171,6 +171,7 @@ dependencies = [
     { name = "mcp" },
     { name = "minio" },
     { name = "pgvector" },
+    { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -245,9 +246,9 @@ skills = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agenthexcore-contracts", editable = "contracts" },
-    { name = "agenthexcore-engine", extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev"], marker = "extra == 'all'", editable = "engine" },
-    { name = "agenthexcore-shared", editable = "shared" },
+    { name = "agentportcore-contracts", editable = "contracts" },
+    { name = "agentportcore-engine", extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev"], marker = "extra == 'all'", editable = "engine" },
+    { name = "agentportcore-shared", editable = "shared" },
     { name = "alembic", specifier = ">=1.14" },
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "asyncpg", specifier = ">=0.30" },
@@ -273,6 +274,7 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-sqlalchemy", marker = "extra == 'observe'", specifier = ">=0.46b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'observe'", specifier = ">=1.25" },
     { name = "pgvector", specifier = ">=0.3" },
+    { name = "pillow", specifier = ">=10.0" },
     { name = "prometheus-client", marker = "extra == 'observe'", specifier = ">=0.20" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.9" },
@@ -301,11 +303,11 @@ requires-dist = [
 provides-extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev", "all"]
 
 [[package]]
-name = "agenthexcore-mcp-ecosystem"
+name = "agentportcore-mcp-ecosystem"
 version = "0.1.0"
 source = { editable = "mcp_ecosystem" }
 dependencies = [
-    { name = "agenthexcore-contracts" },
+    { name = "agentportcore-contracts" },
     { name = "loguru" },
     { name = "mcp" },
     { name = "pydantic" },
@@ -313,18 +315,18 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agenthexcore-contracts", editable = "contracts" },
+    { name = "agentportcore-contracts", editable = "contracts" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "mcp", specifier = ">=1.0" },
     { name = "pydantic", specifier = ">=2.9" },
 ]
 
 [[package]]
-name = "agenthexcore-shared"
+name = "agentportcore-shared"
 version = "0.1.0"
 source = { editable = "shared" }
 dependencies = [
-    { name = "agenthexcore-contracts" },
+    { name = "agentportcore-contracts" },
     { name = "asyncpg" },
     { name = "loguru" },
     { name = "pydantic" },
@@ -344,7 +346,7 @@ observe = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agenthexcore-contracts", editable = "contracts" },
+    { name = "agentportcore-contracts", editable = "contracts" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "opentelemetry-api", marker = "extra == 'observe'", specifier = ">=1.25" },

@@ -27,7 +27,7 @@ FILE_SIZE_KB = 10
 
 async def run_concurrent_sessions():
     """并发创建 CONCURRENCY 个 session，每个执行 COMMANDS_PER_SESSION 条命令。"""
-    from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
+    from agentportcore.engine.infrastructure.sandbox.manager import SandboxManager
 
     mgr = SandboxManager(auto_cleanup=False)
 
@@ -59,7 +59,7 @@ async def run_concurrent_sessions():
 
 async def run_file_stress():
     """大量文件写入 + 列出 + 读取 + 删除。"""
-    from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
+    from agentportcore.engine.infrastructure.sandbox.manager import SandboxManager
 
     mgr = SandboxManager(auto_cleanup=False)
     sess = await mgr.acquire(uid="file-stress", thread_id="t1")
@@ -98,7 +98,7 @@ async def run_file_stress():
 
 async def run_cleanup_loop_stress():
     """GC loop 在压力下能正确回收 idle session。"""
-    from agenthexcore.engine.infrastructure.sandbox.manager import SandboxManager
+    from agentportcore.engine.infrastructure.sandbox.manager import SandboxManager
 
     mgr = SandboxManager(auto_cleanup=False, idle_timeout_seconds=1, gc_interval_seconds=1, start_cleanup_loop=True)
     sessions = []

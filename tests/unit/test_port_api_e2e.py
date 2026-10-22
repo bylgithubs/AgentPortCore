@@ -19,8 +19,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite://")
 
 @pytest.fixture(autouse=True)
 def _reset_bundle():
-    import agenthexcore.engine.domain.dynamic.services.circuit_breaker_store as _cb_store
-    import agenthexcore.engine.domain.dynamic.services.port_group_impl as _pg
+    import agentportcore.engine.domain.dynamic.services.circuit_breaker_store as _cb_store
+    import agentportcore.engine.domain.dynamic.services.port_group_impl as _pg
 
     _pg._dynamic_bundle_singleton = None
 
@@ -34,7 +34,7 @@ def _reset_bundle():
 
 @pytest.fixture()
 def api_client():
-    from agenthexcore.engine.server.main import app
+    from agentportcore.engine.server.main import app
     from fastapi.testclient import TestClient
 
     with TestClient(app) as c:

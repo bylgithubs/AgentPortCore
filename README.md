@@ -1,4 +1,4 @@
-# AgentHexCore
+# AgentPortCore
 
 > 分布式多 Agent 编排平台 — **方案2：三层六边形架构 + 核心域动态分裂**。
 > Layer1 Adapter（接口/协议/基础设施）→ Layer2 Application Facade（编排用例）→ Layer3 Domain Core（稳定域 + 动态域 双核心）。
@@ -12,7 +12,7 @@
 │                                                                              │
 │  interfaces/cli  server/routers  mcp_server  a2a  dev-gateway                │
 │  infrastructure/postgres  event_bus  llm_gateway  knowledge  federation       │
-│  contracts/hexagon_ports.py ⭐跨层精简 Port 契约 (Application↔Domain 边界)    │
+│  contracts/ports.py ⭐跨层精简 Port 契约 (Application↔Domain 边界)    │
 │  agents/ (LangGraph middleware + agent orchestration — 纳入 Adapter 层)      │
 │  shared/* (config / database / observability)                                │
 │                                                                              │
@@ -78,9 +78,9 @@
 ## 目录结构
 
 ```
-AgentHexCore/
+AgentPortCore/
 ├── contracts/                  # Layer1 协议层: 纯 Protocol 定义
-│   ├── hexagon_ports.py        #   跨层精简 Port 契约 (6 stable + 4 dynamic + Bundle)
+│   ├── ports.py        #   跨层精简 Port 契约 (6 stable + 4 dynamic + Bundle)
 │   ├── engine.py              #   EnginePort (create_run / stream_run / cancel / resume)
 │   ├── dag_session.py          #   DagSessionPort (DAG 并行会话管理)
 │   └── run.py / event.py / agent.py / exceptions.py
@@ -90,10 +90,10 @@ AgentHexCore/
 │   ├── engine_registry.py     #   entry_points 自动发现注册
 │   └── observability/         #   OTel / Prometheus 管道
 ├── engine/                     # Layer2 + Layer3 (执行引擎 + 领域内核)
-│   └── src/agenthexcore/engine/
+│   └── src/agentportcore/engine/
 │       ├── domain/            # Layer3 Domain Core (双核心域)
 │       │   ├── stable/        #   稳定核心域 — 6 Port 组 + CoreFacade
-│       │   │   ├── ports/core_facade.py    #   Re-export 自 contracts.hexagon_ports
+│       │   │   ├── ports/core_facade.py    #   Re-export 自 contracts.ports
 │       │   │   └── services/core_facade_impl.py
 │       │   ├── dynamic/       #   动态核心域 — 4 Port 组 + Bundle
 │       │   │   ├── ports/port_groups.py    #   完整版 Protocol (含 PlanState)
@@ -169,7 +169,7 @@ cd frontend && pnpm install && cd ..
 docker compose up -d
 
 # 架构铁律检查
-uv run python -m agenthexcore.engine.architecture_boundary_checker .
+uv run python -m agentportcore.engine.architecture_boundary_checker .
 # → BOUNDARY CHECK: PASSED (0 violations)
 
 # 全量测试
@@ -180,7 +180,7 @@ uv run pytest tests/ -q
 ## 开发约定
 
 1. **构造注入**：禁止 Service Locator 反模式，Port 依赖通过 `CoreFacade` / `DynamicPortBundle` 单例工厂构造注入
-2. **Schema 物理隔离**：引擎表 `agenthexcore`，产品表 `product_a`
+2. **Schema 物理隔离**：引擎表 `agentportcore`，产品表 `product_a`
 3. **API 与 Worker 分离**：Control Plane (FastAPI) + Data Plane (Worker) 进程分离，PG 协调
 4. **契约先行**：新 Port 实现必须通过 `tests/contracts/test_core_port_protocol.py` 双向契约测试
 5. **Mock 优先**：单元测试用 `domain.mocks` Fake Port 隔离，不依赖 LangGraph / eval_engine
@@ -204,6 +204,6 @@ uv run pytest tests/ -q
 | 文档 | 内容 | 目标读者 |
 |------|------|---------|
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 4 种代码示例 + Port 速查表 + 9 铁律 Checklist | 新开发者 / 快速上手 |
-| [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/hexagon_ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |
+| [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |
 | [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
 | [frontend/packages/shared-lib/src/types/ports.ts](frontend/packages/shared-lib/src/types/ports.ts) | Port 协议 TypeScript 类型定义（1:1 映射 contracts） | 前端开发者 |

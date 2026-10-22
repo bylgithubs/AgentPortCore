@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { EngineHealth } from '@agenthexcore/shared-lib'
-import { engineApi } from '@agenthexcore/shared-lib'
+import type { EngineHealth } from '@agentportcore/shared-lib'
+import { engineApi } from '@agentportcore/shared-lib'
 
 export const useEngineStore = defineStore('engine', () => {
   const health = ref<EngineHealth | null>(null)

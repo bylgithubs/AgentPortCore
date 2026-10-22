@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
-from agenthexcore.engine.domain.dynamic.services.circuit_breaker_store import (
+from agentportcore.engine.domain.dynamic.services.circuit_breaker_store import (
     CircuitBreakerStateStore,
     get_circuit_breaker_store,
 )
@@ -128,7 +128,7 @@ class TestCircuitBreakerStateStoreRedis:
 
 @pytest.fixture(autouse=True)
 def _reset_retriever_cbs():
-    from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import reset_all_circuits
+    from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import reset_all_circuits
 
     reset_all_circuits()
     yield
@@ -138,7 +138,7 @@ def _reset_retriever_cbs():
 class TestRetrieverCircuitBreakerLifecycle:
     @pytest.mark.asyncio
     async def test_closed_normal_flow(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
         cb = get_circuit_breaker("unit", failure_threshold=3, recovery_timeout=0.5)
         result = await cb.call(lambda: _ok("hi"))
@@ -147,7 +147,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_opens_after_threshold(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitOpenError,
             get_circuit_breaker,
         )
@@ -164,7 +164,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_half_open_after_recovery_timeout(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
         cb = get_circuit_breaker("half-test", failure_threshold=2, recovery_timeout=0.1)
 
@@ -178,7 +178,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_recovers_after_half_open_success(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
         cb = get_circuit_breaker("recover-test", failure_threshold=2, recovery_timeout=0.1)
 
@@ -197,7 +197,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_half_open_recovers_on_success(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
         cb = get_circuit_breaker("half-recover", failure_threshold=2, recovery_timeout=0.1, half_open_max_calls=5)
 
@@ -214,7 +214,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_half_open_second_call_fails_if_limit_one(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitOpenError,
             get_circuit_breaker,
         )
@@ -234,7 +234,7 @@ class TestRetrieverCircuitBreakerLifecycle:
 
     @pytest.mark.asyncio
     async def test_half_open_failure_reopens(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
         cb = get_circuit_breaker("half-reopen", failure_threshold=2, recovery_timeout=0.1, half_open_max_calls=3)
 
@@ -264,7 +264,7 @@ async def _boom(msg):
 
 @pytest.fixture()
 def shared_store():
-    from agenthexcore.engine.domain.dynamic.services.circuit_breaker_store import CircuitBreakerStateStore
+    from agentportcore.engine.domain.dynamic.services.circuit_breaker_store import CircuitBreakerStateStore
 
     store = CircuitBreakerStateStore(redis_url=REDIS_URL, prefix="dist-cb")
     store.reset("shared-stage")
@@ -276,7 +276,7 @@ class TestRetrieverCircuitBreakerDistributed:
     @pytest.mark.asyncio
     @redis_skip
     async def test_two_instances_share_failure_count(self, shared_store):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitState,
             get_circuit_breaker,
             reset_all_circuits,
@@ -302,7 +302,7 @@ class TestRetrieverCircuitBreakerDistributed:
     @pytest.mark.asyncio
     @redis_skip
     async def test_distributed_open_blocks_other_instances(self, shared_store):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitOpenError,
             CircuitState,
             get_circuit_breaker,
@@ -324,7 +324,7 @@ class TestRetrieverCircuitBreakerDistributed:
     @pytest.mark.asyncio
     @redis_skip
     async def test_distributed_recovery_after_timeout(self, shared_store):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitState,
             get_circuit_breaker,
             reset_all_circuits,
@@ -358,7 +358,7 @@ class TestRetrieverCircuitBreakerDistributed:
     @pytest.mark.asyncio
     @redis_skip
     async def test_distributed_reset_via_store(self, shared_store):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitState,
             get_circuit_breaker,
             reset_all_circuits,
@@ -384,7 +384,7 @@ class TestRetrieverCircuitBreakerDistributed:
     @pytest.mark.asyncio
     @redis_skip
     async def test_factory_upgrade_to_distributed_mode(self):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitState,
             get_circuit_breaker,
             reset_all_circuits,
@@ -418,7 +418,7 @@ async def _failing_probe():
 
 @pytest.fixture()
 def _reset_autoprobe():
-    from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+    from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
         CircuitBreakerAutoProbe,
         reset_all_circuits,
     )
@@ -436,7 +436,7 @@ def _reset_autoprobe():
 class TestCircuitBreakerAutoProbe:
     @pytest.mark.asyncio
     async def test_auto_probe_recovers_closed(self, _reset_autoprobe):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitBreakerAutoProbe,
             CircuitState,
             get_circuit_breaker,
@@ -459,7 +459,7 @@ class TestCircuitBreakerAutoProbe:
 
     @pytest.mark.asyncio
     async def test_auto_probe_keeps_open_on_failure(self, _reset_autoprobe):
-        from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
+        from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitBreakerAutoProbe,
             CircuitState,
             get_circuit_breaker,

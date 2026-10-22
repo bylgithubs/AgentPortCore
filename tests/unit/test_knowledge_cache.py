@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from agenthexcore.engine.infrastructure.knowledge.cache import (
+from agentportcore.engine.infrastructure.knowledge.cache import (
     _MemoryCache,
     _MemoryLock,
     make_cache_key,
@@ -103,7 +103,7 @@ class TestCacheInvalidationChain:
 
     @pytest.mark.asyncio
     async def test_invalidate_single_kb(self):
-        import agenthexcore.engine.infrastructure.knowledge.cache as cm
+        import agentportcore.engine.infrastructure.knowledge.cache as cm
 
         cm._cache = _MemoryCache()
         cm._cache_enabled = True
@@ -122,7 +122,7 @@ class TestCacheInvalidationChain:
 
     @pytest.mark.asyncio
     async def test_multi_kb_isolation(self):
-        import agenthexcore.engine.infrastructure.knowledge.cache as cm
+        import agentportcore.engine.infrastructure.knowledge.cache as cm
 
         cm._cache = _MemoryCache()
         cm._cache_enabled = True
@@ -140,7 +140,7 @@ class TestCacheInvalidationChain:
 
     @pytest.mark.asyncio
     async def test_invalidate_empty_kb_no_error(self):
-        import agenthexcore.engine.infrastructure.knowledge.cache as cm
+        import agentportcore.engine.infrastructure.knowledge.cache as cm
 
         cm._cache = _MemoryCache()
         cm._cache_enabled = True

@@ -1,4 +1,4 @@
-from agenthexcore.contracts.run import RunRequest
+from agentportcore.contracts.run import RunRequest
 
 
 def test_run_request_defaults():
@@ -18,7 +18,7 @@ def test_run_request_engine_slug():
         conversation_thread_id="t1",
         uid="u1",
         agent_slug="chatbot",
-        engine_slug="agenthexcore",
+        engine_slug="agentportcore",
         input={"message": "hi"},
     )
-    assert req.engine_slug == "agenthexcore"
+    assert req.engine_slug == "agentportcore"

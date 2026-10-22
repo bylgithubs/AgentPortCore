@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { components } from '@agenthexcore/engine-ui-kit/api/generated'
-import { flowApi } from '@agenthexcore/shared-lib'
+import type { components } from '@agentportcore/engine-ui-kit/api/generated'
+import { flowApi } from '@agentportcore/shared-lib'
 
 type FlowCreateRequest = components["schemas"]["FlowCreateRequest"]
 type FlowCreateResponse = components["schemas"]["FlowCreateResponse"]

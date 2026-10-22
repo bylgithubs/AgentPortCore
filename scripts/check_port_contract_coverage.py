@@ -1,9 +1,9 @@
-"""Port 契约覆盖度校验 — hexagon_ports.py ↔ port_groups.py 签名漂移检测。
+"""Port 契约覆盖度校验 — ports.py ↔ port_groups.py 签名漂移检测。
 
-contracts/hexagon_ports.py = Application→Domain 精简跨层契约（Layer 3 可见）
+contracts/ports.py = Application→Domain 精简跨层契约（Layer 3 可见）
 domain/dynamic/ports/port_groups.py = Core 内部完整接口（含全部细粒度方法）
 
-本脚本遍历 hexagon_ports.py 每个 Protocol 的方法签名，验证 port_groups.py 完整版:
+本脚本遍历 ports.py 每个 Protocol 的方法签名，验证 port_groups.py 完整版:
   1. 同名方法存在
   2. 参数列表兼容（允许完整版有额外可选参数）
   3. 返回类型一致
@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "engine" / "src"))
 sys.path.insert(0, str(ROOT / "contracts" / "src"))
 
-CONTRACTS_MODULE = "agenthexcore.contracts.hexagon_ports"
-FULL_MODULE = "agenthexcore.engine.domain.dynamic.ports.port_groups"
+CONTRACTS_MODULE = "agentportcore.contracts.ports"
+FULL_MODULE = "agentportcore.engine.domain.dynamic.ports.port_groups"
 
 
 def _extract_protocol_methods(source_path: Path) -> dict[str, dict[str, ast.FunctionDef]]:
@@ -54,7 +54,7 @@ def _extract_protocol_methods(source_path: Path) -> dict[str, dict[str, ast.Func
 def _extract_port_impl_methods() -> dict[str, dict[str, inspect.Signature]]:
     """从 Port Impl 实现类提取方法签名（运行时 inspect）。"""
     importlib.import_module(FULL_MODULE)
-    from agenthexcore.engine.domain.dynamic.ports import port_groups
+    from agentportcore.engine.domain.dynamic.ports import port_groups
 
     result: dict[str, dict[str, inspect.Signature]] = {}
     for attr_name in dir(port_groups):
@@ -92,12 +92,12 @@ def _ast_method_params(func: ast.FunctionDef) -> list[str]:
 
 
 def run() -> int:
-    contracts_path = ROOT / "contracts/src/agenthexcore/contracts/hexagon_ports.py"
-    stable_ports_dir = ROOT / "engine/src/agenthexcore/engine/domain/stable/ports"
-    stable_services_dir = ROOT / "engine/src/agenthexcore/engine/domain/stable/services"
-    dynamic_port = ROOT / "engine/src/agenthexcore/engine/domain/dynamic/ports/port_groups.py"
-    dynamic_ports_dir = ROOT / "engine/src/agenthexcore/engine/domain/dynamic/ports"
-    root_ports_dir = ROOT / "engine/src/agenthexcore/engine/domain/ports"
+    contracts_path = ROOT / "contracts/src/agentportcore/contracts/ports.py"
+    stable_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/stable/ports"
+    stable_services_dir = ROOT / "engine/src/agentportcore/engine/domain/stable/services"
+    dynamic_port = ROOT / "engine/src/agentportcore/engine/domain/dynamic/ports/port_groups.py"
+    dynamic_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/dynamic/ports"
+    root_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/ports"
     all_port_files: list[Path] = []
     for d in [stable_ports_dir, stable_services_dir, dynamic_port.parent, root_ports_dir]:
         if d.exists():

@@ -57,7 +57,7 @@ async def bench_scheduler_local(num_runs: int = 500, concurrency: int = 16):
     print(f"  runs={num_runs}, concurrency={concurrency}")
     print(f"{'=' * 60}")
 
-    from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import AsyncioTaskScheduler
+    from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import AsyncioTaskScheduler
 
     scheduler = AsyncioTaskScheduler()
     scheduler.set_task_handler(_noop_handler)

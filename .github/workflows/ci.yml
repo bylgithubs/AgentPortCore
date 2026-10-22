@@ -57,7 +57,7 @@ jobs:
       - name: Install workspace
         run: uv sync --all-extras
       - name: Run boundary checker
-        run: uv run python -m agenthexcore.engine.architecture_boundary_checker .
+        run: uv run python -m agentportcore.engine.architecture_boundary_checker .
       - name: Verify exit code
         run: echo "Boundary check passed — all 3 hard boundaries respected"
 
@@ -74,7 +74,7 @@ jobs:
       - name: Install workspace
         run: uv sync --all-extras
       - name: Run import validator
-        run: uv run python -m agenthexcore.engine.import_validator
+        run: uv run python -m agentportcore.engine.import_validator
 
   contract-coverage-check:
     name: Port Contract Coverage (contracts ↔ domain)
@@ -157,18 +157,18 @@ jobs:
         uses: astral-sh/setup-uv@v4
       - name: Install workspace
         run: |
-          cd AgentHexCore
+          cd AgentPortCore
           uv sync --all-packages --extra dev
       - name: Run benchmark baseline
         run: |
-          cd AgentHexCore
+          cd AgentPortCore
           uv run pytest tests/benchmarks/ -v --tb=short
       - name: Upload benchmark report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-results
-          path: AgentHexCore/tests/benchmarks/
+          path: AgentPortCore/tests/benchmarks/
 
   openapi-check:
     name: OpenAPI Spec Check
@@ -236,9 +236,9 @@ jobs:
       postgres:
         image: paradedb/paradedb:pg18
         env:
-          POSTGRES_USER: agenthexcore
-          POSTGRES_PASSWORD: agenthexcore
-          POSTGRES_DB: agenthexcore_test
+          POSTGRES_USER: agentportcore
+          POSTGRES_PASSWORD: agentportcore
+          POSTGRES_DB: agentportcore_test
         ports:
           - 5432:5432
         options: >-
@@ -247,7 +247,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore_test
+      DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -268,15 +268,15 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@v4
       - name: helm dependency build
-        run: helm dependency build deploy/helm/agenthexcore
+        run: helm dependency build deploy/helm/agentportcore
       - name: helm lint
-        run: helm lint deploy/helm/agenthexcore --set database.password=ci_secret
+        run: helm lint deploy/helm/agentportcore --set database.password=ci_secret
       - name: helm template render
       - name: Validate checkpoint config fields
         run: |
           python3 << 'EOF'
           import yaml
-          with open('deploy/helm/agenthexcore/values.yaml') as f:
+          with open('deploy/helm/agentportcore/values.yaml') as f:
               values = yaml.safe_load(f)
           cp = values.get('checkpoint', {})
           assert 'store' in cp, 'checkpoint.store missing'
@@ -298,13 +298,13 @@ jobs:
           context: .
           file: engine/Dockerfile.api
           push: false
-          tags: agenthexcore-api:ci
+          tags: agentportcore-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Check image size (warn if > 800MB)
         run: |
-          for img in agenthexcore-api:ci agenthexcore-worker:ci; do
+          for img in agentportcore-api:ci agentportcore-worker:ci; do
             SIZE=$(docker image inspect $img --format='{{.Size}}')
             SIZE_MB=$((SIZE / 1024 / 1024))
             echo "  $img: ${SIZE_MB}MB"
@@ -318,7 +318,7 @@ jobs:
           context: .
           file: engine/Dockerfile.worker
           push: false
-          tags: agenthexcore-worker:ci
+          tags: agentportcore-worker:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -330,9 +330,9 @@ jobs:
       postgres:
         image: paradedb/paradedb:pg18
         env:
-          POSTGRES_USER: agenthexcore
-          POSTGRES_PASSWORD: agenthexcore
-          POSTGRES_DB: agenthexcore_test
+          POSTGRES_USER: agentportcore
+          POSTGRES_PASSWORD: agentportcore
+          POSTGRES_DB: agentportcore_test
         ports:
           - 5432:5432
         options: >-
@@ -341,7 +341,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore_test
+      DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore_test
       AGENTHEXCORE_ENV: ci
       AGENTHEXCORE_EMBEDDING_PROVIDER: mock
     steps:
@@ -361,9 +361,9 @@ jobs:
           uv run python -c "
           import asyncio, sys
           sys.path.insert(0, 'src')
-          from agenthexcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
-          from agenthexcore.engine.infrastructure.knowledge.services.chunk_service import ChunkService
-          from agenthexcore.engine.infrastructure.knowledge.ingest import FileIngestor
+          from agentportcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
+          from agentportcore.engine.infrastructure.knowledge.services.chunk_service import ChunkService
+          from agentportcore.engine.infrastructure.knowledge.ingest import FileIngestor
           async def main():
               s = KnowledgeBaseService()
               kb = await s.create_kb(name='RAGAS Benchmark KB', uid='ci-ragas', description='CI benchmark KB')
@@ -392,7 +392,7 @@ jobs:
             --kb-id $(uv run python -c "
               import asyncio, sys
               sys.path.insert(0, 'src')
-              from agenthexcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
+              from agentportcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
               async def main():
                   s = KnowledgeBaseService()
                   kbs = await s.list_kbs(uid='ci-ragas')

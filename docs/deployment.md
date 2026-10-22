@@ -1,4 +1,4 @@
-# AgentHexCore 生产级分布式部署 Runbook
+# AgentPortCore 生产级分布式部署 Runbook
 
 > 后端优先 · K8s Operator 模式 · CAS 租约抢占 · Helm Chart · 多租户 RLS 隔离
 
@@ -16,7 +16,7 @@
 │                    x-tenant-id header                   │
 │                                 ▼                       │
 │  ┌─────────────────────────────────────────────────┐   │
-│  │         K8s Controller (watch AGENTMESH CRDs)    │   │
+│  │         K8s Controller (watch AGENTPORTCORE CRDs)    │   │
 │  │  AgentRun ─▶ POST /runs ─▶ CAS lease dispatch   │   │
 │  │  AgentFlow─▶ POST /flows ─▶ poll nodesStatus     │   │
 │  │  AgentTenant─▶ ConfigMap + Secret auto-create    │   │
@@ -55,13 +55,13 @@
 make helm-install CLUSTER=kind
 
 # 2. 等待 Pod Ready
-kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=api -n agenthexcore --timeout=120s
-kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=worker -n agenthexcore --timeout=120s
+kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=api -n agentportcore --timeout=120s
+kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=worker -n agentportcore --timeout=120s
 
 # 3. 验证
 make helm-template           # dry-render Helm templates
 make helm-lint               # Helm Chart lint
-kubectl port-forward svc/agenthexcore-api 5050:5050 -n agenthexcore
+kubectl port-forward svc/agentportcore-api 5050:5050 -n agentportcore
 curl http://localhost:5050/health
 ```
 
@@ -70,8 +70,8 @@ curl http://localhost:5050/health
 ### 4.1 API Gateway (对外暴露)
 
 ```bash
-helm upgrade --install agenthexcore-api deploy/helm/agenthexcore \
-  --namespace agenthexcore --create-namespace \
+helm upgrade --install agentportcore-api deploy/helm/agentportcore \
+  --namespace agentportcore --create-namespace \
   --set worker.replicaCount=0 \
   --set controller.enabled=false \
   --set autoscaling.api.enabled=true \
@@ -84,8 +84,8 @@ helm upgrade --install agenthexcore-api deploy/helm/agenthexcore \
 ### 4.2 Worker Pool (内部)
 
 ```bash
-helm upgrade --install agenthexcore-worker deploy/helm/agenthexcore \
-  --namespace agenthexcore --create-namespace \
+helm upgrade --install agentportcore-worker deploy/helm/agentportcore \
+  --namespace agentportcore --create-namespace \
   --set api.replicaCount=0 \
   --set controller.enabled=false \
   --set autoscaling.worker.enabled=true \
@@ -98,8 +98,8 @@ helm upgrade --install agenthexcore-worker deploy/helm/agenthexcore \
 ### 4.3 Controller (单实例，watch CRDs)
 
 ```bash
-helm upgrade --install agenthexcore-controller deploy/helm/agenthexcore \
-  --namespace agenthexcore --create-namespace \
+helm upgrade --install agentportcore-controller deploy/helm/agentportcore \
+  --namespace agentportcore --create-namespace \
   --set api.replicaCount=0 \
   --set worker.replicaCount=0 \
   --set controller.enabled=true \
@@ -111,11 +111,11 @@ helm upgrade --install agenthexcore-controller deploy/helm/agenthexcore \
 ### AgentRun (触发一次 Agent 运行)
 
 ```yaml
-apiVersion: agenthexcore.io/v1alpha1
+apiVersion: agentportcore.io/v1alpha1
 kind: AgentRun
 metadata:
   name: hello-world-001
-  namespace: agenthexcore
+  namespace: agentportcore
 spec:
   agent: openai-chat
   tenant: demo-tenant
@@ -132,11 +132,11 @@ spec:
 ### AgentFlow (DAG 编排)
 
 ```yaml
-apiVersion: agenthexcore.io/v1alpha1
+apiVersion: agentportcore.io/v1alpha1
 kind: AgentFlow
 metadata:
   name: research-pipeline
-  namespace: agenthexcore
+  namespace: agentportcore
 spec:
   tenant: demo-tenant
   nodes:
@@ -157,11 +157,11 @@ spec:
 ### AgentTenant (多租户)
 
 ```yaml
-apiVersion: agenthexcore.io/v1alpha1
+apiVersion: agentportcore.io/v1alpha1
 kind: AgentTenant
 metadata:
   name: acme-corp
-  namespace: agenthexcore
+  namespace: agentportcore
 spec:
   plan: enterprise
   rate_limit_rpm: 600
@@ -213,7 +213,7 @@ make obs-up     # 启动
 make obs-logs   # 查看日志
 make obs-down   # 关闭
 
-# Grafana Dashboard: http://localhost:3000 → "AgentHexCore - Full Stack Observability"
+# Grafana Dashboard: http://localhost:3000 → "AgentPortCore - Full Stack Observability"
 #   ├── 🏗️ 概览: Run 速率 / 活跃 Workers / Duration P50-P99
 #   ├── 🎯 终态分布: Agent 路由 / CAS Lease 冲突
 #   └── 🔐 安全 & Token: Security Violations / Token 消耗趋势

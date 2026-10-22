@@ -1,13 +1,13 @@
-# AgentHexCore Local Sandbox — Developer & API Reference
+# AgentPortCore Local Sandbox — Developer & API Reference
 
-Sandbox 是 AgentHexCore 平台级能力，为每个 Agent 会话提供隔离的执行环境。
+Sandbox 是 AgentPortCore 平台级能力，为每个 Agent 会话提供隔离的执行环境。
 默认使用 local sandbox（基于 subprocess + resource.setrlimit），
 可通过 settings.sandbox_mode 切换到 docker sandbox。
 
 ## 目录结构
 
 ```
-engine/src/agenthexcore/engine/
+engine/src/agentportcore/engine/
 ├── workspaces/local_sandbox/
 │   ├── config.py      # LocalSandboxConfig 数据类
 │   ├── workspace.py   # LocalWorkspace 目录隔离 + 文件 API

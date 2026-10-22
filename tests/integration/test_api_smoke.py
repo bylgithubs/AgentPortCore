@@ -2,7 +2,7 @@
 
 与 AgentOrch tests/integration/test_api_smoke.py 的区别：
   AgentOrch: 启动真实后端 → HTTP 端点 ping → 要求 Postgres + pgvector
-  AgentHexCore:  TestClient 直接调用 → lifespan 内 Postgres 失败会被 catch → 仅验证路由可达性
+  AgentPortCore:  TestClient 直接调用 → lifespan 内 Postgres 失败会被 catch → 仅验证路由可达性
 
 这更适合 CI 场景，不需要起外部依赖。
 """
@@ -25,7 +25,7 @@ class TestHealthEndpoint:
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "ok"
-        assert body["service"] == "AgentHexCore"
+        assert body["service"] == "AgentPortCore"
         assert "version" in body
         assert body["version"].startswith("0.")
 
@@ -33,7 +33,7 @@ class TestHealthEndpoint:
         resp = engine_client.get("/openapi.json")
         assert resp.status_code == 200
         schema = resp.json()
-        assert schema["info"]["title"] == "AgentHexCore"
+        assert schema["info"]["title"] == "AgentPortCore"
         assert "paths" in schema
         assert len(schema["paths"]) > 10
 

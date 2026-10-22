@@ -22,7 +22,7 @@ async def run_eval(args: argparse.Namespace) -> int:
     logger.info(f"  LLM Judge: {args.llm_judge}")
     logger.info(f"  Deterministic: {args.deterministic}")
 
-    from agenthexcore.engine.infrastructure.knowledge.evaluations.service import (
+    from agentportcore.engine.infrastructure.knowledge.evaluations.service import (
         generate_and_save_benchmark,
         run_evaluation,
         list_benchmarks,
@@ -41,11 +41,11 @@ async def run_eval(args: argparse.Namespace) -> int:
 
     logger.info(f"Generated {len(benchmark)} benchmark QA pairs")
 
-    from agenthexcore.engine.infrastructure.knowledge.evaluations import (
+    from agentportcore.engine.infrastructure.knowledge.evaluations import (
         RelevanceTestCase,
         evaluate_strategy,
     )
-    from agenthexcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
+    from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
 
     adapter = get_knowledge_base_adapter()
 
@@ -85,7 +85,7 @@ async def run_eval(args: argparse.Namespace) -> int:
         logger.info(f"  {k}: {v}")
 
     if args.deterministic:
-        from agenthexcore.engine.infrastructure.knowledge.evaluations.deterministic import (
+        from agentportcore.engine.infrastructure.knowledge.evaluations.deterministic import (
             evaluate_deterministic,
             summarize_deterministic,
         )
@@ -117,7 +117,7 @@ async def run_eval(args: argparse.Namespace) -> int:
         summary.update(det_summary)
 
     if args.llm_judge:
-        from agenthexcore.engine.infrastructure.knowledge.evaluations.llm_judge import (
+        from agentportcore.engine.infrastructure.knowledge.evaluations.llm_judge import (
             batch_llm_judge,
             summarize_judges,
         )

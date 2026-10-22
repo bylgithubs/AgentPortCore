@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { multimodalApi } from '@agenthexcore/shared-lib'
+import { multimodalApi } from '@agentportcore/shared-lib'
 
 const loading = ref(false)
 const objects = ref<any[]>([])

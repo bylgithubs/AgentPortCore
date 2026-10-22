@@ -4,46 +4,46 @@ services:
   postgres:
     image: paradedb/paradedb:pg18
     environment:
-      POSTGRES_DB: agenthexcore
-      POSTGRES_USER: agenthexcore
-      POSTGRES_PASSWORD: agenthexcore
+      POSTGRES_DB: agentportcore
+      POSTGRES_USER: agentportcore
+      POSTGRES_PASSWORD: agentportcore
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agenthexcore"]
+      test: ["CMD-SHELL", "pg_isready -U agentportcore"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  agenthexcore-api:
+  agentportcore-api:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
-      AGENTMESH_PROCESS_ROLE: api
-      AGENTMESH_SCHEDULER_MODE: distributed
-      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
-      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
-      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PROCESS_ROLE: api
+      AGENTPORTCORE_SCHEDULER_MODE: distributed
+      AGENTPORTCORE_LLM_PROVIDER: ${AGENTPORTCORE_LLM_PROVIDER:-openai}
+      AGENTPORTCORE_LLM_API_KEY: ${AGENTPORTCORE_LLM_API_KEY}
+      AGENTPORTCORE_LLM_MODEL: ${AGENTPORTCORE_LLM_MODEL:-deepseek-v4-pro}
     ports: ["5050:5050"]
     depends_on:
       postgres:
         condition: service_healthy
     restart: on-failure:3
 
-  agenthexcore-worker:
+  agentportcore-worker:
     build:
       context: .
       dockerfile: engine/Dockerfile.worker
     environment:
-      AGENTMESH_DB_URL: postgresql+asyncpg://agenthexcore:agenthexcore@postgres/agenthexcore
-      AGENTMESH_PROCESS_ROLE: worker
-      AGENTMESH_SCHEDULER_MODE: distributed
-      AGENTMESH_LLM_PROVIDER: ${AGENTMESH_LLM_PROVIDER:-openai}
-      AGENTMESH_LLM_API_KEY: ${AGENTMESH_LLM_API_KEY}
-      AGENTMESH_LLM_MODEL: ${AGENTMESH_LLM_MODEL:-deepseek-v4-pro}
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PROCESS_ROLE: worker
+      AGENTPORTCORE_SCHEDULER_MODE: distributed
+      AGENTPORTCORE_LLM_PROVIDER: ${AGENTPORTCORE_LLM_PROVIDER:-openai}
+      AGENTPORTCORE_LLM_API_KEY: ${AGENTPORTCORE_LLM_API_KEY}
+      AGENTPORTCORE_LLM_MODEL: ${AGENTPORTCORE_LLM_MODEL:-deepseek-v4-pro}
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,8 +55,8 @@ services:
     container_name: dev-minio
     ports: ["9000:9000", "9001:9001"]
     environment:
-      MINIO_ROOT_USER: agenthexcore
-      MINIO_ROOT_PASSWORD: agenthexcore
+      MINIO_ROOT_USER: agentportcore
+      MINIO_ROOT_PASSWORD: agentportcore
       MINIO_BROWSER_REDIRECT_URL: http://localhost:9001
     volumes: ["minio_data:/data"]
     command: server /data --console-address ":9001"
@@ -77,10 +77,10 @@ services:
     command:
       - "-c"
       - |
-        mc alias set local http://minio:9000 agenthexcore agenthexcore \
-          && mc mb --ignore-existing local/agenthexcore-models \
-          && mc mb --ignore-existing local/agenthexcore-multimodal \
-          && mc mb --ignore-existing local/agenthexcore-kb-files \
+        mc alias set local http://minio:9000 agentportcore agentportcore \
+          && mc mb --ignore-existing local/agentportcore-models \
+          && mc mb --ignore-existing local/agentportcore-multimodal \
+          && mc mb --ignore-existing local/agentportcore-kb-files \
           && echo '=== minio buckets ready ==='
     restart: "no"
 

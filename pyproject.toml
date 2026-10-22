@@ -12,17 +12,17 @@ members = [
 package = false
 
 [tool.uv.sources]
-agenthexcore-contracts = { workspace = true }
-agenthexcore-shared = { workspace = true }
-agenthexcore-engine = { workspace = true }
-agenthexcore-apps-product-a = { workspace = true }
-agenthexcore-apps-product-b = { workspace = true }
-agenthexcore-mcp_ecosystem = { workspace = true }
+agentportcore-contracts = { workspace = true }
+agentportcore-shared = { workspace = true }
+agentportcore-engine = { workspace = true }
+agentportcore-apps-product-a = { workspace = true }
+agentportcore-apps-product-b = { workspace = true }
+agentportcore-mcp_ecosystem = { workspace = true }
 
 [project]
-name = "agenthexcore"
+name = "agentportcore"
 version = "0.1.0"
-description = "AgentHexCore: Multi-Engine × Multi-Product Agent Orchestration Platform"
+description = "AgentPortCore: Multi-Engine × Multi-Product Agent Orchestration Platform"
 requires-python = ">=3.13"
 readme = "README.md"
 license = { text = "MIT" }
@@ -39,12 +39,12 @@ dependencies = [
 
 [dependency-groups]
 workspace = [
-    "agenthexcore-contracts",
-    "agenthexcore-shared",
-    "agenthexcore-engine",
-    "agenthexcore-apps-product-a",
-    "agenthexcore-apps-product-b",
-    "agenthexcore-mcp_ecosystem",
+    "agentportcore-contracts",
+    "agentportcore-shared",
+    "agentportcore-engine",
+    "agentportcore-apps-product-a",
+    "agentportcore-apps-product-b",
+    "agentportcore-mcp_ecosystem",
 ]
 dev = [
     "httpx>=0.28.1",
@@ -73,20 +73,20 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"engine/src/agenthexcore/engine/server/routers/*.py" = ["E402"]
-"engine/src/agenthexcore/engine/infrastructure/postgres/security_gateway_adapter.py" = ["E501", "F401"]
-"engine/src/agenthexcore/engine/infrastructure/llm_gateway/model_factory.py" = ["E501", "F401"]
-"engine/src/agenthexcore/engine/infrastructure/observability/otel_tracer.py" = ["F401"]
-"engine/src/agenthexcore/engine/infrastructure/observability/metrics_prometheus.py" = ["F401"]
-"engine/src/agenthexcore/engine/protocol/mcp_server.py" = ["E501", "F401"]
-"engine/src/agenthexcore/engine/protocol/a2a.py" = ["E501"]
-"engine/src/agenthexcore/engine/application/use_cases/run_executor.py" = ["E501"]
-"engine/src/agenthexcore/engine/application/use_cases/agent_stream.py" = ["E501"]
-"engine/src/agenthexcore/engine/domain/services/llm_security.py" = ["E501"]
-"engine/src/agenthexcore/engine/interfaces/cli/app.py" = ["F401", "F841"]
-"engine/src/agenthexcore/engine/server/middleware/__init__.py" = ["F401", "F841"]
-"engine/src/agenthexcore/engine/workspaces/local_sandbox/manager.py" = ["E501"]
-"contracts/src/agenthexcore/contracts/engine.py" = ["F821"]
+"engine/src/agentportcore/engine/server/routers/*.py" = ["E402"]
+"engine/src/agentportcore/engine/infrastructure/postgres/security_gateway_adapter.py" = ["E501", "F401"]
+"engine/src/agentportcore/engine/infrastructure/llm_gateway/model_factory.py" = ["E501", "F401"]
+"engine/src/agentportcore/engine/infrastructure/observability/otel_tracer.py" = ["F401"]
+"engine/src/agentportcore/engine/infrastructure/observability/metrics_prometheus.py" = ["F401"]
+"engine/src/agentportcore/engine/protocol/mcp_server.py" = ["E501", "F401"]
+"engine/src/agentportcore/engine/protocol/a2a.py" = ["E501"]
+"engine/src/agentportcore/engine/application/use_cases/run_executor.py" = ["E501"]
+"engine/src/agentportcore/engine/application/use_cases/agent_stream.py" = ["E501"]
+"engine/src/agentportcore/engine/domain/services/llm_security.py" = ["E501"]
+"engine/src/agentportcore/engine/interfaces/cli/app.py" = ["F401", "F841"]
+"engine/src/agentportcore/engine/server/middleware/__init__.py" = ["F401", "F841"]
+"engine/src/agentportcore/engine/workspaces/local_sandbox/manager.py" = ["E501"]
+"contracts/src/agentportcore/contracts/engine.py" = ["F821"]
 "tests/**/*.py" = ["S101", "S104", "S108", "SIM108", "T201"]
 
 [tool.ruff.format]

@@ -2,7 +2,7 @@ services:
   tempo:
     image: grafana/tempo:latest
     command: ['--target=all', '--storage.trace.backend=local', '--storage.trace.local.path=/var/tempo', '--storage.trace.compactor.disable=false']
-    container_name: agenthexcore-tempo
+    container_name: agentportcore-tempo
     ports:
       - '3200:3200'
     volumes:
@@ -11,7 +11,7 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
     command: ['--config=/etc/otel-collector-config.yaml']
-    container_name: agenthexcore-otel-collector
+    container_name: agentportcore-otel-collector
     volumes:
       - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
     ports:

@@ -7,8 +7,8 @@ import type {
   SharedContextResponse,
   ExecutionTraceResponse,
   RollbackResponse,
-} from '@agenthexcore/shared-lib'
-import { portApi } from '@agenthexcore/shared-lib'
+} from '@agentportcore/shared-lib'
+import { portApi } from '@agentportcore/shared-lib'
 
 export const usePortStore = defineStore('port', () => {
   const planStates = reactive<Record<string, PlanState>>({})

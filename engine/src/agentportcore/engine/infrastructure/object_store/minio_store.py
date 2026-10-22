@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import contextlib
+from typing import Any, Callable
+
+from anyio.to_thread import run_sync
+from loguru import logger
+
+
+class MinioObjectStore:
+    def __init__(
+        self,
+        endpoint: str,
+        access_key: str,
+        secret_key: str,
+        bucket: str = "agentportcore-knowledge",
+        use_ssl: bool = False,
+    ) -> None:
+        self._endpoint = endpoint
+        self._access_key = access_key
+        self._secret_key = secret_key
+        self._bucket = bucket
+        self._use_ssl = use_ssl
+        self._client = None
+        self._bucket_ensured = False
+        logger.info(f"MinioObjectStore endpoint={endpoint} bucket={bucket}")
+
+    def _get_client(self):
+        if self._client is not None:
+            return self._client
+        try:
+            from minio import Minio
+        except ImportError:
+            raise RuntimeError("minio package is required: pip install minio")
+        self._client = Minio(
+            self._endpoint,
+            access_key=self._access_key,
+            secret_key=self._secret_key,
+            secure=self._use_ssl,
+        )
+        return self._client
+
+    def _ensure_bucket_sync(self) -> None:
+        client = self._get_client()
+        try:
+            if not client.bucket_exists(self._bucket):
+                client.make_bucket(self._bucket)
+                logger.info(f"MinioObjectStore: created bucket '{self._bucket}'")
+        except Exception as exc:
+            logger.warning(f"MinioObjectStore: bucket ensure failed for '{self._bucket}': {exc}")
+
+    async def _ensure_bucket(self) -> None:
+        if self._bucket_ensured:
+            return
+        try:
+            await run_sync(self._ensure_bucket_sync)
+        finally:
+            self._bucket_ensured = True
+
+    @staticmethod
+    async def _call_sync(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        def _runner() -> Any:
+            return func(*args, **kwargs)
+
+        return await run_sync(_runner)
+
+    async def put(self, key: str, data: bytes) -> str:
+        from io import BytesIO
+
+        client = self._get_client()
+        await self._ensure_bucket()
+        data_stream = BytesIO(data)
+
+        def _put() -> None:
+            client.put_object(self._bucket, key, data_stream, length=len(data))
+
+        await run_sync(_put)
+        return f"minio://{self._bucket}/{key}"
+
+    async def stream_put(self, key: str, stream, size: int | None = None) -> str:
+        client = self._get_client()
+        await self._ensure_bucket()
+
+        def _put() -> None:
+            length = size if size is not None else -1
+            client.put_object(self._bucket, key, stream, length=length if length > 0 else -1, part_size=8 * 1024 * 1024)
+
+        await run_sync(_put)
+        return f"minio://{self._bucket}/{key}"
+
+    async def get(self, key: str) -> bytes | None:
+        client = self._get_client()
+
+        def _get() -> bytes | None:
+            try:
+                response = client.get_object(self._bucket, key)
+                return response.read()
+            except Exception:
+                return None
+
+        return await run_sync(_get)
+
+    async def download_to_file(self, key: str, dest_path: str) -> bool:
+        client = self._get_client()
+        await self._ensure_bucket()
+
+        def _fget() -> bool:
+            try:
+                client.fget_object(self._bucket, key, dest_path)
+                return True
+            except Exception:
+                return False
+
+        return await run_sync(_fget)
+
+    async def delete(self, key: str) -> None:
+        client = self._get_client()
+
+        def _del() -> None:
+            with contextlib.suppress(Exception):
+                client.remove_object(self._bucket, key)
+
+        await run_sync(_del)
+
+    async def exists(self, key: str) -> bool:
+        client = self._get_client()
+
+        def _exists() -> bool:
+            try:
+                client.stat_object(self._bucket, key)
+                return True
+            except Exception:
+                return False
+
+        return await run_sync(_exists)
+
+    async def size(self, key: str) -> int:
+        client = self._get_client()
+
+        def _size() -> int:
+            try:
+                stat = client.stat_object(self._bucket, key)
+                return stat.size
+            except Exception:
+                return 0
+
+        return await run_sync(_size)

@@ -9,11 +9,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agenthexcore.engine.server.main import app
+from agentportcore.engine.server.main import app
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate AgentHexCore OpenAPI spec")
+    parser = argparse.ArgumentParser(description="Generate AgentPortCore OpenAPI spec")
     parser.add_argument("--output", "-o", type=Path, default=Path("docs/openapi.json"))
     parser.add_argument("--check", action="store_true", help="Exit 1 if spec changed")
     args = parser.parse_args()

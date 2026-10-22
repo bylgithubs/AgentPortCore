@@ -1,5 +1,5 @@
 {
-  "name": "agenthexcore-frontend-monorepo",
+  "name": "agentportcore-frontend-monorepo",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -15,7 +15,7 @@
     "type-check": "pnpm -r type-check",
     "test": "pnpm -r test",
     "test:e2e": "playwright test",
-    "generate": "pnpm --filter @agenthexcore/shared-lib generate",
+    "generate": "pnpm --filter @agentportcore/shared-lib generate",
     "openapi:export": "python scripts/export_openapi.py openapi.json",
     "openapi:generate": "pnpm openapi:export && openapi-typescript openapi.json -o packages/shared-lib/src/api/generated.ts && openapi-typescript openapi.json -o packages/engine-ui-kit/src/api/generated.ts",
     "openapi:check": "pnpm openapi:export && openapi-typescript openapi.json -o /tmp/ahex_check_generated.ts && diff packages/engine-ui-kit/src/api/generated.ts /tmp/ahex_check_generated.ts"

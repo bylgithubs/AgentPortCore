@@ -73,7 +73,7 @@
 | 8 | Core 内部 → domain.services 顶层 | Layer3 全部 | 禁止 import 老路径（分流到 stable/dynamic） | ✅ |
 | 9 | Core → contracts 基础设施层 | Layer3 全部 | 禁止 import observability/llm/storage 等 | ✅ |
 
-**唯一 Port 契约源**: `contracts/hexagon_ports.py`（6+4 Port 组），domain 层做纯 re-export。
+**唯一 Port 契约源**: `contracts/ports.py`（6+4 Port 组），domain 层做纯 re-export。
 **豁免规则**: TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止。
 **集成位置**: pre-commit hook + CI/CD GitHub Actions（必过关卡）
 
@@ -284,7 +284,7 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 ---
 
-## 十一、与AgentHexCore项目的映射
+## 十一、与AgentPortCore项目的映射
 
 ### 11.1 现有结构 → 目标结构
 

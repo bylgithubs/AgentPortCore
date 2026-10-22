@@ -20,14 +20,14 @@ route:
 receivers:
   - name: 'default'
     email_configs:
-      - to: 'oncall@agenthexcore.local'
-        from: 'alertmanager@agenthexcore.local'
+      - to: 'oncall@agentportcore.local'
+        from: 'alertmanager@agentportcore.local'
         smarthost: 'smtp.local:587'
 
   - name: 'critical'
     email_configs:
-      - to: 'oncall@agenthexcore.local'
-        from: 'alertmanager@agenthexcore.local'
+      - to: 'oncall@agentportcore.local'
+        from: 'alertmanager@agentportcore.local'
         smarthost: 'smtp.local:587'
     webhook_configs:
       - url: 'http://localhost:8080/api/v1/alerts/critical'
@@ -35,6 +35,6 @@ receivers:
 
   - name: 'warning'
     email_configs:
-      - to: 'oncall@agenthexcore.local'
-        from: 'alertmanager@agenthexcore.local'
+      - to: 'oncall@agentportcore.local'
+        from: 'alertmanager@agentportcore.local'
         smarthost: 'smtp.local:587'

@@ -1,7 +1,7 @@
 """Test ToolboxRegistry（v1.1.0 新增 MCP Toolbox 版本化）"""
 
 import pytest
-from agenthexcore.engine.domain.entities.toolbox import (
+from agentportcore.engine.domain.entities.toolbox import (
     AuthType,
     McpTool,
     RateLimit,
@@ -142,7 +142,7 @@ class TestToolboxProperties:
 
 class TestGlobalSingleton:
     def test_singleton_isolation(self) -> None:
-        from agenthexcore.engine.domain.entities.toolbox import toolbox_registry
+        from agentportcore.engine.domain.entities.toolbox import toolbox_registry
 
         singleton = toolbox_registry
         fresh = ToolboxRegistry()

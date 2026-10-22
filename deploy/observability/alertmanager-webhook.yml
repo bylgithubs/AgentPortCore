@@ -34,5 +34,5 @@ receivers:
   - name: 'slack-notify'
     slack_configs:
       - api_url: 'https://hooks.slack.com/services/<SLACK_HOOK_ID>'
-        channel: '#agenthexcore-alerts'
+        channel: '#agentportcore-alerts'
         send_resolved: true

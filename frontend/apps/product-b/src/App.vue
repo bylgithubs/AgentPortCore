@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { engineApi, type RunResponse } from '@agenthexcore/shared-lib'
+import { engineApi, type RunResponse } from '@agentportcore/shared-lib'
 
 const agentSlug = ref('data-analyst')
 const uid = ref('product-b-user')
@@ -184,7 +184,7 @@ const statusTag = (s: string) => {
     </main>
 
     <footer class="pb-footer">
-      <span>AgentHexCore · 多产品共享同一 LangGraph 引擎</span>
+      <span>AgentPortCore · 多产品共享同一 LangGraph 引擎</span>
     </footer>
   </div>
 </template>

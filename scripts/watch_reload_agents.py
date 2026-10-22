@@ -52,7 +52,7 @@ class AgentManifestHandler(FileSystemEventHandler):
 def main():
     agents_paths = [
         Path(__file__).parent.parent / "apps" / "product_a" / "agents",
-        Path(__file__).parent.parent / "engine" / "src" / "agenthexcore" / "engine" / "agents",
+        Path(__file__).parent.parent / "engine" / "src" / "agentportcore" / "engine" / "agents",
     ]
     if len(sys.argv) > 1:
         agents_paths = [Path(p) for p in sys.argv[1:]]

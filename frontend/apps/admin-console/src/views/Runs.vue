@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { engineApi, portApi } from '@agenthexcore/shared-lib'
-import { RunBadge } from '@agenthexcore/engine-ui-kit'
-import type { RunSummary, RunEventItem } from '@agenthexcore/shared-lib'
+import { engineApi, portApi } from '@agentportcore/shared-lib'
+import { RunBadge } from '@agentportcore/engine-ui-kit'
+import type { RunSummary, RunEventItem } from '@agentportcore/shared-lib'
 
 const threadId = ref('')
 const loading = ref(false)

@@ -37,7 +37,7 @@ def _time_sync(fn, *args, runs: int = 50, **kwargs) -> tuple[float, float, float
 class TestOrchestratorLatency:
     @pytest.mark.asyncio
     async def test_single_run_latency_l1(self):
-        from agenthexcore.engine.application.engine_orchestrator import (
+        from agentportcore.engine.application.engine_orchestrator import (
             EngineOrchestrator,
             RunRequest,
         )
@@ -59,8 +59,8 @@ class TestOrchestratorLatency:
 class TestQuotaThroughput:
     @pytest.mark.asyncio
     async def test_multi_dimension_check_throughput(self):
-        from agenthexcore.engine.domain.stable.ports.clock import SystemClock
-        from agenthexcore.engine.domain.stable.services.core_facade_impl import (
+        from agentportcore.engine.domain.stable.ports.clock import SystemClock
+        from agentportcore.engine.domain.stable.services.core_facade_impl import (
             TokenGovernor,
             _QuotaAdapter,
         )
@@ -76,7 +76,7 @@ class TestQuotaThroughput:
 class TestCircuitBreakerRecoveryTime:
     @pytest.mark.asyncio
     async def test_circuit_opens_after_threshold_bench(self):
-        from agenthexcore.engine.domain.dynamic.services.port_group_impl import (
+        from agentportcore.engine.domain.dynamic.services.port_group_impl import (
             InterventionPortImpl,
         )
 
@@ -92,7 +92,7 @@ class TestCircuitBreakerRecoveryTime:
 
 class TestWaveReducerThroughput:
     def test_reduce_throughput_per_field(self):
-        from agenthexcore.engine.domain.dynamic.services.wave_reducer import (
+        from agentportcore.engine.domain.dynamic.services.wave_reducer import (
             get_default_wave_reducer,
         )
 
@@ -113,7 +113,7 @@ class TestWaveReducerThroughput:
 
 class TestAAIFGovernanceThroughput:
     def test_governance_run_all_throughput(self):
-        from agenthexcore.engine.domain.stable.services.aaif_governance import (
+        from agentportcore.engine.domain.stable.services.aaif_governance import (
             get_default_governance,
         )
 

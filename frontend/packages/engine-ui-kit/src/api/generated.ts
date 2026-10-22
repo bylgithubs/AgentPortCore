@@ -1965,7 +1965,7 @@ export interface paths {
         };
         /**
          * Protocol Info
-         * @description 返回 AgentHexCore 支持的协议栈版本信息
+         * @description 返回 AgentPortCore 支持的协议栈版本信息
          */
         get: operations["protocol_info_v1_protocol_get"];
         put?: never;
@@ -3054,7 +3054,7 @@ export interface paths {
          * A2A Discovery
          * @description A2A Agent Card 发现端点（标准路径）
          *
-         *     返回 AgentHexCore 平台作为 A2A Agent 时的完整 Agent Card，
+         *     返回 AgentPortCore 平台作为 A2A Agent 时的完整 Agent Card，
          *     所有内置 Agent 作为 skills 暴露。
          */
         get: operations["a2a_discovery_a2a__well_known_agent_json_get"];
@@ -3134,7 +3134,7 @@ export interface paths {
          * Mcp Events Stream
          * @description SSE 端点：服务端主动推 notifications/progress 给 MCP client
          *
-         *     外部 MCP client 连接此端点订阅 Run 进度。AgentHexCore Run executor
+         *     外部 MCP client 连接此端点订阅 Run 进度。AgentPortCore Run executor
          *     在每次事件 publish 时，同时通过 event_bus subscribe_queue 把事件
          *     转发为 MCP notifications/progress 格式的 SSE 消息。
          *
@@ -3847,7 +3847,7 @@ export interface components {
             status: "ok" | "degraded";
             /**
              * Service
-             * @default AgentHexCore
+             * @default AgentPortCore
              */
             service: string;
             /**

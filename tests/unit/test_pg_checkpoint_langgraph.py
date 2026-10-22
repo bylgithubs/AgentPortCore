@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 @pytest.fixture
 def pg_backend():
-    from agenthexcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
+    from agentportcore.engine.infrastructure.checkpoint.pg_backend import PgCheckpointBackend
 
     backend = PgCheckpointBackend()
     backend._use_pg = False

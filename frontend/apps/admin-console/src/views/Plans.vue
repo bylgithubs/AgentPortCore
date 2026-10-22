@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { ElMessage, ElBadge } from 'element-plus'
-import { portApi } from '@agenthexcore/shared-lib'
-import { PlanStatusBadge } from '@agenthexcore/engine-ui-kit'
-import type { PlanListItem, PlanDetailResponse } from '@agenthexcore/shared-lib'
+import { portApi } from '@agentportcore/shared-lib'
+import { PlanStatusBadge } from '@agentportcore/engine-ui-kit'
+import type { PlanListItem, PlanDetailResponse } from '@agentportcore/shared-lib'
 
 const loading = ref(false)
 const plans = ref<PlanListItem[]>([])

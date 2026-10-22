@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agenthexcore.engine.domain.ports.vector_store import VectorHit, VectorStorePort
+from agentportcore.engine.domain.ports.vector_store import VectorHit, VectorStorePort
 
 
 class DictVectorStore(VectorStorePort):

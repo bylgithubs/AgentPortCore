@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { PlanStatus, StepStatus } from '@agenthexcore/shared-lib'
+import type { PlanStatus, StepStatus } from '@agentportcore/shared-lib'
 
 const props = defineProps<{
   status: PlanStatus | StepStatus

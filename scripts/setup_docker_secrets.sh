@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════
-# AgentHexCore 生产 Docker Secrets 创建脚本
+# AgentPortCore 生产 Docker Secrets 创建脚本
 # 用法: bash scripts/setup_docker_secrets.sh .env.production.secrets
 # .env.production.secrets 格式: KEY=VALUE (每行一条, 不含引号)
 # ═══════════════════════════════════════════════════════════
@@ -17,12 +17,12 @@ if [ ! -f "$SECRETS_FILE" ]; then
 fi
 
 declare -A SECRET_MAP=(
-    ["AGENTMESH_DB_PASSWORD"]="db_password"
-    ["AGENTMESH_LLM_API_KEY"]="llm_api_key"
-    ["AGENTMESH_LANGFUSE_SECRET_KEY"]="langfuse_secret_key"
-    ["AGENTMESH_KNOWLEDGE_MILVUS_PASSWORD"]="knowledge_milvus_password"
-    ["AGENTMESH_KNOWLEDGE_NEO4J_PASSWORD"]="knowledge_neo4j_password"
-    ["AGENTMESH_OBJECT_STORE_SECRET_KEY"]="object_store_secret_key"
+    ["AGENTPORTCORE_DB_PASSWORD"]="db_password"
+    ["AGENTPORTCORE_LLM_API_KEY"]="llm_api_key"
+    ["AGENTPORTCORE_LANGFUSE_SECRET_KEY"]="langfuse_secret_key"
+    ["AGENTPORTCORE_KNOWLEDGE_MILVUS_PASSWORD"]="knowledge_milvus_password"
+    ["AGENTPORTCORE_KNOWLEDGE_NEO4J_PASSWORD"]="knowledge_neo4j_password"
+    ["AGENTPORTCORE_OBJECT_STORE_SECRET_KEY"]="object_store_secret_key"
 )
 
 create_secret() {
@@ -45,7 +45,7 @@ create_secret() {
     echo "  CREATED: $secret_name (from $env_key)  [len=${#value}]"
 }
 
-echo "=== AgentHexCore Docker Secrets Setup ==="
+echo "=== AgentPortCore Docker Secrets Setup ==="
 echo "  Source: $SECRETS_FILE"
 echo "  Time: $(date -u)"
 echo ""

@@ -1,4 +1,4 @@
-from agenthexcore.shared.engine_registry import get_engine_registry, register_default_engines
+from agentportcore.shared.engine_registry import get_engine_registry, register_default_engines
 
 
 def test_register_default_engines_no_hardcoded():

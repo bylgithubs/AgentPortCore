@@ -1,7 +1,7 @@
 """Test FlowDefinition（v1.1.0 新增 Agent-Flow 确定性流程）"""
 
 import pytest
-from agenthexcore.engine.domain.entities.flow import (
+from agentportcore.engine.domain.entities.flow import (
     FlowDefinition,
     FlowEdge,
     FlowNode,
