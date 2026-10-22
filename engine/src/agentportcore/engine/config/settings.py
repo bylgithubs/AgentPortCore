@@ -36,8 +36,9 @@ def _default_llm_providers() -> dict[str, LLMProviderConfig]:
             base_url="https://api.deepseek.com",
         ),
         "dashscope": LLMProviderConfig(
-            model="qwen-plus",
+            model="deepseek-v4.1-flash",
             api_key=None,
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
         ),
         "openai": LLMProviderConfig(
             model="gpt-4o-mini",

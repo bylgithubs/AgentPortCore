@@ -10,9 +10,9 @@
 #    make test             全量 pytest
 #
 #  后端服务:
-#    api        port 5050  agenthexcore.engine.server.main:app (uvicorn)
-#    worker     port 5051  agenthexcore.engine.worker.main (独立进程)
-#    product-a  port 5060  agenthexcore.apps.product_a.server.main:app
+#    api        port 5050  agentportcore.engine.server.main:app (uvicorn)
+#    worker     port 5051  agentportcore.engine.worker.main (独立进程)
+#    product-a  port 5060  agentportcore.apps.product_a.server.main:app
 #
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -36,7 +36,7 @@ UVICORN  := $(UV) run uvicorn
 PYTHON   := $(UV) run python
 ALEMBIC  := $(UV) run alembic
 PNPM     := pnpm
-PG_CONTAINER := agenthexcore-postgres
+PG_CONTAINER := agentportcore-postgres
 
 # ── 默认目标 ─────────────────────────────────────────────────────────
 .DEFAULT_GOAL := help
@@ -82,11 +82,11 @@ postgres-up: ## 启动 Postgres docker 容器
 	else \
 		echo "$(CYAN)▶ 新建 Postgres 容器 $(PG_CONTAINER)$(RESET)"; \
 		$(DOCKER) run -d --name $(PG_CONTAINER) \
-			-e POSTGRES_USER=agenthexcore \
-			-e POSTGRES_PASSWORD=agenthexcore \
-			-e POSTGRES_DB=agenthexcore \
+			-e POSTGRES_USER=agentportcore \
+			-e POSTGRES_PASSWORD=agentportcore \
+			-e POSTGRES_DB=agentportcore \
 			-p $(PG_PORT):5432 \
-			-v agenthexcore-pgdata:/var/lib/postgresql/data \
+			-v agentportcore-pgdata:/var/lib/postgresql/data \
 			-v $(CURDIR)/scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql:ro \
 			paradedb/paradedb:pg18; \
 	fi
@@ -109,26 +109,26 @@ migrate: ## 运行 Alembic 数据库迁移
 #  三、后端服务
 # ═══════════════════════════════════════════════════════════════════════
 backend-api: ## Engine API (port $(API_PORT))
-	$(UVICORN) agenthexcore.engine.server.main:app \
+	$(UVICORN) agentportcore.engine.server.main:app \
 		--host 0.0.0.0 --port $(API_PORT) --reload
 
 backend-worker: ## Engine 分布式 Worker (独立进程, port $(WORKER_PORT))
-	DATABASE_URL="postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore" \
-	$(PYTHON) -m agenthexcore.engine.worker.main
+	DATABASE_URL="postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore" \
+	$(PYTHON) -m agentportcore.engine.worker.main
 
 backend-producta: ## Product A BFF (port $(PRODUCTA_PORT))
-	$(UVICORN) agenthexcore.apps.product_a.server.main:app \
+	$(UVICORN) agentportcore.apps.product_a.server.main:app \
 		--host 0.0.0.0 --port $(PRODUCTA_PORT) --reload
 
 backend-all: ## 后台并行启动 api + worker + producta
 	@echo "$(CYAN)▶ 后台启动 Engine API ...$(RESET)"
-	@$(UVICORN) agenthexcore.engine.server.main:app \
+	@$(UVICORN) agentportcore.engine.server.main:app \
 		--host 0.0.0.0 --port $(API_PORT) --reload &
 	@echo "$(CYAN)▶ 后台启动 Engine Worker ...$(RESET)"
-	@DATABASE_URL="postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore" \
-		$(PYTHON) -m agenthexcore.engine.worker.main &
+	@DATABASE_URL="postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore" \
+		$(PYTHON) -m agentportcore.engine.worker.main &
 	@echo "$(CYAN)▶ 后台启动 Product A ...$(RESET)"
-	@$(UVICORN) agenthexcore.apps.product_a.server.main:app \
+	@$(UVICORN) agentportcore.apps.product_a.server.main:app \
 		--host 0.0.0.0 --port $(PRODUCTA_PORT) --reload &
 	@echo "$(GREEN)✔ 后端 3 进程已后台启动$(RESET)"
 	@echo "   api         -> http://localhost:$(API_PORT)/docs"
@@ -136,9 +136,9 @@ backend-all: ## 后台并行启动 api + worker + producta
 	@echo "   product-a   -> http://localhost:$(PRODUCTA_PORT)/health"
 
 backend-kill: ## 停止所有后端进程
-	-@pkill -f "uvicorn.*agenthexcore" 2>/dev/null || true
-	-@pkill -f "agenthexcore.engine.worker" 2>/dev/null || true
-	-@pkill -f "agenthexcore.mcp_ecosystem" 2>/dev/null || true
+	-@pkill -f "uvicorn.*agentportcore" 2>/dev/null || true
+	-@pkill -f "agentportcore.engine.worker" 2>/dev/null || true
+	-@pkill -f "agentportcore.mcp_ecosystem" 2>/dev/null || true
 	@echo "$(GREEN)✔ 所有后端进程已终止$(RESET)"
 
 stop: backend-kill ## 停止后端 + 前端（vite/node/concurrently）
@@ -151,10 +151,10 @@ stop: backend-kill ## 停止后端 + 前端（vite/node/concurrently）
 	@echo "$(GREEN)✔ 前后端所有进程已终止$(RESET)"
 
 mcp-server-start: ## 启动 Layer5 MCP 外置服务 (stdio)
-	$(PYTHON) -c "import asyncio; from agenthexcore.mcp_ecosystem import MCPServerRunner, echo_tool, health_tool, OCRTool, VisionTool, ImageGenTool; async def m():\n    r = MCPServerRunner(); r.register_tool('echo', echo_tool); r.register_tool('health', health_tool); r.register_tool('ocr', OCRTool().execute); r.register_tool('vision_analyze', VisionTool().analyze); r.register_tool('image_generate', ImageGenTool().generate); await r.start(); print(f'MCP Server ready: tools={r.list_tools()}');\n    while True: await asyncio.sleep(3600)\nasyncio.run(m())"
+	$(PYTHON) -c "import asyncio; from agentportcore.mcp_ecosystem import MCPServerRunner, echo_tool, health_tool, OCRTool, VisionTool, ImageGenTool; async def m():\n    r = MCPServerRunner(); r.register_tool('echo', echo_tool); r.register_tool('health', health_tool); r.register_tool('ocr', OCRTool().execute); r.register_tool('vision_analyze', VisionTool().analyze); r.register_tool('image_generate', ImageGenTool().generate); await r.start(); print(f'MCP Server ready: tools={r.list_tools()}');\n    while True: await asyncio.sleep(3600)\nasyncio.run(m())"
 
 mcp-tools-list: ## 列出 MCP 已注册工具
-	$(PYTHON) -c "from agenthexcore.mcp_ecosystem import OCRTool, VisionTool, ImageGenTool; print('Layer5 MCP Ecosystem Tools:'); print('  echo / health (system)'); print('  ocr             - RapidOCR/MinerU/PaddleOCR-VL'); print('  vision_analyze  - GPT-4o/Claude Vision/Qwen-VL'); print('  image_generate  - Qwen-Image/DALL-E/Stable Diffusion')"
+	$(PYTHON) -c "from agentportcore.mcp_ecosystem import OCRTool, VisionTool, ImageGenTool; print('Layer5 MCP Ecosystem Tools:'); print('  echo / health (system)'); print('  ocr             - RapidOCR/MinerU/PaddleOCR-VL'); print('  vision_analyze  - GPT-4o/Claude Vision/Qwen-VL'); print('  image_generate  - Qwen-Image/DALL-E/Stable Diffusion')"
 
 # ═══════════════════════════════════════════════════════════════════════
 #  四、前端
@@ -231,12 +231,12 @@ clean: backend-kill ## 清理临时文件、缓存、进程
 #  九、数据库运维 (本地 psql)
 # ═══════════════════════════════════════════════════════════════════════
 db-setup: ## 本地 psql 创建数据库 + ParadeDB 扩展
-	@echo "$(CYAN)▶ psql: create database agenthexcore + ParadeDB extensions (vector / pg_search / pg_trgm)$(RESET)"
-	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agenthexcore'" | grep -q 1 2>/dev/null || \
-		psql -c "CREATE DATABASE agenthexcore;" 2>/dev/null || true
-	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || true
-	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS pg_search;" 2>/dev/null || true
-	@psql -d agenthexcore -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" 2>/dev/null || \
+	@echo "$(CYAN)▶ psql: create database agentportcore + ParadeDB extensions (vector / pg_search / pg_trgm)$(RESET)"
+	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agentportcore'" | grep -q 1 2>/dev/null || \
+		psql -c "CREATE DATABASE agentportcore;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_search;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" 2>/dev/null || \
 		echo "$(YELLOW)  未检测到 pg_trgm (普通 Postgres 也自带)，跳过$(RESET)"
 	@echo "$(GREEN)✔ db-setup 完成（ParadeDB pg18 推荐容器启动后自动初始化）$(RESET)"
 
@@ -258,20 +258,20 @@ verify: check test ## 预提交全量验证 (ruff + pytest)
 #  十一、Helm / K8s
 # ═══════════════════════════════════════════════════════════════════════
 helm-lint: ## Helm Chart lint 验证
-	helm lint deploy/helm/agenthexcore --set database.password=lint_secret
+	helm lint deploy/helm/agentportcore --set database.password=lint_secret
 
 helm-template: ## Helm Chart 渲染 (dry-run)
-	helm template agenthexcore deploy/helm/agenthexcore --set database.password=dev_password | head -80
+	helm template agentportcore deploy/helm/agentportcore --set database.password=dev_password | head -80
 
 helm-install: postgres-up migrate ## Helm install (本地 minikube/kind)
-	helm install agenthexcore deploy/helm/agenthexcore \
-		--namespace agenthexcore --create-namespace \
+	helm install agentportcore deploy/helm/agentportcore \
+		--namespace agentportcore --create-namespace \
 		--set database.host=host.docker.internal \
-		--set database.password=agenthexcore \
+		--set database.password=agentportcore \
 		--set api.replicaCount=1 --set worker.replicaCount=1
 
 helm-uninstall: ## Helm uninstall
-	helm uninstall agenthexcore -n agenthexcore 2>/dev/null || true
+	helm uninstall agentportcore -n agentportcore 2>/dev/null || true
 
 k8s-crds: ## Apply AgentPortCore CRDs
 	kubectl apply -f deploy/k8s/crds/
@@ -297,12 +297,12 @@ benchmark-sandbox: ## Sandbox 并发压力测试
 #  十三、Docker
 # ═══════════════════════════════════════════════════════════════════════
 docker-build: ## Build API + Worker images (多阶段 uv sync)
-	docker build -f engine/Dockerfile.api -t agenthexcore/api:local .
-	docker build -f engine/Dockerfile.worker -t agenthexcore/worker:local .
+	docker build -f engine/Dockerfile.api -t agentportcore/api:local .
+	docker build -f engine/Dockerfile.worker -t agentportcore/worker:local .
 
 docker-push: ## Push 到 registry (需先 docker login)
-	docker push $(DOCKER_REGISTRY:-registry.local)/agenthexcore/api:latest
-	docker push $(DOCKER_REGISTRY:-registry.local)/agenthexcore/worker:latest
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/api:latest
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/worker:latest
 
 # ═══════════════════════════════════════════════════════════════════════
 #  十四、Pre-commit
@@ -345,19 +345,19 @@ openapi-check: ## CI 校验 OpenAPI spec 是否变更
 #  十八、DB Migrations (Alembic)
 # ═══════════════════════════════════════════════════════════════════════
 migration-up: ## Apply all pending migrations to head
-	uv run python -c "import asyncio; from agenthexcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_up())"
+	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_up())"
 
 migration-down: ## Rollback one migration
-	uv run python -c "import asyncio; from agenthexcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_down())"
+	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_down())"
 
 migration-head: ## Show current migration version
-	uv run python -c "import asyncio; from agenthexcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.show_migration_head())"
+	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.show_migration_head())"
 
 migration-check: ## CI: verify no empty pass-only migrations exist
 	uv run python scripts/check_migrations.py
 
 migration-downgrade-all: ## Reset DB (all migrations down)
-	uv run python -c "import asyncio; from agenthexcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.reset_all_migrations())"
+	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.reset_all_migrations())"
 
 # ═══════════════════════════════════════════════════════════════════════
 #  十九、Docker Compose (两套部署方案 — 补全)
@@ -389,10 +389,10 @@ dev-logs: ## Tail all container logs
 	docker compose logs -f --tail=100
 
 dev-logs-api:
-	docker compose logs -f agenthexcore-api --tail=100
+	docker compose logs -f agentportcore-api --tail=100
 
 dev-logs-worker:
-	docker compose logs -f agenthexcore-worker --tail=100
+	docker compose logs -f agentportcore-worker --tail=100
 
 dev-status: ## ps + health check summary
 	docker compose ps
@@ -403,10 +403,10 @@ dev-status: ## ps + health check summary
 	-curl -sf http://localhost:3000/api/health && echo "  Grafana:✅ UP" || echo "  Grafana:❌ DOWN"
 
 dev-restart: ## Restart API + Worker (keeps Postgres + Grafana)
-	docker compose restart agenthexcore-api agenthexcore-worker
+	docker compose restart agentportcore-api agentportcore-worker
 
 dev-db-shell: ## Postgres interactive shell
-	docker compose exec postgres psql -U agenthexcore -d agenthexcore
+	docker compose exec postgres psql -U agentportcore -d agentportcore
 
 dev-db-reset: ## ⚠️  Reset DB (volume wipe)
 	docker compose down -v && docker compose up -d postgres
@@ -415,19 +415,19 @@ dev-db-reset: ## ⚠️  Reset DB (volume wipe)
 # ═══════════════════════════════════════════════════════════════════════
 #  二十、Postgres Backup / Restore
 # ═══════════════════════════════════════════════════════════════════════
-db-backup: ## pg_dump (docker) → backups/agenthexcore-YYYYMMDD-HHMMSS.sql
+db-backup: ## pg_dump (docker) → backups/agentportcore-YYYYMMDD-HHMMSS.sql
 	@mkdir -p backups
-	docker compose exec -T postgres pg_dump -U agenthexcore agenthexcore > backups/agenthexcore-$$(date +%Y%m%d-%H%M%S).sql
+	docker compose exec -T postgres pg_dump -U agentportcore agentportcore > backups/agentportcore-$$(date +%Y%m%d-%H%M%S).sql
 	@echo "Backup saved to backups/"
 
 db-restore: ## pg_restore from backups/<file>.sql
 	@if [ -z "$(BACKUP_FILE)" ]; then echo "Usage: make db-restore BACKUP_FILE=backups/xxx.sql"; exit 1; fi
-	docker compose exec -T postgres psql -U agenthexcore -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-	cat $(BACKUP_FILE) | docker compose exec -T postgres psql -U agenthexcore -d agenthexcore
+	docker compose exec -T postgres psql -U agentportcore -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+	cat $(BACKUP_FILE) | docker compose exec -T postgres psql -U agentportcore -d agentportcore
 	@echo "Restored from $(BACKUP_FILE)"
 
 db-snapshot: ## pg_dump custom format (compressed, parallel)
 	@mkdir -p backups
-	docker compose exec -T postgres pg_dump -U agenthexcore -Fc -f /tmp/agenthexcore.backup agenthexcore
-	docker compose cp postgres:/tmp/agenthexcore.backup backups/agenthexcore-$$(date +%Y%m%d-%H%M%S).backup
+	docker compose exec -T postgres pg_dump -U agentportcore -Fc -f /tmp/agentportcore.backup agentportcore
+	docker compose cp postgres:/tmp/agentportcore.backup backups/agentportcore-$$(date +%Y%m%d-%H%M%S).backup
 	@echo "Custom-format snapshot saved to backups/"

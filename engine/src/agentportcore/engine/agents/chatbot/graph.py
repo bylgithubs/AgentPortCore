@@ -19,7 +19,7 @@ class ChatbotAgent(BaseAgent):
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory
 
-        model_name = context.get("model") or "deepseek-v4-flash-0731"
+        model_name = context.get("model") or "deepseek-v4.1-flash"
         temperature = context.get("temperature", 0.7)
 
         system_prompt = context.get("system_prompt")
@@ -58,7 +58,6 @@ class ChatbotAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=system_prompt,
-            middleware=_build_default_middlewares(),
         )
 
         logger.debug("ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")

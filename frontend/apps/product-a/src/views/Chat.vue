@@ -598,7 +598,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             <span v-if="a.status === 'uploading'" class="attach-loading">上传中…</span>
             <span v-else-if="a.status === 'error'" class="attach-loading">失败</span>
             <el-button
-              v-if="a.status === 'ready' && selectedKbs.length
+              v-if="a.status === 'ready' && selectedKbs.length > 0"
               size="small"
               text
               :loading="attachmentIngesting[i]"

@@ -179,22 +179,22 @@ export const portApi = {
 
 export const knowledgeApi = {
   listKBs: (uid = 'default-user') =>
-    engineClient.get<KnowledgeBase[]>('/knowledge/kbs', { params: { uid } }).then(r => r.data),
+    engineClient.get<KnowledgeBase[]>('/v1/knowledge/kbs', { params: { uid } }).then(r => r.data),
 
   getKB: (kbId: string, uid = 'default-user') =>
-    engineClient.get<KnowledgeBase>(`/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
+    engineClient.get<KnowledgeBase>(`/v1/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
 
   createKB: (req: KnowledgeCreateRequest & { uid?: string }) =>
-    engineClient.post<KnowledgeBase>('/knowledge/kbs', req).then(r => r.data),
+    engineClient.post<KnowledgeBase>('/v1/knowledge/kbs', req).then(r => r.data),
 
   updateKB: (kbId: string, req: KnowledgeUpdateRequest & { uid?: string }) =>
-    engineClient.put<KnowledgeBase>(`/knowledge/kbs/${kbId}`, req).then(r => r.data),
+    engineClient.put<KnowledgeBase>(`/v1/knowledge/kbs/${kbId}`, req).then(r => r.data),
 
   deleteKB: (kbId: string, uid = 'default-user') =>
-    engineClient.delete(`/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
 
   listFiles: (kbId: string, uid = 'default-user') =>
-    engineClient.get<KnowledgeFile[]>(`/knowledge/kbs/${kbId}/files`, { params: { uid } }).then(r => r.data),
+    engineClient.get<KnowledgeFile[]>(`/v1/knowledge/kbs/${kbId}/files`, { params: { uid } }).then(r => r.data),
 
   uploadFile: (kbId: string, file: File, chunkingStrategy?: string, parentId?: string, uid = 'default-user') => {
     const form = new FormData()
@@ -203,7 +203,7 @@ export const knowledgeApi = {
     if (parentId) form.append('parent_id', parentId)
     form.append('uid', uid)
     return engineClient.post<{ task_id: string; status: string; kb_id: string; original_filename: string; staged_path: string }>(
-      `/knowledge/kbs/${kbId}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
+      `/v1/knowledge/kbs/${kbId}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
     ).then(r => r.data)
   },
 
@@ -221,30 +221,30 @@ export const knowledgeApi = {
       tasks: Array<{ filename: string; task_id?: string; file_id?: string; status: string }>
       errors: Array<{ filename: string; error: string }>
     }>(
-      `/knowledge/kbs/${kbId}/upload/batch`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
+      `/v1/knowledge/kbs/${kbId}/upload/batch`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
     ).then(r => r.data)
   },
 
   deleteFile: (kbId: string, fileId: string, uid = 'default-user') =>
-    engineClient.delete(`/knowledge/kbs/${kbId}/files/${fileId}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/knowledge/kbs/${kbId}/files/${fileId}`, { params: { uid } }).then(r => r.data),
 
   getFileDownloadUrl: (kbId: string, fileId: string, uid = 'default-user') =>
-    `/api/engine/knowledge/kbs/${kbId}/files/${fileId}/download?uid=${encodeURIComponent(uid)}`,
+    `/api/engine/v1/knowledge/kbs/${kbId}/files/${fileId}/download?uid=${encodeURIComponent(uid)}`,
 
   checkKbAccess: (kbId: string, capability = 'read', uid = 'default-user') =>
     engineClient.get<{ kb_id: string; capability: string; granted: boolean }>(
-      `/knowledge/kbs/${kbId}/acl-check`, { params: { capability, uid } }
+      `/v1/knowledge/kbs/${kbId}/acl-check`, { params: { capability, uid } }
     ).then(r => r.data.granted),
 
   reindexKB: (kbId: string, uid = 'default-user') =>
-    engineClient.post(`/knowledge/kbs/${kbId}/reindex`, null, { params: { uid } }).then(r => r.data),
+    engineClient.post(`/v1/knowledge/kbs/${kbId}/reindex`, null, { params: { uid } }).then(r => r.data),
 
   listIngestTasks: (kbId?: string, status?: string, uid = 'default-user', limit = 50) =>
-    engineClient.get<KnowledgeIngestTask[]>('/knowledge/ingest-tasks', { params: { kb_id: kbId, status, uid, limit } }).then(r => r.data),
+    engineClient.get<KnowledgeIngestTask[]>('/v1/knowledge/ingest-tasks', { params: { kb_id: kbId, status, uid, limit } }).then(r => r.data),
 
   ingestUrl: (kbId: string, url: string, chunkingStrategy?: string, uid = 'default-user') =>
     engineClient.post<{ task_id: string; status: string }>(
-      `/knowledge/kbs/${kbId}/sources/url`,
+      `/v1/knowledge/kbs/${kbId}/sources/url`,
       { url, chunking_strategy: chunkingStrategy, uid }
     ).then(r => r.data),
 
@@ -256,7 +256,7 @@ export const knowledgeApi = {
       tasks: Array<{ task_id: string; status: string; url?: string }>
       errors: Array<{ url: string; error: string }>
     }>(
-      `/knowledge/kbs/${kbId}/sources/url/batch`,
+      `/v1/knowledge/kbs/${kbId}/sources/url/batch`,
       { urls, chunking_strategy: chunkingStrategy, uid }
     ).then(r => r.data),
 
@@ -280,7 +280,7 @@ export const knowledgeApi = {
     rrf_score?: number | null
     final_score?: number | null
     source?: string
-  }>>('/knowledge/search', {
+  }>>('/v1/knowledge/search', {
     kb_ids: kbIds, query, top_k: topK, retrieval_strategy: retrievalStrategy, filters, uid,
   }).then(r => r.data),
 
@@ -304,7 +304,7 @@ export const knowledgeApi = {
     rrf_score?: number | null
     final_score?: number | null
     source?: string
-  }>>('/knowledge/search', {
+  }>>('/v1/knowledge/search', {
     kb_ids: [kbId], query, top_k: topK, retrieval_strategy: retrievalStrategy, filters, uid,
   }).then(r => r.data),
 
@@ -319,13 +319,13 @@ export const knowledgeApi = {
       version: number
       created_at: string
       updated_at: string
-    }>>(`/knowledge/kbs/${kbId}/files/${fileId}/chunks`, { params: { uid } }).then(r => r.data),
+    }>>(`/v1/knowledge/kbs/${kbId}/files/${fileId}/chunks`, { params: { uid } }).then(r => r.data),
 
   updateChunk: (kbId: string, chunkId: string, payload: { content?: string; metadata?: Record<string, any> }, uid = 'default-user') =>
-    engineClient.put(`/knowledge/kbs/${kbId}/chunks/${chunkId}`, { ...payload, uid }).then(r => r.data),
+    engineClient.put(`/v1/knowledge/kbs/${kbId}/chunks/${chunkId}`, { ...payload, uid }).then(r => r.data),
 
   deleteChunk: (kbId: string, chunkId: string, uid = 'default-user') =>
-    engineClient.delete(`/knowledge/kbs/${kbId}/chunks/${chunkId}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/knowledge/kbs/${kbId}/chunks/${chunkId}`, { params: { uid } }).then(r => r.data),
 
   listChunkVersions: (kbId: string, chunkId: string, uid = 'default-user') =>
     engineClient.get<Array<{
@@ -335,44 +335,44 @@ export const knowledgeApi = {
       content: string
       metadata_snapshot: Record<string, any>
       created_at: string
-    }>>(`/knowledge/kbs/${kbId}/chunks/${chunkId}/versions`, { params: { uid } }).then(r => r.data),
+    }>>(`/v1/knowledge/kbs/${kbId}/chunks/${chunkId}/versions`, { params: { uid } }).then(r => r.data),
 
   restoreChunkVersion: (kbId: string, chunkId: string, versionId: string, uid = 'default-user') =>
-    engineClient.post(`/knowledge/kbs/${kbId}/chunks/${chunkId}/versions/${versionId}/restore`, null, { params: { uid } }).then(r => r.data),
+    engineClient.post(`/v1/knowledge/kbs/${kbId}/chunks/${chunkId}/versions/${versionId}/restore`, null, { params: { uid } }).then(r => r.data),
 
   listSourceKinds: () =>
-    engineClient.get<{ kinds: string[]; default_kind: string }>('/knowledge/sources/kinds').then(r => r.data),
+    engineClient.get<{ kinds: string[]; default_kind: string }>('/v1/knowledge/sources/kinds').then(r => r.data),
 
   exportMindmap: (kbId: string, maxDepth = 3, uid = 'default-user') =>
-    engineClient.get<any>(`/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth, uid } }).then(r => r.data),
+    engineClient.get<any>(`/v1/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth, uid } }).then(r => r.data),
 
   exportMarkdown: (kbId: string, uid = 'default-user') =>
-    engineClient.get<string>(`/knowledge/kbs/${kbId}/export/markdown`, { params: { uid }, responseType: 'text' }).then(r => r.data),
+    engineClient.get<string>(`/v1/knowledge/kbs/${kbId}/export/markdown`, { params: { uid }, responseType: 'text' }).then(r => r.data),
 
   generateBenchmark: (kbId: string, maxQuestions = 50, uid = 'default-user') =>
-    engineClient.post<any>(`/knowledge/kbs/${kbId}/evaluations/benchmark`, { max_questions: maxQuestions, uid }).then(r => r.data),
+    engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/evaluations/benchmark`, { max_questions: maxQuestions, uid }).then(r => r.data),
 
   listACLs: (kbId: string, uid = 'default-user') =>
     engineClient.get<Array<{ kb_id: string; grantee_uid: string; role: string; granted_at?: string }>>(
-      `/knowledge/kbs/${kbId}/acls`, { params: { uid } }
+      `/v1/knowledge/kbs/${kbId}/acls`, { params: { uid } }
     ).then(r => r.data),
 
   grantACL: (kbId: string, granteeUid: string, role: string, uid = 'default-user') =>
     engineClient.post<{ kb_id: string; grantee_uid: string; role: string }>(
-      `/knowledge/kbs/${kbId}/acls`, { grantee_uid: granteeUid, role, uid }
+      `/v1/knowledge/kbs/${kbId}/acls`, { grantee_uid: granteeUid, role, uid }
     ).then(r => r.data),
 
   revokeACL: (kbId: string, granteeUid: string, uid = 'default-user') =>
-    engineClient.delete(`/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { uid } }).then(r => r.data),
 
   retryIngestTask: (taskId: string) =>
     engineClient.post<{ id: string; kb_id: string; status: string; retry_count: number; progress_percent: number; error_message: string | null }>(
-      `/knowledge/ingest-tasks/${taskId}/retry`
+      `/v1/knowledge/ingest-tasks/${taskId}/retry`
     ).then(r => r.data),
 
   cancelIngestTask: (taskId: string) =>
     engineClient.post<{ id: string; kb_id: string; status: string; error_message: string | null }>(
-      `/knowledge/ingest-tasks/${taskId}/cancel`
+      `/v1/knowledge/ingest-tasks/${taskId}/cancel`
     ).then(r => r.data),
 
   previewFile: (kbId: string, fileId: string, maxBytes = 204800, uid = 'default-user') =>
@@ -381,58 +381,53 @@ export const knowledgeApi = {
       file_size: number | null; chunk_count: number | null; source_path: string;
       supported: boolean; preview_type: 'text' | 'binary' | 'none'; message: string | null;
       content?: string; data_uri?: string; media_type?: string; truncated?: boolean;
-    }>(`/knowledge/kbs/${kbId}/files/${fileId}/preview`, { params: { max_bytes: maxBytes, uid } }).then(r => r.data),
+    }>(`/v1/knowledge/kbs/${kbId}/files/${fileId}/preview`, { params: { max_bytes: maxBytes, uid } }).then(r => r.data),
 
   getKBGraph: (kbId: string, depth = 3, limit = 100, uid = 'default-user') =>
     engineClient.get<{ nodes: any[]; edges: any[]; kb_id?: string; status?: string; message?: string }>(
-      `/knowledge/kbs/${kbId}/graph`, { params: { depth, limit, uid } }
+      `/v1/knowledge/kbs/${kbId}/graph`, { params: { depth, limit, uid } }
     ).then(r => r.data),
 
   createFolder: (kbId: string, data: { name: string; parent_id?: string | null }, uid = 'default-user') =>
-    engineClient.post<any>(`/knowledge/kbs/${kbId}/folders`, data, { params: { uid } }).then(r => r.data),
+    engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/folders`, data, { params: { uid } }).then(r => r.data),
 
   listFolders: (kbId: string, parentId?: string | null, uid = 'default-user') =>
-    engineClient.get<any[]>(`/knowledge/kbs/${kbId}/folders/children`, { params: { parent_id: parentId, uid } }).then(r => r.data),
+    engineClient.get<any[]>(`/v1/knowledge/kbs/${kbId}/folders/children`, { params: { parent_id: parentId, uid } }).then(r => r.data),
 
   deleteFolder: (kbId: string, folderId: string, uid = 'default-user') =>
-    engineClient.delete<any>(`/knowledge/kbs/${kbId}/folders/${folderId}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete<any>(`/v1/knowledge/kbs/${kbId}/folders/${folderId}`, { params: { uid } }).then(r => r.data),
 
   moveFolder: (kbId: string, folderId: string, targetParentId?: string | null, uid = 'default-user') =>
-    engineClient.put<any>(`/knowledge/kbs/${kbId}/folders/${folderId}/move`, null, {
+    engineClient.put<any>(`/v1/knowledge/kbs/${kbId}/folders/${folderId}/move`, null, {
       params: { target_parent_id: targetParentId, uid }
     }).then(r => r.data),
 
   ingestQueue: (kbId: string, filePath: string, chunkingStrategy?: string, parentId?: string | null, uid = 'default-user') =>
-    engineClient.post<any>(`/knowledge/kbs/${kbId}/ingest-queue`, null, {
+    engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/ingest-queue`, null, {
       params: { file_path: filePath, chunking_strategy: chunkingStrategy, parent_id: parentId, uid }
     }).then(r => r.data),
 
   graphExtract: (kbId?: string, filePath?: string, text?: string, uid = 'default-user') =>
-    engineClient.post<any>('/knowledge/graph-extract', null, {
+    engineClient.post<any>('/v1/knowledge/graph-extract', null, {
       params: { uid, kb_id: kbId, file_path: filePath, text }
     }).then(r => r.data),
 
   getReindexTasks: (kbId: string, uid = 'default-user', limit = 20) =>
-    engineClient.get<any[]>(`/knowledge/kbs/${kbId}/reindex`, { params: { uid, limit } }).then(r => r.data),
+    engineClient.get<any[]>(`/v1/knowledge/kbs/${kbId}/reindex`, { params: { uid, limit } }).then(r => r.data),
 
   getReindexTask: (kbId: string, taskId: string, uid = 'default-user') =>
-    engineClient.get<any>(`/knowledge/kbs/${kbId}/reindex/${taskId}`, { params: { uid } }).then(r => r.data),
+    engineClient.get<any>(`/v1/knowledge/kbs/${kbId}/reindex/${taskId}`, { params: { uid } }).then(r => r.data),
 
   getStats: (uid = 'default-user') =>
-    engineClient.get<{ kb_count?: number; total_chunks?: number; total_files?: number }>('/knowledge/stats', { params: { uid } }).then(r => r.data),
+    engineClient.get<{ kb_count?: number; total_chunks?: number; total_files?: number }>('/v1/knowledge/stats', { params: { uid } }).then(r => r.data),
 
   createChunks: (kbId: string, chunks: Array<{ content: string; metadata?: Record<string, any> }>, uid = 'default-user') =>
-    engineClient.post<any>(`/knowledge/kbs/${kbId}/chunks`, { chunks, uid }).then(r => r.data),
+    engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/chunks`, { chunks, uid }).then(r => r.data),
 
   webhook: (payload: Record<string, any>) =>
-  engineClient.post<any>('/knowledge/sources/webhook', payload).then(r => r.data),
-
-  exportMindmap: (kbId: string, maxDepth = 3) =>
-  engineClient.get<any>(`/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth } }).then(r => r.data),
-
-  exportMarkdown: (kbId: string) =>
-  engineClient.get<string>(`/knowledge/kbs/${kbId}/export/markdown`).then(r => r.data),
+    engineClient.post<any>('/v1/knowledge/sources/webhook', payload).then(r => r.data),
 }
+
 export const multimodalApi = {
   upload: (file: File, folder = 'general', uid = 'default-user') => {
     const form = new FormData()
@@ -466,25 +461,25 @@ export const multimodalApi = {
 
 export const promptTemplateApi = {
   list: (uid = 'default-user', scene?: string) =>
-    engineClient.get<{ templates: any[] }>('/knowledge/prompt-templates', { params: { uid, scene } }).then(r => r.data),
+    engineClient.get<{ templates: any[] }>('/v1/knowledge/prompt-templates', { params: { uid, scene } }).then(r => r.data),
 
   get: (templateId: string, uid = 'default-user') =>
-    engineClient.get<any>(`/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
+    engineClient.get<any>(`/v1/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
 
   create: (body: any, uid = 'default-user') =>
-    engineClient.post<any>('/knowledge/prompt-templates', { ...body, uid }).then(r => r.data),
+    engineClient.post<any>('/v1/knowledge/prompt-templates', { ...body, uid }).then(r => r.data),
 
   update: (templateId: string, body: any, uid = 'default-user') =>
-    engineClient.put<any>(`/knowledge/prompt-templates/${templateId}`, { ...body, uid }).then(r => r.data),
+    engineClient.put<any>(`/v1/knowledge/prompt-templates/${templateId}`, { ...body, uid }).then(r => r.data),
 
   delete: (templateId: string, uid = 'default-user') =>
-    engineClient.delete(`/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/knowledge/prompt-templates/${templateId}`, { params: { uid } }).then(r => r.data),
 
   getByScene: (scene: string, uid = 'default-user') =>
-    engineClient.get<any>(`/knowledge/prompt-templates/by-scene/${scene}`, { params: { uid } }).then(r => r.data),
+    engineClient.get<any>(`/v1/knowledge/prompt-templates/by-scene/${scene}`, { params: { uid } }).then(r => r.data),
 
   render: (body: any, uid = 'default-user') =>
-    engineClient.post<{ rendered_prompt: string; template_id: string; scene: string }>('/knowledge/prompt-templates/render', { ...body, uid }).then(r => r.data),
+    engineClient.post<{ rendered_prompt: string; template_id: string; scene: string }>('/v1/knowledge/prompt-templates/render', { ...body, uid }).then(r => r.data),
 }
 
 export const ingestStreamApi = {
@@ -495,7 +490,7 @@ export const ingestStreamApi = {
     onCancelled?: (payload: any) => void;
     onError?: (payload: any) => void;
   }, uid = 'default-user') => {
-    const url = `/api/engine/knowledge/ingest-tasks/${taskId}/stream?uid=${encodeURIComponent(uid)}`
+    const url = `/api/engine/v1/knowledge/ingest-tasks/${taskId}/stream?uid=${encodeURIComponent(uid)}`
     const es = new EventSource(url)
 
     es.addEventListener('progress', (e: MessageEvent) => {

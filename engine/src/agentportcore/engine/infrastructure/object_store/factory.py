@@ -23,7 +23,7 @@ def get_object_store() -> ObjectStorePort:
         _store = MinioObjectStore(
             endpoint=s.object_store_endpoint,
             access_key=s.object_store_access_key or "",
-            secret_key=s.object_store_secret_key or "",
+            secret_key=s.object_store_secret_key.get_secret_value() if s.object_store_secret_key else "",
             bucket=s.object_store_bucket,
             use_ssl=s.object_store_use_ssl,
         )

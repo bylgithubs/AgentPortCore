@@ -51,7 +51,7 @@ class SubAgent(BaseAgent):
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory
 
-        model_name = context.get("model") or "deepseek-v4-flash-0731"
+        model_name = context.get("model") or "deepseek-v4.1-flash"
         system_prompt = context.get("system_prompt", SUBAGENT_PROMPT)
         temperature = context.get("temperature", 0.3)
 
@@ -71,7 +71,6 @@ class SubAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=system_prompt,
-            middleware=_build_default_middlewares(),
         )
 
         logger.debug(f"SubAgent graph built (langgraph-prebuilt v1.1 API), disabled={len(disabled)} tools")
