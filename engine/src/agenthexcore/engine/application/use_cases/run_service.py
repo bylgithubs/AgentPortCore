@@ -38,7 +38,7 @@ async def create_conversation(uid: str, project_id: int | None = None, title: st
     return thread_id
 
 
-def _extract_text_from_multimodal(message: str | list[dict]) -> str:
+def extract_text_from_multimodal(message: str | list[dict]) -> str:
     if isinstance(message, str):
         return message
     if isinstance(message, list):
@@ -53,7 +53,7 @@ def _extract_text_from_multimodal(message: str | list[dict]) -> str:
     return str(message)
 
 
-def _extract_content_blocks(message: str | list[dict], extra_blocks: list[dict] | None = None) -> list[dict] | None:
+def extract_content_blocks(message: str | list[dict], extra_blocks: list[dict] | None = None) -> list[dict] | None:
     from agenthexcore.engine.domain.entities.message import validate_content_blocks
 
     blocks: list[dict] = []
@@ -76,7 +76,7 @@ def _extract_content_blocks(message: str | list[dict], extra_blocks: list[dict] 
     return validate_content_blocks(blocks) or None
 
 
-def _summarize_multimodal_blocks(blocks: list[dict] | None) -> dict:
+def summarize_multimodal_blocks(blocks: list[dict] | None) -> dict:
     if not blocks:
         return {}
     from collections import Counter
@@ -118,8 +118,8 @@ async def create_chat_run(
         },
     )
     try:
-        text_message = _extract_text_from_multimodal(message)
-        merged_blocks = _extract_content_blocks(message, content_blocks)
+        text_message = extract_text_from_multimodal(message)
+        merged_blocks = extract_content_blocks(message, content_blocks)
 
         if thread_id is None:
             auto_title = text_message.strip().replace("\n", " ")[:64] if text_message else None
@@ -151,7 +151,7 @@ async def create_chat_run(
         input_payload: dict[str, Any] = {"message": text_message, "agent_context": agent_context or {}}
         if merged_blocks:
             input_payload["content_blocks"] = merged_blocks
-            summary = _summarize_multimodal_blocks(merged_blocks)
+            summary = summarize_multimodal_blocks(merged_blocks)
             if summary:
                 input_payload["multimodal_summary"] = summary
         run_dict = {

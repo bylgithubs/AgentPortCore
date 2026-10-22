@@ -22,13 +22,13 @@ async def _load_run(run_id: str):
     return await run_repository.get(run_id)
 
 
-async def _load_messages(thread_id: str) -> list[dict]:
+async def load_messages(thread_id: str) -> list[dict]:
     from agenthexcore.engine.application.deps import message_repository
 
     return await message_repository.list_by_thread(thread_id)
 
 
-async def _persist_assistant_message(thread_id: str, uid: str, content: str) -> None:
+async def persist_assistant_message(thread_id: str, uid: str, content: str) -> None:
     from agenthexcore.engine.application.deps import message_repository
 
     await message_repository.create(thread_id=thread_id, role="assistant", content=content)

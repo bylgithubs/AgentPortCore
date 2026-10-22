@@ -17,7 +17,7 @@ from agenthexcore.engine.domain.stable import get_core_facade
 from agenthexcore.engine.domain.value_objects.step import StepType
 from langchain_core.messages import AIMessage, HumanMessage
 
-from .run_support import _load_messages, _persist_assistant_message, get_checkpointer, get_store
+from .run_support import load_messages, persist_assistant_message, get_checkpointer, get_store
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -30,7 +30,7 @@ async def build_langchain_messages(run: Run) -> list:
 
     messages: list = []
     thread_id = str(run.conversation_thread_id) if run.conversation_thread_id else None
-    history = await _load_messages(thread_id) if thread_id else []
+    history = await load_messages(thread_id) if thread_id else []
     for msg in history:
         role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
         raw_content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "")
@@ -163,7 +163,7 @@ async def consume_graph_stream(
             yield "custom", data, thread_id, None
         elif event_type == "chat_model_end":
             full_content = data["content"]
-            await _persist_assistant_message(conv_thread, run.uid, data["content"])
+            await persist_assistant_message(conv_thread, run.uid, data["content"])
             yield "assistant_message", {"content": data["content"]}, thread_id, data["content"]
 
     yield None, {}, None, full_content

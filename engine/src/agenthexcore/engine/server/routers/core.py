@@ -282,9 +282,9 @@ async def run_trend(days: int = 14):
 
 @router.post("/runs", response_model=CreateRunResponse)
 async def create_run(req: CreateRunRequest, request: Request) -> CreateRunResponse:
-    from agenthexcore.engine.application.use_cases.run_service import _extract_text_from_multimodal
+    from agenthexcore.engine.application.use_cases.run_service import extract_text_from_multimodal
 
-    text_for_router = _extract_text_from_multimodal(req.message) if isinstance(req.message, list) else (req.message or "")
+    text_for_router = extract_text_from_multimodal(req.message) if isinstance(req.message, list) else (req.message or "")
     has_content = bool(text_for_router) or (isinstance(req.message, list) and len(req.message) > 0) or bool(req.content_blocks)
     if not has_content:
         return _err("MESSAGE_REQUIRED", "message or content_blocks is required", status=400)

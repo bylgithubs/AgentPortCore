@@ -2,7 +2,7 @@
 
 覆盖：
   1. ContentBlock 类型/URL 校验（validate_content_blocks）
-  2. Run content_blocks 摘要（_summarize_multimodal_blocks）
+  2. Run content_blocks 摘要（summarize_multimodal_blocks）
   3. ImageInputCompatibilityMiddleware pre_ocr 链路（mock OCR）
   4. DefaultMultimodalProvider metrics 埋点（mock provider）
   5. /v1/multimodal/upload 路由可达性
@@ -94,9 +94,9 @@ class TestContentBlockValidation:
 
 class TestMultimodalSummary:
     def test_summary_with_image_audio_text(self):
-        from agenthexcore.engine.application.use_cases.run_service import _summarize_multimodal_blocks
+        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
-        summary = _summarize_multimodal_blocks([
+        summary = summarize_multimodal_blocks([
             {"type": "image", "url": "https://x.com/a.png", "mime_type": "image/png"},
             {"type": "image", "url": "https://x.com/b.jpg", "mime_type": "image/jpeg"},
             {"type": "audio", "url": "https://x.com/v.mp3", "mime_type": "audio/mpeg"},
@@ -111,18 +111,18 @@ class TestMultimodalSummary:
         assert "audio/mpeg" in summary["mime_types"]
 
     def test_summary_with_data_urls(self):
-        from agenthexcore.engine.application.use_cases.run_service import _summarize_multimodal_blocks
+        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
-        summary = _summarize_multimodal_blocks([
+        summary = summarize_multimodal_blocks([
             {"type": "image", "url": "data:image/png;base64,abc=="},
         ])
         assert summary["has_data_urls"] is True
 
     def test_summary_empty(self):
-        from agenthexcore.engine.application.use_cases.run_service import _summarize_multimodal_blocks
+        from agenthexcore.engine.application.use_cases.run_service import summarize_multimodal_blocks
 
-        assert _summarize_multimodal_blocks(None) == {}
-        assert _summarize_multimodal_blocks([]) == {}
+        assert summarize_multimodal_blocks(None) == {}
+        assert summarize_multimodal_blocks([]) == {}
 
 
 # ────────────────────────────────────────────────────────────────
