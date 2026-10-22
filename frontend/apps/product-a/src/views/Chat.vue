@@ -18,7 +18,7 @@ interface ChatMessage {
   content: string
   content_blocks?: Array<{ type: string; url: string; mime_type?: string; metadata?: Record<string, unknown> }>
   runId?: string
-  status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed'
+  status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed' | 'loaded'
   error?: string
   createdAt: number
 }
@@ -26,16 +26,18 @@ interface ChatMessage {
 const route = useRoute()
 const router = useRouter()
 
-const agentSlug = ref('chatbot')
-const threadId = ref(route.query.thread as string || `thread-product-a-${Date.now()}`)
+const agentSlug = ref('ChatbotAgent')
+const threadId = ref((route.query.thread as string) || `thread-product-a-${Date.now()}`)
 const uid = ref('user-demo')
 const inputText = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
+const loadingHistory = ref(false)
 
 interface PendingAttachment {
   type: string
   url: string
+  backendUrl: string
   mime_type: string
   name: string
   status: 'uploading' | 'ready' | 'error'
@@ -52,13 +54,14 @@ const videoPosters = ref<Record<string, string>>({})
 const audioWaveCanvases = new Map<string, HTMLCanvasElement>()
 let closeStream: (() => void) | null = null
 
-const isNewThread = computed(() => !route.query.thread)
+const isNewThread = computed(() => !route.query.thread || route.query._new === '1')
 
 function regenerateThread() {
-  threadId.value = `thread-product-a-${Date.now()}`
-  messages.value = []
+  const id = `thread-product-a-${Date.now()}`
   if (closeStream) { closeStream(); closeStream = null }
-  router.replace({ name: 'Chat', query: { thread: threadId.value } })
+  threadId.value = id
+  messages.value = []
+  router.replace({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
 
 watch(agentSlug, () => {
@@ -66,6 +69,20 @@ watch(agentSlug, () => {
     regenerateThread()
   }
 })
+
+watch(
+  () => route.query.thread,
+  async () => {
+    const newId = (route.query.thread as string) || `thread-product-a-${Date.now()}`
+    if (newId === threadId.value) return
+    threadId.value = newId
+    messages.value = []
+    clearAttachments()
+    if (route.query._new !== '1') {
+      await loadHistory()
+    }
+  },
+)
 
 async function loadAgents() {
   try {
@@ -75,7 +92,7 @@ async function loadAgents() {
       agentSlug.value = availableAgents.value[0]
     }
   } catch {
-    availableAgents.value = ['chatbot']
+    availableAgents.value = ['ChatbotAgent']
   }
 }
 
@@ -84,6 +101,25 @@ async function loadKBs() {
     availableKBs.value = await knowledgeApi.listKBs(uid.value)
   } catch {
     availableKBs.value = []
+  }
+}
+
+async function loadHistory() {
+  loadingHistory.value = true
+  try {
+    const data = await engineApi.listThreadMessages(threadId.value, uid.value)
+    const msgs = (data?.messages || []).map((m: any) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content || '',
+      createdAt: new Date(m.created_at || Date.now()).getTime(),
+      status: 'loaded' as const,
+    }))
+    messages.value = msgs
+    scrollToBottom()
+  } catch {
+    messages.value = []
+  } finally {
+    loadingHistory.value = false
   }
 }
 
@@ -218,18 +254,23 @@ async function uploadFromFiles(files: FileList | File[]) {
       pendingAttachments.value.push({
         type: guessBlockType(f.name, f.type),
         url: localUrl,
+        backendUrl: '',
         mime_type: f.type || '',
         name: f.name,
         status: 'uploading',
       })
+      const idx = pendingAttachments.value.length - 1
       try {
-        const j = await engineApi.uploadMultimodal(f)
-        const idx = pendingAttachments.value.length - 1
-        pendingAttachments.value[idx].url = j.public_url || j.url || localUrl
+        const j = await engineApi.uploadMultimodal(f, uid.value)
+        const displayUrl = j.key
+          ? engineApi.getMultimodalObjectUrl(j.key)
+          : j.url || localUrl
+        pendingAttachments.value[idx].url = displayUrl
+        pendingAttachments.value[idx].backendUrl = j.url || ''
         pendingAttachments.value[idx].status = 'ready'
-      } catch {
-        const idx = pendingAttachments.value.length - 1
+      } catch (e: any) {
         pendingAttachments.value[idx].status = 'error'
+        pendingAttachments.value[idx].name += ' ✗'
       }
     }
   } finally {
@@ -376,7 +417,7 @@ async function sendMessage() {
 
   const content_blocks = mediaReady.map((a) => ({
     type: a.type,
-    url: a.url,
+    url: a.backendUrl || a.url,
     mime_type: a.mime_type,
     metadata: { filename: a.name },
   }))
@@ -410,6 +451,9 @@ async function sendMessage() {
     if (kbIds.length) req.metadata = { ...(req.metadata || {}), kb_ids: kbIds }
 
     const resp = await engineApi.createRun(req) as unknown as CreateRunResponse
+    if (resp.thread_id && resp.thread_id !== threadId.value) {
+      threadId.value = resp.thread_id
+    }
 
     messages.value[pendingIdx].runId = resp.run_id
     messages.value[pendingIdx].status = 'running'
@@ -452,6 +496,7 @@ async function sendMessage() {
   } finally {
     sending.value = false
     scrollToBottom()
+    router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
   }
 }
 
@@ -468,15 +513,21 @@ const statusText = (s?: string) => {
     case 'running': return '执行中'
     case 'streaming': return '接收中'
     case 'completed': return '已完成'
+    case 'loaded': return ''
     case 'failed': return '失败'
     default: return ''
   }
 }
 
-onMounted(() => { loadAgents(); void loadKBs() })
+onMounted(async () => {
+  await loadAgents()
+  await loadKBs()
+  if (route.query._new !== '1') {
+    await loadHistory()
+  }
+})
 onBeforeUnmount(() => { if (closeStream) closeStream() })
 </script>
-
 <template>
   <div class="chat-page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <div class="chat-main">

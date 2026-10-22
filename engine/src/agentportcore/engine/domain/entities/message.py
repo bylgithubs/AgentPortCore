@@ -110,7 +110,19 @@ def _normalize_block(block: dict) -> dict | None:
         return None
     if btype in ("document", "pdf", "file"):
         doc_url = block.get("url") or block.get("data") or ""
+        mime = block.get("mime_type") or ""
         if doc_url:
-            return {"type": "input_document", "input_document": {"url": doc_url}}
+            inner: dict[str, Any] = {"file_url": doc_url}
+            if mime:
+                inner["mime_type"] = mime
+            fname = ""
+            meta = block.get("metadata")
+            if isinstance(meta, dict):
+                fname = meta.get("filename") or meta.get("file_name") or ""
+            if not fname:
+                fname = doc_url.rsplit("/", 1)[-1].split("?")[0]
+            if fname:
+                inner["file_name"] = fname
+            return {"type": "file", "file": inner}
         return None
     return None

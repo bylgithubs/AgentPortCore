@@ -52,6 +52,32 @@ export const engineApi = {
     eventNames.forEach(name => es.addEventListener(name, handle(name)))
     return () => es.close()
   },
+
+  listThreads: (uid = 'default-user', limit = 50) =>
+    engineClient.get<{ threads: any[] }>('/v1/threads', { params: { uid, limit } }).then(r => r.data),
+
+  getThread: (threadId: string, uid = 'default-user') =>
+    engineClient.get<any>(`/v1/threads/${threadId}`, { params: { uid } }).then(r => r.data),
+
+  renameThread: (threadId: string, title: string, uid = 'default-user') =>
+    engineClient.put<any>(`/v1/threads/${threadId}/rename`, { title, uid }).then(r => r.data),
+
+  listThreadMessages: (threadId: string, uid = 'default-user') =>
+    engineClient.get<{ messages: any[] }>(`/v1/threads/${threadId}/messages`, { params: { uid } }).then(r => r.data),
+
+  listThreadRuns: (threadId: string, uid = 'default-user', limit = 20) =>
+    engineClient.get<any[]>(`/v1/threads/${threadId}/runs`, { params: { uid, limit } }).then(r => r.data),
+
+  uploadMultimodal: (file: File, uid = 'default-user') => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('uid', uid)
+    return engineClient.post<any>('/v1/multimodal/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then(r => r.data)
+  },
+
+  getMultimodalObjectUrl: (key: string) => `/api/engine/v1/multimodal/object/${encodeURIComponent(key)}`,
 }
 export const flowApi = {
   list: () => engineClient.get<{ flows: any[] }>('/v1/flows').then(r => r.data),

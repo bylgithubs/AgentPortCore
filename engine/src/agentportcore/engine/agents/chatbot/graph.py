@@ -54,10 +54,13 @@ class ChatbotAgent(BaseAgent):
         if not context.get("disable_default_tools"):
             tools.extend(self._default_tools())
 
+        from agentportcore.engine.agents.middlewares.document_preprocess import document_preprocess_hook
+
         graph = create_react_agent(
             model=model,
             tools=tools,
             prompt=system_prompt,
+            pre_model_hook=document_preprocess_hook,
         )
 
         logger.debug("ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")

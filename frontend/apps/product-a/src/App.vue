@@ -1,25 +1,83 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { engineApi } from '@agentportcore/shared-lib'
 
 const route = useRoute()
 const router = useRouter()
-const sessions = ref<{ id: string; title: string; updatedAt: string }[]>([
-  { id: 'demo-1', title: '欢迎会话', updatedAt: new Date().toISOString() },
-])
 
-const currentTitle = computed(() => route.meta.title || 'Product A')
+interface Session {
+  thread_id: string
+  title: string
+  message_count?: number
+  updated_at?: string
+  agent_slug?: string
+}
+
+const uid = 'user-demo'
+const sessions = ref<Session[]>([])
+const loadingSessions = ref(false)
+
+const currentTitle = computed(() => route.query.thread as string || '')
+
+async function loadSessions() {
+  loadingSessions.value = true
+  try {
+    const data = await engineApi.listThreads(uid, 50)
+    sessions.value = (data?.threads || []).sort(
+      (a: any, b: any) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime(),
+    )
+  } catch {
+    sessions.value = []
+  } finally {
+    loadingSessions.value = false
+  }
+}
 
 function newSession() {
   const id = `thread-product-a-${Date.now()}`
-  sessions.value.unshift({ id, title: '新会话', updatedAt: new Date().toISOString() })
-  router.push({ name: 'Chat', query: { thread: id } })
+  router.push({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
+
+function displayTitle(s: Session): string {
+  if (s.title && s.title.startsWith('Thread-') === false) return s.title
+  const preview = (s as any)._preview || ''
+  if (preview) return preview.length > 20 ? preview.slice(0, 20) + '…' : preview
+  return s.thread_id.replace('thread-product-a-', '会话-').slice(0, 24)
+}
+
+async function enrichSessionTitles() {
+  for (const s of sessions.value.slice(0, 10)) {
+    if (s.title && !s.title.startsWith('Thread-')) continue
+    try {
+      const msgs = await engineApi.listThreadMessages(s.thread_id, uid)
+      const first = (msgs?.messages || []).find((m: any) => m.role === 'user')
+      if (first) {
+        ;(s as any)._preview = (first.content || '').replace(/\n/g, ' ').slice(0, 30)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+onMounted(async () => {
+  await loadSessions()
+  await enrichSessionTitles()
+})
+
+watch(
+  () => route.query.thread,
+  async () => {
+    await loadSessions()
+    await enrichSessionTitles()
+  },
+)
 </script>
 
 <template>
   <el-container class="app-shell">
-    <el-aside width="220px" class="p-sidebar">
+    <el-aside width="240px" class="p-sidebar">
       <div class="brand">
         <div class="brand-logo">A</div>
         <div>
@@ -32,21 +90,27 @@ function newSession() {
       </el-button>
       <div class="session-list">
         <div class="section-title">最近会话</div>
+        <div v-if="loadingSessions" class="session-loading">加载中…</div>
+        <div v-else-if="sessions.length === 0" class="session-empty">暂无历史会话</div>
         <div
           v-for="s in sessions"
-          :key="s.id"
+          :key="s.thread_id"
           class="session-item"
-          :class="{ active: route.query.thread === s.id }"
-          @click="router.push({ name: 'Chat', query: { thread: s.id } })"
+          :class="{ active: route.query.thread === s.thread_id }"
+          @click="router.push({ name: 'Chat', query: { thread: s.thread_id } })"
         >
           <el-icon><ChatDotRound /></el-icon>
-          <span>{{ s.title }}</span>
+          <span class="session-title">{{ displayTitle(s) }}</span>
+          <span v-if="s.message_count" class="session-count">{{ s.message_count }}</span>
         </div>
       </div>
     </el-aside>
     <el-container>
       <el-header class="p-header">
-        <span class="p-title">{{ currentTitle }}</span>
+        <span class="p-title">
+          <template v-if="route.query.thread">会话</template>
+          <template v-else>Product A</template>
+        </span>
       </el-header>
       <el-main class="p-main">
         <router-view v-slot="{ Component }">
@@ -70,6 +134,7 @@ function newSession() {
   flex-direction: column;
   padding: 16px 12px;
   gap: 12px;
+  overflow: hidden;
 
   .brand {
     display: flex; align-items: center; gap: 10px; padding: 0 4px;
@@ -82,16 +147,24 @@ function newSession() {
     .brand-name { font-weight: 600; font-size: 15px; }
     .brand-sub { font-size: 11px; color: #909399; }
   }
-  .new-btn { width: 100%; }
+  .new-btn { width: 100%; flex-shrink: 0; }
   .session-list {
-    margin-top: 8px;
+    margin-top: 4px;
+    flex: 1;
+    overflow-y: auto;
     .section-title { font-size: 11px; color: #c0c4cc; padding: 4px 8px; text-transform: uppercase; letter-spacing: 1px; }
   }
   .session-item {
     display: flex; align-items: center; gap: 8px; padding: 8px 12px;
     border-radius: 6px; cursor: pointer; font-size: 13px; color: #606266;
+    margin-bottom: 2px;
     &:hover { background: #ecf5ff; }
     &.active { background: #ecf5ff; color: #409eff; font-weight: 500; }
+    .session-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-count { font-size: 10px; color: #c0c4cc; }
+  }
+  .session-loading, .session-empty {
+    font-size: 12px; color: #c0c4cc; padding: 8px 12px; text-align: center;
   }
 }
 .p-header {
