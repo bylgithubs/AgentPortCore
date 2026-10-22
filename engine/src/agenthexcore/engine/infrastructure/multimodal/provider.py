@@ -68,10 +68,66 @@ def _timed(name: str):
     return _decorator
 
 
+class _EndpointCircuitWrapper:
+    def __init__(self, name: str, *, failure_threshold: int = 3, recovery_timeout: float = 20.0) -> None:
+        self.name = name
+        self._failure_threshold = failure_threshold
+        self._recovery_timeout = recovery_timeout
+        self._state = "CLOSED"
+        self._failure_count = 0
+        self._last_failure = 0.0
+        self._half_open_calls = 0
+        self._half_open_success = 0
+        self._lock = asyncio.Lock()
+
+    @property
+    def state(self) -> str:
+        if self._state == "OPEN":
+            if time.monotonic() - self._last_failure > self._recovery_timeout:
+                self._state = "HALF_OPEN"
+                self._half_open_calls = 0
+                self._half_open_success = 0
+        return self._state
+
+    async def call(self, coro):
+        st = self.state
+        if st == "OPEN":
+            raise RuntimeError(f"endpoint circuit {self.name} is OPEN")
+        if st == "HALF_OPEN":
+            async with self._lock:
+                if self._half_open_calls >= 2:
+                    raise RuntimeError(f"endpoint circuit {self.name} HALF_OPEN exhausted")
+                self._half_open_calls += 1
+        try:
+            result = await coro()
+        except Exception:
+            async with self._lock:
+                self._failure_count += 1
+                self._last_failure = time.monotonic()
+                if self._state == "HALF_OPEN":
+                    self._state = "OPEN"
+                    self._half_open_success = 0
+                elif self._failure_count >= self._failure_threshold:
+                    self._state = "OPEN"
+                    logger.warning(f"endpoint circuit {self.name} OPEN after {self._failure_count} failures")
+            raise
+        async with self._lock:
+            if self._state == "HALF_OPEN":
+                self._half_open_success += 1
+                if self._half_open_success >= 2:
+                    self._state = "CLOSED"
+                    self._failure_count = 0
+                    logger.info(f"endpoint circuit {self.name} CLOSED (recovered)")
+            else:
+                self._failure_count = max(0, self._failure_count - 1)
+        return result
+
+
 class DefaultMultimodalProvider:
     """多模态能力提供者：OCR / 视觉分析 / 表格提取 / 图像生成 / 语音转写。
 
     外部 endpoint 失败时自动回退到本地实现（RapidOCR / PaddleOCR / faster-whisper 等）。
+    每个外部 endpoint 都通过 _EndpointCircuitWrapper 做熔断保护。
     """
 
     def __init__(
@@ -88,6 +144,28 @@ class DefaultMultimodalProvider:
         self._asr_endpoint = asr_endpoint or os.environ.get("FUNASR_API_URL") or os.environ.get("ASR_ENDPOINT")
         self._vision_endpoint = vision_endpoint or os.environ.get("VISION_ANALYZE_ENDPOINT")
         self._image_gen_endpoint = image_gen_endpoint or os.environ.get("IMAGE_GEN_ENDPOINT")
+
+        self._circuits: dict[str, _EndpointCircuitWrapper] = {
+            "ocr": _EndpointCircuitWrapper("ocr_endpoint"),
+            "paddlex": _EndpointCircuitWrapper("paddlex_endpoint"),
+            "asr": _EndpointCircuitWrapper("asr_endpoint"),
+            "vision": _EndpointCircuitWrapper("vision_endpoint"),
+            "image_gen": _EndpointCircuitWrapper("image_gen_endpoint"),
+        }
+
+    def _circuit_for(self, name: str) -> _EndpointCircuitWrapper:
+        return self._circuits[name]
+
+    def circuit_states(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for name, c in self._circuits.items():
+            out[name] = {
+                "state": c.state,
+                "failure_count": c._failure_count,
+                "last_failure_ts": c._last_failure or None,
+                "recovery_timeout": c._recovery_timeout,
+            }
+        return out
 
     # ── URL 辅助 ────────────────────────────────────────────────────────────────
 
@@ -140,33 +218,45 @@ class DefaultMultimodalProvider:
 
         if self._ocr_endpoint:
             try:
-                async with httpx.AsyncClient(timeout=60) as client:
-                    resp = await client.post(
-                        f"{self._ocr_endpoint.rstrip('/')}/ocr",
-                        json={"file_data": b64, "mime_type": mime},
-                    )
-                    if resp.status_code == 200:
+                cb = self._circuit_for("ocr")
+                async def _call_ocr():
+                    async with httpx.AsyncClient(timeout=60) as client:
+                        resp = await client.post(
+                            f"{self._ocr_endpoint.rstrip('/')}/ocr",
+                            json={"file_data": b64, "mime_type": mime},
+                        )
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"ocr endpoint HTTP {resp.status_code}")
                         payload = resp.json()
                         text = payload.get("text") or (payload.get("result") or {}).get("text") or ""
                         text = str(text).strip()
-                        if text:
-                            return text
+                        if not text:
+                            raise RuntimeError("ocr endpoint returned empty text")
+                        return text
+
+                return await cb.call(_call_ocr)
             except Exception as exc:
                 logger.debug(f"multimodal.ocr endpoint ({self._ocr_endpoint}) failed: {exc}; falling back")
 
         if self._paddlex_endpoint:
             try:
-                async with httpx.AsyncClient(timeout=60) as client:
-                    resp = await client.post(
-                        self._paddlex_endpoint.rstrip("/") + "/predict",
-                        json={"file_data": b64},
-                    )
-                    if resp.status_code == 200:
+                cb = self._circuit_for("paddlex")
+                async def _call_paddlex():
+                    async with httpx.AsyncClient(timeout=60) as client:
+                        resp = await client.post(
+                            self._paddlex_endpoint.rstrip("/") + "/predict",
+                            json={"file_data": b64},
+                        )
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"paddlex HTTP {resp.status_code}")
                         payload = resp.json()
                         result = payload.get("text") or str(payload.get("result", ""))
                         result = str(result).strip()
-                        if result:
-                            return result
+                        if not result:
+                            raise RuntimeError("paddlex returned empty text")
+                        return result
+
+                return await cb.call(_call_paddlex)
             except Exception as exc:
                 logger.debug(f"multimodal.ocr paddlex failed: {exc}; falling back")
 
@@ -209,14 +299,22 @@ class DefaultMultimodalProvider:
         if self._vision_endpoint:
             try:
                 b64 = base64.b64encode(data).decode("utf-8")
-                async with httpx.AsyncClient(timeout=60) as client:
-                    resp = await client.post(
-                        self._vision_endpoint,
-                        json={"image": b64, "prompt": prompt},
-                    )
-                    if resp.status_code == 200:
+                cb = self._circuit_for("vision")
+                async def _call_vision():
+                    async with httpx.AsyncClient(timeout=60) as client:
+                        resp = await client.post(
+                            self._vision_endpoint,
+                            json={"image": b64, "prompt": prompt},
+                        )
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"vision endpoint HTTP {resp.status_code}")
                         payload = resp.json()
-                        return str(payload.get("text") or payload.get("result") or "").strip()
+                        text = str(payload.get("text") or payload.get("result") or "").strip()
+                        if not text:
+                            raise RuntimeError("vision endpoint returned empty text")
+                        return text
+
+                return await cb.call(_call_vision)
             except Exception as exc:
                 logger.debug(f"vision endpoint failed: {exc}; returning description stub")
 
@@ -237,22 +335,28 @@ class DefaultMultimodalProvider:
         if self._paddlex_endpoint:
             try:
                 b64 = base64.b64encode(data).decode("utf-8")
-                async with httpx.AsyncClient(timeout=60) as client:
-                    resp = await client.post(
-                        self._paddlex_endpoint.rstrip("/") + "/table",
-                        json={"file_data": b64},
-                    )
-                    if resp.status_code == 200:
+                cb = self._circuit_for("paddlex")
+                async def _call_table():
+                    async with httpx.AsyncClient(timeout=60) as client:
+                        resp = await client.post(
+                            self._paddlex_endpoint.rstrip("/") + "/table",
+                            json={"file_data": b64},
+                        )
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"paddlex table HTTP {resp.status_code}")
                         payload = resp.json()
                         tables = payload.get("tables") or payload.get("result") or []
-                        if isinstance(tables, list) and tables:
-                            rows = []
-                            for t in tables:
-                                if isinstance(t, dict):
-                                    rows.append(t.get("markdown") or str(t.get("data", "")))
-                                else:
-                                    rows.append(str(t))
-                            return "\n".join(rows)
+                        if not (isinstance(tables, list) and tables):
+                            raise RuntimeError("paddlex table returned empty")
+                        rows = []
+                        for t in tables:
+                            if isinstance(t, dict):
+                                rows.append(t.get("markdown") or str(t.get("data", "")))
+                            else:
+                                rows.append(str(t))
+                        return "\n".join(rows)
+
+                return await cb.call(_call_table)
             except Exception as exc:
                 logger.debug(f"table paddlex failed: {exc}; falling back")
 
@@ -268,16 +372,22 @@ class DefaultMultimodalProvider:
             return f"stub://generated/{_uuid.uuid4().hex}.png"
 
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.post(
-                    self._image_gen_endpoint,
-                    json={"prompt": prompt, "size": size},
-                )
-                if resp.status_code == 200:
+            cb = self._circuit_for("image_gen")
+            async def _call_gen():
+                async with httpx.AsyncClient(timeout=120) as client:
+                    resp = await client.post(
+                        self._image_gen_endpoint,
+                        json={"prompt": prompt, "size": size},
+                    )
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"image gen HTTP {resp.status_code}")
                     payload = resp.json()
                     url = payload.get("url") or payload.get("image_url")
-                    if url:
-                        return str(url)
+                    if not url:
+                        raise RuntimeError("image gen returned no URL")
+                    return str(url)
+
+            return await cb.call(_call_gen)
         except Exception as exc:
             logger.debug(f"image gen endpoint failed: {exc}; returning stub")
 
@@ -298,16 +408,22 @@ class DefaultMultimodalProvider:
         if self._asr_endpoint:
             try:
                 b64 = base64.b64encode(data).decode("utf-8")
-                async with httpx.AsyncClient(timeout=120) as client:
-                    resp = await client.post(
-                        self._asr_endpoint,
-                        json={"audio": b64, "format": self._guess_mime_from_url(url)},
-                    )
-                    if resp.status_code == 200:
+                cb = self._circuit_for("asr")
+                async def _call_asr():
+                    async with httpx.AsyncClient(timeout=120) as client:
+                        resp = await client.post(
+                            self._asr_endpoint,
+                            json={"audio": b64, "format": self._guess_mime_from_url(url)},
+                        )
+                        if resp.status_code != 200:
+                            raise RuntimeError(f"asr HTTP {resp.status_code}")
                         payload = resp.json()
                         text = payload.get("text") or str(payload.get("result", "")).strip()
-                        if text:
-                            return text
+                        if not text:
+                            raise RuntimeError("asr returned empty text")
+                        return text
+
+                return await cb.call(_call_asr)
             except Exception as exc:
                 logger.debug(f"multimodal.transcribe endpoint ({self._asr_endpoint}) failed: {exc}; falling back")
 

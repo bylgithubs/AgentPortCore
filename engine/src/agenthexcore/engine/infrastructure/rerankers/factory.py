@@ -218,7 +218,91 @@ class FallbackReranker(RerankerPort):
         ]
 
 
+class _RerankCircuitWrapper(RerankerPort):
+    def __init__(
+        self,
+        inner: RerankerPort,
+        *,
+        failure_threshold: int = 3,
+        recovery_timeout: float = 30.0,
+        half_open_calls: int = 1,
+    ) -> None:
+        self._inner = inner
+        self._failure_threshold = failure_threshold
+        self._recovery_timeout = recovery_timeout
+        self._half_open_calls = half_open_calls
+        self._state = "CLOSED"
+        self._failure_count = 0
+        self._last_failure = 0.0
+        self._half_open_inflight = 0
+        self._lock = asyncio.Lock()
+
+    @property
+    def state(self) -> str:
+        if self._state == "OPEN":
+            if time.monotonic() - self._last_failure > self._recovery_timeout:
+                self._state = "HALF_OPEN"
+                self._half_open_inflight = 0
+        return self._state
+
+    async def rerank(
+        self,
+        query: str,
+        candidates: list[dict[str, Any]],
+        *,
+        top_k: int = 10,
+    ) -> list[RerankHit]:
+        st = self.state
+        if st == "OPEN":
+            logger.warning(f"reranker circuit OPEN — bypassing rerank for {len(candidates)} candidates")
+            return _fallback_hits(candidates, top_k)
+        if st == "HALF_OPEN":
+            async with self._lock:
+                if self._half_open_inflight >= self._half_open_calls:
+                    return _fallback_hits(candidates, top_k)
+                self._half_open_inflight += 1
+
+        try:
+            result = await self._inner.rerank(query, candidates, top_k=top_k)
+        except Exception as exc:
+            async with self._lock:
+                self._failure_count += 1
+                self._last_failure = time.monotonic()
+                if self._state == "HALF_OPEN":
+                    self._state = "OPEN"
+                elif self._failure_count >= self._failure_threshold:
+                    self._state = "OPEN"
+                    logger.warning(f"reranker circuit OPEN after {self._failure_count} failures: {exc}")
+            return _fallback_hits(candidates, top_k)
+
+        async with self._lock:
+            if self._state == "HALF_OPEN":
+                self._state = "CLOSED"
+                self._failure_count = 0
+                logger.info("reranker circuit CLOSED (recovered)")
+            else:
+                self._failure_count = max(0, self._failure_count - 1)
+        return result
+
+
+def _fallback_hits(candidates: list[dict[str, Any]], top_k: int) -> list[RerankHit]:
+    return [
+        RerankHit(
+            chunk_id=c.get("chunk_id", ""),
+            content=c.get("content", ""),
+            metadata=c.get("metadata", {}),
+            final_score=c.get("rrf_score", c.get("dense_score", 0.0)),
+            dense_score=c.get("dense_score"),
+            sparse_score=c.get("sparse_score"),
+            rrf_score=c.get("rrf_score"),
+            file_id=c.get("file_id"),
+        )
+        for c in candidates[:top_k]
+    ]
+
+
 _reranker_backends: dict[str, RerankerPort] = {}
+_reranker_circuits: dict[str, _RerankCircuitWrapper] = {}
 
 
 def _create_reranker_backend(name: str) -> RerankerPort:
@@ -248,10 +332,27 @@ def get_reranker_backend(backend_name: str | None = None) -> RerankerPort:
     name = backend_name or getattr(s, "knowledge_reranker_backend", "bge_local") or "bge_local"
 
     if name not in _reranker_backends:
-        _reranker_backends[name] = _create_reranker_backend(name)
+        backend = _create_reranker_backend(name)
+        if isinstance(backend, FallbackReranker):
+            _reranker_backends[name] = backend
+        else:
+            _reranker_backends[name] = _RerankCircuitWrapper(backend)
+            _reranker_circuits[name] = _reranker_backends[name]  # type: ignore[assignment]
     return _reranker_backends[name]
 
 
 def invalidate_reranker_backends() -> None:
-    global _reranker_backends
+    global _reranker_backends, _reranker_circuits
     _reranker_backends = {}
+    _reranker_circuits = {}
+
+
+def reranker_circuit_states() -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for name, wrapper in _reranker_circuits.items():
+        out[name] = {
+            "state": wrapper.state,
+            "failure_count": wrapper._failure_count,
+            "last_failure_ts": wrapper._last_failure or None,
+        }
+    return out

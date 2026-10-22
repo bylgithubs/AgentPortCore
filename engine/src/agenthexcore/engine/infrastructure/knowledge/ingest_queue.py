@@ -361,6 +361,7 @@ async def _run_task(task: IngestTask) -> None:
                     chunking_strategy=task.chunking_strategy,
                     parent_id=task.parent_id,
                     progress_callback=lambda p: _persist_status(task.id, progress_percent=p),
+                    per_chunk_callback=lambda c: _persist_status(task.id, chunks_written=c),
                 )
 
                 if result.error:

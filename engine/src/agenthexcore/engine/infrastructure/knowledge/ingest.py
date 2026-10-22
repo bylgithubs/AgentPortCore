@@ -197,6 +197,7 @@ class FileIngestor:
         extra_metadata: dict[str, Any] | None = None,
         parent_id: str | None = None,
         progress_callback: Callable[[int], Awaitable[Any]] | None = None,
+        per_chunk_callback: Callable[[int], Awaitable[Any]] | None = None,
     ) -> IngestResult:
         from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
 
@@ -339,7 +340,7 @@ class FileIngestor:
                 if progress_callback:
                     await progress_callback(60)
 
-                written_chunk_ids = await kb_adapter.add_chunks(kb_id=kb_id, chunks=chunk_inputs, uid=uid)
+                written_chunk_ids = await kb_adapter.add_chunks(kb_id=kb_id, chunks=chunk_inputs, uid=uid, per_chunk_callback=per_chunk_callback)
                 result.chunks_written = len(written_chunk_ids)
                 result.file_status = "indexed"
                 result.extra_metadata = {
@@ -436,6 +437,7 @@ class FileIngestor:
                                         kb_id=kb_id,
                                         chunks=mm_extra_chunks,
                                         uid=uid,
+                                        per_chunk_callback=per_chunk_callback,
                                     )
                                     result.chunks_written = (result.chunks_written or 0) + len(mm_written)
                                     result.extra_metadata["multimodal"]["chunks_added"] = len(mm_written)

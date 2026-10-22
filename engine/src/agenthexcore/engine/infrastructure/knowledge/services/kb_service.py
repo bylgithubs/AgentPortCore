@@ -210,6 +210,13 @@ class KnowledgeBaseService:
         except Exception:
             pass
 
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.graph.service import purge_graph_for_kb
+
+            await purge_graph_for_kb(kb_id=kb_id, uid=uid)
+        except Exception as exc:
+            logger.warning(f"purge graph for kb {kb_id} failed: {exc}")
+
     async def get_stats(self, *, uid: str) -> dict[str, int]:
 
         async with db_manager.read_session(uid=uid) as db:

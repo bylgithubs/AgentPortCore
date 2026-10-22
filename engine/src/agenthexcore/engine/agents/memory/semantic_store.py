@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,9 +26,104 @@ class SemanticMemoryEntry:
             self.created_at = datetime.now(UTC).isoformat()
 
 
+def _pg_persist_enabled() -> bool:
+    try:
+        from agenthexcore.engine.config.settings import get_settings
+
+        return bool(getattr(get_settings(), "memory_pg_persist", False))
+    except Exception:
+        return False
+
+
+def _pg_embedding_dim() -> int:
+    try:
+        from agenthexcore.engine.config.settings import get_settings
+
+        return int(getattr(get_settings(), "memory_pg_embedding_dim", 384))
+    except Exception:
+        return 384
+
+
+async def _persist_to_pg(entry: SemanticMemoryEntry, embedding: list[float] | None, uid: str | None) -> None:
+    try:
+        from agenthexcore.engine.infrastructure.postgres.database import get_database
+        from agenthexcore.engine.infrastructure.postgres.models import AgentMemoryEntry
+
+        db = get_database()
+        async with db.session(uid=uid) as session:
+            pg_entry = AgentMemoryEntry(
+                id=entry.id,
+                uid=uid or "default",
+                content=entry.content,
+                source=entry.source,
+                kind="semantic",
+                confidence=entry.confidence,
+                tags=entry.tags,
+                extra_metadata=entry.extra_metadata,
+                embedding=embedding,
+                access_count=entry.access_count,
+                accessed_at=datetime.fromisoformat(entry.accessed_at) if entry.accessed_at else None,
+                created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
+            )
+            session.merge(pg_entry)
+            await session.commit()
+    except Exception as exc:
+        logger.debug(f"semantic memory persist to pg failed: {exc}")
+
+
+async def _seed_from_pg(store: SemanticMemoryStore, uid: str | None) -> int:
+    try:
+        from sqlalchemy import select
+
+        from agenthexcore.engine.infrastructure.postgres.database import get_database
+        from agenthexcore.engine.infrastructure.postgres.models import AgentMemoryEntry
+
+        db = get_database()
+        count = 0
+        async with db.read_session(uid=uid) as session:
+            result = await session.execute(
+                select(AgentMemoryEntry).where(AgentMemoryEntry.kind == "semantic")
+            )
+            for row in result.scalars().all():
+                if row.id in store._entries:
+                    continue
+                created = row.created_at.isoformat() if row.created_at else ""
+                accessed = row.accessed_at.isoformat() if row.accessed_at else ""
+                store._entries[row.id] = SemanticMemoryEntry(
+                    id=row.id,
+                    content=row.content,
+                    source=row.source,
+                    confidence=float(row.confidence or 0.5),
+                    tags=list(row.tags or []),
+                    extra_metadata=dict(row.extra_metadata or {}),
+                    created_at=created,
+                    accessed_at=accessed,
+                    access_count=int(row.access_count or 0),
+                )
+                count += 1
+        logger.info(f"seeded {count} semantic memory entries from postgres")
+        return count
+    except Exception as exc:
+        logger.debug(f"semantic memory seed from pg failed: {exc}")
+        return 0
+
+
 class SemanticMemoryStore:
-    def __init__(self) -> None:
+    def __init__(self, *, uid: str | None = None, seed: bool | None = None) -> None:
         self._entries: dict[str, SemanticMemoryEntry] = {}
+        self._uid = uid or "default"
+        if seed is None:
+            try:
+                from agenthexcore.engine.config.settings import get_settings
+
+                seed = bool(getattr(get_settings(), "memory_pg_seed_on_startup", True)) and _pg_persist_enabled()
+            except Exception:
+                seed = False
+        if seed and _pg_persist_enabled():
+            try:
+                asyncio.create_task(_seed_from_pg(self, self._uid))
+            except Exception:
+                pass
 
     async def store(
         self,
@@ -57,6 +153,23 @@ class SemanticMemoryStore:
             extra_metadata=extra_metadata or {},
         )
         self._entries[entry_id] = entry
+
+        _embedding: list[float] | None = None
+        if _pg_persist_enabled():
+            try:
+                from agenthexcore.engine.application.deps import embeddings
+
+                embs = await embeddings.embed([content[:2000]])
+                _embedding = [float(v) for v in (embs[0] if embs else [])]
+                if _embedding and len(_embedding) != _pg_embedding_dim():
+                    _embedding = None
+            except Exception:
+                _embedding = None
+            try:
+                asyncio.create_task(_persist_to_pg(entry, _embedding, self._uid))
+            except Exception:
+                pass
+
         logger.info(f"semantic memory stored: {entry_id} (confidence={confidence:.2f} risk={risk.risk_level})")
         return entry_id
 

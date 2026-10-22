@@ -8,7 +8,7 @@ from typing import Any
 from agenthexcore.engine.config.settings import get_settings
 from agenthexcore.engine.domain.ports.knowledge_base import SearchResult
 from agenthexcore.engine.infrastructure.knowledge.graph.retriever import graph_retrieve
-from agenthexcore.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve
+from agenthexcore.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve, multi_backend_dense_retrieve
 from agenthexcore.engine.infrastructure.knowledge.retrieval.rrf_fusion import rrf_fuse
 from agenthexcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import sparse_retrieve
 from agenthexcore.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
@@ -109,6 +109,8 @@ async def _parallel_recall(
     embedding_model: str,
     embedding_dim: int,
     kb_embedding_models: dict[str, str] | None = None,
+    extra_backends: list[dict[str, Any]] | None = None,
+    multi_backend_rrf_k: int = 60,
 ) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
     s = get_settings()
     tasks: list[asyncio.Task[Any]] = []
@@ -120,7 +122,7 @@ async def _parallel_recall(
                     "dense",
                     _circuit_call(
                         "dense",
-                        lambda: dense_retrieve(
+                        lambda: multi_backend_dense_retrieve(
                             kb_ids,
                             query,
                             uid=uid,
@@ -129,6 +131,8 @@ async def _parallel_recall(
                             embedding_model=embedding_model,
                             embedding_dim=embedding_dim,
                             kb_embedding_models=kb_embedding_models,
+                            extra_backends=extra_backends,
+                            rrf_k=multi_backend_rrf_k,
                         ),
                     ),
                 )
@@ -287,9 +291,102 @@ def _normalize_final_scores(results: list[SearchResult]) -> list[SearchResult]:
             out.append(r)
             continue
         new_score = 1.0 if span < 1e-09 else round((r.final_score - min_s) / span, 4)
-        r.final_score = new_score
-        out.append(r)
+        normalized = SearchResult(
+            chunk_id=r.chunk_id,
+            content=r.content,
+            kb_id=r.kb_id,
+            uid=r.uid,
+            file_id=r.file_id,
+            metadata=dict(r.metadata) if r.metadata else {},
+            dense_score=r.dense_score,
+            sparse_score=r.sparse_score,
+            graph_score=r.graph_score,
+            trgm_score=r.trgm_score,
+            rrf_score=r.rrf_score,
+            final_score=new_score,
+            source=r.source,
+        )
+        out.append(normalized)
     return out
+
+
+def _annotate_provenance(
+    results: list[SearchResult],
+    *,
+    strategy: str,
+    original_query: str,
+    crag_resolved_query: str | None = None,
+    crag_strategy: str | None = None,
+    crag_entities: list[str] | None = None,
+    expansion_applied: bool = False,
+    hyde_applied: bool = False,
+    use_vector: bool = True,
+    use_bm25: bool = True,
+    use_graph: bool = False,
+    use_trgm: bool = True,
+) -> list[SearchResult]:
+    retrieval_strategies: list[str] = []
+    if use_vector:
+        retrieval_strategies.append("dense")
+    if use_bm25:
+        retrieval_strategies.append("sparse")
+    if use_graph:
+        retrieval_strategies.append("graph")
+    if use_trgm:
+        retrieval_strategies.append("trigram")
+    if hyde_applied:
+        retrieval_strategies.append("hyde")
+    if expansion_applied:
+        retrieval_strategies.append("query_expansion")
+    if crag_resolved_query:
+        retrieval_strategies.append("crag")
+
+    provenance_payload: dict[str, Any] = {
+        "retrieval_strategies": retrieval_strategies,
+        "final_strategy": strategy,
+        "score_breakdown": {
+            "dense": use_vector,
+            "sparse": use_bm25,
+            "graph": use_graph,
+            "trigram": use_trgm,
+            "hyde": hyde_applied,
+            "query_expansion": expansion_applied,
+            "crag": crag_resolved_query is not None,
+        },
+        "resolved_query": crag_resolved_query or original_query,
+        "original_query": original_query,
+    }
+    if crag_strategy:
+        provenance_payload["crag_strategy"] = crag_strategy
+    if crag_entities:
+        provenance_payload["crag_entities"] = crag_entities
+
+    annotated: list[SearchResult] = []
+    for idx, r in enumerate(results):
+        citation = f"[{idx + 1}]"
+        enriched_metadata = dict(r.metadata) if r.metadata else {}
+        enriched_metadata["_citation"] = citation
+        enriched_metadata["_provenance"] = provenance_payload
+
+        annotated.append(
+            SearchResult(
+                chunk_id=r.chunk_id,
+                content=r.content,
+                kb_id=r.kb_id,
+                uid=r.uid,
+                file_id=r.file_id,
+                metadata=enriched_metadata,
+                dense_score=r.dense_score,
+                sparse_score=r.sparse_score,
+                graph_score=r.graph_score,
+                trgm_score=r.trgm_score,
+                rrf_score=r.rrf_score,
+                final_score=r.final_score,
+                source=r.source,
+            )
+        )
+
+    return annotated
 
 
 def _apply_temporal_authority_rerank(results: list[SearchResult]) -> list[SearchResult]:
@@ -455,6 +552,7 @@ async def hybrid_search(
     vector_weight: float | None = None,
     rrf_k: int | None = None,
     filters: dict[str, Any] | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
 ) -> list[SearchResult]:
     from agenthexcore.engine.infrastructure.knowledge.cache import (
         cache_enabled,
@@ -467,22 +565,43 @@ async def hybrid_search(
 
     kb_has_parent_child = False
     kb_embedding_models: dict[str, str] = {}
+    all_extra_backends: list[dict[str, Any]] = []
+    multi_backend_rrf_k = 60
     try:
         from agenthexcore.engine.infrastructure.postgres.database import db_manager
         from agenthexcore.engine.infrastructure.postgres.models import KnowledgeBase as _KB
 
         async with db_manager.read_session(uid=uid) as _db:
             _result = await _db.execute(
-                select(_KB.chunking_strategy, _KB.embedding_model, _KB.id).where(
+                select(
+                    _KB.chunking_strategy,
+                    _KB.embedding_model,
+                    _KB.embedding_backends,
+                    _KB.multi_backend_rrf_k,
+                    _KB.id,
+                ).where(
                     _KB.id.in_(kb_ids), _KB.uid == uid, ~_KB.is_deleted
                 )
             )
             for row in _result.all():
-                _strategy, _emb_model, _kid = row
+                _strategy, _emb_model, _backends, _rrf_k, _kid = row
                 if _strategy == "parent_child":
                     kb_has_parent_child = True
                 if _emb_model:
                     kb_embedding_models[_kid] = _emb_model
+                    if _backends:
+                        try:
+                            if isinstance(_backends, list):
+                                all_extra_backends.extend(_backends)
+                            elif isinstance(_backends, str):
+                                import json as _json
+                                parsed = _json.loads(_backends)
+                                if isinstance(parsed, list):
+                                    all_extra_backends.extend(parsed)
+                        except Exception:
+                            pass
+                    if _rrf_k:
+                        multi_backend_rrf_k = max(multi_backend_rrf_k, int(_rrf_k))
     except Exception:
         kb_has_parent_child = False
 
@@ -504,6 +623,13 @@ async def hybrid_search(
     sorted_kb_ids = sorted(kb_ids)
     _kb_tag = sorted_kb_ids[0] if len(sorted_kb_ids) == 1 else ",".join(sorted_kb_ids[:2])
     _primary_kb = sorted_kb_ids[0] if len(sorted_kb_ids) == 1 else None
+    _crag_tag = ""
+    if chat_history:
+        import hashlib as _hl
+        import json as _j
+        _crag_tag = _hl.sha256(
+            _j.dumps(chat_history, sort_keys=True, default=str).encode()
+        ).hexdigest()[:12]
     cache_key = make_cache_key(
         "kb",
         _kb_tag,
@@ -512,6 +638,7 @@ async def hybrid_search(
         resolved_strategy,
         top_k,
         str(filters or {}),
+        _crag_tag,
         kb_id=_primary_kb,
     )
 
@@ -537,6 +664,12 @@ async def hybrid_search(
     dense_top_k = settings.knowledge_dense_recall_top_k
     sparse_top_k = settings.knowledge_sparse_recall_top_k
     rerank_top_k = settings.knowledge_rerank_top_k
+    if getattr(settings, "knowledge_rerank_adaptive_enabled", False):
+        min_rerank = int(getattr(settings, "knowledge_rerank_adaptive_min", 10))
+        max_rerank = int(getattr(settings, "knowledge_rerank_adaptive_max", 60))
+        base = settings.knowledge_dense_recall_top_k + settings.knowledge_sparse_recall_top_k
+        target = min(max_rerank, max(min_rerank, int(base * 0.25)))
+        rerank_top_k = max(rerank_top_k, target)
 
     resolved_bm25_w = bm25_weight if bm25_weight is not None else settings.knowledge_bm25_weight
     resolved_vector_w = vector_weight if vector_weight is not None else settings.knowledge_vector_weight
@@ -589,9 +722,89 @@ async def hybrid_search(
     use_graph = resolved_strategy in ("graph", "hybrid_graph")
     use_trgm = resolved_strategy in ("hybrid", "hybrid_rerank", "hybrid_graph")
 
+    _expanded_queries: list[str] = [query]
+    _hyde_document: str | None = None
+    _expansion_applied = False
+    _crag_resolved_query: str | None = None
+    _crag_strategy: str | None = None
+    _crag_entities: list[str] = []
+
+    if settings.knowledge_crag_enabled and chat_history:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.crag import (
+                ChatTurn,
+                build_augmented_query,
+            )
+
+            _turns = [
+                ChatTurn(
+                    role=str(t.get("role", "user")),
+                    content=str(t.get("content", "") or t.get("message", "")),
+                    metadata=t.get("metadata", {}) or {},
+                )
+                for t in chat_history
+                if isinstance(t, dict) and (t.get("content") or t.get("message"))
+            ]
+            if _turns:
+                _resolved = await build_augmented_query(
+                    query,
+                    _turns,
+                    max_history_turns=settings.knowledge_crag_max_history_turns,
+                    enable_llm_resolution=True,
+                    enable_history_summary=settings.knowledge_crag_history_summary_enabled,
+                )
+                if _resolved.pronouns_resolved and _resolved.resolved != query:
+                    query = _resolved.resolved
+                    _crag_resolved_query = _resolved.resolved
+                    _crag_strategy = _resolved.strategy_used
+                    _crag_entities = _resolved.entities_from_history
+                    _sla_incr(
+                        "knowledge_crag_applied",
+                        labels={
+                            "strategy": _resolved.strategy_used,
+                            "history_turns": str(len(_turns)),
+                            "entities_found": str(len(_resolved.entities_from_history)),
+                        },
+                    )
+                elif _resolved.entities_from_history:
+                    _crag_entities = _resolved.entities_from_history
+                    _crag_strategy = _resolved.strategy_used
+        except Exception as exc:
+            logger.debug(f"CRAG resolution failed: {exc}; using original query")
+
+    if settings.knowledge_query_expansion_enabled and len(query.strip()) > 12:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.query_expansion import expand_query
+
+            _expansion = await expand_query(
+                query,
+                enable_rewrites=True,
+                enable_subquestions=True,
+                enable_hyde=settings.knowledge_hyde_enabled,
+                num_rewrites=settings.knowledge_query_expansion_num_rewrites,
+                num_subquestions=settings.knowledge_query_expansion_num_subquestions,
+            )
+            _expanded_queries = _expansion.all_queries()
+            _hyde_document = _expansion.hyde_document
+            _expansion_applied = len(_expanded_queries) > 1 or _hyde_document is not None
+            _sla_incr(
+                "knowledge_query_expansion_applied",
+                labels={
+                    "rewrites": str(len(_expansion.rewrites)),
+                    "subquestions": str(len(_expansion.sub_questions)),
+                    "hyde": str(bool(_hyde_document)),
+                },
+            )
+        except Exception as exc:
+            logger.debug(f"query expansion failed: {exc}; using original query")
+
+    _vector_query = _hyde_document if _hyde_document and use_vector else query
+    if not _vector_query:
+        _vector_query = query
+
     dense_hits, sparse_hits, graph_hits, trgm_hits = await _parallel_recall(
          kb_ids=kb_ids,
-         query=query,
+         query=_vector_query,
          uid=uid,
          use_vector=use_vector,
          use_bm25=use_bm25,
@@ -603,6 +816,8 @@ async def hybrid_search(
          embedding_model=resolved_embedding_model,
          embedding_dim=resolved_embedding_dim,
          kb_embedding_models=kb_embedding_models if kb_embedding_models else None,
+         extra_backends=all_extra_backends if all_extra_backends else None,
+         multi_backend_rrf_k=multi_backend_rrf_k,
      )
 
     if resolved_strategy == "vector":
@@ -751,7 +966,92 @@ async def hybrid_search(
     final_results = _apply_temporal_authority_rerank(final_results)
     if kb_has_parent_child:
         final_results = await _resolve_parent_chunks(final_results, uid=uid)
+
+    if settings.knowledge_sentence_window_enabled and final_results:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.contextual_rag import (
+                SentenceWindowConfig,
+                build_sentence_windows,
+            )
+
+            _sw_config = SentenceWindowConfig(
+                sentences_before=settings.knowledge_sentence_window_before,
+                sentences_after=settings.knowledge_sentence_window_after,
+            )
+            _before_sw = len(final_results)
+            final_results = build_sentence_windows(final_results, _sw_config)
+            _sla_incr(
+                "knowledge_sentence_window_applied",
+                labels={"input": str(_before_sw), "output": str(len(final_results))},
+            )
+        except Exception as exc:
+            logger.debug(f"sentence-window expansion failed: {exc}")
+
+    if settings.knowledge_auto_merge_enabled and len(final_results) >= 3:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.contextual_rag import (
+                AutoMergingConfig,
+                auto_merge_results,
+            )
+
+            _am_config = AutoMergingConfig(
+                group_by=settings.knowledge_auto_merge_group_by,
+                max_groups=settings.knowledge_auto_merge_max_groups,
+            )
+            _before_am = len(final_results)
+            final_results, _merged = auto_merge_results(final_results, _am_config)
+            if _merged:
+                _sla_incr(
+                    "knowledge_auto_merge_applied",
+                    labels={
+                        "input": str(_before_am),
+                        "output": str(len(final_results)),
+                        "groups_merged": str(len(_merged)),
+                    },
+                )
+        except Exception as exc:
+            logger.debug(f"auto-merge failed: {exc}")
+
     final_results = _normalize_final_scores(final_results)
+
+    if settings.knowledge_context_compaction_enabled and len(final_results) >= 2:
+        try:
+            from agenthexcore.engine.infrastructure.knowledge.retrieval.context_compaction import (
+                compact_context,
+            )
+
+            _before_cc = len(final_results)
+            final_results, _cc_stats = compact_context(
+                final_results,
+                max_sentences_per_chunk=settings.knowledge_context_compaction_max_sentences,
+                max_chars_per_chunk=settings.knowledge_context_compaction_max_chars,
+                deduplicate=True,
+            )
+            _sla_incr(
+                "knowledge_context_compaction_applied",
+                labels={
+                    "before": str(_before_cc),
+                    "after": str(len(final_results)),
+                    "ratio": str(_cc_stats.get("total_compression_ratio", 1.0)),
+                },
+            )
+        except Exception as exc:
+            logger.debug(f"context-compaction failed: {exc}")
+
+    final_results = _annotate_provenance(
+        final_results,
+        strategy=resolved_strategy,
+        original_query=query,
+        crag_resolved_query=_crag_resolved_query,
+        crag_strategy=_crag_strategy,
+        crag_entities=_crag_entities,
+        expansion_applied=_expansion_applied,
+        hyde_applied=_hyde_document is not None,
+        use_vector=use_vector,
+        use_bm25=use_bm25,
+        use_graph=use_graph,
+        use_trgm=use_trgm,
+    )
 
     if _kb_span is not None:
         try:

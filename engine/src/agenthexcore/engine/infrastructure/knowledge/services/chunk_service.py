@@ -29,6 +29,7 @@ class KnowledgeChunkService:
         chunks: list[ChunkInput],
         *,
         uid: str,
+        per_chunk_callback: Any | None = None,
     ) -> list[str]:
         from agenthexcore.engine.infrastructure.embeddings.service import get_embeddings
         from agenthexcore.engine.infrastructure.knowledge.cache import invalidate_kb_cache
@@ -91,6 +92,12 @@ class KnowledgeChunkService:
                 chunk_ids.append(new_id)
                 if file_id_val:
                     file_totals[file_id_val] = file_totals.get(file_id_val, 0) + 1
+                if per_chunk_callback is not None and len(chunk_ids) % 25 == 0:
+                    try:
+                        await per_chunk_callback(len(chunk_ids))
+                        await db.flush()
+                    except Exception:
+                        pass
 
             if kb_ref is not None:
                 kb_ref.chunk_count = current_count + len(chunk_ids)

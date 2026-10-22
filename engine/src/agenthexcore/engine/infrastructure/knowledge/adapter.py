@@ -119,6 +119,7 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         top_k: int = 10,
         retrieval_strategy: RetrievalStrategy | None = None,
         filters: dict[str, Any] | None = None,
+        chat_history: list[dict[str, Any]] | None = None,
         skip_acl_check: bool = False,
     ) -> list[SearchResult]:
         from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import hybrid_search
@@ -130,6 +131,7 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
             top_k=top_k,
             strategy=retrieval_strategy or "hybrid_rerank",
             filters=filters,
+            chat_history=chat_history,
         )
 
     async def add_chunks(

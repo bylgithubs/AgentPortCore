@@ -31,6 +31,49 @@ _MIME_TO_EXT: dict[str, str] = {
     "audio/ogg": ".ogg",
 }
 
+_MAGIC_BYTES: list[tuple[bytes, str, str]] = [
+    (b"%PDF-", ".pdf", "application/pdf"),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", ".doc", "application/msword"),
+    (b"PK\x03\x04", ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    (b"PK\x05\x06", ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    (b"\xff\xd8\xff", ".jpg", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", ".png", "image/png"),
+    (b"RIFF", ".webp", "image/webp"),
+    (b"\x49\x44\x33", ".mp3", "audio/mpeg"),
+    (b"\xff\xfb", ".mp3", "audio/mpeg"),
+    (b"RIFF", ".wav", "audio/wav"),
+]
+
+
+def _detect_by_magic_bytes(file_path: str) -> tuple[str, str] | None:
+    try:
+        with open(file_path, "rb") as f:
+            head = f.read(16)
+    except Exception:
+        return None
+
+    for magic, ext, mime in _MAGIC_BYTES:
+        if head.startswith(magic):
+            return (ext, mime)
+
+    try:
+        decoded = head.decode("utf-8", errors="ignore")
+        stripped = decoded.lstrip()
+        if stripped.startswith("<"):
+            if stripped.lower().startswith("<!doctype html") or stripped.lower().startswith("<html"):
+                return (".html", "text/html")
+            return (".xml", "application/xml")
+        if stripped.startswith("{") or stripped.startswith("["):
+            return (".json", "application/json")
+        if stripped.startswith("#") or stripped.startswith("```"):
+            return (".md", "text/markdown")
+        if any(kw in stripped.lower() for kw in ["<!doctype html", "<html", "<head"]):
+            return (".html", "text/html")
+    except Exception:
+        pass
+
+    return None
+
 
 class ParserRegistry:
     _instance: ParserRegistry | None = None
@@ -116,9 +159,22 @@ class ParserRegistry:
         return None
 
     def get_by_file(self, file_path: str) -> BaseDocParser | None:
+        magic_hit = _detect_by_magic_bytes(file_path)
+        if magic_hit is not None:
+            magic_ext, _ = magic_hit
+            parser = self._parsers.get(magic_ext)
+            if parser is not None:
+                ext = os.path.splitext(file_path)[1].lower()
+                if ext != magic_ext:
+                    logger.info(
+                        f"magic-bytes detection corrected extension: {ext or '(none)'} → {magic_ext} for {os.path.basename(file_path)}"
+                    )
+                return parser
+
         parser = self.get_by_extension(file_path)
         if parser is not None:
             return parser
+
         mime, _ = mimetypes.guess_type(file_path)
         if mime:
             return self.get_by_mime(mime)

@@ -177,6 +177,17 @@ class KnowledgeSearchMultiRequest(BaseModel):
     retrieval_strategy: _RETRIEVAL_STRATEGY | None = None
     uid: str = Field(default="default-user")
     filters: dict[str, Any] | None = None
+    chat_history: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Conversational history for CRAG (multi-turn context-aware retrieval). Each entry: {'role':'user|assistant', 'content':'...'}",
+    )
+    enable_query_expansion: bool | None = Field(
+        default=None,
+        description="Override knowledge_query_expansion_enabled for this request",
+    )
+    enable_hyde: bool | None = Field(default=None)
+    enable_sentence_window: bool | None = Field(default=None)
+    enable_auto_merge: bool | None = Field(default=None)
 
 
 class KnowledgeSearchSingleRequest(BaseModel):
@@ -184,6 +195,11 @@ class KnowledgeSearchSingleRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=50)
     retrieval_strategy: _RETRIEVAL_STRATEGY | None = None
     uid: str = Field(default="default-user")
+    chat_history: list[dict[str, Any]] | None = None
+    enable_query_expansion: bool | None = None
+    enable_hyde: bool | None = None
+    enable_sentence_window: bool | None = None
+    enable_auto_merge: bool | None = None
 
 
 class SearchResultItem(BaseModel):
@@ -199,6 +215,14 @@ class SearchResultItem(BaseModel):
     rrf_score: float | None = None
     final_score: float | None = None
     source: str
+    citation_key: str | None = Field(
+        default=None,
+        description="Standard citation key for grounded answers, e.g. '[1]', '[2]', or 'KB_FILE_CHUNK'",
+    )
+    provenance: dict[str, Any] | None = Field(
+        default=None,
+        description="Rich provenance: {'retrieval_strategies': [...], 'score_breakdown': {...}, 'resolved_query': '...', 'entities': [...]}",
+    )
 
 
 class KnowledgeStatsResponse(BaseModel):

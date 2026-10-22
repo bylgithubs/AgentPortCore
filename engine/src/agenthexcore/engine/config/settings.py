@@ -219,6 +219,9 @@ class Settings(BaseSettings):
     knowledge_dense_recall_top_k: int = Field(default=100)
     knowledge_sparse_recall_top_k: int = Field(default=50)
     knowledge_rerank_top_k: int = Field(default=30)
+    knowledge_rerank_adaptive_enabled: bool = Field(default=False, description="Scale rerank candidates with total recall size")
+    knowledge_rerank_adaptive_min: int = Field(default=10)
+    knowledge_rerank_adaptive_max: int = Field(default=60)
     knowledge_default_parser: str = Field(default="auto")
     knowledge_default_chunker: Literal["recursive", "semantic", "separator", "parent_child"] = Field(
         default="recursive"
@@ -280,6 +283,33 @@ class Settings(BaseSettings):
     knowledge_sparse_retriever_enabled: bool = Field(default=True)
     knowledge_trgm_retriever_enabled: bool = Field(default=True)
     knowledge_graph_retriever_enabled: bool = Field(default=False)
+
+    knowledge_query_expansion_enabled: bool = Field(default=False, description="Enable query rewriting / HyDE / sub-question decomposition via LLM before retrieval")
+    knowledge_query_expansion_model: str | None = Field(default=None, description="LLM model override for query expansion; defaults to default_llm_model")
+    knowledge_query_expansion_num_rewrites: int = Field(default=3)
+    knowledge_query_expansion_num_subquestions: int = Field(default=2)
+    knowledge_query_expansion_cache_enabled: bool = Field(default=False, description="Cache HyDE/query-expansion results per normalized query")
+    knowledge_query_expansion_cache_ttl: int = Field(default=3600, description="HyDE/expansion cache TTL in seconds")
+    knowledge_hyde_enabled: bool = Field(default=False, description="Enable Hypothetical Document Embeddings for vector retrieval")
+
+    knowledge_sentence_window_enabled: bool = Field(default=False, description="Expand retrieved chunks with neighboring sentences (Sentence-Window Retrieval)")
+    knowledge_sentence_window_before: int = Field(default=3)
+    knowledge_sentence_window_after: int = Field(default=3)
+    knowledge_auto_merge_enabled: bool = Field(default=False, description="Auto-merge similar chunks from the same file/group after retrieval")
+    knowledge_auto_merge_group_by: str = Field(default="file_id")
+    knowledge_auto_merge_max_groups: int = Field(default=5)
+
+    knowledge_pdf_deep_parse: bool = Field(default=False, description="Enable deep PDF parsing: heading detection, table extraction, image captioning")
+    knowledge_crag_enabled: bool = Field(default=False, description="Conversational RAG: use chat history to enhance retrieval")
+    knowledge_crag_max_history_turns: int = Field(default=5)
+    knowledge_crag_history_summary_enabled: bool = Field(default=False)
+
+    knowledge_context_compaction_enabled: bool = Field(
+        default=False, description="Deduplicate + compact retrieval results into context windows"
+    )
+    knowledge_context_compaction_dedup_threshold: float = Field(default=0.85)
+    knowledge_context_compaction_max_sentences: int = Field(default=3)
+    knowledge_context_compaction_max_chars: int = Field(default=400)
 
     embeddings_backend: Literal["openai", "ollama", "dashscope"] = Field(default="dashscope")
     embeddings_fallback_chain: list[str] = Field(default_factory=lambda: ["dashscope", "openai", "ollama"])
@@ -395,6 +425,17 @@ class Settings(BaseSettings):
     memory_pre_run_boost: bool = Field(default=True)
     memory_post_run_consolidation: bool = Field(default=True)
     memory_poisoning_guard: bool = Field(default=True)
+    memory_pg_persist: bool = Field(
+        default=False,
+        description="Persist semantic/procedural memory entries to Postgres for durability across restarts",
+    )
+    memory_pg_seed_on_startup: bool = Field(
+        default=True,
+        description="Load persisted memory entries from Postgres into the in-memory store at boot",
+    )
+    memory_pg_embedding_dim: int = Field(
+        default=384, description="Vector dimension for pgvector column on memory tables"
+    )
 
     # ── Sandbox ────────────────────────────────────────────────────────
     sandbox_workspace_dir: str = Field(

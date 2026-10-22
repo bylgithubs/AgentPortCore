@@ -143,6 +143,8 @@ class KnowledgeBase(Base):
 
     embedding_model = Column(String(128), default="text-embedding-3-small")
     embedding_dim = Column(Integer, default=1536)
+    embedding_backends = Column(JSONB, nullable=True)
+    multi_backend_rrf_k = Column(Integer, nullable=True, default=60)
 
     retrieval_strategy = Column(String(32), default="hybrid_rerank")
     reranker_enabled = Column(Boolean, default=False)
@@ -666,3 +668,47 @@ class KnowledgePromptTemplate(Base):
     is_system = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class AgentMemoryEntry(Base):
+    __tablename__ = "agent_memory_entries"
+
+    id = Column(String(64), primary_key=True)
+    uid = Column(String(64), index=True, nullable=False)
+    content = Column(Text, nullable=False)
+    source = Column(String(128), nullable=False, default="auto_distilled")
+    kind = Column(String(32), nullable=False, default="semantic", index=True)
+    confidence = Column(Float, nullable=False, default=0.5)
+    tags = Column(JSONB, default=list, nullable=False)
+    extra_metadata = Column(JSONB, default=dict, nullable=False)
+    embedding = Column(Vector(384), nullable=True)
+    access_count = Column(Integer, nullable=False, default=0)
+    accessed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("ix_agent_memory_uid_kind", "uid", "kind"),
+    )
+
+
+class AgentProceduralEntry(Base):
+    __tablename__ = "agent_procedural_entries"
+
+    id = Column(String(64), primary_key=True)
+    uid = Column(String(64), index=True, nullable=False)
+    name = Column(String(256), nullable=False)
+    description = Column(Text, nullable=True)
+    dag_plan = Column(JSONB, default=dict, nullable=False)
+    success_rate = Column(Float, nullable=False, default=0.0)
+    usage_count = Column(Integer, nullable=False, default=0)
+    quality_score = Column(Float, nullable=False, default=0.5)
+    embedding = Column(Vector(384), nullable=True)
+    extra_metadata = Column(JSONB, default=dict, nullable=False)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("ix_agent_procedural_uid", "uid"),
+    )

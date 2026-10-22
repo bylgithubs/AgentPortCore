@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -26,7 +27,98 @@ class ProceduralMemoryEntry:
             self.created_at = datetime.now(UTC).isoformat()
 
 
+def _pg_persist_enabled() -> bool:
+    try:
+        from agenthexcore.engine.config.settings import get_settings
+
+        return bool(getattr(get_settings(), "memory_pg_persist", False))
+    except Exception:
+        return False
+
+
+async def _persist_to_pg(entry: ProceduralMemoryEntry, uid: str | None) -> None:
+    try:
+        from agenthexcore.engine.infrastructure.postgres.database import get_database
+        from agenthexcore.engine.infrastructure.postgres.models import AgentProceduralEntry
+
+        db = get_database()
+        async with db.session(uid=uid) as session:
+            pg_entry = AgentProceduralEntry(
+                id=entry.id,
+                uid=uid or "default",
+                name=entry.name,
+                description=entry.description,
+                dag_plan={
+                    "steps": entry.steps,
+                    "tools_used": entry.tools_used,
+                },
+                success_rate=float(entry.success_count),
+                usage_count=int(entry.success_count),
+                quality_score=float(entry.avg_quality),
+                extra_metadata=entry.extra_metadata,
+                last_used_at=datetime.fromisoformat(entry.last_used_at) if entry.last_used_at else None,
+                created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
+            )
+            session.merge(pg_entry)
+            await session.commit()
+    except Exception as exc:
+        logger.debug(f"procedural memory persist to pg failed: {exc}")
+
+
+async def _seed_from_pg(store: ProceduralMemoryStore, uid: str | None) -> int:
+    try:
+        from sqlalchemy import select
+
+        from agenthexcore.engine.infrastructure.postgres.database import get_database
+        from agenthexcore.engine.infrastructure.postgres.models import AgentProceduralEntry
+
+        db = get_database()
+        count = 0
+        async with db.read_session(uid=uid) as session:
+            result = await session.execute(select(AgentProceduralEntry))
+            for row in result.scalars().all():
+                if row.id in store._entries:
+                    continue
+                dag = dict(row.dag_plan or {})
+                created = row.created_at.isoformat() if row.created_at else ""
+                last_used = row.last_used_at.isoformat() if row.last_used_at else ""
+                store._entries[row.id] = ProceduralMemoryEntry(
+                    id=row.id,
+                    name=row.name,
+                    description=row.description or "",
+                    steps=list(dag.get("steps", [])),
+                    tools_used=list(dag.get("tools_used", [])),
+                    success_count=int(row.usage_count or 0),
+                    avg_quality=float(row.quality_score or 0.0),
+                    extra_metadata=dict(row.extra_metadata or {}),
+                    created_at=created,
+                    last_used_at=last_used,
+                )
+                count += 1
+        logger.info(f"seeded {count} procedural memory entries from postgres")
+        return count
+    except Exception as exc:
+        logger.debug(f"procedural memory seed from pg failed: {exc}")
+        return 0
+
+
 class ProceduralMemoryStore:
+    def __init__(self, *, uid: str | None = None, seed: bool | None = None) -> None:
+        self._entries: dict[str, ProceduralMemoryEntry] = {}
+        self._uid = uid or "default"
+        if seed is None:
+            try:
+                from agenthexcore.engine.config.settings import get_settings
+
+                seed = bool(getattr(get_settings(), "memory_pg_seed_on_startup", True)) and _pg_persist_enabled()
+            except Exception:
+                seed = False
+        if seed and _pg_persist_enabled():
+            try:
+                asyncio.create_task(_seed_from_pg(self, self._uid))
+            except Exception:
+                pass
+
     async def store(
         self,
         name: str,
@@ -44,6 +136,11 @@ class ProceduralMemoryStore:
             total = existing.success_count
             existing.avg_quality = (existing.avg_quality * (total - 1) + quality_score) / total
             existing.last_used_at = datetime.now(UTC).isoformat()
+            if _pg_persist_enabled():
+                try:
+                    asyncio.create_task(_persist_to_pg(existing, self._uid))
+                except Exception:
+                    pass
             return existing.id
 
         entry = ProceduralMemoryEntry(
@@ -57,6 +154,11 @@ class ProceduralMemoryStore:
             extra_metadata=extra_metadata or {},
         )
         self._entries[entry_id] = entry
+        if _pg_persist_enabled():
+            try:
+                asyncio.create_task(_persist_to_pg(entry, self._uid))
+            except Exception:
+                pass
         logger.info(f"procedural memory stored: {name} (quality={quality_score:.2f})")
         return entry_id
 

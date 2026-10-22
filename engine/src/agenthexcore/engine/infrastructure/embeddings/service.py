@@ -9,6 +9,15 @@ from agenthexcore.engine.infrastructure.embeddings.cache import get_embeddings_c
 logger = logging.getLogger(__name__)
 
 
+def _current_backend_name() -> str:
+    try:
+        from agenthexcore.engine.config.settings import get_settings
+
+        return getattr(get_settings(), "embeddings_backend", "default") or "default"
+    except Exception:
+        return "default"
+
+
 def _build_fallback_chain() -> list:
     from agenthexcore.engine.config.settings import get_settings
 
@@ -35,9 +44,10 @@ async def get_embeddings(
     use_cache: bool = True,
 ) -> list[list[float]]:
     cache = get_embeddings_cache()
+    backend_name = _current_backend_name()
 
     if use_cache:
-        cache_key = cache.make_key(model, texts)
+        cache_key = cache.make_key(model, texts, backend=backend_name)
         cached = await cache.get(cache_key)
         if cached is not None and isinstance(cached, list) and cached and isinstance(cached[0], list):
             return cached
@@ -52,7 +62,7 @@ async def get_embeddings(
             result = await backend.embed(texts, model=model)
             if use_cache and result:
                 try:
-                    cache_key = cache.make_key(model, texts)
+                    cache_key = cache.make_key(model, texts, backend=backend_name)
                     await cache.put(cache_key, result)
                 except Exception:
                     pass

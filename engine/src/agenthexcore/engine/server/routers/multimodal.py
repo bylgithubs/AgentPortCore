@@ -247,4 +247,36 @@ async def delete_object(key: str):
     if not exists:
         raise HTTPException(status_code=404, detail="object not found")
     await store.delete(key)
-    return {"deleted": key}
+
+
+@router.get("/healthz")
+async def multimodal_healthz() -> dict:
+    results: dict[str, Any] = {}
+    overall = "ok"
+
+    try:
+        from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+        provider = get_multimodal_provider()
+        states = provider.circuit_states()
+        for name, info in states.items():
+            results[name] = {
+                "state": info["state"],
+                "failure_count": info["failure_count"],
+                "last_failure_ts": info["last_failure_ts"],
+            }
+            if info["state"] == "OPEN":
+                overall = "degraded"
+    except Exception:
+        pass
+
+    try:
+        from agenthexcore.engine.infrastructure.multimodal.storage import get_multimodal_store
+
+        store = get_multimodal_store()
+        results["storage"] = {"type": type(store).__name__, "reachable": True}
+    except Exception as exc:
+        overall = "degraded"
+        results["storage"] = {"reachable": False, "error": str(exc)[:200]}
+
+    return {"status": overall, "endpoints": results}

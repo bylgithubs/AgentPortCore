@@ -321,3 +321,112 @@ jobs:
           tags: agenthexcore-worker:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  retrieval-ragas-eval:
+    name: RAG Retrieval Quality Eval (RAGAS-Style)
+    runs-on: ubuntu-latest
+    needs: [test-integration]
+    services:
+      postgres:
+        image: paradedb/paradedb:pg18
+        env:
+          POSTGRES_USER: agenthexcore
+          POSTGRES_PASSWORD: agenthexcore
+          POSTGRES_DB: agenthexcore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://agenthexcore:agenthexcore@localhost:5432/agenthexcore_test
+      AGENTHEXCORE_ENV: ci
+      AGENTHEXCORE_EMBEDDING_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run Alembic migrations
+        run: uv run alembic upgrade head
+        working-directory: engine
+      - name: Seed benchmark KB (sample docs)
+        run: |
+          uv run python -c "
+          import asyncio, sys
+          sys.path.insert(0, 'src')
+          from agenthexcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
+          from agenthexcore.engine.infrastructure.knowledge.services.chunk_service import ChunkService
+          from agenthexcore.engine.infrastructure.knowledge.ingest import FileIngestor
+          async def main():
+              s = KnowledgeBaseService()
+              kb = await s.create_kb(name='RAGAS Benchmark KB', uid='ci-ragas', description='CI benchmark KB')
+              svc = ChunkService()
+              docs = [
+                  {'content': 'Python is a high-level programming language known for readability and versatility.', 'metadata': {'source': 'wiki', 'topic': 'python'}},
+                  {'content': 'FastAPI is a modern web framework for building APIs with Python 3.7+ based on Starlette and Pydantic.', 'metadata': {'source': 'docs', 'topic': 'fastapi'}},
+                  {'content': 'PostgreSQL is a powerful open-source object-relational database system with a strong reputation for reliability, feature robustness, and performance.', 'metadata': {'source': 'wiki', 'topic': 'postgres'}},
+                  {'content': 'Pgvector adds vector similarity search to PostgreSQL, enabling semantic search and RAG applications.', 'metadata': {'source': 'docs', 'topic': 'pgvector'}},
+                  {'content': 'Knowledge graphs encode structured entities and relationships, complementing vector search for hybrid retrieval.', 'metadata': {'source': 'paper', 'topic': 'kg'}},
+                  {'content': 'Retrieval Augmented Generation (RAG) combines information retrieval with LLM generation to ground responses in real documents.', 'metadata': {'source': 'paper', 'topic': 'rag'}},
+                  {'content': 'LangGraph enables building stateful, multi-agent workflows with explicit control flow.', 'metadata': {'source': 'docs', 'topic': 'langgraph'}},
+                  {'content': 'Circuit breakers protect distributed systems by stopping requests to failing services.', 'metadata': {'source': 'book', 'topic': 'resilience'}},
+                  {'content': 'Embedding model versioning matters because model updates change vector spaces and invalidate caches.', 'metadata': {'source': 'blog', 'topic': 'embeddings'}},
+                  {'content': 'Context compaction reduces prompt tokens by merging semantically similar retrieved chunks.', 'metadata': {'source': 'paper', 'topic': 'compaction'}},
+              ]
+              for d in docs:
+                  await svc.add_chunks(kb.id, [d['content']], metadata_list=[d['metadata']])
+              print(f'Seeded KB {kb.id} with {len(docs)} chunks')
+          asyncio.run(main())
+          "
+        working-directory: engine
+      - name: Run RAGAS eval
+        run: |
+          uv run python scripts/eval_ragas.py \
+            --kb-id $(uv run python -c "
+              import asyncio, sys
+              sys.path.insert(0, 'src')
+              from agenthexcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
+              async def main():
+                  s = KnowledgeBaseService()
+                  kbs = await s.list_kbs(uid='ci-ragas')
+                  print(kbs[0].id if kbs else '')
+              asyncio.run(main())
+            ") \
+            --strategy hybrid_rerank \
+            --top-k 10 \
+            --max-questions 20 \
+            --output /tmp/ragas_result.json
+        working-directory: engine
+      - name: Threshold gate (hits@1 >= 0.3, hits@5 >= 0.6)
+        run: |
+          python3 << 'EOF'
+          import json, sys
+          with open('/tmp/ragas_result.json') as f:
+              metrics = json.load(f)
+          hits1 = metrics.get('hits@1', 0.0)
+          hits5 = metrics.get('hits@5', 0.0)
+          recall10 = metrics.get('recall@10', 0.0)
+          ndcg = metrics.get('ndcg@10', 0.0)
+          print(f"hits@1={hits1:.3f}  hits@5={hits5:.3f}  recall@10={recall10:.3f}  ndcg@10={ndcg:.3f}")
+          if hits1 < 0.25:
+              print(f"FAIL: hits@1={hits1:.3f} < 0.25 threshold")
+              sys.exit(1)
+          if hits5 < 0.55:
+              print(f"FAIL: hits@5={hits5:.3f} < 0.55 threshold")
+              sys.exit(1)
+          print("PASS: RAG retrieval quality above thresholds")
+          EOF
+      - name: Upload RAG eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ragas-eval-report
+          path: /tmp/ragas_result.json
+

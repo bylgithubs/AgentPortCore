@@ -6,7 +6,7 @@ from typing import Any, Protocol, runtime_checkable
 
 @runtime_checkable
 class EmbeddingsCachePort(Protocol):
-    def make_key(self, model: str, texts: list[str]) -> str: ...
+    def make_key(self, model: str, texts: list[str], *, backend: str = "default", model_version: str = "") -> str: ...
 
     async def get(self, key: str) -> list[float] | None: ...
 
@@ -17,9 +17,10 @@ class InMemoryEmbeddingsCache:
     def __init__(self) -> None:
         self._store: dict[str, list[float]] = {}
 
-    def make_key(self, model: str, texts: list[str]) -> str:
+    def make_key(self, model: str, texts: list[str], *, backend: str = "default", model_version: str = "") -> str:
         h = hashlib.md5("|".join(texts).encode()).hexdigest()[:16]
-        return f"{model}:{h}"
+        sig = model_version or _model_signature(model)
+        return f"{backend}:{model}:{sig}:{h}"
 
     async def get(self, key: str) -> list[float] | None:
         return self._store.get(key)
@@ -33,9 +34,10 @@ class RedisEmbeddingsCache:
         self._redis = redis_client
         self._default_ttl = default_ttl
 
-    def make_key(self, model: str, texts: list[str]) -> str:
+    def make_key(self, model: str, texts: list[str], *, backend: str = "default", model_version: str = "") -> str:
         h = hashlib.md5("|".join(texts).encode()).hexdigest()[:16]
-        return f"emb:{model}:{h}"
+        sig = model_version or _model_signature(model)
+        return f"emb:{backend}:{model}:{sig}:{h}"
 
     async def get(self, key: str) -> list[float] | None:
         if self._redis is None:
@@ -59,6 +61,20 @@ class RedisEmbeddingsCache:
             await self._redis.setex(key, ttl or self._default_ttl, json.dumps(value))
         except Exception:
             pass
+
+
+def _model_signature(model: str) -> str:
+    if "text-embedding-3" in model:
+        return "te3-v2"
+    if "text-embedding-ada" in model:
+        return "ada-v1"
+    if "bge-" in model:
+        return "bge-v1"
+    if "nomic-embed" in model:
+        return "nomic-v1"
+    if "text-embedding-v" in model:
+        return "dashscope-v3"
+    return "v1"
 
 
 _cache_instance: EmbeddingsCachePort | None = None

@@ -27,8 +27,30 @@ from agenthexcore.engine.server.schemas.knowledge_schemas import (
     SearchResultItem,
 )
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 
-router = APIRouter(tags=["knowledge"], prefix="/knowledge")
+router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+def _to_result_item(r: Any) -> SearchResultItem:
+    meta = r.metadata or {}
+    citation_key = meta.pop("_citation", None) if isinstance(meta, dict) else None
+    provenance = meta.pop("_provenance", None) if isinstance(meta, dict) else None
+    return SearchResultItem(
+        chunk_id=r.chunk_id,
+        content=r.content,
+        metadata=meta if isinstance(meta, dict) else {},
+        kb_id=getattr(r, "kb_id", None),
+        file_id=r.file_id,
+        dense_score=r.dense_score,
+        sparse_score=r.sparse_score,
+        graph_score=r.graph_score,
+        rrf_score=r.rrf_score,
+        final_score=r.final_score,
+        source=r.source,
+        citation_key=citation_key,
+        provenance=provenance,
+    )
 
 
 def _kb_to_response(kb: Any) -> KnowledgeBaseResponse:
@@ -277,27 +299,14 @@ async def search(req: KnowledgeSearchMultiRequest) -> KnowledgeSearchResponse:
         top_k=req.top_k,
         retrieval_strategy=req.retrieval_strategy,
         filters=req.filters,
+        chat_history=req.chat_history,
     )
     metrics.incr("knowledge_search", labels={"kb_count": str(len(accessible_kbs))})
     strategy = results[0].source if results else (req.retrieval_strategy or "hybrid_rerank")
     return KnowledgeSearchResponse(
         query=req.query,
         strategy=strategy,
-        results=[
-            SearchResultItem(
-                chunk_id=r.chunk_id,
-                content=r.content,
-                metadata=r.metadata,
-                dense_score=r.dense_score,
-                sparse_score=r.sparse_score,
-                graph_score=r.graph_score,
-                rrf_score=r.rrf_score,
-                final_score=r.final_score,
-                file_id=r.file_id,
-                source=r.source,
-            )
-            for r in results
-        ],
+        results=[_to_result_item(r) for r in results],
         kb_ids=accessible_kbs,
     )
 
@@ -356,29 +365,58 @@ async def search_single_kb(kb_id: str, req: KnowledgeSearchSingleRequest) -> Kno
         uid=req.uid,
         top_k=req.top_k,
         retrieval_strategy=req.retrieval_strategy,
+        chat_history=req.chat_history,
     )
     metrics.incr("knowledge_search", labels={"kb_count": "1"})
     strategy = results[0].source if results else (req.retrieval_strategy or "hybrid_rerank")
     return KnowledgeSearchResponse(
         query=req.query,
         strategy=strategy,
-        results=[
-            SearchResultItem(
-                chunk_id=r.chunk_id,
-                content=r.content,
-                metadata=r.metadata,
-                dense_score=r.dense_score,
-                sparse_score=r.sparse_score,
-                graph_score=r.graph_score,
-                rrf_score=r.rrf_score,
-                final_score=r.final_score,
-                file_id=r.file_id,
-                source=r.source,
-            )
-            for r in results
-        ],
+        results=[_to_result_item(r) for r in results],
         kb_ids=[kb_id],
     )
+
+
+@router.post("/search/stream")
+@traced("kb_router.search_stream")
+async def search_stream(req: KnowledgeSearchMultiRequest) -> StreamingResponse:
+    from agenthexcore.engine.server.deps.knowledge_auth import filter_kbs_by_access
+
+    async def _event_stream():
+        import json as _json
+
+        accessible_kbs = await filter_kbs_by_access(req.kb_ids, req.uid, capability="read")
+        if not accessible_kbs:
+            yield f"event: meta\ndata: {_json.dumps({'query': req.query, 'kb_ids': [], 'strategy': None, 'total': 0, 'done': True})}\n\n"
+            return
+
+        yield f"event: meta_start\ndata: {_json.dumps({'query': req.query, 'kb_ids': accessible_kbs})}\n\n"
+
+        adapter = get_knowledge_base_adapter()
+        results = await adapter.search(
+            kb_ids=accessible_kbs,
+            query=req.query,
+            uid=req.uid,
+            top_k=req.top_k,
+            retrieval_strategy=req.retrieval_strategy,
+            filters=req.filters,
+            chat_history=req.chat_history,
+        )
+
+        strategy = results[0].source if results else (req.retrieval_strategy or "hybrid_rerank")
+
+        if results and results[0].metadata:
+            provenance = results[0].metadata.get("_provenance") if isinstance(results[0].metadata, dict) else None
+            if provenance:
+                yield f"event: provenance\ndata: {_json.dumps(provenance, default=str)}\n\n"
+
+        for idx, r in enumerate(results):
+            item = _to_result_item(r)
+            yield f"event: hit\ndata: {_json.dumps({'index': idx, 'item': item.model_dump(exclude_none=True)}, default=str)}\n\n"
+
+        yield f"event: done\ndata: {_json.dumps({'query': req.query, 'strategy': strategy, 'kb_ids': accessible_kbs, 'total': len(results)})}\n\n"
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
 
 
 @router.get("/stats", response_model=KnowledgeStatsResponse)
