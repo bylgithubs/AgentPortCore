@@ -57,8 +57,9 @@ class TestRetrieverCircuitBreaker:
         with pytest.raises(RuntimeError):
             await cb.call(_raise)
         time.sleep(0.06)
-        result = await cb.call(_ok)
-        assert result == "ok"
+        for _ in range(3):
+            result = await cb.call(_ok)
+            assert result == "ok"
         assert cb.state == "CLOSED"
 
     @pytest.mark.asyncio

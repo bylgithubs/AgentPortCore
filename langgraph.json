@@ -1,0 +1,13 @@
+{
+  "dependencies": [
+    "./engine"
+  ],
+  "graphs": {
+    "agenthexcore": "agenthexcore.engine.infrastructure.langgraph:GraphRegistry"
+  },
+  "env": ".env",
+  "version": "v2",
+  "config": {
+    "log_level": "INFO"
+  }
+}

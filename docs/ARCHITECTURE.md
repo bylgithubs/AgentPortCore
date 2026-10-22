@@ -86,8 +86,8 @@ engine/src/agenthexcore/engine/
 │   │   └── services/core_facade_impl.py  #   CoreFacade 默认实现
 │   ├── dynamic/              # ★ 动态域 (周/日/运行时级变化)
 │   │   ├── ports/port_groups.py     #   4 Port Group Protocol
-│   │   ├── services/port_group_impl.py  #   4 端口实现 + CircuitBreaker 半开状态机
-│   │   └── services/deepagents_adapter.py  #   DeepAgents SDK 集成
+│   │   ├── services/port_group_impl.py  #   4 端口实现 + CircuitBreaker 半开状态机 (progressive_recovery)
+│   │   └── services/deepagents_adapter.py  #   DeepAgents SDK v0.7.29 真集成: create_deep_agent + SubAgent + AsyncSubAgentMiddleware
 │   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
 │   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...
 │   └── value_objects/
@@ -328,8 +328,35 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 | ORM | SQLAlchemy 2.0 async | 2.0 |
 | 包管理 | uv workspace (backend) / pnpm workspaces (frontend) | uv 最新 / pnpm 最新 |
 | 异步 | asyncpg / httpx / sse-starlette | asyncpg 0.30 / httpx 0.27 |
-| Agent SDK | MCP / A2A / Deep Agents | MCP 1.30 |
+| Agent SDK | MCP / A2A / Deep Agents v0.7.29 | MCP 1.30 / DeepAgents 0.7.29 (create_deep_agent + SubAgent + AsyncSubAgentMiddleware) |
 | 可观测性 | OpenTelemetry / Prometheus | - |
 | 前端 | Vue 3 + Element Plus + Pinia | Vue 3.5.13 |
 
-> **Deep Agents**：pyproject.toml 中声明但代码层尚未集成，为预留多 Agent 联邦扩展能力
+## 7. 最近增强能力
+
+### DeepAgents 真集成 (2026-10)
+- `deepagents_adapter.py` 完全重写：调用 `create_deep_agent` 构建 LangGraph CompiledStateGraph
+- 模型自动选择：从 Settings 中选 langchain 原生 provider 白名单 (openai/anthropic/...)
+- AsyncSubAgent：标记 `async_remote: true` 的 agent 自动注册 `AsyncSubAgentMiddleware`，
+  在远程 Agent Protocol 服务器上作为后台任务执行 (launch/check/update/cancel)
+- 全链路 fallback：无 LLM 配置 / 超时 / SDK 异常 → LangGraph Wave 并行
+
+### Swarm Handoff ACL (2026-10)
+- `SwarmRouter` 新增 `HandoffPolicy`：allow/deny 白名单/黑名单
+- 每 agent 注册时可指定 `handoff_policy`，运行时 ACL 校验 handoff 目标
+- `is_handoff_allowed()` 公开 API，支持动态策略调整
+
+### GraphRegistryBackend (2026-10)
+- `GraphRegistry` 新增 `GraphRegistryBackend` 抽象：invalidate_key / invalidate_agent / invalidate_all
+- 默认 `_InMemoryBackend` 空实现，多 worker 部署时注入 Redis/PG backend 同步失效通知
+- `invalidate()` 改为 async，支持 (agent_id, context_hash) 双重粒度失效
+
+### PgCheckpoint Janitor (已存在)
+- `pg_backend.py` 内置 janitor 循环：TTL 过期淘汰 + 旧版本淘汰 + 软删除清理
+- `start_janitor_loop()` 后台协程自动维护 checkpoint 表
+
+### LLM 重规划 (已存在)
+- `dag_exec.py` 中 `handle_node_failure_with_replan`：节点失败时调用 `llm_replan.py` 重新规划 DAG
+
+### langgraph.json 部署清单
+- 根目录 `langgraph.json`：LangGraph Platform 标准部署入口，指向 `GraphRegistry`

@@ -169,27 +169,11 @@ class TestHybridSearchIntegration:
         async def fake_dense(*args, **kwargs):
             return [VectorHit(chunk_id="c1", content="doc1", score=0.92)]
 
-        monkeypatch.setattr(engine, "dense_retrieve", fake_dense)
+        monkeypatch.setattr(engine, "multi_backend_dense_retrieve", fake_dense)
         monkeypatch.setattr(
             engine,
             "get_settings",
-            lambda: type(
-                "S",
-                (),
-                {
-                    "knowledge_default_embedding_model": "text-embedding-v3",
-                    "knowledge_default_embedding_dim": 1024,
-                    "knowledge_dense_recall_top_k": 20,
-                    "knowledge_sparse_recall_top_k": 20,
-                    "knowledge_rerank_top_k": 10,
-                    "knowledge_sparse_retriever_enabled": True,
-                    "knowledge_graph_retriever_enabled": False,
-                    "knowledge_trgm_retriever_enabled": False,
-                    "knowledge_circuit_breaker_enabled": False,
-                    "knowledge_cb_failure_threshold": 5,
-                    "knowledge_cb_recovery_seconds": 30,
-                },
-            )(),
+            lambda: __import__("agenthexcore.engine.config.settings", fromlist=["get_settings"]).get_settings(),
         )
 
         results = await engine.hybrid_search(["kb1"], "test query", uid="u1", strategy="vector", top_k=5)
@@ -210,23 +194,7 @@ class TestHybridSearchIntegration:
         monkeypatch.setattr(
             engine,
             "get_settings",
-            lambda: type(
-                "S",
-                (),
-                {
-                    "knowledge_default_embedding_model": "text-embedding-v3",
-                    "knowledge_default_embedding_dim": 1024,
-                    "knowledge_dense_recall_top_k": 20,
-                    "knowledge_sparse_recall_top_k": 20,
-                    "knowledge_rerank_top_k": 10,
-                    "knowledge_sparse_retriever_enabled": True,
-                    "knowledge_graph_retriever_enabled": False,
-                    "knowledge_trgm_retriever_enabled": False,
-                    "knowledge_circuit_breaker_enabled": False,
-                    "knowledge_cb_failure_threshold": 5,
-                    "knowledge_cb_recovery_seconds": 30,
-                },
-            )(),
+            lambda: __import__("agenthexcore.engine.config.settings", fromlist=["get_settings"]).get_settings(),
         )
 
         results = await engine.hybrid_search(["kb1"], "test", uid="u1", strategy="bm25", top_k=5)
@@ -244,28 +212,12 @@ class TestHybridSearchIntegration:
         async def fake_sparse(*args, **kwargs):
             return [SparseHit(chunk_id="s1", content="sparse doc", score=0.85)]
 
-        monkeypatch.setattr(engine, "dense_retrieve", fake_dense)
+        monkeypatch.setattr(engine, "multi_backend_dense_retrieve", fake_dense)
         monkeypatch.setattr(engine, "sparse_retrieve", fake_sparse)
         monkeypatch.setattr(
             engine,
             "get_settings",
-            lambda: type(
-                "S",
-                (),
-                {
-                    "knowledge_default_embedding_model": "text-embedding-v3",
-                    "knowledge_default_embedding_dim": 1024,
-                    "knowledge_dense_recall_top_k": 20,
-                    "knowledge_sparse_recall_top_k": 20,
-                    "knowledge_rerank_top_k": 10,
-                    "knowledge_sparse_retriever_enabled": True,
-                    "knowledge_graph_retriever_enabled": False,
-                    "knowledge_trgm_retriever_enabled": False,
-                    "knowledge_circuit_breaker_enabled": False,
-                    "knowledge_cb_failure_threshold": 5,
-                    "knowledge_cb_recovery_seconds": 30,
-                },
-            )(),
+            lambda: __import__("agenthexcore.engine.config.settings", fromlist=["get_settings"]).get_settings(),
         )
 
         results = await engine.hybrid_search(["kb1"], "query", uid="u1", strategy="hybrid", top_k=5)
@@ -283,28 +235,12 @@ class TestHybridSearchIntegration:
         async def fake_sparse(*args, **kwargs):
             return []
 
-        monkeypatch.setattr(engine, "dense_retrieve", fake_dense)
+        monkeypatch.setattr(engine, "multi_backend_dense_retrieve", fake_dense)
         monkeypatch.setattr(engine, "sparse_retrieve", fake_sparse)
         monkeypatch.setattr(
             engine,
             "get_settings",
-            lambda: type(
-                "S",
-                (),
-                {
-                    "knowledge_default_embedding_model": "text-embedding-v3",
-                    "knowledge_default_embedding_dim": 1024,
-                    "knowledge_dense_recall_top_k": 20,
-                    "knowledge_sparse_recall_top_k": 20,
-                    "knowledge_rerank_top_k": 10,
-                    "knowledge_sparse_retriever_enabled": True,
-                    "knowledge_graph_retriever_enabled": False,
-                    "knowledge_trgm_retriever_enabled": False,
-                    "knowledge_circuit_breaker_enabled": False,
-                    "knowledge_cb_failure_threshold": 5,
-                    "knowledge_cb_recovery_seconds": 30,
-                },
-            )(),
+            lambda: __import__("agenthexcore.engine.config.settings", fromlist=["get_settings"]).get_settings(),
         )
 
         results = await engine.hybrid_search(
@@ -325,23 +261,7 @@ class TestHybridSearchIntegration:
         monkeypatch.setattr(
             engine,
             "get_settings",
-            lambda: type(
-                "S",
-                (),
-                {
-                    "knowledge_default_embedding_model": "text-embedding-v3",
-                    "knowledge_default_embedding_dim": 1024,
-                    "knowledge_dense_recall_top_k": 20,
-                    "knowledge_sparse_recall_top_k": 20,
-                    "knowledge_rerank_top_k": 10,
-                    "knowledge_sparse_retriever_enabled": True,
-                    "knowledge_graph_retriever_enabled": False,
-                    "knowledge_trgm_retriever_enabled": False,
-                    "knowledge_circuit_breaker_enabled": False,
-                    "knowledge_cb_failure_threshold": 5,
-                    "knowledge_cb_recovery_seconds": 30,
-                },
-            )(),
+            lambda: __import__("agenthexcore.engine.config.settings", fromlist=["get_settings"]).get_settings(),
         )
 
         results = await engine.hybrid_search([], "query", uid="u1", strategy="hybrid")

@@ -1,12 +1,36 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 if TYPE_CHECKING:
     from agenthexcore.engine.agents.base import BaseAgent
+
+
+@dataclass
+class HandoffPolicy:
+    allow: list[str] = field(default_factory=list)
+    deny: list[str] = field(default_factory=list)
+
+    @classmethod
+    def allow_all(cls) -> "HandoffPolicy":
+        return cls()
+
+    @classmethod
+    def deny_all(cls) -> "HandoffPolicy":
+        return cls(allow=[])
+
+    def is_allowed(self, source: str, target: str) -> bool:
+        if target == source:
+            return False
+        if target in self.deny:
+            return False
+        if self.allow and target not in self.allow:
+            return False
+        return True
 
 
 def create_handoff_tool(*, agent_name: str, description: str | None = None):
@@ -83,15 +107,44 @@ class SwarmRouter:
     def __init__(self) -> None:
         self._agents: dict[str, BaseAgent] = {}
         self._handoff_tools: dict[str, list] = {}
+        self._policies: dict[str, HandoffPolicy] = {}
 
-    def register_agent(self, agent: BaseAgent, *, handoff_targets: list[str] | None = None) -> None:
+    def register_agent(
+        self,
+        agent: BaseAgent,
+        *,
+        handoff_targets: list[str] | None = None,
+        handoff_policy: HandoffPolicy | None = None,
+    ) -> None:
         self._agents[agent.id] = agent
+        policy = handoff_policy or (
+            HandoffPolicy(allow=[t for t in (handoff_targets or []) if t != agent.id])
+            if handoff_targets
+            else HandoffPolicy.allow_all()
+        )
+        self._policies[agent.id] = policy
         tools = []
-        if handoff_targets:
-            for target in handoff_targets:
+        if policy.allow:
+            for target in policy.allow:
                 if target != agent.id:
                     tools.append(create_handoff_tool(agent_name=target))
+        elif not policy.allow and not policy.deny:
+            for other_id in self._agents:
+                if other_id != agent.id and policy.is_allowed(agent.id, other_id):
+                    tools.append(create_handoff_tool(agent_name=other_id))
         self._handoff_tools[agent.id] = tools
+
+    def set_policy(self, agent_id: str, policy: HandoffPolicy) -> None:
+        self._policies[agent_id] = policy
+
+    def get_policy(self, agent_id: str) -> HandoffPolicy:
+        return self._policies.get(agent_id, HandoffPolicy.allow_all())
+
+    def is_handoff_allowed(self, source: str, target: str) -> bool:
+        if target not in self._agents:
+            return False
+        policy = self._policies.get(source, HandoffPolicy.allow_all())
+        return policy.is_allowed(source, target)
 
     def get_handoff_tools(self, agent_id: str) -> list:
         return self._handoff_tools.get(agent_id, [])
@@ -154,13 +207,17 @@ class SwarmRouter:
                 handoff_history.append({"from": current_agent_id, "to": target, "reason": reason})
                 logger.info(f"Swarm handoff #{handoff_count + 1}: {current_agent_id} → {target} ({reason[:80]})")
 
-                if target in self._agents:
-                    current_agent_id = target
-                    handoff_count += 1
+                if not self.is_handoff_allowed(current_agent_id, target):
+                    policy = self._policies.get(current_agent_id, HandoffPolicy.allow_all())
+                    logger.warning(
+                        f"Swarm: handoff ACL denied {current_agent_id} → {target} "
+                        f"(allow={policy.allow}, deny={policy.deny})"
+                    )
                     continue
-                else:
-                    logger.warning(f"Swarm: handoff target {target} not found, staying at {current_agent_id}")
-                    break
+
+                current_agent_id = target
+                handoff_count += 1
+                continue
             else:
                 logger.info(f"Swarm: agent {current_agent_id} produced final output, no handoff")
                 return {

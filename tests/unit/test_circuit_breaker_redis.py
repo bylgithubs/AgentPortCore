@@ -189,7 +189,9 @@ class TestRetrieverCircuitBreakerLifecycle:
         time.sleep(0.15)
         assert cb.state.value == "HALF_OPEN"
 
-        result = await cb.call(lambda: _ok("up"))
+        result = None
+        for _ in range(3):
+            result = await cb.call(lambda: _ok("up"))
         assert result == "up"
         assert cb.state.value == "CLOSED"
 
@@ -197,7 +199,7 @@ class TestRetrieverCircuitBreakerLifecycle:
     async def test_half_open_recovers_on_success(self):
         from agenthexcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import get_circuit_breaker
 
-        cb = get_circuit_breaker("half-recover", failure_threshold=2, recovery_timeout=0.1, half_open_max_calls=2)
+        cb = get_circuit_breaker("half-recover", failure_threshold=2, recovery_timeout=0.1, half_open_max_calls=5)
 
         for _ in range(2):
             with pytest.raises(RuntimeError):
@@ -206,7 +208,8 @@ class TestRetrieverCircuitBreakerLifecycle:
         time.sleep(0.15)
         assert cb.state.value == "HALF_OPEN"
 
-        await cb.call(lambda: _ok("probe success"))
+        for _ in range(3):
+            await cb.call(lambda: _ok("probe success"))
         assert cb.state.value == "CLOSED"
 
     @pytest.mark.asyncio
@@ -343,7 +346,8 @@ class TestRetrieverCircuitBreakerDistributed:
         assert cb_a.state == CircuitState.HALF_OPEN
         assert cb_b.state == CircuitState.HALF_OPEN
 
-        await cb_a.call(lambda: _ok("up again"))
+        for _ in range(3):
+            await cb_a.call(lambda: _ok("up again"))
         assert cb_a.state == CircuitState.CLOSED
 
         cb_b_fresh = get_circuit_breaker(
