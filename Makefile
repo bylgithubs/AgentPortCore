@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════
-#  AgentHexCore  —  本地开发 & 运维 Makefile
+#  AgentPortCore  —  本地开发 & 运维 Makefile
 # ═══════════════════════════════════════════════════════════════════════
 #
 #  入口快速导航:
@@ -273,7 +273,7 @@ helm-install: postgres-up migrate ## Helm install (本地 minikube/kind)
 helm-uninstall: ## Helm uninstall
 	helm uninstall agenthexcore -n agenthexcore 2>/dev/null || true
 
-k8s-crds: ## Apply AgentHexCore CRDs
+k8s-crds: ## Apply AgentPortCore CRDs
 	kubectl apply -f deploy/k8s/crds/
 
 # ═══════════════════════════════════════════════════════════════════════
