@@ -3,10 +3,62 @@ from __future__ import annotations
 from typing import Any
 
 from agenthexcore.engine.application.deps import dag_state_repository, event_bus, logger
-from agenthexcore.engine.application.use_cases.dag_service import DagNode, execute_dag, topological_sort
+from agenthexcore.engine.application.use_cases.dag_plan import DagNode, topological_sort, check_cancelled
 from agenthexcore.engine.application.use_cases.llm_replan import handle_node_failure_with_replan
 from agenthexcore.engine.config.settings import get_settings
 from agenthexcore.engine.domain.entities.dag import DagPlan
+
+
+
+async def _execute_dag_waves(
+    plan: DagPlan,
+    run_handler: Any,
+    cancel_checker: Any | None = None,
+) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    node_map = {n.node_id: n for n in plan.nodes}
+
+    for wave in plan.waves:
+        if await _check_cancelled(cancel_checker):
+            logger.info(f"DAG execution cancelled during wave {wave}")
+            break
+
+        wave_tasks = []
+        for node_id in wave:
+            node = node_map[node_id]
+            node.status = "running"
+            wave_tasks.append(_execute_single_node(node, results, run_handler))
+
+        wave_results = await asyncio.gather(*wave_tasks, return_exceptions=True)
+        for node_id, result in zip(wave, wave_results, strict=False):
+            node = node_map[node_id]
+            if isinstance(result, Exception):
+                node.status = "failed"
+                node.error = str(result)
+                logger.error(f"DAG node {node_id} failed: {result}")
+            else:
+                node.status = "completed"
+                node.result = result
+                results[node_id] = result
+
+    if plan.verify_node and not await _check_cancelled(cancel_checker):
+        plan.verify_node.status = "running"
+        try:
+            plan.verify_node.result = await run_handler(plan.verify_node, results)
+            plan.verify_node.status = "completed"
+        except Exception as exc:
+            plan.verify_node.status = "failed"
+            plan.verify_node.error = str(exc)
+
+    return results
+
+
+async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -> Any:
+    inputs = {}
+    for dep_id in node.depends_on:
+        if dep_id in results:
+            inputs[dep_id] = results[dep_id]
+    return await run_handler(node, inputs)
 
 
 def _make_tracking_handler(
@@ -67,10 +119,10 @@ async def execute_dag_with_replan(
     current_plan = plan
     replan_count = 0
 
-    from agenthexcore.engine.application.use_cases.dag_service import _check_cancelled
+
 
     for replan_count in range(max_replans + 1):
-        if await _check_cancelled(cancel_checker):
+        if await check_cancelled(cancel_checker):
             break
 
         plan_nodes = current_plan.nodes if hasattr(current_plan, "nodes") else current_plan[0]
@@ -99,7 +151,7 @@ async def execute_dag_with_replan(
         )
 
         try:
-            await execute_dag(
+            await _execute_dag_waves(
                 plan=temp_plan,
                 run_handler=handler_with_tracking,
                 cancel_checker=cancel_checker,

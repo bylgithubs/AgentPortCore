@@ -19,7 +19,7 @@ from agenthexcore.engine.application.use_cases.agent_stream import (
     stream_agent_with_cancel,
 )
 from agenthexcore.engine.application.use_cases.dag_exec import execute_dag_with_replan
-from agenthexcore.engine.application.use_cases.dag_service import (
+from agenthexcore.engine.application.use_cases.dag_plan import (
     build_plan_from_query,
 )
 from agenthexcore.engine.application.use_cases.memory_service import (

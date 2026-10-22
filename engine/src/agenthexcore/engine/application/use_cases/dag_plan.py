@@ -8,6 +8,10 @@ from agenthexcore.engine.domain.entities.dag import DagNode, DagPlan
 from loguru import logger
 
 
+
+# dag_service 已重命名为 dag_plan，职责: DAG 规划工具函数
+# execute_dag + _execute_single_node 已移至 dag_exec.py (唯一调用方)
+
 def topological_sort(nodes: list[DagNode]) -> list[list[str]]:
     graph = {n.node_id: set() for n in nodes}
     indegree = {n.node_id: 0 for n in nodes}
@@ -37,7 +41,8 @@ def topological_sort(nodes: list[DagNode]) -> list[list[str]]:
     return waves
 
 
-async def _check_cancelled(cancel_checker: Any | None) -> bool:
+
+async def check_cancelled(cancel_checker: Any | None) -> bool:
     if cancel_checker is None:
         return False
     if inspect.iscoroutinefunction(cancel_checker):
@@ -48,55 +53,6 @@ async def _check_cancelled(cancel_checker: Any | None) -> bool:
     return bool(result)
 
 
-async def execute_dag(
-    plan: DagPlan,
-    run_handler: Any,
-    cancel_checker: Any | None = None,
-) -> dict[str, Any]:
-    results: dict[str, Any] = {}
-    node_map = {n.node_id: n for n in plan.nodes}
-
-    for wave in plan.waves:
-        if await _check_cancelled(cancel_checker):
-            logger.info(f"DAG execution cancelled during wave {wave}")
-            break
-
-        wave_tasks = []
-        for node_id in wave:
-            node = node_map[node_id]
-            node.status = "running"
-            wave_tasks.append(_execute_single_node(node, results, run_handler))
-
-        wave_results = await asyncio.gather(*wave_tasks, return_exceptions=True)
-        for node_id, result in zip(wave, wave_results, strict=False):
-            node = node_map[node_id]
-            if isinstance(result, Exception):
-                node.status = "failed"
-                node.error = str(result)
-                logger.error(f"DAG node {node_id} failed: {result}")
-            else:
-                node.status = "completed"
-                node.result = result
-                results[node_id] = result
-
-    if plan.verify_node and not await _check_cancelled(cancel_checker):
-        plan.verify_node.status = "running"
-        try:
-            plan.verify_node.result = await run_handler(plan.verify_node, results)
-            plan.verify_node.status = "completed"
-        except Exception as exc:
-            plan.verify_node.status = "failed"
-            plan.verify_node.error = str(exc)
-
-    return results
-
-
-async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -> Any:
-    inputs = {}
-    for dep_id in node.depends_on:
-        if dep_id in results:
-            inputs[dep_id] = results[dep_id]
-    return await run_handler(node, inputs)
 
 
 def build_plan_from_query(
@@ -215,3 +171,4 @@ async def verify_output(output: str, query: str, agent_slug: str) -> dict[str, A
         return parsed
     except Exception:
         return {"passed": "passed" in content.lower() and "false" not in content.lower(), "raw": content[:500]}
+
