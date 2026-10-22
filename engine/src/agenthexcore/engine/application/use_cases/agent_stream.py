@@ -26,21 +26,25 @@ if TYPE_CHECKING:
 
 
 async def build_langchain_messages(run: Run) -> list:
+    from agenthexcore.engine.domain.entities.message import message_content_to_langchain
+
     messages: list = []
     thread_id = str(run.conversation_thread_id) if run.conversation_thread_id else None
     history = await _load_messages(thread_id) if thread_id else []
     for msg in history:
         role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
-        content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "")
+        raw_content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "")
+        content_blocks = msg.get("content_blocks") if isinstance(msg, dict) else getattr(msg, "content_blocks", None)
         if role == "user":
-            messages.append(HumanMessage(content=content))
+            messages.append(HumanMessage(content=message_content_to_langchain(raw_content, content_blocks)))
         elif role == "assistant":
-            messages.append(AIMessage(content=content))
+            messages.append(AIMessage(content=raw_content))
 
     input_data = run.input_payload or {}
     new_user_msg = input_data.get("message") if isinstance(input_data, dict) else None
-    if new_user_msg:
-        messages.append(HumanMessage(content=new_user_msg))
+    new_user_blocks = input_data.get("content_blocks") if isinstance(input_data, dict) else None
+    if new_user_msg is not None or new_user_blocks:
+        messages.append(HumanMessage(content=message_content_to_langchain(new_user_msg or "", new_user_blocks)))
 
     return messages
 

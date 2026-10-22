@@ -56,16 +56,24 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         *,
         uid: str,
         content_type: str | None = None,
+        mime_type: str | None = None,
+        thumbnail_url: str | None = None,
         parent_id: str | None = None,
         token_count: int = 0,
+        file_size: int | None = None,
+        content_hash: str | None = None,
     ) -> KnowledgeFile:
         return await self._file.add_file(
             kb_id,
             file_path,
             uid=uid,
             content_type=content_type,
+            mime_type=mime_type,
+            thumbnail_url=thumbnail_url,
             parent_id=parent_id,
             token_count=token_count,
+            file_size=file_size,
+            content_hash=content_hash,
         )
 
     async def list_files(self, kb_id: str, *, uid: str) -> list[KnowledgeFile]:

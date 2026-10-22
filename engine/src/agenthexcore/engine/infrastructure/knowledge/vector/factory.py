@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -71,6 +73,7 @@ def _register_builtin_backends() -> None:
     VectorStoreRegistry.register("milvus", _milvus)
 
 
+@traced("vector.get_store", attr_keys=("knowledge_vector_backend",))
 def get_vector_store() -> VectorStorePort:
     _register_builtin_backends()
 

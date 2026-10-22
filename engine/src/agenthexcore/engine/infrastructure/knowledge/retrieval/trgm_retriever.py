@@ -5,6 +5,8 @@ from typing import Any
 from agenthexcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 async def _pg_trgm_available() -> bool:
     from agenthexcore.engine.infrastructure.postgres.database import db_manager
@@ -19,6 +21,7 @@ async def _pg_trgm_available() -> bool:
         return False
 
 
+@traced("retrieval.trgm_retrieve", attr_keys=("query", "kb_ids", "top_k",))
 async def trgm_retrieve(
     kb_ids: list[str],
     query: str,

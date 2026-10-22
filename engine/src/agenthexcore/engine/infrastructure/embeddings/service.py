@@ -1,15 +1,39 @@
 from __future__ import annotations
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+import logging
+
 from agenthexcore.engine.infrastructure.embeddings.adapter import get_embeddings_backend
 from agenthexcore.engine.infrastructure.embeddings.cache import get_embeddings_cache
 
+logger = logging.getLogger(__name__)
 
+
+def _build_fallback_chain() -> list:
+    from agenthexcore.engine.config.settings import get_settings
+
+    s = get_settings()
+    primary = s.embeddings_backend
+    chain = [primary]
+    for fb in s.embeddings_fallback_chain:
+        if fb not in chain:
+            chain.append(fb)
+
+    instances = []
+    for name in chain:
+        try:
+            instances.append(get_embeddings_backend(name))
+        except Exception as exc:
+            logger.warning(f"failed to instantiate embeddings backend {name}: {exc}")
+    return instances
+
+
+@traced("embedding.get", attr_keys=("texts", "model",))
 async def get_embeddings(
     texts: list[str],
     model: str = "text-embedding-3-small",
     use_cache: bool = True,
 ) -> list[list[float]]:
-    backend = get_embeddings_backend()
     cache = get_embeddings_cache()
 
     if use_cache:
@@ -18,16 +42,26 @@ async def get_embeddings(
         if cached is not None and isinstance(cached, list) and cached and isinstance(cached[0], list):
             return cached
 
-    result = await backend.embed(texts, model=model)
+    last_exc: Exception | None = None
+    chain = _build_fallback_chain()
+    if not chain:
+        chain = [get_embeddings_backend()]
 
-    if use_cache and result:
+    for backend in chain:
         try:
-            cache_key = cache.make_key(model, texts)
-            await cache.put(cache_key, result)
-        except Exception:
-            pass
+            result = await backend.embed(texts, model=model)
+            if use_cache and result:
+                try:
+                    cache_key = cache.make_key(model, texts)
+                    await cache.put(cache_key, result)
+                except Exception:
+                    pass
+            return result
+        except Exception as exc:
+            last_exc = exc
+            logger.warning(f"embeddings backend {getattr(backend, '__class__', backend).__name__} failed, falling back: {exc}")
 
-    return result
+    raise RuntimeError(f"all embeddings backends failed: {last_exc!r}") from last_exc
 
 
 def invalidate_client_cache() -> None:

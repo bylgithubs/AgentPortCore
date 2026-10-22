@@ -185,6 +185,88 @@ export interface PlanEventItem {
   event: string
   data: Record<string, any>
 }
+
+export interface KnowledgeBase {
+  id: string
+  name: string
+  description?: string | null
+  collection_name: string
+  file_count: number
+  chunk_count: number
+  embedding_model: string
+  embedding_dim: number
+  is_deleted: boolean
+  created_at: string
+  updated_at: string
+  extra_metadata?: Record<string, any> | null
+  capabilities?: string[]
+}
+
+export interface KnowledgeFile {
+  id: string
+  kb_id: string
+  filename: string
+  source_path?: string | null
+  content_type: string
+  status: string
+  file_size?: number | null
+  content_hash?: string | null
+  chunk_count: number
+  token_count: number
+  parent_id?: string | null
+  is_folder: boolean
+  version: number
+  error_message?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface KnowledgeIngestTask {
+  id: string
+  kb_id: string
+  status: string
+  file_path: string
+  file_name?: string | null
+  file_id?: string | null
+  chunks_written: number
+  error_message?: string | null
+  retry_count: number
+  progress_percent: number
+  created_at?: string | null
+}
+
+export interface KnowledgeCreateRequest {
+  name: string
+  description?: string | null
+  embedding_model?: string | null
+  collection_name?: string | null
+  extra_metadata?: Record<string, any> | null
+}
+
+export interface KnowledgeUpdateRequest {
+  name?: string | null
+  description?: string | null
+  embedding_model?: string | null
+  extra_metadata?: Record<string, any> | null
+}
+
+export interface ObjectStoreStatus {
+  configured: string
+  actual: string
+  degraded: boolean
+}
+
+export interface ExtendedHealthResponse {
+  status: 'ok' | 'degraded'
+  service: string
+  version: string
+  uptime_seconds: number
+  active_runs: number
+  database: 'ok' | 'unavailable' | 'degraded'
+  scheduler: 'ok' | 'unavailable'
+  object_store?: ObjectStoreStatus | null
+}
+
 export * from './ports'
 
 export * from '../mocks/fake_ports'

@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.ports.doc_parser import DocParserPort
     from agenthexcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
@@ -51,12 +53,14 @@ class ParserRegistry:
         from agenthexcore.engine.infrastructure.knowledge.parsers.image_parser import ImageParser
         from agenthexcore.engine.infrastructure.knowledge.parsers.pdf import PdfParser
         from agenthexcore.engine.infrastructure.knowledge.parsers.plain import PlainTextParser
+        from agenthexcore.engine.infrastructure.knowledge.parsers.video_parser import VideoParser
 
         self.register(PlainTextParser())
         self.register(PdfParser())
         self.register(DocxParser())
         self.register(ImageParser())
         self.register(AudioParser())
+        self.register(VideoParser())
 
     def _register_extensions(self) -> None:
         try:
@@ -129,6 +133,7 @@ class ParserRegistry:
         return sorted(_MIME_TO_EXT.keys())
 
 
+@traced("parsers.get_parser", attr_keys=("file_path",))
 def get_parser(file_path: str) -> DocParserPort | None:
     return ParserRegistry.get().get_by_file(file_path)
 

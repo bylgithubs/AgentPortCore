@@ -7,6 +7,8 @@ from typing import Any
 from agenthexcore.engine.domain.ports.reranker import RerankerPort, RerankHit
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 _RERANKER_MAX_CONCURRENCY = 4
 _RERANKER_MAX_LATENCY_MS = 1000
 
@@ -52,6 +54,7 @@ class LocalBgeReranker(RerankerPort):
             for c in candidates[:top_k]
         ]
 
+    @traced("reranker.local_bge", attr_keys=("query", "top_k",))
     async def rerank(
         self,
         query: str,
@@ -133,6 +136,7 @@ class CohereReranker(RerankerPort):
             for c in candidates[:top_k]
         ]
 
+    @traced("reranker.cohere", attr_keys=("query", "top_k",))
     async def rerank(
         self,
         query: str,
@@ -191,6 +195,7 @@ class CohereReranker(RerankerPort):
 
 
 class FallbackReranker(RerankerPort):
+    @traced("reranker.fallback", attr_keys=("query", "top_k",))
     async def rerank(
         self,
         query: str,

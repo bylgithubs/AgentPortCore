@@ -225,6 +225,7 @@ async def compute_freshness_scores(kb_id: str) -> dict[str, Any]:
     now = time.time()
     scored = 0
     stale = 0
+    total_freshness = 0.0
     for _chunk_id, created_at, updated_at, last_accessed_at in rows:
         last = max(
             updated_at.timestamp() if updated_at else 0,
@@ -232,13 +233,15 @@ async def compute_freshness_scores(kb_id: str) -> dict[str, Any]:
             last_accessed_at.timestamp() if last_accessed_at else 0,
         )
         age_days = (now - last) / 86400.0 if last else 365.0
-        round(1.0 / (1.0 + age_days / 30.0), 4)
+        freshness = round(1.0 / (1.0 + age_days / 30.0), 4)
+        total_freshness += freshness
         if age_days > 180:
             stale += 1
         scored += 1
 
     report["scored"] = scored
     report["stale_count"] = stale
+    report["avg_freshness"] = round(total_freshness / scored, 4) if scored else 0.0
     return report
 
 
@@ -319,6 +322,66 @@ async def run_governance_pipeline(kb_id: str, *, dry_run: bool = True) -> dict[s
         pipeline["note"] = "evaluation_enabled: set up RelevanceTestCase suite for full eval"
 
     return pipeline
+
+
+async def governance_loop(
+    interval_seconds: int = 7200,
+    *,
+    auto_dedup: bool = True,
+    auto_freshness: bool = True,
+    stale_days: int = 180,
+) -> None:
+    from agenthexcore.engine.infrastructure.postgres.database import db_manager
+    from agenthexcore.engine.infrastructure.postgres.models import KnowledgeBase as KBModel
+    from sqlalchemy import select
+
+    first_run = True
+
+    while True:
+        try:
+            if not first_run:
+                await asyncio.sleep(interval_seconds)
+            first_run = False
+
+            async with db_manager.session() as db:
+                result = await db.execute(select(KBModel))
+                kbs = result.scalars().all()
+
+            if not kbs:
+                continue
+
+            for kb in kbs:
+                kb_id = kb.id
+
+                orphan_report = await analyze_orphans()
+                dedup_report = await detect_duplicate_chunks(kb_id) if auto_dedup else {"total_duplicates": 0}
+                freshness_report = await compute_freshness_scores(kb_id) if auto_freshness else {"stale_count": 0}
+
+                actions: list[str] = []
+
+                if orphan_report:
+                    actions.append(
+                        f"orphan: kb_chunks={orphan_report.get('orphan_chunks_kb', 0)}, "
+                        f"file_chunks={orphan_report.get('orphan_chunks_file', 0)}, "
+                        f"entities={orphan_report.get('orphan_entities', 0)}, "
+                        f"relations={orphan_report.get('orphan_relations', 0)}"
+                    )
+
+                if auto_dedup and dedup_report.get("total_duplicates", 0) > 0:
+                    merged = await merge_duplicate_chunks(kb_id, dry_run=False)
+                    actions.append(f"dedup: merged={merged.get('merged', 0)} duplicates")
+
+                if auto_freshness and freshness_report.get("stale_count", 0) > 0:
+                    actions.append(
+                        f"freshness: stale={freshness_report.get('stale_count', 0)}, "
+                        f"avg={freshness_report.get('avg_freshness', 0.0)}"
+                    )
+
+                if actions:
+                    logger.info(f"[governance_loop] KB {kb_id}: " + "; ".join(actions))
+
+        except Exception as exc:
+            logger.warning(f"governance_loop error: {exc}")
 
 
 if __name__ == "__main__":

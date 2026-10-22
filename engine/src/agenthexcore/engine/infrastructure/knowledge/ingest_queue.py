@@ -10,6 +10,8 @@ from typing import Any
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 @dataclass
 class IngestTask:
@@ -48,6 +50,7 @@ def _get_lock_timeout_seconds() -> int:
     return get_settings().knowledge_ingest_lock_timeout_seconds
 
 
+@traced("ingest.submit", attr_keys=("kb_id", "uid",))
 async def submit_ingest(
     *,
     kb_id: str,
@@ -255,6 +258,7 @@ async def _try_acquire_lock(task_id: str, worker_id: str, timeout_seconds: int) 
         return result.rowcount > 0
 
 
+@traced("ingest.execute", attr_keys=("task_id",))
 async def execute_ingest_task(task_id: str) -> IngestTask | None:
     task = await get_ingest_task(task_id)
     if task is None:
@@ -263,6 +267,7 @@ async def execute_ingest_task(task_id: str) -> IngestTask | None:
     return await get_ingest_task(task_id)
 
 
+@traced("ingest.recover_pending")
 async def recover_pending_tasks() -> int:
     from datetime import datetime
 
@@ -328,6 +333,7 @@ async def recover_pending_tasks() -> int:
     return recovered
 
 
+@traced("ingest._run_task")
 async def _run_task(task: IngestTask) -> None:
     concurrency = _get_concurrency()
     sem = asyncio.Semaphore(concurrency)
@@ -448,3 +454,55 @@ def _row_to_task(row: Any) -> IngestTask:
         retry_count=row.retry_count or 0,
         progress_percent=getattr(row, "progress_percent", 0) or 0,
     )
+
+
+@traced("ingest.retry", attr_keys=("task_id",))
+async def retry_ingest_task(task_id: str) -> IngestTask | None:
+    from agenthexcore.engine.infrastructure.postgres.database import db_manager
+    from agenthexcore.engine.infrastructure.postgres.models import KnowledgeIngestTask
+
+    async with db_manager.session() as db:
+        row = await db.get(KnowledgeIngestTask, task_id)
+        if row is None:
+            return None
+        if row.status in {"completed", "cancelled", "running"}:
+            if row.status != "running":
+                logger.warning(
+                    f"Cannot retry task {task_id} in status={row.status}; "
+                    f"only failed/pending tasks are retryable"
+                )
+            return _row_to_task(row)
+
+        row.status = "pending"
+        row.error_message = None
+        row.progress_percent = 0
+        row.retry_count = (row.retry_count or 0) + 1
+        row.lock_owner = None
+        row.lock_expires_at = None
+        await db.flush()
+        refreshed = _row_to_task(row)
+
+    safe_create_task(_run_task(refreshed))
+    logger.info(f"Retried ingest task {task_id}")
+    return refreshed
+
+
+@traced("ingest.cancel", attr_keys=("task_id",))
+async def cancel_ingest_task(task_id: str) -> IngestTask | None:
+    from agenthexcore.engine.infrastructure.postgres.database import db_manager
+    from agenthexcore.engine.infrastructure.postgres.models import KnowledgeIngestTask
+
+    async with db_manager.session() as db:
+        row = await db.get(KnowledgeIngestTask, task_id)
+        if row is None:
+            return None
+        if row.status in {"completed", "cancelled"}:
+            return _row_to_task(row)
+
+        row.status = "cancelled"
+        row.error_message = "Cancelled by user"
+        row.lock_owner = None
+        row.lock_expires_at = None
+        await db.flush()
+        logger.info(f"Cancelled ingest task {task_id}")
+        return _row_to_task(row)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class KnowledgeSearchRequest(BaseModel):
@@ -74,11 +74,12 @@ _RETRIEVAL_STRATEGY = Literal[
 
 
 class KnowledgeBaseCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(..., min_length=1, max_length=256)
     description: str | None = None
     project_id: int | None = None
     chunk_size: int = Field(default=512, ge=64, le=4096)
-    chunk_overlap: int = Field(default=64, ge=0, le=512)
+    chunk_overlap: int = Field(default=64, ge=0, le=1024)
     chunking_strategy: str = Field(default="recursive")
     embedding_model: str = Field(default="text-embedding-3-small")
     embedding_dim: int = Field(default=1536)
@@ -93,11 +94,13 @@ class KnowledgeBaseCreateRequest(BaseModel):
 
 
 class KnowledgeBaseUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = None
     chunk_size: int | None = Field(default=None, ge=64, le=4096)
-    chunk_overlap: int | None = Field(default=None, ge=0, le=512)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=1024)
     chunking_strategy: str | None = None
+    embedding_model: str | None = None
     retrieval_strategy: _RETRIEVAL_STRATEGY | None = None
     reranker_enabled: bool | None = None
     reranker_model: str | None = None
@@ -127,6 +130,7 @@ class KnowledgeBaseResponse(BaseModel):
     extra_metadata: dict[str, Any]
     created_at: str
     updated_at: str
+    capabilities: list[str] = []
 
 
 class KnowledgeFileResponse(BaseModel):
@@ -136,6 +140,8 @@ class KnowledgeFileResponse(BaseModel):
     filename: str
     source_path: str | None = None
     content_type: str
+    mime_type: str | None = None
+    thumbnail_url: str | None = None
     status: str
     content_hash: str | None = None
     file_size: int | None = None
@@ -184,12 +190,14 @@ class SearchResultItem(BaseModel):
     chunk_id: str
     content: str
     metadata: dict[str, Any]
+    kb_id: str | None = None
+    file_id: str | None = None
     dense_score: float | None = None
     sparse_score: float | None = None
     graph_score: float | None = None
+    trgm_score: float | None = None
     rrf_score: float | None = None
     final_score: float | None = None
-    file_id: str | None = None
     source: str
 
 
@@ -214,3 +222,25 @@ class KnowledgeACLResponse(BaseModel):
 class KnowledgeFolderCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=256)
     parent_id: str | None = None
+
+class UrlIngestRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
+    chunking_strategy: str | None = None
+    parent_id: str | None = None
+    uid: str = Field(default="default-user", max_length=128)
+
+
+class UrlBatchIngestRequest(BaseModel):
+    urls: list[str] = Field(..., min_length=1, max_length=50)
+    chunking_strategy: str | None = None
+    uid: str = Field(default="default-user", max_length=128)
+
+
+class WebhookPushRequest(BaseModel):
+    source_url: str = Field(..., min_length=1, max_length=2048)
+    content: str = ""
+    file_name: str | None = None
+    content_type: str | None = None
+    content_base64: str | None = None
+    uid: str = Field(default="default-user", max_length=128)
+    signature: str | None = None

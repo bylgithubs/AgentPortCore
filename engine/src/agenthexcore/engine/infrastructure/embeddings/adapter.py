@@ -41,8 +41,22 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
         *,
         model: str = "text-embedding-3-small",
     ) -> list[list[float]]:
-        client = self._get_client(model)
-        return await client.aembed_documents(texts)
+        from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+        span = tracer.start_span(
+            "embeddings.embed",
+            attributes={"backend": "openai", "model": model, "batch_size": len(texts)},
+        )
+        try:
+            client = self._get_client(model)
+            result = await client.aembed_documents(texts)
+            span.set_attr("result_count", len(result))
+            return result
+        except Exception as exc:
+            span.record_exception(exc)
+            raise
+        finally:
+            tracer.end_span(span)
 
 
 class DashScopeEmbeddingsAdapter(EmbeddingsPort):
@@ -67,37 +81,50 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
     ) -> list[list[float]]:
         import httpx
 
-        if not self._api_key:
-            import os
+        from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
 
-            self._api_key = os.environ.get("DASHSCOPE_API_KEY")
+        span = tracer.start_span(
+            "embeddings.embed",
+            attributes={"backend": "dashscope", "model": model, "batch_size": len(texts)},
+        )
+        try:
+            if not self._api_key:
+                import os
 
-        if not self._api_key:
-            raise RuntimeError("DASHSCOPE_API_KEY not configured")
+                self._api_key = os.environ.get("DASHSCOPE_API_KEY")
 
-        results: list[list[float]] = []
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            batch_size = 25
-            for i in range(0, len(texts), batch_size):
-                batch = texts[i : i + batch_size]
-                resp = await client.post(
-                    self._API_URL,
-                    headers={
-                        "Authorization": f"Bearer {self._api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": model or self._default_model,
-                        "input": {"texts": batch},
-                        "parameters": {"dimension": self._default_dim},
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                embeddings = data.get("output", {}).get("embeddings", [])
-                for emb in embeddings:
-                    results.append(emb.get("embedding", []))
-        return results
+            if not self._api_key:
+                raise RuntimeError("DASHSCOPE_API_KEY not configured")
+
+            results: list[list[float]] = []
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                batch_size = 25
+                for i in range(0, len(texts), batch_size):
+                    batch = texts[i : i + batch_size]
+                    resp = await client.post(
+                        self._API_URL,
+                        headers={
+                            "Authorization": f"Bearer {self._api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": model or self._default_model,
+                            "input": {"texts": batch},
+                            "parameters": {"dimension": self._default_dim},
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    embeddings = data.get("output", {}).get("embeddings", [])
+                    for emb in embeddings:
+                        results.append(emb.get("embedding", []))
+            span.set_attr("result_count", len(results))
+            return results
+        except Exception as exc:
+            span.record_exception(exc)
+            raise
+        finally:
+            tracer.end_span(span)
 
 
 class OllamaEmbeddingsAdapter(EmbeddingsPort):
@@ -118,17 +145,30 @@ class OllamaEmbeddingsAdapter(EmbeddingsPort):
     ) -> list[list[float]]:
         import httpx
 
-        results: list[list[float]] = []
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for text in texts:
-                resp = await client.post(
-                    f"{self._base_url}/api/embeddings",
-                    json={"model": model, "prompt": text},
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                results.append(data.get("embedding", []))
-        return results
+        from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+        span = tracer.start_span(
+            "embeddings.embed",
+            attributes={"backend": "ollama", "model": model, "batch_size": len(texts)},
+        )
+        try:
+            results: list[list[float]] = []
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                for text in texts:
+                    resp = await client.post(
+                        f"{self._base_url}/api/embeddings",
+                        json={"model": model, "prompt": text},
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    results.append(data.get("embedding", []))
+            span.set_attr("result_count", len(results))
+            return results
+        except Exception as exc:
+            span.record_exception(exc)
+            raise
+        finally:
+            tracer.end_span(span)
 
 
 _backend_factory: dict[str, EmbeddingsPort] = {}

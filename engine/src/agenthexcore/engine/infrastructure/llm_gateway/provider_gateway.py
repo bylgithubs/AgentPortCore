@@ -82,16 +82,53 @@ class LLMProviderGateway:
     def _messages_to_langchain(messages: list[dict]) -> list:
         from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+        def _normalize_content(raw: Any) -> Any:
+            if isinstance(raw, str):
+                return raw
+            if isinstance(raw, list):
+                blocks: list[dict] = []
+                for item in raw:
+                    if isinstance(item, str):
+                        blocks.append({"type": "text", "text": item})
+                        continue
+                    if not isinstance(item, dict):
+                        continue
+                    item_type = item.get("type", "text")
+                    if item_type in ("text",):
+                        text = item.get("text") or item.get("content") or ""
+                        if text:
+                            blocks.append({"type": "text", "text": text})
+                    elif item_type in ("image", "image_url"):
+                        url = item.get("url") or item.get("image_url") or item.get("data", "")
+                        if isinstance(url, dict):
+                            url = url.get("url", "")
+                        if url:
+                            blocks.append({"type": "image_url", "image_url": {"url": url}})
+                    elif item_type in ("audio",):
+                        audio_url = item.get("url") or item.get("data") or ""
+                        if audio_url:
+                            blocks.append({"type": "input_audio", "input_audio": {"data": audio_url}})
+                    elif item_type in ("document", "pdf"):
+                        doc_url = item.get("url") or item.get("data") or ""
+                        if doc_url:
+                            blocks.append({"type": "input_document", "input_document": {"url": doc_url}})
+                if blocks:
+                    return blocks
+                return ""
+            if raw is None:
+                return ""
+            return str(raw)
+
         lc_messages = []
         for msg in messages:
             role = msg.get("role", "user")
-            content = msg.get("content", "")
+            normalized = _normalize_content(msg.get("content", ""))
             if role == "system":
-                lc_messages.append(SystemMessage(content=content))
+                lc_messages.append(SystemMessage(content=normalized if isinstance(normalized, str) else str(normalized)))
             elif role == "assistant":
-                lc_messages.append(AIMessage(content=content))
+                lc_messages.append(AIMessage(content=normalized))
             else:
-                lc_messages.append(HumanMessage(content=content))
+                lc_messages.append(HumanMessage(content=normalized))
         return lc_messages
 
     async def chat(

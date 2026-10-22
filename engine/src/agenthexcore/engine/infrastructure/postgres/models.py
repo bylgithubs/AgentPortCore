@@ -122,6 +122,7 @@ class Message(Base):
     conversation_thread_id = Column(String(64), index=True, nullable=False)
     role = Column(String(32), nullable=False)
     content = Column(Text, nullable=False)
+    content_blocks = Column(JSONB, default=list, nullable=True)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
@@ -175,6 +176,8 @@ class KnowledgeFile(Base):
     filename = Column(String(512), nullable=False)
     source_path = Column(String(1024), nullable=True)
     content_type = Column(String(64), nullable=False, default="text")
+    mime_type = Column(String(128), nullable=True)
+    thumbnail_url = Column(String(1024), nullable=True)
 
     status = Column(String(32), default="uploaded", index=True)
     content_hash = Column(String(64), nullable=True)
@@ -197,6 +200,7 @@ class KnowledgeFile(Base):
     __table_args__ = (
         Index("ix_knowledge_files_kb_status", "kb_id", "status"),
         Index("ix_knowledge_files_kb_parent", "kb_id", "parent_id", "is_folder"),
+        Index("ix_knowledge_files_kb_hash", "kb_id", "content_hash"),
     )
 
 

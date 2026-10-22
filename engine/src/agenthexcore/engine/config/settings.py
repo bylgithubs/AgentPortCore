@@ -221,13 +221,34 @@ class Settings(BaseSettings):
     knowledge_max_chunks_per_kb: int = Field(default=100_000)
     knowledge_max_files_per_kb: int = Field(default=1_000)
     knowledge_max_kbs_per_user: int = Field(default=50)
+    knowledge_max_file_size: int = Field(default=200 * 1024 * 1024, description="max single uploaded file size for knowledge ingest (supports audio/video)")
+    knowledge_allowed_extensions: list[str] = Field(
+    default_factory=lambda: [
+        "pdf", "docx", "doc", "md", "markdown", "txt", "html", "htm",
+        "csv", "json", "jsonl", "xlsx", "xls", "pptx", "ppt", "epub",
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "tif", "heic",
+        "mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "webm",
+        "mp4", "mov", "avi", "mkv", "m4v",
+    ]
+)
 
     knowledge_ingest_concurrency: int = Field(default=4)
     knowledge_ingest_max_retry: int = Field(default=3)
     knowledge_ingest_lock_timeout_seconds: int = Field(default=300)
     knowledge_retriever_timeout_ms: int = Field(default=3000)
 
+    knowledge_janitor_interval_seconds: int = Field(default=3600)
+    knowledge_soft_delete_grace_days: int = Field(default=7)
+
+    knowledge_governance_enabled: bool = Field(default=True)
+    knowledge_governance_interval_seconds: int = Field(default=7200)
+    knowledge_auto_dedup_enabled: bool = Field(default=True)
+    knowledge_auto_dedup_threshold: float = Field(default=0.95)
+    knowledge_auto_freshness_enabled: bool = Field(default=True)
+    knowledge_stale_chunk_days: int = Field(default=180)
+
     knowledge_vector_backend: Literal["pgvector", "qdrant", "milvus"] = Field(default="pgvector")
+    knowledge_vector_fallback_chain: list[str] = Field(default_factory=lambda: ["pgvector", "qdrant", "milvus"])
     knowledge_qdrant_url: str = Field(default="http://localhost:6333")
     knowledge_qdrant_api_key: str | None = Field(default=None)
     knowledge_milvus_host: str = Field(default="localhost")
@@ -249,11 +270,13 @@ class Settings(BaseSettings):
     knowledge_default_language: Literal["english", "chinese", "auto"] = Field(default="english")
 
     knowledge_reranker_backend: Literal["bge_local", "cohere", "none"] = Field(default="bge_local")
+    knowledge_reranker_fallback_chain: list[str] = Field(default_factory=lambda: ["bge_local", "cohere", "none"])
     knowledge_sparse_retriever_enabled: bool = Field(default=True)
     knowledge_trgm_retriever_enabled: bool = Field(default=True)
     knowledge_graph_retriever_enabled: bool = Field(default=False)
 
     embeddings_backend: Literal["openai", "ollama", "dashscope"] = Field(default="dashscope")
+    embeddings_fallback_chain: list[str] = Field(default_factory=lambda: ["dashscope", "openai", "ollama"])
 
     knowledge_circuit_breaker_enabled: bool = Field(default=True)
     knowledge_cb_failure_threshold: int = Field(default=5)
@@ -278,6 +301,37 @@ class Settings(BaseSettings):
 
     knowledge_chunker_extensions: list[str | dict[str, Any]] = Field(default_factory=list)
     knowledge_parser_extensions: list[str | dict[str, Any]] = Field(default_factory=list)
+
+    knowledge_url_whitelist: list[str] = Field(default_factory=list)
+    knowledge_url_max_download_bytes: int = Field(default=20 * 1024 * 1024)
+    knowledge_url_fetch_timeout_seconds: float = Field(default=30.0)
+    knowledge_url_max_redirects: int = Field(default=5)
+    knowledge_webhook_secret: SecretStr | None = Field(default=None, description="Webhook HMAC secret for push ingestion")
+
+    # ── Multimodal ──────────────────────────────────────────────────
+    multimodal_minio_url: str = Field(default="http://localhost:9000", description="MinIO object storage endpoint")
+    multimodal_minio_access_key: str | None = Field(default=None)
+    multimodal_minio_secret_key: SecretStr | None = Field(default=None)
+    multimodal_minio_bucket: str = Field(default="agenthexcore-multimodal")
+    multimodal_minio_public_base: str | None = Field(default=None, description="Public URL base for uploaded objects (e.g. CDN / proxy)")
+    multimodal_minio_upload_dir: str = Field(default="uploads", description="directory / prefix inside the bucket")
+
+    multimodal_ocr_mineru_url: str | None = Field(default=None, description="MinerU / MagicPDF HTTP API endpoint for OCR fallback")
+    multimodal_ocr_mineru_api_key: str | None = Field(default=None)
+    multimodal_ocr_paddlex_url: str | None = Field(default=None, description="PaddleX HTTP API endpoint for OCR fallback")
+    multimodal_ocr_paddlex_lang: str = Field(default="ch", description="PaddleOCR language: ch / en / jp / korean / french ...")
+
+    multimodal_asr_funasr_url: str | None = Field(default=None, description="FunASR HTTP API endpoint for ASR fallback")
+    multimodal_asr_funasr_api_key: str | None = Field(default=None)
+    multimodal_asr_funasr_hotwords: str | None = Field(default=None, description="FunASR hotwords, comma-separated or JSON string")
+    multimodal_asr_funasr_language: str = Field(default="auto", description="FunASR language: auto / zh / en / yue / wu ...")
+    multimodal_asr_faster_whisper_model: str = Field(default="small", description="Faster-Whisper model size when running locally: tiny / base / small / medium / large-v3")
+    multimodal_asr_faster_whisper_device: str = Field(default="auto", description="auto / cpu / cuda / mps")
+    multimodal_asr_faster_whisper_language: str | None = Field(default=None, description="Force language for faster-whisper: zh / en / None for auto-detect")
+
+    multimodal_image_compress_enabled: bool = Field(default=True)
+    multimodal_image_max_pixels: int = Field(default=2048 * 2048)
+    multimodal_image_quality: int = Field(default=85)
 
     # ── Agent Features ────────────────────────────────────────────────
     dynamic_agent_registration: bool = Field(default=True)

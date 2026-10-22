@@ -4,10 +4,13 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.ports.vector_store import VectorHit
 
 
+@traced("retrieval.dense_retrieve", attr_keys=("query", "kb_ids", "top_k",))
 async def dense_retrieve(
     kb_ids: list[str],
     query: str,

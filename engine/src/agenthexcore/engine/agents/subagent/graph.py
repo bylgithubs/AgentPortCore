@@ -65,7 +65,14 @@ class SubAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=system_prompt,
+            middleware=_build_default_middlewares(),
         )
 
         logger.debug(f"SubAgent graph built (langgraph-prebuilt v1.1 API), disabled={len(disabled)} tools")
         return graph
+
+def _build_default_middlewares() -> list:
+    from agenthexcore.engine.agents.middlewares.image_input import ImageInputCompatibilityMiddleware
+
+    middlewares: list = [ImageInputCompatibilityMiddleware()]
+    return middlewares

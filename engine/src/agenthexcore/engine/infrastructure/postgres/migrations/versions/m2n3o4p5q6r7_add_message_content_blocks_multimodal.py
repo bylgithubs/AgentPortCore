@@ -1,0 +1,32 @@
+"""add_message_content_blocks_multimodal
+
+Revision ID: m2n3o4p5q6r7
+Revises: l1m2n3o4p5q6
+Create Date: 2026-10-22 00:00:00.000000
+
+"""
+
+from alembic import op
+import sqlalchemy as sa
+
+
+revision = "m2n3o4p5q6r7"
+down_revision = "l1m2n3o4p5q6"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.add_column(
+        "messages",
+        sa.Column(
+            "content_blocks",
+            sa.JSON(),
+            nullable=True,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
+    )
+
+
+def downgrade() -> None:
+    op.drop_column("messages", "content_blocks")

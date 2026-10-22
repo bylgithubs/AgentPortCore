@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from agenthexcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agenthexcore.engine.infrastructure.knowledge.mappers import file_model_to_domain, kb_model_to_domain
 from agenthexcore.engine.infrastructure.postgres.database import db_manager
 from agenthexcore.engine.infrastructure.postgres.models import (
@@ -149,6 +150,8 @@ class KnowledgeBaseService:
         return kb_model_to_domain(model)
 
     async def delete_kb(self, kb_id: str, *, uid: str, hard: bool = False) -> None:
+        minio_keys_to_delete: list[str] = []
+
         async with db_manager.session(uid=uid) as db:
             result = await db.execute(
                 select(KBModel).where(KBModel.id == kb_id, KBModel.uid == uid, ~KBModel.is_deleted)
@@ -160,6 +163,15 @@ class KnowledgeBaseService:
             if hard:
                 from sqlalchemy import delete
 
+                file_rows = (
+                    (await db.execute(select(FileModel.source_path).where(FileModel.kb_id == kb_id))).all()
+                )
+                for row in file_rows:
+                    sp = row[0] or ""
+                    if is_object_store_uri(sp):
+                        key = sp.split("/", 2)[-1] if "://" in sp else sp
+                        minio_keys_to_delete.append(key)
+
                 await db.execute(delete(ChunkModel).where(ChunkModel.kb_id == kb_id))
                 await db.execute(delete(FileModel).where(FileModel.kb_id == kb_id))
                 await db.delete(model)
@@ -170,14 +182,24 @@ class KnowledgeBaseService:
                 await db.execute(update(ChunkModel).where(ChunkModel.kb_id == kb_id).values(is_deleted=True))
                 await db.execute(update(FileModel).where(FileModel.kb_id == kb_id).values(status="deleted"))
 
+        if minio_keys_to_delete:
+            try:
+                from agenthexcore.engine.infrastructure.object_store.factory import get_object_store
+
+                store = get_object_store()
+                for key in minio_keys_to_delete:
+                    try:
+                        await store.delete(key)
+                    except Exception as exc:
+                        logger.warning(f"minio delete failed for {key}: {exc}")
+            except Exception as exc:
+                logger.warning(f"bulk minio cleanup failed: {exc}")
+
         try:
             from agenthexcore.engine.infrastructure.knowledge.vector.factory import get_vector_store
 
             store = get_vector_store()
-            if hard:
-                await store.soft_delete_by_kb("knowledge_chunks", kb_id)
-            else:
-                await store.soft_delete_by_kb("knowledge_chunks", kb_id)
+            await store.soft_delete_by_kb("knowledge_chunks", kb_id)
         except Exception:
             pass
 

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from agenthexcore.engine.application.deps import metrics
 from agenthexcore.engine.domain.ports.knowledge_base import ChunkInput, KnowledgeBaseSpec
 from agenthexcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
 from agenthexcore.engine.server.schemas.knowledge_schemas import (
     KnowledgeACLGrantRequest,
     KnowledgeACLResponse,
@@ -74,6 +77,7 @@ def _file_to_response(f: Any) -> KnowledgeFileResponse:
 
 
 @router.post("/kbs", response_model=KnowledgeBaseResponse)
+@traced("kb_router.create_kb")
 async def create_kb(req: KnowledgeBaseCreateRequest) -> KnowledgeBaseResponse:
     adapter = get_knowledge_base_adapter()
     spec = KnowledgeBaseSpec(
@@ -139,6 +143,7 @@ async def delete_kb(kb_id: str, uid: str = "default-user", hard: bool = False):
 
 
 @router.post("/kbs/{kb_id}/files", response_model=KnowledgeFileResponse)
+@traced("kb_router.add_file")
 async def add_file(
     kb_id: str,
     file_path: str,
@@ -244,6 +249,7 @@ async def delete_chunk(kb_id: str, chunk_id: str, uid: str = "default-user"):
 
 
 @router.post("/search", response_model=KnowledgeSearchResponse)
+@traced("kb_router.search")
 async def search(req: KnowledgeSearchMultiRequest) -> KnowledgeSearchResponse:
     from agenthexcore.engine.server.deps.knowledge_auth import filter_kbs_by_access
 
@@ -672,6 +678,7 @@ async def list_reindex_tasks(
 
 
 @router.post("/kbs/{kb_id}/upload", response_model=dict)
+@traced("kb_router.upload")
 async def upload_file(
     kb_id: str,
     file: UploadFile = File(...),
@@ -713,6 +720,64 @@ async def upload_file(
             Path(tmp_path).unlink(missing_ok=True)
         raise
 
+
+
+@router.post("/kbs/{kb_id}/upload/batch", response_model=dict)
+@traced("kb_router.upload_batch", attr_keys=("kb_id",))
+async def upload_files_batch(
+    kb_id: str,
+    files: list[UploadFile] = File(...),
+    chunking_strategy: str | None = Form(default=None),
+    uid: str = "default-user",
+) -> dict:
+    from agenthexcore.engine.infrastructure.knowledge.ingest_queue import submit_ingest
+    from agenthexcore.engine.server.deps.knowledge_auth import require_kb_access
+
+    await require_kb_access(kb_id, uid, capability="write")
+
+    results = []
+    errors = []
+    success_count = 0
+    duplicate_count = 0
+
+    async def _handle_one(file: UploadFile):
+        nonlocal success_count, duplicate_count
+        suffix = Path(file.filename or "unknown").suffix
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(await file.read())
+            tmp_path = tmp.name
+        try:
+            task = await submit_ingest(
+                kb_id=kb_id,
+                uid=uid,
+                file_path=tmp_path,
+                file_name=file.filename,
+                chunking_strategy=chunking_strategy,
+            )
+            if task.id.startswith("dedup_"):
+                duplicate_count += 1
+            else:
+                success_count += 1
+            return {"filename": file.filename, "task_id": task.id, "status": task.status}
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                Path(tmp_path).unlink(missing_ok=True)
+            errors.append({"filename": file.filename, "error": str(exc)})
+            return None
+
+    results = await asyncio.gather(*[_handle_one(f) for f in files])
+    results = [r for r in results if r is not None]
+
+    metrics.observe("knowledge_upload_batch_count", len(files), labels={"status": "ok"})
+    return {
+        "kb_id": kb_id,
+        "total": len(files),
+        "success": success_count,
+        "duplicate": duplicate_count,
+        "failed": len(files) - success_count - duplicate_count,
+        "tasks": results,
+        "errors": errors,
+    }
 
 @router.post("/kbs/{kb_id}/ingest-queue")
 async def queue_ingest(

@@ -77,6 +77,8 @@ class KnowledgeFile:
     filename: str
     source_path: str | None = None
     content_type: str = "text"
+    mime_type: str | None = None
+    thumbnail_url: str | None = None
     status: str = "uploaded"
     content_hash: str | None = None
     file_size: int | None = None
@@ -200,8 +202,12 @@ class KnowledgeBasePort(KBSearchPort, KBVersionPort, Protocol):
         *,
         uid: str,
         content_type: str | None = None,
+        mime_type: str | None = None,
+        thumbnail_url: str | None = None,
         parent_id: str | None = None,
         token_count: int = 0,
+        file_size: int | None = None,
+        content_hash: str | None = None,
     ) -> KnowledgeFile: ...
     async def list_files(self, kb_id: str, *, uid: str) -> list[KnowledgeFile]: ...
     async def delete_file(self, kb_id: str, file_id: str, *, uid: str) -> None: ...

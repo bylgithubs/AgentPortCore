@@ -184,6 +184,84 @@ class OTelTracer:
 tracer = OTelTracer()
 
 
+def traced(
+    name: str,
+    *,
+    attr_keys: tuple[str, ...] | list[str] | None = None,
+    extract_attrs: Any | None = None,
+):
+    """OTel span 装饰器，同时支持 sync 与 async 函数。
+
+    用法:
+        @traced("vector_store.upsert", attr_keys=("table_name",))
+        async def upsert(self, table_name, chunks, ...): ...
+
+        @traced("llm.call", extract_attrs=lambda args, kwargs, result: {"model": args[1]})
+        async def chat(self, model, prompt, ...): ...
+    """
+    import asyncio
+    import functools
+    import inspect
+
+    def _decorator(func: Any) -> Any:
+        is_async = inspect.iscoroutinefunction(func)
+
+        def _build_attrs(args: tuple, kwargs: dict, result: Any = None) -> dict[str, Any]:
+            attrs: dict[str, Any] = {}
+            if attr_keys:
+                sig = inspect.signature(func)
+                try:
+                    bound = sig.bind_partial(*args, **kwargs)
+                    for k in attr_keys:
+                        if k in bound.arguments:
+                            v = bound.arguments[k]
+                            if isinstance(v, (list, tuple, dict)):
+                                attrs[f"{k}_len"] = len(v)
+                            else:
+                                attrs[k] = v
+                except (TypeError, ValueError):
+                    pass
+            if extract_attrs is not None:
+                try:
+                    extra = extract_attrs(args, kwargs, result)
+                    if isinstance(extra, dict):
+                        attrs.update(extra)
+                except Exception:
+                    pass
+            return attrs
+
+        if is_async:
+
+            @functools.wraps(func)
+            async def _async_wrapper(*args, **kwargs):
+                span = tracer.start_span(name, attributes=_build_attrs(args, kwargs))
+                try:
+                    result = await func(*args, **kwargs)
+                    return result
+                except Exception as exc:
+                    span.record_exception(exc)
+                    raise
+                finally:
+                    tracer.end_span(span)
+
+            return _async_wrapper
+
+        @functools.wraps(func)
+        def _sync_wrapper(*args, **kwargs):
+            span = tracer.start_span(name, attributes=_build_attrs(args, kwargs))
+            try:
+                return func(*args, **kwargs)
+            except Exception as exc:
+                span.record_exception(exc)
+                raise
+            finally:
+                tracer.end_span(span)
+
+        return _sync_wrapper
+
+    return _decorator
+
+
 class RunTraceContext:
     """Run 级别的 Trace 上下文管理器
 

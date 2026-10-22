@@ -14,6 +14,8 @@ from agenthexcore.engine.infrastructure.knowledge.retrieval.sparse_retriever imp
 from agenthexcore.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 def _sla_incr(name: str, labels: dict[str, str] | None = None) -> None:
     try:
@@ -91,6 +93,7 @@ def _circuit_call(stage: str, coro_factory: Any) -> Any:
         return coro_factory()
 
 
+@traced("retrieval._parallel_recall", attr_keys=("kb_ids", "top_k",))
 async def _parallel_recall(
     *,
     kb_ids: list[str],
@@ -222,6 +225,7 @@ async def _parallel_recall(
     return dense_hits, sparse_hits, graph_hits, trgm_hits
 
 
+@traced("retrieval._timed_recall")
 async def _timed_recall(stage: str, coro: Any, timeout_s: float = 8.0) -> tuple[list[Any], float]:
     _t = time.perf_counter()
     try:
@@ -275,7 +279,6 @@ def _normalize_final_scores(results: list[SearchResult]) -> list[SearchResult]:
         return results
     min_s, max_s = min(scores), max(scores)
     span = max_s - min_s
-    1.0 if span < 1e-09 else max_s - min_s > 0
     out: list[SearchResult] = []
     for r in results:
         if r.final_score is None:
@@ -285,6 +288,82 @@ def _normalize_final_scores(results: list[SearchResult]) -> list[SearchResult]:
         r.final_score = new_score
         out.append(r)
     return out
+
+
+def _apply_temporal_authority_rerank(results: list[SearchResult]) -> list[SearchResult]:
+    try:
+        from agenthexcore.engine.config.settings import get_settings
+
+        s = get_settings()
+        temporal_enabled = getattr(s, "kb_temporal_rerank_enabled", False)
+        authority_enabled = getattr(s, "kb_authority_rerank_enabled", False)
+        if not temporal_enabled and not authority_enabled:
+            return results
+    except Exception:
+        return results
+
+    import datetime as _dt
+    import math
+
+    def _temporal_weight(r: SearchResult) -> float:
+        meta = r.metadata or {}
+        freshness = meta.get("freshness_score")
+        if freshness is not None:
+            try:
+                f = float(freshness)
+                if 0.0 <= f <= 1.0:
+                    return 0.5 + 0.5 * f
+            except (ValueError, TypeError):
+                pass
+
+        updated_at = meta.get("updated_at") or meta.get("created_at")
+        if updated_at is None:
+            return 0.8
+        try:
+            if isinstance(updated_at, str):
+                ts = _dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            else:
+                ts = updated_at
+            age_days = (_dt.datetime.now(_dt.timezone.utc) - ts.astimezone(_dt.timezone.utc)).total_seconds() / 86400.0
+            return 1.0 / (1.0 + age_days / 30.0)
+        except Exception:
+            return 0.8
+
+    def _authority_weight(r: SearchResult) -> float:
+        meta = r.metadata or {}
+        authority = meta.get("authority_score") or meta.get("source_quality")
+        if authority is not None:
+            try:
+                a = float(authority)
+                return max(0.5, min(1.5, a))
+            except (ValueError, TypeError):
+                pass
+
+        source_domain = meta.get("source_domain") or meta.get("domain", "")
+        if source_domain:
+            high_authority = ("github.com", "arxiv.org", "wikipedia.org", "docs.python.org", "docs.langchain.com", "python.org")
+            if any(d in source_domain.lower() for d in high_authority):
+                return 1.3
+            low_authority = ("blogspot.com", "medium.com/@", "tumblr.com")
+            if any(d in source_domain.lower() for d in low_authority):
+                return 0.85
+        return 1.0
+
+    adjusted: list[tuple[float, SearchResult]] = []
+    for r in results:
+        base = r.final_score if r.final_score is not None else 0.5
+        w = 1.0
+        if temporal_enabled:
+            w *= _temporal_weight(r)
+        if authority_enabled:
+            w *= _authority_weight(r)
+        adjusted.append((base * w, r))
+
+    adjusted.sort(key=lambda x: x[0], reverse=True)
+    for new_rank, (_, r) in enumerate(adjusted):
+        r.final_score = float(adjusted[new_rank][0]) if adjusted else r.final_score
+
+    return [r for _, r in adjusted]
 
 
 async def _resolve_parent_chunks(
@@ -359,6 +438,7 @@ async def _resolve_parent_chunks(
     return enriched
 
 
+@traced("retrieval.hybrid_search", attr_keys=("query", "kb_ids",))
 async def hybrid_search(
     kb_ids: list[str],
     query: str,
@@ -613,6 +693,7 @@ async def hybrid_search(
         labels={"resolved_strategy": resolved_strategy},
     )
 
+    final_results = _apply_temporal_authority_rerank(final_results)
     final_results = await _resolve_parent_chunks(final_results, uid=uid)
     final_results = _normalize_final_scores(final_results)
 

@@ -629,14 +629,25 @@ async def _invoke_agent_via_mcp(agent_id: str, message: str, thread_id: str | No
     return f"Run created: run_id={result.run_id}"
 
 
-async def _kb_search_via_mcp(query: str, kb_id: str = "default", top_k: int = 10, **kwargs: Any) -> str:
+async def _kb_search_via_mcp(query: str, kb_id: str | None = None, kb_ids: list[str] | str | None = None, top_k: int = 10, **kwargs: Any) -> str:
     ctx = kwargs.pop("context", {})
     uid = kwargs.get("uid") or ctx.get("uid", "anonymous")
     try:
+        resolved_kb_ids: list[str] = []
+        if kb_ids:
+            if isinstance(kb_ids, str):
+                resolved_kb_ids = [x.strip() for x in kb_ids.split(",") if x.strip()]
+            else:
+                resolved_kb_ids = list(kb_ids)
+        if kb_id and kb_id not in resolved_kb_ids:
+            resolved_kb_ids.insert(0, kb_id)
+        if not resolved_kb_ids:
+            resolved_kb_ids = ["default"]
+
         from agenthexcore.engine.infrastructure.knowledge.retrieval.engine import hybrid_search
 
         results = await hybrid_search(
-            kb_ids=[kb_id] if isinstance(kb_id, str) else kb_id,
+            kb_ids=resolved_kb_ids,
             query=query,
             uid=uid,
             top_k=top_k,

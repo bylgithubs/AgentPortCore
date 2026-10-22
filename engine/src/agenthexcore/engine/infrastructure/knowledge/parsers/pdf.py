@@ -3,12 +3,15 @@ from __future__ import annotations
 from agenthexcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 class PdfParser(BaseDocParser):
     @property
     def supported_extensions(self) -> list[str]:
         return [".pdf"]
 
+    @traced("parser.pdf", attr_keys=("file_path",))
     async def parse(self, file_path: str) -> str:
         try:
             import pypdfium2 as pdfium

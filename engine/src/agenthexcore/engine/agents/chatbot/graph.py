@@ -33,6 +33,7 @@ class ChatbotAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=system_prompt,
+            middleware=_build_default_middlewares(),
         )
 
         logger.debug("ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")
@@ -108,15 +109,95 @@ class ChatbotAgent(BaseAgent):
                 return f"error: {exc}"
 
         @tool
-        async def kb_search(query: str, kb_id: str = "default", top_k: int = 5) -> str:
-            """从 ParadeDB 知识库（pgvector + pg_search 混合检索）检索相关内容。"""
+        async def kb_search(query: str, kb_id: str | None = None, kb_ids: list[str] | str | None = None, top_k: int = 5, retrieval_strategy: str = "hybrid_rerank") -> str:
+            """从 ParadeDB 知识库（pgvector + pg_search + pg_trgm 混合检索）检索相关内容。
+            kb_ids 可传列表或逗号分隔字符串，kb_id 为单库简写；retrieval_strategy 可选: vector / bm25 / hybrid / hybrid_rerank / graph / hybrid_graph。"""
             from agenthexcore.engine.application.deps import knowledge_base
 
             try:
-                results = await knowledge_base.semantic_search(kb_id, query, top_k=top_k)
-                return "\n---\n".join(f"[{i + 1}] {r.content[:500]}" for i, r in enumerate(results))
+                resolved_kb_ids: list[str] = []
+                if kb_ids:
+                    if isinstance(kb_ids, str):
+                        resolved_kb_ids = [x.strip() for x in kb_ids.split(",") if x.strip()]
+                    else:
+                        resolved_kb_ids = list(kb_ids)
+                if kb_id and kb_id not in resolved_kb_ids:
+                    resolved_kb_ids.insert(0, kb_id)
+                if not resolved_kb_ids:
+                    resolved_kb_ids = ["default"]
+
+                valid = {"vector", "bm25", "hybrid", "hybrid_rerank", "graph", "hybrid_graph"}
+                resolved = retrieval_strategy if retrieval_strategy in valid else "hybrid_rerank"
+                results = await knowledge_base.search(
+                    resolved_kb_ids, query,
+                    uid="tool-kb-search",
+                    top_k=top_k,
+                    retrieval_strategy=resolved,
+                )
+                if not results:
+                    return f"(kb_ids={resolved_kb_ids}) 无匹配内容"
+                lines = []
+                for i, r in enumerate(results):
+                    parts = [f"[{i + 1}] (score={r.final_score or r.rrf_score or r.dense_score or 0:.4f}, src={r.source})"]
+                    if r.kb_id:
+                        parts.append(f"kb={r.kb_id}")
+                    if r.file_id:
+                        parts.append(f"file={r.file_id}")
+                    parts.append(r.content[:800])
+                    lines.append(" ".join(parts))
+                return "\n---\n".join(lines)
             except Exception as exc:
-                return f"kb_search error: {exc}"
+                return f"kb_search error: {exc!r}"
+
+        @tool
+        async def multimodal_ocr(image_url: str) -> str:
+            """对图片执行 OCR 识别，提取图片中的文字内容。支持 HTTP/HTTPS URL、MinIO 对象路径、data: URL。"""
+            from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+            try:
+                return await get_multimodal_provider().ocr(image_url) or "(OCR 未检测到文字)"
+            except Exception as exc:
+                return f"multimodal_ocr error: {exc!r}"
+
+        @tool
+        async def multimodal_vision_analyze(image_url: str, prompt: str) -> str:
+            """调用多模态视觉模型分析图片，返回对图片的视觉理解结果（描述、问答、内容提取等）。"""
+            from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+            try:
+                return await get_multimodal_provider().vision_analyze(image_url, prompt)
+            except Exception as exc:
+                return f"multimodal_vision_analyze error: {exc!r}"
+
+        @tool
+        async def multimodal_audio_transcribe(audio_url: str) -> str:
+            """对音频文件执行语音转写（ASR），返回文本 transcript。支持 wav/mp3/m4a 等格式。"""
+            from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+            try:
+                return await get_multimodal_provider().transcribe(audio_url) or "(ASR 转写失败)"
+            except Exception as exc:
+                return f"multimodal_audio_transcribe error: {exc!r}"
+
+        @tool
+        async def multimodal_generate_image(prompt: str, size: str = "square_hd") -> str:
+            """根据文本 prompt 生成图片并返回图片 URL。size 可选: square_hd / square / portrait_4_3 / portrait_16_9 / landscape_4_3 / landscape_16_9。"""
+            from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+            try:
+                return await get_multimodal_provider().generate_image(prompt, size) or "(图片生成失败)"
+            except Exception as exc:
+                return f"multimodal_generate_image error: {exc!r}"
+
+        @tool
+        async def multimodal_table_extract(image_url: str) -> str:
+            """从图片中提取结构化表格，返回 Markdown / CSV。使用 PaddleX 做表格结构化识别，PaddleX 不可用时 fallback 到 OCR 原始文本。"""
+            from agenthexcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+            try:
+                return await get_multimodal_provider().table_extract(image_url) or "(表格提取失败)"
+            except Exception as exc:
+                return f"multimodal_table_extract error: {exc!r}"
 
         return [
             sandbox_execute,
@@ -126,4 +207,24 @@ class ChatbotAgent(BaseAgent):
             sandbox_write_file,
             sandbox_rm,
             kb_search,
+            multimodal_ocr,
+            multimodal_vision_analyze,
+            multimodal_audio_transcribe,
+            multimodal_generate_image,
+            multimodal_table_extract,
         ]
+
+
+def _build_default_middlewares() -> list[Any]:
+    from agenthexcore.engine.agents.middlewares.image_input import ImageInputCompatibilityMiddleware
+
+    middlewares: list[Any] = [ImageInputCompatibilityMiddleware()]
+
+    try:
+        from agenthexcore.engine.agents.middlewares.otel_middleware import OTelModelMiddleware
+
+        middlewares.append(OTelModelMiddleware())
+    except Exception:
+        pass
+
+    return middlewares

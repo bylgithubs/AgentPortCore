@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 from agenthexcore.engine.domain.entities.dag import DagNode, DagPlan
@@ -39,7 +40,7 @@ def topological_sort(nodes: list[DagNode]) -> list[list[str]]:
 async def _check_cancelled(cancel_checker: Any | None) -> bool:
     if cancel_checker is None:
         return False
-    if asyncio.iscoroutinefunction(cancel_checker):
+    if inspect.iscoroutinefunction(cancel_checker):
         return await cancel_checker()
     result = cancel_checker()
     if asyncio.iscoroutine(result):

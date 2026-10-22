@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import os
+import tempfile
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agenthexcore.engine.infrastructure.knowledge.chunking.registry import get_chunker
 from agenthexcore.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
+from agenthexcore.engine.infrastructure.object_store.uri import parse_object_store_uri
 from loguru import logger
+
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -20,6 +27,8 @@ class IngestResult:
     file_status: str = "pending"
     error: str | None = None
     token_count: int = 0
+    file_size: int = 0
+    content_hash: str | None = None
     extra_metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -28,6 +37,7 @@ def _estimate_tokens(text: str) -> int:
         return 0
     try:
         import tiktoken
+
         from agenthexcore.engine.config.settings import get_settings
 
         enc = tiktoken.encoding_for_model(get_settings().knowledge_default_embedding_model)
@@ -37,9 +47,144 @@ def _estimate_tokens(text: str) -> int:
 
 
 class FileIngestor:
+    _CONTENT_TYPE_MAP: dict[str, str] = {
+            ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image",
+            ".webp": "image", ".bmp": "image", ".tiff": "image", ".tif": "image",
+            ".heic": "image", ".svg": "image",
+            ".mp3": "audio", ".wav": "audio", ".m4a": "audio", ".flac": "audio",
+            ".ogg": "audio", ".aac": "audio", ".webm": "audio", ".opus": "audio",
+            ".mp4": "video", ".mov": "video", ".avi": "video", ".mkv": "video",
+            ".m4v": "video", ".flv": "video", ".wmv": "video",
+            ".pdf": "document", ".docx": "document", ".doc": "document",
+            ".pptx": "document", ".ppt": "document",
+            ".xlsx": "document", ".xls": "document", ".csv": "document",
+            ".epub": "document",
+            ".json": "document", ".jsonl": "document",
+            ".html": "document", ".htm": "document",
+            ".md": "document", ".markdown": "document",
+            ".txt": "text", ".log": "text",
+            ".py": "text", ".js": "text", ".ts": "text", ".go": "text",
+            ".java": "text", ".sql": "text", ".xml": "text",
+            ".yaml": "text", ".yml": "text",
+        }
+
     def __init__(self) -> None:
         self._parser_registry = ParserRegistry.get()
 
+    @classmethod
+    def _detect_content_type(cls, path: str) -> str:
+        ext = os.path.splitext(path)[1].lower()
+        return cls._CONTENT_TYPE_MAP.get(ext, "text")
+
+    @classmethod
+    def _guess_mime(cls, path: str) -> str | None:
+        import mimetypes
+
+        mime, _ = mimetypes.guess_type(path)
+        return mime
+
+    @traced("ingest._gen_thumb")
+    async def _maybe_generate_thumbnail(
+        self, local_path: str, kb_id: str, content_type: str
+    ) -> str | None:
+        if content_type not in ("image", "video"):
+            return None
+        try:
+            from agenthexcore.engine.infrastructure.multimodal.image_processor import ImageProcessor
+            from agenthexcore.engine.infrastructure.object_store.factory import get_object_store
+
+            ip = ImageProcessor(thumbnail_size=(256, 256))
+            with open(local_path, "rb") as f:
+                raw = f.read()
+
+            if content_type == "image":
+                thumb = ip.thumbnail(raw, filename_hint=os.path.basename(local_path))
+                data = thumb.data
+            else:
+                try:
+                    import cv2
+                    import numpy as np
+
+                    cap = cv2.VideoCapture(local_path)
+                    ok, frame = cap.read()
+                    cap.release()
+                    if not ok:
+                        return None
+                    _, buf = cv2.imencode(".png", frame)
+                    data = ip.thumbnail(buf.tobytes(), filename_hint="frame.png").data
+                except ImportError:
+                    logger.debug("opencv not available, skip video thumbnail")
+                    return None
+
+            store = get_object_store()
+            key = f"kb/{kb_id}/thumbs/{os.path.splitext(os.path.basename(local_path))[0]}.thumb.png"
+            return await store.put(key, data)
+        except Exception as exc:
+            logger.debug(f"thumbnail generation skipped: {exc}")
+            return None
+
+    @traced("ingest._resolve_local")
+    async def _resolve_to_local(
+        self,
+        source_path: str,
+        *,
+        kb_id: str | None = None,
+    ) -> tuple[str, int, str | None]:
+        parsed = parse_object_store_uri(source_path)
+        if parsed is None:
+            if os.path.isfile(source_path):
+                size = os.path.getsize(source_path)
+                h = hashlib.sha256()
+                with open(source_path, "rb") as f:
+                    for chunk in iter(lambda: f.read(65536), b""):
+                        h.update(chunk)
+                return source_path, size, h.hexdigest()
+            return source_path, 0, None
+
+        scheme, rest = parsed
+        if scheme == "file":
+            real_path = rest
+            if os.path.isfile(real_path):
+                size = os.path.getsize(real_path)
+                h = hashlib.sha256()
+                with open(real_path, "rb") as f:
+                    for chunk in iter(lambda: f.read(65536), b""):
+                        h.update(chunk)
+                return real_path, size, h.hexdigest()
+            return real_path, 0, None
+
+        from agenthexcore.engine.infrastructure.object_store.factory import get_object_store
+
+        store = get_object_store()
+        suffix = os.path.splitext(rest)[1] or ""
+        import uuid as _uuid
+
+        base_dir = os.path.join(tempfile.gettempdir(), "agenthexcore-ingest")
+        if kb_id:
+            base_dir = os.path.join(base_dir, kb_id)
+        os.makedirs(base_dir, exist_ok=True)
+        tmp_path = os.path.join(base_dir, f"{_uuid.uuid4().hex}{suffix}")
+
+        if hasattr(store, "download_to_file"):
+            ok = await store.download_to_file(rest, tmp_path)
+            if not ok or not os.path.isfile(tmp_path):
+                raise FileNotFoundError(f"object_store: {scheme}://{rest} not found or inaccessible")
+            size = os.path.getsize(tmp_path)
+            h = hashlib.sha256()
+            with open(tmp_path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            return tmp_path, size, h.hexdigest()
+
+        data = await store.get(rest)
+        if data is None:
+            raise FileNotFoundError(f"object_store: {scheme}://{rest} not found or inaccessible")
+        with open(tmp_path, "wb") as tmp:
+            tmp.write(data)
+        content_hash = hashlib.sha256(data).hexdigest()
+        return tmp_path, len(data), content_hash
+
+    @traced("ingest.ingest", attr_keys=("kb_id", "file_path",))
     async def ingest(
         self,
         *,
@@ -53,107 +198,172 @@ class FileIngestor:
         parent_id: str | None = None,
         progress_callback: Callable[[int], Awaitable[Any]] | None = None,
     ) -> IngestResult:
+        from agenthexcore.engine.infrastructure.observability.otel_tracer import tracer
+
+        span = tracer.start_span(
+            "ingest.file",
+            attributes={
+                "kb_id": kb_id,
+                "uid": uid,
+                "chunking_strategy": chunking_strategy or "default",
+            },
+        )
         result = IngestResult(file_status="pending")
-
-        parser = self._parser_registry.get_by_file(file_path)
-        if not parser:
-            result.file_status = "failed"
-            result.error = f"No parser registered for extension in: {file_path}"
-            logger.error(result.error)
-            return result
-
-        if progress_callback:
-            await progress_callback(10)
-        text = await parser.parse(file_path)
-        if not text.strip():
-            result.file_status = "failed"
-            result.error = f"Empty or unparseable file: {file_path}"
-            logger.error(result.error)
-            return result
-
-        if progress_callback:
-            await progress_callback(25)
-        chunker = get_chunker(chunking_strategy)
-        text_chunks: list[TextChunk] = await chunker.chunk(text, config=chunk_config)
-        if not text_chunks:
-            result.file_status = "failed"
-            result.error = "Chunking produced zero chunks"
-            logger.error(result.error)
-            return result
-
-        total_tokens = sum(_estimate_tokens(c.content) for c in text_chunks)
-        result.token_count = total_tokens
-
-        if progress_callback:
-            await progress_callback(40)
+        local_path: str | None = None
 
         try:
-            from agenthexcore.engine.infrastructure.knowledge.adapter import (
-                get_knowledge_base_adapter,
-            )
+            local_path, resolved_size, resolved_hash = await self._resolve_to_local(file_path, kb_id=kb_id)
+            result.file_size = resolved_size
+            result.content_hash = resolved_hash
+            span.set_attr("file_size", resolved_size)
 
-            kb_adapter = get_knowledge_base_adapter()
-
-            kf = await kb_adapter.add_file(
-                kb_id=kb_id,
-                file_path=file_path,
-                uid=uid,
-                parent_id=parent_id,
-                token_count=total_tokens,
-            )
-            file_id = kf.id
-            result.file_id = file_id
-
-            from agenthexcore.engine.domain.ports.knowledge_base import ChunkInput
-
-            chunk_inputs = [
-                ChunkInput(
-                    content=c.content,
-                    chunk_index=c.chunk_index,
-                    metadata={
-                        **c.metadata,
-                        "file_id": file_id,
-                        "file_name": file_name or file_path.split("/")[-1],
-                        "token_count": _estimate_tokens(c.content),
-                        **(extra_metadata or {}),
-                    },
-                )
-                for c in text_chunks
-            ]
+            parser = self._parser_registry.get_by_file(local_path)
+            if not parser:
+                result.file_status = "failed"
+                result.error = f"No parser registered for extension in: {local_path}"
+                logger.error(result.error)
+                self._cleanup_temp(local_path, file_path)
+                return result
 
             if progress_callback:
-                await progress_callback(60)
-
-            written_chunk_ids = await kb_adapter.add_chunks(kb_id=kb_id, chunks=chunk_inputs, uid=uid)
-            result.chunks_written = len(written_chunk_ids)
-            result.file_status = "indexed"
-            result.extra_metadata = {
-                "parser": parser.__class__.__name__,
-                "chunker": chunker.__class__.__name__,
-                "total_tokens": total_tokens,
-            }
-
-            if progress_callback:
-                await progress_callback(100)
+                await progress_callback(10)
 
             try:
-                await kb_adapter.snapshot_file_version(
-                    kb_id=kb_id,
-                    file_id=file_id,
-                    uid=uid,
-                )
+                text = await parser.parse(local_path)
             except Exception as exc:
-                logger.debug(f"Auto snapshot after ingest skipped for {file_id}: {exc}")
+                result.file_status = "failed"
+                result.error = f"Parser error: {exc}"
+                logger.error(result.error)
+                self._cleanup_temp(local_path, file_path)
+                return result
 
-            logger.info(
-                f"Ingested {file_name or file_path}: {result.chunks_written} chunks "
-                f"({total_tokens} tokens) into KB {kb_id} via "
-                f"{parser.__class__.__name__} + {chunker.__class__.__name__}"
-            )
+            if not text.strip():
+                result.file_status = "failed"
+                result.error = f"Empty or unparseable file: {file_path}"
+                logger.error(result.error)
+                self._cleanup_temp(local_path, file_path)
+                return result
 
+            detected_ct = self._detect_content_type(local_path)
+            detected_mime = self._guess_mime(local_path)
+            span.set_attr("content_type", detected_ct)
+            thumbnail_url: str | None = None
+            try:
+                thumbnail_url = await self._maybe_generate_thumbnail(local_path, kb_id, detected_ct)
+            except Exception:
+                thumbnail_url = None
+
+            if progress_callback:
+                await progress_callback(25)
+            chunker = get_chunker(chunking_strategy)
+            text_chunks: list[TextChunk] = await chunker.chunk(text, config=chunk_config)
+            if not text_chunks:
+                result.file_status = "failed"
+                result.error = "Chunking produced zero chunks"
+                logger.error(result.error)
+                self._cleanup_temp(local_path, file_path)
+                return result
+
+            total_tokens = sum(_estimate_tokens(c.content) for c in text_chunks)
+            result.token_count = total_tokens
+            span.set_attr("chunk_count", len(text_chunks))
+            span.set_attr("token_count", total_tokens)
+
+            if progress_callback:
+                await progress_callback(40)
+
+            try:
+                from agenthexcore.engine.infrastructure.knowledge.adapter import (
+                    get_knowledge_base_adapter,
+                )
+
+                kb_adapter = get_knowledge_base_adapter()
+
+                kf = await kb_adapter.add_file(
+                    kb_id=kb_id,
+                    file_path=file_path,
+                    uid=uid,
+                    content_type=detected_ct,
+                    mime_type=detected_mime,
+                    thumbnail_url=thumbnail_url,
+                    parent_id=parent_id,
+                    token_count=total_tokens,
+                    file_size=resolved_size or None,
+                    content_hash=resolved_hash,
+                )
+                file_id = kf.id
+                result.file_id = file_id
+
+                from agenthexcore.engine.domain.ports.knowledge_base import ChunkInput
+
+                chunk_inputs = [
+                    ChunkInput(
+                        content=c.content,
+                        chunk_index=c.chunk_index,
+                        metadata={
+                            **c.metadata,
+                            "file_id": file_id,
+                            "file_name": file_name or file_path.split("/")[-1],
+                            "token_count": _estimate_tokens(c.content),
+                            **(extra_metadata or {}),
+                        },
+                    )
+                    for c in text_chunks
+                ]
+
+                if progress_callback:
+                    await progress_callback(60)
+
+                written_chunk_ids = await kb_adapter.add_chunks(kb_id=kb_id, chunks=chunk_inputs, uid=uid)
+                result.chunks_written = len(written_chunk_ids)
+                result.file_status = "indexed"
+                result.extra_metadata = {
+                    "parser": parser.__class__.__name__,
+                    "chunker": chunker.__class__.__name__,
+                    "total_tokens": total_tokens,
+                }
+                span.set_attr("file_id", file_id)
+                span.set_attr("chunks_written", result.chunks_written)
+
+                if progress_callback:
+                    await progress_callback(100)
+
+                try:
+                    await kb_adapter.snapshot_file_version(
+                        kb_id=kb_id,
+                        file_id=file_id,
+                        uid=uid,
+                    )
+                except Exception as exc:
+                    logger.debug(f"Auto snapshot after ingest skipped for {file_id}: {exc}")
+
+                logger.info(
+                    f"Ingested {file_name or file_path}: {result.chunks_written} chunks "
+                    f"({total_tokens} tokens) into KB {kb_id} via "
+                    f"{parser.__class__.__name__} + {chunker.__class__.__name__}"
+                )
+
+            except Exception as exc:
+                result.file_status = "failed"
+                result.error = str(exc)
+                logger.error(f"Ingest failed for {file_path}: {exc}")
         except Exception as exc:
-            result.file_status = "failed"
-            result.error = str(exc)
-            logger.error(f"Ingest failed for {file_path}: {exc}")
+            span.record_exception(exc)
+            raise
+        finally:
+            span.set_attr("file_status", result.file_status)
+            tracer.end_span(span)
+            if local_path is not None:
+                self._cleanup_temp(local_path, file_path)
 
         return result
+
+    @staticmethod
+    def _cleanup_temp(local_path: str, original_path: str) -> None:
+        if local_path == original_path:
+            return
+        parsed = parse_object_store_uri(original_path)
+        if parsed is None:
+            return
+        with contextlib.suppress(Exception):
+            os.unlink(local_path)

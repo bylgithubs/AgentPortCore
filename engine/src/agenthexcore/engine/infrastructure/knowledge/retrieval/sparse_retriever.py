@@ -5,6 +5,8 @@ from typing import Any
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 @dataclass
 class SparseHit:
@@ -83,6 +85,7 @@ async def _detect_capabilities() -> ExtensionCapabilities:
     return caps
 
 
+@traced("retrieval.sparse_retrieve", attr_keys=("query", "kb_ids", "top_k",))
 async def sparse_retrieve(
     kb_ids: list[str],
     query: str,

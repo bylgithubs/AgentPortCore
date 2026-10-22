@@ -137,7 +137,10 @@ class KnowledgeChunkService:
             if model is None:
                 raise ValueError(f"chunk {chunk_id} not found")
 
-            if content is not None:
+            embedding_model = model.embedding_model or "text-embedding-3-small"
+            content_changed = content is not None and content != model.content
+
+            if content_changed:
                 old_version = model.version or 1
                 version_row = ChunkVersionModel(
                     id=uuid.uuid4().hex,
@@ -155,7 +158,45 @@ class KnowledgeChunkService:
             if metadata is not None:
                 model.extra_metadata = metadata
 
+        if content_changed and content is not None:
+            await self._reembed_single(kb_id, chunk_id, content, uid=uid, embedding_model=embedding_model)
+
         await invalidate_kb_cache(kb_id)
+
+    async def _reembed_single(
+        self,
+        kb_id: str,
+        chunk_id: str,
+        content: str,
+        *,
+        uid: str,
+        embedding_model: str,
+    ) -> None:
+        from agenthexcore.engine.infrastructure.embeddings.service import get_embeddings
+
+        try:
+            embeddings = await get_embeddings([content], model=embedding_model)
+        except Exception as exc:
+            logger.warning(f"update_chunk reembed failed for {chunk_id}: {exc}")
+            return
+
+        if not embeddings or embeddings[0] is None:
+            return
+
+        async with db_manager.session(uid=uid) as db:
+            result = await db.execute(
+                select(ChunkModel).where(
+                    ChunkModel.id == chunk_id,
+                    ChunkModel.kb_id == kb_id,
+                    ChunkModel.uid == uid,
+                )
+            )
+            row = result.scalar_one_or_none()
+            if row is None:
+                return
+            row.embedding = embeddings[0]
+            row.embedding_model = embedding_model
+            row.embedding_version = (row.embedding_version or 1) + 1
 
     async def delete_chunk(self, kb_id: str, chunk_id: str, *, uid: str) -> None:
         from agenthexcore.engine.infrastructure.knowledge.cache import invalidate_kb_cache

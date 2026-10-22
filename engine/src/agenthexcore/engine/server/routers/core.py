@@ -282,14 +282,18 @@ async def run_trend(days: int = 14):
 
 @router.post("/runs", response_model=CreateRunResponse)
 async def create_run(req: CreateRunRequest, request: Request) -> CreateRunResponse:
-    if not req.message:
-        return _err("MESSAGE_REQUIRED", "message is required", status=400)
+    from agenthexcore.engine.application.use_cases.run_service import _extract_text_from_multimodal
+
+    text_for_router = _extract_text_from_multimodal(req.message) if isinstance(req.message, list) else (req.message or "")
+    has_content = bool(text_for_router) or (isinstance(req.message, list) and len(req.message) > 0) or bool(req.content_blocks)
+    if not has_content:
+        return _err("MESSAGE_REQUIRED", "message or content_blocks is required", status=400)
 
     agent_id = req.agent_slug
     if not agent_registry.is_enabled(agent_id):
         agent_list = agent_registry.get_all()
-        if agent_list:
-            decision = await meta_router.route(req.message, agent_list)
+        if agent_list and text_for_router:
+            decision = await meta_router.route(text_for_router, agent_list)
             agent_id = decision.primary_agent
         else:
             agent_id = "ChatbotAgent"
@@ -298,6 +302,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         uid=req.uid,
         agent_slug=agent_id,
         message=req.message,
+        content_blocks=req.content_blocks,
         thread_id=req.thread_id,
         project_id=req.project_id,
         agent_context=req.agent_context,

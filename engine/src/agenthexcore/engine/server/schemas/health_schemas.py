@@ -12,13 +12,21 @@ class StandardError(BaseModel):
     request_id: str | None = None
 
 
+class ObjectStoreStatus(BaseModel):
+    configured: str = "unknown"
+    actual: str = "unknown"
+    degraded: bool = False
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"] = "ok"
     service: str = "AgentHexCore"
     version: str = "0.2.0"
+    uptime_seconds: float = 0.0
     active_runs: int = 0
     database: Literal["ok", "unavailable", "degraded"] = "ok"
     scheduler: Literal["ok", "unavailable"] = "ok"
+    object_store: ObjectStoreStatus | None = None
 
 
 class GraphStatsResponse(BaseModel):

@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 if TYPE_CHECKING:
     from agenthexcore.engine.domain.ports.chunker import ChunkerPort
 
@@ -56,6 +58,7 @@ def _build_map() -> dict[str, ChunkerPort]:
         return _STRATEGY_MAP
 
     from agenthexcore.engine.infrastructure.knowledge.chunking.parent_child import ParentChildChunker
+    from agenthexcore.engine.infrastructure.knowledge.chunking.ragflow_semantic import RagflowSemanticChunker
     from agenthexcore.engine.infrastructure.knowledge.chunking.recursive import RecursiveChunker
     from agenthexcore.engine.infrastructure.knowledge.chunking.semantic import SemanticChunker
     from agenthexcore.engine.infrastructure.knowledge.chunking.separator import SeparatorChunker
@@ -65,6 +68,7 @@ def _build_map() -> dict[str, ChunkerPort]:
         "semantic": SemanticChunker(),
         "separator": SeparatorChunker(),
         "parent_child": ParentChildChunker(),
+        "ragflow_semantic": RagflowSemanticChunker(),
         "default": RecursiveChunker(),
     }
 
@@ -74,6 +78,7 @@ def _build_map() -> dict[str, ChunkerPort]:
     return _STRATEGY_MAP
 
 
+@traced("chunking.get_chunker", attr_keys=("strategy",))
 def get_chunker(strategy: str | None = None) -> ChunkerPort:
     m = _build_map()
     key = (strategy or "default").lower()
@@ -88,6 +93,7 @@ def list_strategies() -> list[str]:
     return sorted(k for k in m if k != "default")
 
 
+@traced("chunking.reload_extensions")
 def reload_extensions() -> dict[str, ChunkerPort]:
     global _STRATEGY_MAP
     _STRATEGY_MAP = None

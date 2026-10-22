@@ -6,7 +6,15 @@ from typing import Protocol, runtime_checkable
 @runtime_checkable
 class MessageRepositoryPort(Protocol):
     async def list_by_thread(self, thread_id: str) -> list[dict]: ...
-    async def create(self, *, thread_id: str, role: str, content: str, extra_metadata: dict | None = None) -> dict: ...
+    async def create(
+        self,
+        *,
+        thread_id: str,
+        role: str,
+        content: str,
+        content_blocks: list[dict] | None = None,
+        extra_metadata: dict | None = None,
+    ) -> dict: ...
 
 
 @runtime_checkable

@@ -4,6 +4,7 @@ import contextlib
 import uuid
 from typing import TYPE_CHECKING
 
+from agenthexcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agenthexcore.engine.domain.ports.knowledge_base import QuotaExceeded
 from agenthexcore.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
 from agenthexcore.engine.infrastructure.postgres.database import db_manager
@@ -34,10 +35,13 @@ class KnowledgeFileService:
         *,
         uid: str,
         content_type: str | None = None,
+        mime_type: str | None = None,
+        thumbnail_url: str | None = None,
         parent_id: str | None = None,
         token_count: int = 0,
+        file_size: int | None = None,
+        content_hash: str | None = None,
     ) -> KnowledgeFile:
-        import hashlib
         import os
 
         from agenthexcore.engine.config.settings import get_settings
@@ -45,20 +49,26 @@ class KnowledgeFileService:
 
         s = get_settings()
 
-        file_size = None
-        content_hash = None
-        try:
-            if os.path.isfile(file_path):
-                file_size = os.path.getsize(file_path)
-                hasher = hashlib.sha256()
-                with open(file_path, "rb") as f:
-                    for chunk in iter(lambda: f.read(8192), b""):
-                        hasher.update(chunk)
-                content_hash = hasher.hexdigest()
-        except Exception:
-            pass
+        size = file_size
+        c_hash = content_hash
+        is_object_store = is_object_store_uri(file_path)
 
-        filename = os.path.basename(file_path) if file_path else "unknown"
+        if not is_object_store and (size is None or c_hash is None):
+            try:
+                if os.path.isfile(file_path):
+                    size = os.path.getsize(file_path)
+                    if c_hash is None:
+                        import hashlib
+
+                        hasher = hashlib.sha256()
+                        with open(file_path, "rb") as f:
+                            for chunk in iter(lambda: f.read(8192), b""):
+                                hasher.update(chunk)
+                        c_hash = hasher.hexdigest()
+            except Exception:
+                pass
+
+        filename = os.path.basename(file_path) if not is_object_store else file_path.rsplit("/", 1)[-1]
         detected_ct = content_type or self._detect_content_type(filename)
 
         async with db_manager.session(uid=uid) as db:
@@ -77,7 +87,7 @@ class KnowledgeFileService:
                     limit=s.knowledge_max_files_per_kb,
                 )
 
-            new_id = uuid.uuid4().hex
+                new_id = uuid.uuid4().hex
             model = FileModel(
                 id=new_id,
                 kb_id=kb_id,
@@ -85,8 +95,10 @@ class KnowledgeFileService:
                 filename=filename,
                 source_path=file_path,
                 content_type=detected_ct,
-                content_hash=content_hash,
-                file_size=file_size,
+                mime_type=mime_type,
+                thumbnail_url=thumbnail_url,
+                content_hash=c_hash,
+                file_size=size,
                 parent_id=parent_id,
                 token_count=token_count,
                 status="parsing",
@@ -168,6 +180,18 @@ class KnowledgeFileService:
             store = get_vector_store()
             if active_chunk_ids:
                 await store.delete_by_ids("knowledge_chunks", active_chunk_ids)
+        except Exception:
+            pass
+
+        try:
+            from agenthexcore.engine.infrastructure.object_store.factory import get_object_store
+
+            if file_model.source_path and (
+                is_object_store_uri(file_model.source_path)
+            ):
+                store = get_object_store()
+                key = file_model.source_path.split("/", 2)[-1] if "://" in file_model.source_path else file_model.source_path
+                await store.delete(key)
         except Exception:
             pass
 

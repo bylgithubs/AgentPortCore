@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
 from agenthexcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
 
 
@@ -26,6 +27,7 @@ class PlainTextParser(BaseDocParser):
             ".log",
         ]
 
+    @traced("parser.plain", attr_keys=("file_path",))
     async def parse(self, file_path: str) -> str:
         import aiofiles
 

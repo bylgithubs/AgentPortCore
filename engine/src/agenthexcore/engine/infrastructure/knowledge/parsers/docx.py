@@ -3,12 +3,15 @@ from __future__ import annotations
 from agenthexcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 class DocxParser(BaseDocParser):
     @property
     def supported_extensions(self) -> list[str]:
         return [".docx"]
 
+    @traced("parser.docx", attr_keys=("file_path",))
     async def parse(self, file_path: str) -> str:
         try:
             from docx import Document

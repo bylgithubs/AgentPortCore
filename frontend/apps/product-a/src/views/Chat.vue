@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { engineApi } from '@agenthexcore/shared-lib'
+import { engineApi, knowledgeApi } from '@agenthexcore/shared-lib'
+import type { KnowledgeBase } from '@agenthexcore/shared-lib'
 
 
 interface CreateRunResponse {
@@ -15,6 +16,7 @@ type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  content_blocks?: Array<{ type: string; url: string; mime_type?: string; metadata?: Record<string, unknown> }>
   runId?: string
   status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed'
   error?: string
@@ -30,8 +32,24 @@ const uid = ref('user-demo')
 const inputText = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
+
+interface PendingAttachment {
+  type: string
+  url: string
+  mime_type: string
+  name: string
+  status: 'uploading' | 'ready' | 'error'
+}
+const pendingAttachments = ref<PendingAttachment[]>([])
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const uploadingAttachment = ref(false)
+const isDragging = ref(false)
 const availableAgents = ref<string[]>([])
+const availableKBs = ref<KnowledgeBase[]>([])
+const selectedKbs = ref<string[]>([])
 const scrollRef = ref<HTMLElement | null>(null)
+const videoPosters = ref<Record<string, string>>({})
+const audioWaveCanvases = new Map<string, HTMLCanvasElement>()
 let closeStream: (() => void) | null = null
 
 const isNewThread = computed(() => !route.query.thread)
@@ -59,6 +77,82 @@ async function loadAgents() {
   } catch {
     availableAgents.value = ['chatbot']
   }
+}
+
+async function loadKBs() {
+  try {
+    availableKBs.value = await knowledgeApi.listKBs(uid.value)
+  } catch {
+    availableKBs.value = []
+  }
+}
+
+const attachmentIngesting = ref<Record<number, boolean>>({})
+
+async function sendAttachmentToKB(idx: number) {
+  if (!selectedKbs.value.length) return
+  const attach = pendingAttachments.value[idx]
+  if (!attach || attach.status !== 'ready') return
+
+  const targetKbId = selectedKbs.value[0]
+  attachmentIngesting.value[idx] = true
+  try {
+    const blob = await fetch(attach.url).then((r) => r.blob())
+    const file = new File([blob], attach.name, { type: attach.mime_type })
+    const up = await knowledgeApi.uploadFile(targetKbId, file, undefined, undefined, uid.value)
+    const taskId = (up as any)?.task_id
+    if (taskId) {
+      const result = await pollIngestTask(targetKbId, taskId, 120000, 2000)
+      if (result.status === 'done') {
+        attach.status = 'ready'
+        attach.name += ' ✓'
+      } else if (result.status === 'failed') {
+        attach.name += ` ✗ ingest failed`
+      } else {
+        attach.name += ` ⏳ ${result.status}`
+      }
+    } else {
+      attach.status = 'ready'
+      attach.name += ' ✓'
+    }
+  } catch (e: any) {
+    attach.name += ` ✗ ${e?.message || ''}`
+  } finally {
+    attachmentIngesting.value[idx] = false
+  }
+}
+
+function pollIngestTask(
+  kbId: string,
+  taskId: string,
+  timeoutMs = 120000,
+  intervalMs = 2000,
+): Promise<{ status: string }> {
+  const start = Date.now()
+  return new Promise((resolve) => {
+    const tick = async () => {
+      const elapsed = Date.now() - start
+      if (elapsed > timeoutMs) {
+        resolve({ status: 'timeout' })
+        return
+      }
+      try {
+        const tasks = await knowledgeApi.listIngestTasks(kbId, undefined, uid.value, 50)
+        const t = (tasks as any[]).find((x) => x.id === taskId || x.task_id === taskId)
+        if (t) {
+          const s = String(t.status || '').toLowerCase()
+          if (['done', 'completed', 'failed', 'error', 'cancelled'].includes(s)) {
+            resolve({ status: s })
+            return
+          }
+        }
+      } catch {
+        /* ignore poll error */
+      }
+      setTimeout(tick, intervalMs)
+    }
+    tick()
+  })
 }
 
 async function scrollToBottom() {
@@ -105,12 +199,193 @@ function startSSE(runId: string, onData: (chunk: string) => void, onDone: () => 
   }
 }
 
+function guessBlockType(filename: string, mime: string): string {
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime.startsWith('video/')) return 'video'
+  const ext = filename.split('.').pop()?.toLowerCase() || ''
+  if (['pdf', 'doc', 'docx', 'md', 'txt', 'html', 'csv', 'json'].includes(ext)) return 'document'
+  return 'document'
+}
+
+async function uploadFromFiles(files: FileList | File[]) {
+  const arr = Array.from(files)
+  if (!arr.length) return
+  uploadingAttachment.value = true
+  try {
+    for (const f of arr) {
+      const localUrl = URL.createObjectURL(f)
+      pendingAttachments.value.push({
+        type: guessBlockType(f.name, f.type),
+        url: localUrl,
+        mime_type: f.type || '',
+        name: f.name,
+        status: 'uploading',
+      })
+      try {
+        const j = await engineApi.uploadMultimodal(f)
+        const idx = pendingAttachments.value.length - 1
+        pendingAttachments.value[idx].url = j.public_url || j.url || localUrl
+        pendingAttachments.value[idx].status = 'ready'
+      } catch {
+        const idx = pendingAttachments.value.length - 1
+        pendingAttachments.value[idx].status = 'error'
+      }
+    }
+  } finally {
+    uploadingAttachment.value = false
+    if (fileInputRef.value) fileInputRef.value.value = ''
+  }
+}
+
+function handleFileAttach(e: Event | undefined) {
+  const input = (e?.target || e) as HTMLInputElement
+  const files = input?.files
+  if (!files || files.length === 0) return
+  void uploadFromFiles(files)
+}
+
+function onDragOver(e: DragEvent) {
+  e.preventDefault()
+  isDragging.value = true
+}
+
+function onDragLeave(e: DragEvent) {
+  e.preventDefault()
+  isDragging.value = false
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault()
+  isDragging.value = false
+  const dt = e.dataTransfer
+  if (!dt || !dt.files.length) return
+  void uploadFromFiles(dt.files)
+}
+
+function clearAttachments() {
+  for (const a of pendingAttachments.value) {
+    if (a.url.startsWith('blob:')) URL.revokeObjectURL(a.url)
+  }
+  pendingAttachments.value = []
+}
+
+function setAudioCanvas(url: string, canvas: HTMLCanvasElement | null) {
+  if (canvas) audioWaveCanvases.set(url, canvas)
+  else audioWaveCanvases.delete(url)
+}
+
+async function hydrateMediaPreviews(blocks: ChatMessage['content_blocks']) {
+  if (!blocks?.length) return
+  for (const block of blocks) {
+    if (!block?.url) continue
+    if (block.type === 'video' && !videoPosters.value[block.url]) {
+      const poster = await extractVideoPoster(block.url, 240)
+      if (poster) videoPosters.value[block.url] = poster
+    }
+    if (block.type === 'audio') {
+      const canvas = audioWaveCanvases.get(block.url)
+      if (canvas && !canvas.dataset.drawn) {
+        canvas.dataset.drawn = '1'
+        void drawAudioWaveform(block.url, canvas, 80)
+      }
+    }
+  }
+}
+
+function extractVideoPoster(videoUrl: string, maxW = 240): Promise<string> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video')
+    video.src = videoUrl
+    video.preload = 'metadata'
+    video.muted = true
+    video.crossOrigin = 'anonymous'
+    let settled = false
+    video.onloadedmetadata = () => {
+      if (settled) return
+      settled = true
+      video.currentTime = Math.min(0.1, (video.duration || 1) / 4)
+    }
+    video.onseeked = () => {
+      if (settled !== true && settled !== false) return
+      const w = Math.min(video.videoWidth || maxW, maxW)
+      const h = video.videoHeight ? Math.round((video.videoHeight / video.videoWidth) * w) : Math.round(w * 9 / 16)
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { resolve(''); return }
+      ctx.drawImage(video, 0, 0, w, h)
+      try { resolve(canvas.toDataURL('image/jpeg', 0.7)) } catch { resolve('') }
+    }
+    video.onerror = () => { if (!settled) { settled = true; resolve('') } }
+    setTimeout(() => { if (!settled) { settled = true; resolve('') } }, 8000)
+  })
+}
+
+function drawAudioWaveform(
+  audioUrl: string,
+  canvas: HTMLCanvasElement,
+  barCount = 64,
+  color = '#409eff',
+): Promise<void> {
+  return new Promise((resolve) => {
+    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+    const source = audioCtx.createMediaElementSource
+    const audioEl = document.createElement('audio')
+    audioEl.crossOrigin = 'anonymous'
+    audioEl.src = audioUrl
+    let settled = false
+    audioEl.addEventListener('loadedmetadata', async () => {
+      if (settled) return
+      settled = true
+      try {
+        const buf = await audioCtx.decodeAudioData(
+          await (await fetch(audioUrl)).arrayBuffer(),
+        )
+        const channel = buf.getChannelData(0)
+        const w = canvas.width
+        const h = canvas.height
+        const ctx = canvas.getContext('2d')!
+        ctx.clearRect(0, 0, w, h)
+        const step = Math.floor(channel.length / barCount)
+        ctx.fillStyle = color
+        for (let i = 0; i < barCount; i++) {
+          let sum = 0
+          for (let j = 0; j < step; j++) sum += Math.abs(channel[i * step + j] || 0)
+          const amp = Math.max(0.02, sum / step)
+          const bh = Math.round(amp * h * 0.9)
+          ctx.fillRect(Math.round((w / barCount) * i + 1), Math.round((h - bh) / 2), Math.max(1, Math.round(w / barCount) - 2), bh)
+        }
+      } catch { /* decodeAudioData failed → leave blank */ }
+      audioCtx.close()
+      resolve()
+    }, { once: true } as any)
+    audioEl.addEventListener('error', () => { if (!settled) { settled = true; audioCtx.close(); resolve() } })
+    setTimeout(() => { if (!settled) { settled = true; audioCtx.close(); resolve() } }, 8000)
+  })
+}
+
 async function sendMessage() {
   const text = inputText.value.trim()
-  if (!text || sending.value) return
+  const mediaReady = pendingAttachments.value.filter((a) => a.status === 'ready')
+  if (!text && mediaReady.length === 0) {
+    if (!text) return
+  }
+  if (sending.value) return
 
-  messages.value.push({ role: 'user', content: text, createdAt: Date.now() })
+  const content_blocks = mediaReady.map((a) => ({
+    type: a.type,
+    url: a.url,
+    mime_type: a.mime_type,
+    metadata: { filename: a.name },
+  }))
+
+  const userContent = text + (mediaReady.length ? `\n\n📎 ${mediaReady.map((a) => a.name).join(', ')}` : '')
+  messages.value.push({ role: 'user', content: userContent, content_blocks: content_blocks.length ? content_blocks : undefined, createdAt: Date.now() })
+  void nextTick().then(() => hydrateMediaPreviews(content_blocks.length ? content_blocks : []))
   inputText.value = ''
+  clearAttachments()
   sending.value = true
 
   const pendingMsg: ChatMessage = {
@@ -121,12 +396,20 @@ async function sendMessage() {
   scrollToBottom()
 
   try {
-    const resp = await engineApi.createRun({
+    const kbIds = selectedKbs.value
+    const kbContext = kbIds.length
+      ? `[知识库上下文] 本次查询应使用知识库 kb_ids=[${kbIds.map(id => `"${id}"`).join(', ')}]（调 kb_search 工具时请传入 kb_ids 参数）。\n\n`
+      : ''
+    const req: any = {
       agent_slug: agentSlug.value,
       thread_id: threadId.value,
       uid: uid.value,
-      message: text,
-    } as any) as unknown as CreateRunResponse
+      message: kbContext + (text || '请分析附件内容'),
+    }
+    if (content_blocks.length) req.content_blocks = content_blocks
+    if (kbIds.length) req.metadata = { ...(req.metadata || {}), kb_ids: kbIds }
+
+    const resp = await engineApi.createRun(req) as unknown as CreateRunResponse
 
     messages.value[pendingIdx].runId = resp.run_id
     messages.value[pendingIdx].status = 'running'
@@ -190,12 +473,12 @@ const statusText = (s?: string) => {
   }
 }
 
-onMounted(loadAgents)
+onMounted(() => { loadAgents(); void loadKBs() })
 onBeforeUnmount(() => { if (closeStream) closeStream() })
 </script>
 
 <template>
-  <div class="chat-page">
+  <div class="chat-page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <div class="chat-main">
       <div ref="scrollRef" class="chat-body">
         <div v-if="messages.length === 0" class="empty-state">
@@ -228,7 +511,28 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
               <el-icon class="is-loading"><Loading /></el-icon>
               <span>{{ statusText(msg.status) }}…</span>
             </div>
-            <div v-else class="content">{{ msg.content }}</div>
+            <div v-else class="content">
+  <div v-if="msg.content_blocks?.length" class="message-attachments">
+    <template v-for="(block, bi) in msg.content_blocks" :key="bi">
+      <img
+        v-if="block.type === 'image'"
+        :src="block.url"
+        class="msg-image"
+        :title="(block.metadata as any)?.filename || 'image'"
+        @click="window.open(block.url, '_blank')"
+      />
+      <div v-else-if="block.type === 'audio'" class="msg-audio-wrap">
+        <audio :src="block.url" controls class="msg-audio" />
+        <canvas :ref="(el) => setAudioCanvas(block.url, el as HTMLCanvasElement | null)" class="audio-wave" width="280" height="40" />
+      </div>
+      <video v-else-if="block.type === 'video'" :src="block.url" :poster="videoPosters[block.url]" preload="metadata" playsinline controls class="msg-video" />
+      <a v-else-if="block.type === 'document'" :href="block.url" target="_blank" class="msg-doc">
+        📄 {{ (block.metadata as any)?.filename || 'document' }}
+      </a>
+    </template>
+  </div>
+  <div v-if="msg.content" class="msg-text">{{ msg.content }}</div>
+</div>
             <div v-if="msg.runId" class="run-ref">
               Run: {{ msg.runId.slice(0, 12) }}…
               <el-tag
@@ -249,31 +553,95 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             </template>
             <el-option v-for="a in availableAgents" :key="a" :label="a" :value="a" />
           </el-select>
+          <el-select
+            v-model="selectedKbs"
+            size="small"
+            clearable
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="知识库(可多选)"
+            style="width: 260px"
+          >
+            <template #prefix>
+              <el-icon><Collection /></el-icon>
+            </template>
+            <el-option
+              v-for="kb in availableKBs"
+              :key="kb.id"
+              :label="kb.name || kb.id"
+              :value="kb.id"
+            />
+          </el-select>
           <el-button size="small" text @click="regenerateThread">
             <el-icon><RefreshLeft /></el-icon> 新会话
           </el-button>
           <span class="thread-info">{{ threadId.slice(0, 30) }}…</span>
         </div>
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.md,.txt,.csv,.json"
+          multiple
+          hidden
+          @change="handleFileAttach"
+        />
+        <div v-if="pendingAttachments.length" class="attachments-bar">
+          <div
+            v-for="(a, i) in pendingAttachments"
+            :key="i"
+            class="attachment-chip"
+            :class="{ error: a.status === 'error', uploading: a.status === 'uploading' }"
+          >
+            <span class="attach-icon">{{ a.type === 'image' ? '🖼' : a.type === 'audio' ? '🎵' : a.type === 'video' ? '🎬' : '📄' }}</span>
+            <span class="attach-name">{{ a.name }}</span>
+            <span v-if="a.status === 'uploading'" class="attach-loading">上传中…</span>
+            <span v-else-if="a.status === 'error'" class="attach-loading">失败</span>
+            <el-button
+              v-if="a.status === 'ready' && selectedKbs.length
+              size="small"
+              text
+              :loading="attachmentIngesting[i]"
+              @click.stop="sendAttachmentToKB(i)"
+            >入库</el-button>
+            <el-icon class="attach-close" @click="pendingAttachments.splice(i, 1)"><Close /></el-icon>
+          </div>
+        </div>
         <div class="input-row">
+          <el-button
+            class="attach-btn"
+            size="default"
+            :disabled="sending || uploadingAttachment"
+            @click="fileInputRef?.click()"
+          >
+            <el-icon><Plus /></el-icon> 附件
+          </el-button>
           <el-input
             v-model="inputText"
             type="textarea"
             :rows="3"
             :autosize="{ minRows: 3, maxRows: 6 }"
             :disabled="sending"
-            placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"
+            placeholder="输入消息…（Enter 发送，Shift+Enter 换行）或直接点附件上传图片/音频/PDF"
             @keydown="onKeydown"
             resize="none"
           />
           <el-button
             type="primary"
             :loading="sending"
-            :disabled="!inputText.trim()"
+            :disabled="!inputText.trim() && !pendingAttachments.some(a => a.status === 'ready')"
             @click="sendMessage"
           >
             <el-icon><Promotion /></el-icon> 发送
           </el-button>
         </div>
+      </div>
+    </div>
+    <div v-if="isDragging" class="drag-overlay">
+      <div class="drag-hint">
+        <div class="drag-icon">📎</div>
+        <div class="drag-title">释放以上传附件</div>
+        <div class="drag-sub">支持图片 · 音频 · 视频 · 文档</div>
       </div>
     </div>
   </div>
@@ -306,7 +674,24 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     }
     .bubble {
       max-width: 70%; padding: 12px 16px;
-      .content { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+      .content {
+        white-space: pre-wrap; word-break: break-word; line-height: 1.6;
+        .message-attachments {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+  .msg-image { max-width: 220px; max-height: 220px; border-radius: 8px; cursor: zoom-in; display: block; object-fit: cover; }
+  .msg-audio-wrap { display: flex; flex-direction: column; gap: 2px; width: 280px; padding: 6px 8px; background: #f5f7fa; border-radius: 8px; border: 1px solid #ebeef5; }
+  .msg-audio { width: 100%; height: 32px; }
+  .audio-wave { width: 100%; height: 40px; border-radius: 4px; background: #f0f2f5; display: block; }
+  .msg-video { max-width: 320px; max-height: 220px; border-radius: 8px; object-fit: contain; background: #000; }
+  .msg-doc {
+    display: inline-flex; align-items: center; padding: 6px 10px;
+    background: #ecf5ff; border: 1px solid #d9ecff; color: #409eff;
+    border-radius: 8px; font-size: 13px; text-decoration: none;
+    &:hover { background: #d9ecff; }
+  }
+}
+        .msg-text { white-space: pre-wrap; }
+      }
       .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
       .typing { display: flex; gap: 4px; padding: 4px 0; span { width: 8px; height: 8px; background: #c0c4cc; border-radius: 50%; animation: blink 1.4s infinite both; &:nth-child(2){animation-delay:.2s} &:nth-child(3){animation-delay:.4s} } }
       .running { display: flex; align-items: center; gap: 6px; color: #909399; font-size: 13px; }
@@ -324,8 +709,43 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     display: flex; gap: 8px; align-items: center;
     .thread-info { font-size: 11px; color: #c0c4cc; margin-left: auto; }
   }
+  .attachments-bar {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+    .attachment-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 14px; background: #ecf5ff; color: #409eff;
+      font-size: 12px; border: 1px solid #d9ecff;
+      &.uploading { opacity: 0.7; }
+      &.error { background: #fef0f0; color: #f56c6c; border-color: #fde2e2; }
+      .attach-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .attach-loading { font-size: 11px; color: #909399; }
+      .attach-close { cursor: pointer; font-size: 12px; opacity: 0.6; &:hover { opacity: 1; } }
+    }
+  }
   .input-row { display: flex; gap: 12px; align-items: flex-end; }
+  .attach-btn { flex-shrink: 0; }
   :deep(.el-textarea__inner) { border-radius: 8px; }
   .el-button { height: 40px; padding: 0 24px; border-radius: 8px; }
+}
+
+.drag-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(64, 158, 255, 0.15);
+  border: 3px dashed #409eff;
+  border-radius: 16px;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  margin: 12px;
+}
+.drag-hint {
+  text-align: center;
+  color: #409eff;
+  .drag-icon { font-size: 64px; margin-bottom: 12px; }
+  .drag-title { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+  .drag-sub { font-size: 13px; color: #79bbff; }
 }
 </style>

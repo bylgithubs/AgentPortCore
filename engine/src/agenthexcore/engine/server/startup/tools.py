@@ -38,3 +38,13 @@ async def register_builtin_tools() -> None:
         )
     )
     logger.info("ToolRegistry: builtin tools registered")
+
+
+async def register_all_tools() -> None:
+    await register_builtin_tools()
+    try:
+        from agenthexcore.engine.infrastructure.multimodal.tools import register_multimodal_tools
+
+        await register_multimodal_tools()
+    except Exception as exc:
+        logger.warning(f"register_multimodal_tools skipped: {exc}")

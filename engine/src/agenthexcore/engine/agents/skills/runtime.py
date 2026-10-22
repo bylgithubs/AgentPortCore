@@ -53,4 +53,4 @@ async def invoke_skill_tool(
 def _iscoro(func: Any) -> bool:
     import asyncio
 
-    return asyncio.iscoroutinefunction(func)
+    return inspect.iscoroutinefunction(func)

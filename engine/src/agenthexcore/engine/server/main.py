@@ -26,6 +26,7 @@ from agenthexcore.engine.server.startup import (
     init_observability,
     init_protocol_stack,
     init_runtime,
+    register_all_tools,
     register_builtin_tools,
     shutdown_all,
 )
@@ -87,9 +88,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning(f"init_domain_services skipped (no Postgres?): {exc}")
 
     try:
-        await register_builtin_tools()
+        await register_all_tools()
     except Exception as exc:
-        logger.warning(f"register_builtin_tools skipped: {exc}")
+        logger.warning(f"register_all_tools skipped: {exc}")
 
     try:
         await init_protocol_stack(settings)
@@ -100,6 +101,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_runtime(settings, is_worker=is_worker)
     except Exception as exc:
         logger.warning(f"init_runtime skipped: {exc}")
+
+    try:
+        from agenthexcore.engine.infrastructure.object_store.factory import warmup_object_store
+
+        await warmup_object_store()
+    except Exception as exc:
+        logger.error(f"object_store warmup fatal: {exc}")
 
     yield
 
@@ -150,14 +158,68 @@ if _settings.rate_limit_enabled:
 app.add_middleware(TenantContextMiddleware)
 
 
+_HEALTH_CACHE_TTL = 30.0
+_health_cache: dict | None = None
+_health_cache_ts: float = 0.0
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
-    uptime = time.time() - START_TIME
-    return HealthResponse(
-        status="ok",
-        version=__version__,
-        uptime_seconds=uptime,
-    )
+    global _health_cache, _health_cache_ts
+    now = time.time()
+    if _health_cache is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL:
+        return HealthResponse(**_health_cache)
+
+    from agenthexcore.engine.infrastructure.object_store.factory import get_object_store_status
+    from agenthexcore.engine.server.schemas.health_schemas import ObjectStoreStatus
+
+    uptime = now - START_TIME
+    os_status_raw = get_object_store_status()
+    os_status = ObjectStoreStatus(**os_status_raw)
+    overall_status: Literal["ok", "degraded"] = "ok"
+
+    db_health: Literal["ok", "unavailable", "degraded"] = "ok"
+    try:
+        from agenthexcore.engine.infrastructure.postgres.database import db_manager
+
+        async with db_manager.session() as db:
+            from sqlalchemy import text
+
+            await db.execute(text("SELECT 1"))
+    except Exception as exc:
+        from loguru import logger
+
+        logger.warning(f"health db probe failed: {exc}")
+        db_health = "unavailable"
+        overall_status = "degraded"
+
+    scheduler_health: Literal["ok", "unavailable"] = "ok"
+    try:
+        from agenthexcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _scheduler
+
+        stats = _scheduler.stats()
+        if stats.get("running", True) is False:
+            scheduler_health = "unavailable"
+    except Exception as exc:
+        from loguru import logger
+
+        logger.warning(f"health scheduler probe failed: {exc}")
+        scheduler_health = "unavailable"
+
+    if os_status.degraded:
+        overall_status = "degraded"
+
+    payload = {
+        "status": overall_status,
+        "version": __version__,
+        "uptime_seconds": uptime,
+        "database": db_health,
+        "scheduler": scheduler_health,
+        "object_store": os_status,
+    }
+    _health_cache = payload
+    _health_cache_ts = now
+    return HealthResponse(**payload)
 
 
 @app.middleware("http")

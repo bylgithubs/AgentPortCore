@@ -181,6 +181,52 @@ async def init_knowledge_extensions() -> None:
     except Exception as exc:
         logger.debug(f"Graph build dispatcher start deferred: {exc}")
 
+    try:
+        from agenthexcore.engine.infrastructure.knowledge.janitor import orphan_cleanup_loop
+
+        from agenthexcore.engine.config.settings import get_settings as _gs2
+
+        _s2 = _gs2()
+        safe_create_task(
+            orphan_cleanup_loop(
+                interval_seconds=_s2.knowledge_janitor_interval_seconds,
+                grace_days=_s2.knowledge_soft_delete_grace_days,
+            ),
+            name='orphan_cleanup',
+        )
+        logger.info(
+            f"Knowledge orphan cleanup janitor started: "
+            f"interval={_s2.knowledge_janitor_interval_seconds}s, "
+            f"grace={_s2.knowledge_soft_delete_grace_days}d"
+        )
+    except Exception as exc:
+        logger.debug(f"Orphan cleanup janitor deferred: {exc}")
+
+    try:
+        from agenthexcore.engine.config.settings import get_settings as _gs3
+
+        _s3 = _gs3()
+        if _s3.knowledge_governance_enabled:
+            from agenthexcore.engine.infrastructure.knowledge.maintenance import governance_loop
+
+            safe_create_task(
+                governance_loop(
+                    interval_seconds=_s3.knowledge_governance_interval_seconds,
+                    auto_dedup=_s3.knowledge_auto_dedup_enabled,
+                    auto_freshness=_s3.knowledge_auto_freshness_enabled,
+                    stale_days=_s3.knowledge_stale_chunk_days,
+                ),
+                name='knowledge_governance',
+            )
+            logger.info(
+                f"Knowledge governance loop started: "
+                f"interval={_s3.knowledge_governance_interval_seconds}s, "
+                f"dedup={_s3.knowledge_auto_dedup_enabled}, "
+                f"freshness={_s3.knowledge_auto_freshness_enabled}"
+            )
+    except Exception as exc:
+        logger.debug(f"Knowledge governance loop deferred: {exc}")
+
 
 async def _ingest_queue_worker() -> None:
     import asyncio as _aio

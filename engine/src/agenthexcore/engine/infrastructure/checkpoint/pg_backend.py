@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 def _safe_json(v):
     if v is None:
@@ -45,7 +45,7 @@ class StoredCheckpoint:
     state: dict[str, Any]
     sha256: str
     is_full: bool
-    created_at: float = field(default_factory=lambda: datetime.utcnow().timestamp())
+    created_at: float = field(default_factory=lambda: datetime.now(UTC).timestamp())
 
 
 class PgCheckpointBackend(BaseCheckpointSaver if _HAS_BASE else object):
@@ -124,7 +124,7 @@ class PgCheckpointBackend(BaseCheckpointSaver if _HAS_BASE else object):
                         "full_state": json.dumps(full_state, default=str) if full_state else None,
                         "sha256": sha256,
                         "is_full": full,
-                        "created_at": datetime.utcnow(),
+                        "created_at": datetime.now(UTC).replace(tzinfo=None),
                         "metadata": json.dumps(metadata or {}, default=str),
                     },
                 )

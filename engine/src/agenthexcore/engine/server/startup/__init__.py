@@ -5,7 +5,7 @@ from agenthexcore.engine.server.startup.observability import init_observability
 from agenthexcore.engine.server.startup.protocol import init_protocol_stack
 from agenthexcore.engine.server.startup.runtime import init_runtime
 from agenthexcore.engine.server.startup.shutdown import shutdown_all
-from agenthexcore.engine.server.startup.tools import register_builtin_tools
+from agenthexcore.engine.server.startup.tools import register_all_tools, register_builtin_tools
 
 __all__ = [
     "init_agents",
@@ -15,6 +15,7 @@ __all__ = [
     "init_observability",
     "init_protocol_stack",
     "init_runtime",
+    "register_all_tools",
     "register_builtin_tools",
     "shutdown_all",
 ]

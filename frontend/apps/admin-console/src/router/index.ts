@@ -5,6 +5,7 @@ const Runs = () => import('../views/Runs.vue')
 const Agents = () => import('../views/Agents.vue')
 const Metrics = () => import('../views/Metrics.vue')
 const Plans = () => import('../views/Plans.vue')
+const KnowledgeBases = () => import('../views/KnowledgeBases.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -14,6 +15,7 @@ const router = createRouter({
     { path: '/admin/runs', name: 'Runs', component: Runs, meta: { title: 'Run 监控' } },
     { path: '/admin/plans', name: 'Plans', component: Plans, meta: { title: 'Plan 监控' } },
     { path: '/admin/agents', name: 'Agents', component: Agents, meta: { title: 'Agent 列表' } },
+    { path: '/admin/knowledge', name: 'KnowledgeBases', component: KnowledgeBases, meta: { title: '知识库管理' } },
     { path: '/admin/metrics', name: 'Metrics', component: Metrics, meta: { title: 'Prometheus Metrics' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],

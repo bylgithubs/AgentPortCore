@@ -38,7 +38,9 @@ dependencies = [
     "typer>=0.16",
     "rich>=13.7",
     "python-dotenv>=1.1",
+    "minio>=7.2",
     "deepagents==0.7.29",
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]
@@ -52,6 +54,8 @@ observe = [
 docs = [
     "pypdf>=6.0",
     "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "xlrd>=2.0",
     "langchain-text-splitters>=1.0",
 ]
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.20"]

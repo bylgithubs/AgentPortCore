@@ -109,6 +109,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     command:
       - python
       - -c
@@ -142,6 +146,10 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     environment:
       AGENTMESH_PROCESS_ROLE: api
     ports:
@@ -174,6 +182,10 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     environment:
       AGENTMESH_PROCESS_ROLE: worker
     deploy:
@@ -205,9 +217,127 @@ services:
           memory: 256M
           cpus: '0.5'
 
+
+  minio:
+    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    container_name: prod-minio
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-agenthexcore}
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/object_store_secret_key
+      MINIO_BROWSER_REDIRECT_URL: http://localhost:9001
+    volumes:
+      - minio-data-prod:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: "30s"
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+
+  minio-init:
+    image: minio/mc:RELEASE.2024-12-20T09-20-53Z
+    container_name: prod-minio-init
+    depends_on:
+      minio: {condition: service_healthy}
+    entrypoint: /bin/sh
+    command:
+      - "-c"
+      - |
+        mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-agenthexcore} ${MINIO_ROOT_PASSWORD:-agenthexcore}           && mc mb --ignore-existing local/agenthexcore-models           && mc mb --ignore-existing local/agenthexcore-multimodal           && mc mb --ignore-existing local/agenthexcore-kb-files           && echo '=== prod minio buckets ready ==='
+    restart: "no"
+    networks:
+      - agenthexcore-net
+
+  mineru:
+    image: opendatalab/mineru:latest
+    container_name: prod-mineru
+    ports: ["127.0.0.1:8888:8888"]
+    environment:
+      MINERU_HOST: 0.0.0.0
+      MINERU_PORT: "8888"
+    volumes: ["mineru-cache-prod:/root/.cache"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8888/health || curl -sf http://localhost:8888/docs || exit 1"]
+      interval: 15s
+      timeout: 8s
+      retries: 10
+      start_period: "120s"
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+          cpus: "4.0"
+        reservations:
+          memory: 2G
+          cpus: "1.0"
+
+  paddlex:
+    image: paddlepaddle/paddleocr:latest-gpu-cuda12.3
+    container_name: prod-paddlex
+    ports: ["127.0.0.1:8866:8866"]
+    environment:
+      SERVING_PORT: "8866"
+    volumes: ["paddlex-cache-prod:/root/.paddleocr"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8866/health || curl -sf http://localhost:8866 || exit 1"]
+      interval: 15s
+      timeout: 8s
+      retries: 10
+      start_period: "120s"
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+    deploy:
+      resources:
+        limits:
+          memory: 12G
+          cpus: "6.0"
+        reservations:
+          memory: 4G
+          cpus: "2.0"
+
+  funasr:
+    image: registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.12
+    container_name: prod-funasr
+    ports: ["127.0.0.1:10095:10095"]
+    environment:
+      FUNASR_PORT: "10095"
+    volumes: ["funasr-cache-prod:/root/.cache/modelscope"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:10095/ || exit 1"]
+      interval: 15s
+      timeout: 8s
+      retries: 10
+      start_period: "120s"
+    restart: unless-stopped
+    networks:
+      - agenthexcore-net
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+          cpus: "4.0"
+        reservations:
+          memory: 2G
+          cpus: "1.0"
+
 volumes:
   pgdata-prod:
   redis-data-prod:
+  minio-data-prod:
+  mineru-cache-prod:
+  paddlex-cache-prod:
+  funasr-cache-prod:
 
 secrets:
   db_password:

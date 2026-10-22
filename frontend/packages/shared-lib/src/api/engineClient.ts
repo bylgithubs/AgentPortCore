@@ -1,5 +1,5 @@
 import { engineClient } from '../utils/request'
-import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse } from '../types'
+import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse, KnowledgeBase, KnowledgeFile, KnowledgeIngestTask, KnowledgeCreateRequest, KnowledgeUpdateRequest } from '../types'
 
 export const engineApi = {
   health: () => engineClient.get<EngineHealth>('/health').then(r => r.data),
@@ -167,4 +167,269 @@ export const portApi = {
       options?.onStatus?.('closed')
     }
   },
+
+  uploadMultimodal: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return engineClient.post<{ public_url?: string; url?: string; mime_type?: string; content_type?: string }>(
+      '/v1/multimodal/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } }
+    ).then(r => r.data)
+  },
+}
+
+export const knowledgeApi = {
+  listKBs: (uid = 'default-user') =>
+    engineClient.get<KnowledgeBase[]>('/knowledge/kbs', { params: { uid } }).then(r => r.data),
+
+  getKB: (kbId: string, uid = 'default-user') =>
+    engineClient.get<KnowledgeBase>(`/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
+
+  createKB: (req: KnowledgeCreateRequest & { uid?: string }) =>
+    engineClient.post<KnowledgeBase>('/knowledge/kbs', req).then(r => r.data),
+
+  updateKB: (kbId: string, req: KnowledgeUpdateRequest & { uid?: string }) =>
+    engineClient.put<KnowledgeBase>(`/knowledge/kbs/${kbId}`, req).then(r => r.data),
+
+  deleteKB: (kbId: string, uid = 'default-user') =>
+    engineClient.delete(`/knowledge/kbs/${kbId}`, { params: { uid } }).then(r => r.data),
+
+  listFiles: (kbId: string, uid = 'default-user') =>
+    engineClient.get<KnowledgeFile[]>(`/knowledge/kbs/${kbId}/files`, { params: { uid } }).then(r => r.data),
+
+  uploadFile: (kbId: string, file: File, chunkingStrategy?: string, parentId?: string, uid = 'default-user') => {
+    const form = new FormData()
+    form.append('file', file)
+    if (chunkingStrategy) form.append('chunking_strategy', chunkingStrategy)
+    if (parentId) form.append('parent_id', parentId)
+    form.append('uid', uid)
+    return engineClient.post<{ task_id: string; status: string; kb_id: string; original_filename: string; staged_path: string }>(
+      `/knowledge/kbs/${kbId}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
+    ).then(r => r.data)
+  },
+
+  uploadFilesBatch: (kbId: string, files: File[], chunkingStrategy?: string, uid = 'default-user') => {
+    const form = new FormData()
+    for (const f of files) form.append('files', f)
+    if (chunkingStrategy) form.append('chunking_strategy', chunkingStrategy)
+    form.append('uid', uid)
+    return engineClient.post<{
+      total: number
+      success: number
+      duplicate: number
+      failed: number
+      kb_id: string
+      tasks: Array<{ filename: string; task_id?: string; file_id?: string; status: string }>
+      errors: Array<{ filename: string; error: string }>
+    }>(
+      `/knowledge/kbs/${kbId}/upload/batch`, form, { headers: { 'Content-Type': 'multipart/form-data' } }
+    ).then(r => r.data)
+  },
+
+  deleteFile: (kbId: string, fileId: string, uid = 'default-user') =>
+    engineClient.delete(`/knowledge/kbs/${kbId}/files/${fileId}`, { params: { uid } }).then(r => r.data),
+
+  getFileDownloadUrl: (kbId: string, fileId: string, uid = 'default-user') =>
+    `/api/engine/knowledge/kbs/${kbId}/files/${fileId}/download?uid=${encodeURIComponent(uid)}`,
+
+  checkKbAccess: (kbId: string, capability = 'read', uid = 'default-user') =>
+    engineClient.get<{ kb_id: string; capability: string; granted: boolean }>(
+      `/knowledge/kbs/${kbId}/acl-check`, { params: { capability, uid } }
+    ).then(r => r.data.granted),
+
+  reindexKB: (kbId: string, uid = 'default-user') =>
+    engineClient.post(`/knowledge/kbs/${kbId}/reindex`, null, { params: { uid } }).then(r => r.data),
+
+  listIngestTasks: (kbId?: string, status?: string, uid = 'default-user', limit = 50) =>
+    engineClient.get<KnowledgeIngestTask[]>('/knowledge/ingest-tasks', { params: { kb_id: kbId, status, uid, limit } }).then(r => r.data),
+
+  ingestUrl: (kbId: string, url: string, chunkingStrategy?: string, uid = 'default-user') =>
+    engineClient.post<{ task_id: string; status: string }>(
+      `/knowledge/kbs/${kbId}/sources/url`,
+      { url, chunking_strategy: chunkingStrategy, uid }
+    ).then(r => r.data),
+
+  ingestUrlBatch: (kbId: string, urls: string[], chunkingStrategy?: string, uid = 'default-user') =>
+    engineClient.post<{
+      total: number
+      success: number
+      failed: number
+      tasks: Array<{ task_id: string; status: string; url?: string }>
+      errors: Array<{ url: string; error: string }>
+    }>(
+      `/knowledge/kbs/${kbId}/sources/url/batch`,
+      { urls, chunking_strategy: chunkingStrategy, uid }
+    ).then(r => r.data),
+
+  multiKBSearch: (
+    kbIds: string[],
+    query: string,
+    topK = 10,
+    retrievalStrategy?: 'vector' | 'bm25' | 'hybrid' | 'hybrid_rerank' | 'graph' | 'hybrid_graph',
+    filters?: Record<string, any>,
+    uid = 'default-user',
+  ) => engineClient.post<Array<{
+    chunk_id: string
+    content: string
+    kb_id?: string | null
+    file_id?: string | null
+    metadata?: Record<string, any>
+    dense_score?: number | null
+    sparse_score?: number | null
+    graph_score?: number | null
+    trgm_score?: number | null
+    rrf_score?: number | null
+    final_score?: number | null
+    source?: string
+  }>>('/knowledge/search', {
+    kb_ids: kbIds, query, top_k: topK, retrieval_strategy: retrievalStrategy, filters, uid,
+  }).then(r => r.data),
+
+  searchInKB: (
+    kbId: string,
+    query: string,
+    topK = 10,
+    retrievalStrategy?: 'vector' | 'bm25' | 'hybrid' | 'hybrid_rerank' | 'graph' | 'hybrid_graph',
+    filters?: Record<string, any>,
+    uid = 'default-user',
+  ) => engineClient.post<Array<{
+    chunk_id: string
+    content: string
+    kb_id?: string | null
+    file_id?: string | null
+    metadata?: Record<string, any>
+    dense_score?: number | null
+    sparse_score?: number | null
+    graph_score?: number | null
+    trgm_score?: number | null
+    rrf_score?: number | null
+    final_score?: number | null
+    source?: string
+  }>>('/knowledge/search', {
+    kb_ids: [kbId], query, top_k: topK, retrieval_strategy: retrievalStrategy, filters, uid,
+  }).then(r => r.data),
+
+  listFileChunks: (kbId: string, fileId: string, uid = 'default-user') =>
+    engineClient.get<Array<{
+      id: string
+      kb_id: string
+      file_id: string | null
+      content: string
+      chunk_index: number | null
+      metadata: Record<string, any>
+      version: number
+      created_at: string
+      updated_at: string
+    }>>(`/knowledge/kbs/${kbId}/files/${fileId}/chunks`, { params: { uid } }).then(r => r.data),
+
+  updateChunk: (kbId: string, chunkId: string, payload: { content?: string; metadata?: Record<string, any> }, uid = 'default-user') =>
+    engineClient.put(`/knowledge/kbs/${kbId}/chunks/${chunkId}`, { ...payload, uid }).then(r => r.data),
+
+  deleteChunk: (kbId: string, chunkId: string, uid = 'default-user') =>
+    engineClient.delete(`/knowledge/kbs/${kbId}/chunks/${chunkId}`, { params: { uid } }).then(r => r.data),
+
+  listChunkVersions: (kbId: string, chunkId: string, uid = 'default-user') =>
+    engineClient.get<Array<{
+      id: string
+      chunk_id: string
+      version: number
+      content: string
+      metadata_snapshot: Record<string, any>
+      created_at: string
+    }>>(`/knowledge/kbs/${kbId}/chunks/${chunkId}/versions`, { params: { uid } }).then(r => r.data),
+
+  restoreChunkVersion: (kbId: string, chunkId: string, versionId: string, uid = 'default-user') =>
+    engineClient.post(`/knowledge/kbs/${kbId}/chunks/${chunkId}/versions/${versionId}/restore`, null, { params: { uid } }).then(r => r.data),
+
+  listSourceKinds: () =>
+    engineClient.get<{ kinds: string[]; default_kind: string }>('/knowledge/sources/kinds').then(r => r.data),
+
+  exportMindmap: (kbId: string, maxDepth = 3, uid = 'default-user') =>
+    engineClient.get<any>(`/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth, uid } }).then(r => r.data),
+
+  exportMarkdown: (kbId: string, uid = 'default-user') =>
+    engineClient.get<string>(`/knowledge/kbs/${kbId}/export/markdown`, { params: { uid }, responseType: 'text' }).then(r => r.data),
+
+  generateBenchmark: (kbId: string, maxQuestions = 50, uid = 'default-user') =>
+    engineClient.post<any>(`/knowledge/kbs/${kbId}/evaluations/benchmark`, { max_questions: maxQuestions, uid }).then(r => r.data),
+
+  listACLs: (kbId: string, uid = 'default-user') =>
+    engineClient.get<Array<{ kb_id: string; grantee_uid: string; role: string; granted_at?: string }>>(
+      `/knowledge/kbs/${kbId}/acls`, { params: { uid } }
+    ).then(r => r.data),
+
+  grantACL: (kbId: string, granteeUid: string, role: string, uid = 'default-user') =>
+    engineClient.post<{ kb_id: string; grantee_uid: string; role: string }>(
+      `/knowledge/kbs/${kbId}/acls`, { grantee_uid: granteeUid, role, uid }
+    ).then(r => r.data),
+
+  revokeACL: (kbId: string, granteeUid: string, uid = 'default-user') =>
+    engineClient.delete(`/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { uid } }).then(r => r.data),
+
+  retryIngestTask: (taskId: string) =>
+    engineClient.post<{ id: string; kb_id: string; status: string; retry_count: number; progress_percent: number; error_message: string | null }>(
+      `/knowledge/ingest-tasks/${taskId}/retry`
+    ).then(r => r.data),
+
+  cancelIngestTask: (taskId: string) =>
+    engineClient.post<{ id: string; kb_id: string; status: string; error_message: string | null }>(
+      `/knowledge/ingest-tasks/${taskId}/cancel`
+    ).then(r => r.data),
+
+  previewFile: (kbId: string, fileId: string, maxBytes = 204800, uid = 'default-user') =>
+    engineClient.get<{
+      kb_id: string; file_id: string; filename: string; content_type: string;
+      file_size: number | null; chunk_count: number | null; source_path: string;
+      supported: boolean; preview_type: 'text' | 'binary' | 'none'; message: string | null;
+      content?: string; data_uri?: string; media_type?: string; truncated?: boolean;
+    }>(`/knowledge/kbs/${kbId}/files/${fileId}/preview`, { params: { max_bytes: maxBytes, uid } }).then(r => r.data),
+
+  getKBGraph: (kbId: string, depth = 3, limit = 100, uid = 'default-user') =>
+    engineClient.get<{ nodes: any[]; edges: any[]; kb_id?: string; status?: string; message?: string }>(
+      `/knowledge/kbs/${kbId}/graph`, { params: { depth, limit, uid } }
+    ).then(r => r.data),
+
+  createFolder: (kbId: string, data: { name: string; parent_id?: string | null }, uid = 'default-user') =>
+    engineClient.post<any>(`/knowledge/kbs/${kbId}/folders`, data, { params: { uid } }).then(r => r.data),
+
+  listFolders: (kbId: string, parentId?: string | null, uid = 'default-user') =>
+    engineClient.get<any[]>(`/knowledge/kbs/${kbId}/folders/children`, { params: { parent_id: parentId, uid } }).then(r => r.data),
+
+  deleteFolder: (kbId: string, folderId: string, uid = 'default-user') =>
+    engineClient.delete<any>(`/knowledge/kbs/${kbId}/folders/${folderId}`, { params: { uid } }).then(r => r.data),
+
+  moveFolder: (kbId: string, folderId: string, targetParentId?: string | null, uid = 'default-user') =>
+    engineClient.put<any>(`/knowledge/kbs/${kbId}/folders/${folderId}/move`, null, {
+      params: { target_parent_id: targetParentId, uid }
+    }).then(r => r.data),
+
+  ingestQueue: (kbId: string, filePath: string, chunkingStrategy?: string, parentId?: string | null, uid = 'default-user') =>
+    engineClient.post<any>(`/knowledge/kbs/${kbId}/ingest-queue`, null, {
+      params: { file_path: filePath, chunking_strategy: chunkingStrategy, parent_id: parentId, uid }
+    }).then(r => r.data),
+
+  graphExtract: (kbId?: string, filePath?: string, text?: string, uid = 'default-user') =>
+    engineClient.post<any>('/knowledge/graph-extract', null, {
+      params: { uid, kb_id: kbId, file_path: filePath, text }
+    }).then(r => r.data),
+
+  getReindexTasks: (kbId: string, uid = 'default-user', limit = 20) =>
+    engineClient.get<any[]>(`/knowledge/kbs/${kbId}/reindex`, { params: { uid, limit } }).then(r => r.data),
+
+  getReindexTask: (kbId: string, taskId: string, uid = 'default-user') =>
+    engineClient.get<any>(`/knowledge/kbs/${kbId}/reindex/${taskId}`, { params: { uid } }).then(r => r.data),
+
+  getStats: (uid = 'default-user') =>
+    engineClient.get<{ kb_count?: number; total_chunks?: number; total_files?: number }>('/knowledge/stats', { params: { uid } }).then(r => r.data),
+
+  createChunks: (kbId: string, chunks: Array<{ content: string; metadata?: Record<string, any> }>, uid = 'default-user') =>
+    engineClient.post<any>(`/knowledge/kbs/${kbId}/chunks`, { chunks, uid }).then(r => r.data),
+
+  webhook: (payload: Record<string, any>) =>
+  engineClient.post<any>('/knowledge/sources/webhook', payload).then(r => r.data),
+
+  exportMindmap: (kbId: string, maxDepth = 3) =>
+  engineClient.get<any>(`/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth } }).then(r => r.data),
+
+  exportMarkdown: (kbId: string) =>
+  engineClient.get<string>(`/knowledge/kbs/${kbId}/export/markdown`).then(r => r.data),
 }

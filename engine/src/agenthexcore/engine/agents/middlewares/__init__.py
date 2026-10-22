@@ -15,6 +15,7 @@ from agenthexcore.engine.agents.middlewares.enhanced import (
     SummaryMiddleware,
     TokenUsageMiddleware,
 )
+from agenthexcore.engine.agents.middlewares.image_input import ImageInputCompatibilityMiddleware
 from agenthexcore.engine.agents.middlewares.otel_middleware import OTelModelMiddleware, OTelToolMiddleware
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "ContextWindowMiddleware",
     "DynamicToolMiddleware",
     "GovernanceMiddleware",
+    "ImageInputCompatibilityMiddleware",
     "MemoryMiddleware",
     "MetricsMiddleware",
     "MiddlewareChain",

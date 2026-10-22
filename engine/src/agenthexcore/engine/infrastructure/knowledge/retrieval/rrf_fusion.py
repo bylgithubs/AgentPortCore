@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,7 @@ class FusedHit:
     rrf_score: float = 0.0
 
 
+@traced("retrieval.rrf_fuse")
 def rrf_fuse(
     dense_hits: list[VectorHit],
     sparse_hits: list[SparseHit],

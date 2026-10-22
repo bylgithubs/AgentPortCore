@@ -19,7 +19,15 @@ class PostgresMessageRepository(MessageRepositoryPort):
             )
             return [self._to_dict(m) for m in result.scalars().all()]
 
-    async def create(self, *, thread_id: str, role: str, content: str, extra_metadata: dict | None = None) -> dict:
+    async def create(
+        self,
+        *,
+        thread_id: str,
+        role: str,
+        content: str,
+        content_blocks: list[dict] | None = None,
+        extra_metadata: dict | None = None,
+    ) -> dict:
         from agenthexcore.engine.infrastructure.postgres.models import Message
 
         async with self._db.session() as db:
@@ -27,6 +35,7 @@ class PostgresMessageRepository(MessageRepositoryPort):
                 conversation_thread_id=thread_id,
                 role=role,
                 content=content,
+                content_blocks=content_blocks or [],
                 extra_metadata=extra_metadata or {},
             )
             db.add(msg)
@@ -40,6 +49,7 @@ class PostgresMessageRepository(MessageRepositoryPort):
             "conversation_thread_id": msg.conversation_thread_id,
             "role": msg.role,
             "content": msg.content,
+            "content_blocks": msg.content_blocks or [],
             "extra_metadata": msg.extra_metadata or {},
             "created_at": msg.created_at.isoformat() if msg.created_at else None,
         }

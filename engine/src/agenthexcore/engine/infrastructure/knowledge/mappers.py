@@ -51,6 +51,8 @@ def file_model_to_domain(m: FileModel) -> KnowledgeFile:
         filename=m.filename,
         source_path=m.source_path,
         content_type=m.content_type,
+        mime_type=getattr(m, "mime_type", None),
+        thumbnail_url=getattr(m, "thumbnail_url", None),
         status=m.status,
         content_hash=m.content_hash,
         file_size=m.file_size,

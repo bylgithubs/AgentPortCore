@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from agenthexcore.engine.application.deps import (
     conversation_repository,
@@ -37,11 +38,70 @@ async def create_conversation(uid: str, project_id: int | None = None, title: st
     return thread_id
 
 
+def _extract_text_from_multimodal(message: str | list[dict]) -> str:
+    if isinstance(message, str):
+        return message
+    if isinstance(message, list):
+        parts: list[str] = []
+        for item in message:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                if item.get("type") in ("text", None):
+                    parts.append(item.get("text") or item.get("content") or "")
+        return "\n".join(p for p in parts if p)
+    return str(message)
+
+
+def _extract_content_blocks(message: str | list[dict], extra_blocks: list[dict] | None = None) -> list[dict] | None:
+    from agenthexcore.engine.domain.entities.message import validate_content_blocks
+
+    blocks: list[dict] = []
+    if isinstance(message, list):
+        for item in message:
+            if isinstance(item, dict):
+                item_type = item.get("type", "text")
+                if item_type not in ("text",):
+                    normalized = {"type": item_type}
+                    for k in ("url", "content", "data", "mime_type", "metadata"):
+                        if item.get(k) is not None:
+                            normalized[k] = item[k]
+                    blocks.append(normalized)
+    if extra_blocks:
+        for b in extra_blocks:
+            if isinstance(b, dict):
+                blocks.append(b)
+    if not blocks:
+        return None
+    return validate_content_blocks(blocks) or None
+
+
+def _summarize_multimodal_blocks(blocks: list[dict] | None) -> dict:
+    if not blocks:
+        return {}
+    from collections import Counter
+
+    counts: Counter[str] = Counter()
+    for b in blocks:
+        t = (b.get("type") or "text").lower()
+        counts[t] += 1
+    media_count = sum(v for k, v in counts.items() if k in ("image", "image_url", "audio", "video", "document", "pdf", "file"))
+    data_urls = sum(1 for b in blocks if isinstance(b.get("url"), str) and b["url"].startswith("data:"))
+    return {
+        "total_blocks": len(blocks),
+        "media_blocks": media_count,
+        "by_type": dict(counts),
+        "has_data_urls": data_urls > 0,
+        "mime_types": sorted({b.get("mime_type", "") for b in blocks if b.get("mime_type")})[:10],
+    }
+
+
 async def create_chat_run(
     *,
     uid: str,
     agent_slug: str,
-    message: str,
+    message: str | list[dict],
+    content_blocks: list[dict] | None = None,
     thread_id: str | None = None,
     project_id: int | None = None,
     agent_context: dict | None = None,
@@ -58,8 +118,11 @@ async def create_chat_run(
         },
     )
     try:
+        text_message = _extract_text_from_multimodal(message)
+        merged_blocks = _extract_content_blocks(message, content_blocks)
+
         if thread_id is None:
-            auto_title = message.strip().replace("\n", " ")[:64] if message else None
+            auto_title = text_message.strip().replace("\n", " ")[:64] if text_message else None
             thread_id = await create_conversation(uid, project_id=project_id, title=auto_title)
         else:
             existing = await conversation_repository.get(thread_id)
@@ -77,9 +140,20 @@ async def create_chat_run(
             span.record_exception(PermissionError(f"Security gate failed at level {gate.level}"))
             raise PermissionError(f"Security gate failed at level {gate.level}: {gate.details}")
 
-        await message_repository.create(thread_id=thread_id, role="user", content=message)
+        await message_repository.create(
+            thread_id=thread_id,
+            role="user",
+            content=text_message,
+            content_blocks=merged_blocks,
+        )
 
         run_id = uuid.uuid4().hex
+        input_payload: dict[str, Any] = {"message": text_message, "agent_context": agent_context or {}}
+        if merged_blocks:
+            input_payload["content_blocks"] = merged_blocks
+            summary = _summarize_multimodal_blocks(merged_blocks)
+            if summary:
+                input_payload["multimodal_summary"] = summary
         run_dict = {
             "id": run_id,
             "conversation_thread_id": thread_id,
@@ -89,7 +163,7 @@ async def create_chat_run(
             "run_type": "chat",
             "runtime_scope_id": thread_id,
             "status": "queued",
-            "input_payload": {"message": message, "agent_context": agent_context or {}},
+            "input_payload": input_payload,
             "plan_type": plan_type,
             "plan_data": plan_data,
         }

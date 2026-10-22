@@ -5,6 +5,8 @@ from typing import Any
 
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 @dataclass
 class QuerySubgraphResult:
@@ -30,6 +32,7 @@ class GraphHit:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@traced("retrieval.graph_retrieve", attr_keys=("query", "kb_ids", "top_k",))
 async def graph_retrieve(
     kb_ids: list[str],
     query: str,
@@ -246,6 +249,7 @@ def _extract_keywords(query: str) -> list[str]:
     return keywords[:10]
 
 
+@traced("graph.query_subgraph", attr_keys=("entity_name",))
 async def query_subgraph(
     uid: str,
     entity_name: str,
@@ -258,6 +262,7 @@ async def query_subgraph(
     return await repo.traverse(uid=uid, start_name=entity_name, max_depth=depth, kb_id=kb_id)
 
 
+@traced("graph.traverse_recursive", attr_keys=("start_id",))
 async def traverse_recursive(
     uid: str,
     start_id: str,
@@ -271,6 +276,7 @@ async def traverse_recursive(
     return await repo.traverse(uid=uid, start_id=start_id, max_depth=max_depth, direction=direction, kb_id=kb_id)
 
 
+@traced("graph.ingest_graph", attr_keys=("kb_id",))
 async def ingest_graph(
     uid: str,
     entities: list[dict[str, Any]],
@@ -284,6 +290,7 @@ async def ingest_graph(
     await repo.save_relations(uid=uid, relations=relations, kb_id=kb_id)
 
 
+@traced("graph.extract_and_store_graph", attr_keys=("kb_id",))
 async def extract_and_store_graph(
     uid: str,
     text: str,

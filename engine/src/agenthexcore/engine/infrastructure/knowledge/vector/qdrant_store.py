@@ -5,6 +5,8 @@ from typing import Any
 from agenthexcore.engine.domain.ports.vector_store import VectorHit, VectorStorePort
 from loguru import logger
 
+from agenthexcore.engine.infrastructure.observability.otel_tracer import traced
+
 
 class QdrantVectorStore(VectorStorePort):
     def __init__(
@@ -45,6 +47,7 @@ class QdrantVectorStore(VectorStorePort):
     async def ensure_index(self, table_name: str, index_type: str = "hnsw") -> None:
         logger.info(f"Qdrant index '{index_type}' for '{table_name}' (managed by Qdrant internally)")
 
+    @traced("vector_store.qdrant.upsert")
     async def upsert(
         self,
         table_name: str,
@@ -77,6 +80,7 @@ class QdrantVectorStore(VectorStorePort):
         if points:
             client.upsert(collection_name=table_name, points=points)
 
+    @traced("vector_store.qdrant.search")
     async def search(
         self,
         table_name: str,
@@ -132,6 +136,7 @@ class QdrantVectorStore(VectorStorePort):
             return
         client.delete(collection_name=table_name, points_selector=ids)
 
+    @traced("vector_store.soft_delete_by_kb", attr_keys=("table_name", "kb_id",))
     async def soft_delete_by_kb(self, table_name: str, kb_id: str) -> None:
         client = self._get_client()
         if client is None:

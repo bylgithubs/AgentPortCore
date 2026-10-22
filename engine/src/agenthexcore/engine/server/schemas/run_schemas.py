@@ -1,14 +1,22 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Union
 
 from pydantic import BaseModel, Field
+
+
+_MultimodalContentBlock = dict[str, Any]
 
 
 class CreateRunRequest(BaseModel):
     uid: str = Field(default="default-user", description="用户ID")
     agent_slug: str = Field(default="ChatbotAgent", description="Agent标识")
-    message: str = Field(..., description="用户消息")
+    message: Union[str, list[_MultimodalContentBlock]] = Field(
+        ..., description="用户消息：纯文本 str 或 多模态 content blocks 数组"
+    )
+    content_blocks: list[_MultimodalContentBlock] | None = Field(
+        default=None, description="独立多模态内容块（可选，当 message 为 str 时追加）"
+    )
     thread_id: str | None = None
     project_id: int | None = None
     agent_context: dict[str, Any] | None = None
