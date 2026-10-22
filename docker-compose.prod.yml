@@ -11,7 +11,7 @@ x-api-base: &api-base
     context: .
     dockerfile: engine/Dockerfile.api
   env_file:
-    - .env.production
+    - .env.production.nosecrets
   restart: unless-stopped
   networks:
     - agentportcore-net
@@ -32,7 +32,7 @@ x-worker-base: &worker-base
     context: .
     dockerfile: engine/Dockerfile.worker
   env_file:
-    - .env.production
+    - .env.production.nosecrets
   restart: unless-stopped
   networks:
     - agentportcore-net
@@ -58,7 +58,7 @@ services:
     secrets:
       - db_password
     volumes:
-      - pgdata-prod:/var/lib/postgresql/data
+      - pgdata-prod:/var/lib/postgresql
       - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql:ro
     ports:
       - "127.0.0.1:5432:5432"
@@ -118,14 +118,9 @@ services:
       - -c
       - |
         import asyncio
-        from agentportcore.engine.infrastructure.postgres.database import db_manager
-        async def run():
-            await db_manager.initialize()
-            from agentportcore.engine.infrastructure.postgres.models import Base
-            async with db_manager.engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-            print("MIGRATION COMPLETE")
-        asyncio.run(run())
+        from agentportcore.engine.infrastructure.postgres.database import Database
+        asyncio.run(Database.run_migrations_up())
+        print("=== PROD ALL MIGRATIONS APPLIED SUCCESSFULLY ===")
     restart: "no"
 
   api:
@@ -220,6 +215,7 @@ services:
 
   minio:
     image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    user: "0:0"
     container_name: prod-minio
     ports:
       - "127.0.0.1:9000:9000"
@@ -232,7 +228,7 @@ services:
       - minio-data-prod:/data
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -246,11 +242,13 @@ services:
     container_name: prod-minio-init
     depends_on:
       minio: {condition: service_healthy}
+    secrets:
+      - object_store_secret_key
     entrypoint: /bin/sh
     command:
       - "-c"
       - |
-        mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-agentportcore} ${MINIO_ROOT_PASSWORD:-agentportcore}           && mc mb --ignore-existing local/agentportcore-models           && mc mb --ignore-existing local/agentportcore-multimodal           && mc mb --ignore-existing local/agentportcore-kb-files           && echo '=== prod minio buckets ready ==='
+        MINIO_PASS=$$(cat /run/secrets/object_store_secret_key)           && mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-agentportcore} "$$MINIO_PASS"           && mc mb --ignore-existing local/agentportcore-models           && mc mb --ignore-existing local/agentportcore-multimodal           && mc mb --ignore-existing local/agentportcore-kb-files           && echo '=== prod minio buckets ready ==='
     restart: "no"
     networks:
       - agentportcore-net
@@ -307,7 +305,7 @@ services:
           cpus: "2.0"
 
   funasr:
-    image: registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.12
+    image: registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:latest
     container_name: prod-funasr
     ports: ["127.0.0.1:10095:10095"]
     environment:
