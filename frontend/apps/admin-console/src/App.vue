@@ -61,22 +61,48 @@ const currentTitle = computed(() => route.meta.title || '引擎管理')
 </template>
 
 <style lang="scss" scoped>
-.admin-shell { height: 100%; }
+.admin-shell {
+  height: 100%;
+  overflow: hidden;
+}
 .a-sidebar {
   background: #fff; border-right: 1px solid #ebeef5;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
   .logo {
     height: 56px; display: flex; align-items: center; gap: 8px;
     border-bottom: 1px solid #ebeef5; padding: 0 16px;
+    flex-shrink: 0;
     .logo-text { font-size: 14px; font-weight: 600; color: #303133; }
   }
-  .menu { border-right: none; }
+  .menu {
+    border-right: none;
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
+  }
+}
+:deep(.el-container) {
+  height: 100%;
+  overflow: hidden;
 }
 .a-header {
   background: #fff; border-bottom: 1px solid #ebeef5;
   display: flex; align-items: center; justify-content: space-between;
+  height: 56px !important;
+  flex-shrink: 0 !important;
   .a-title { font-size: 16px; font-weight: 500; }
 }
-.a-main { background: #f5f7fa; padding: 0; }
+.a-main {
+  background: #f5f7fa;
+  padding: 0;
+  overflow: hidden !important;
+  flex: 1;
+  height: 0;
+}
 .fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

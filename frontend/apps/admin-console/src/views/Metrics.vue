@@ -40,7 +40,13 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 </template>
 
 <style lang="scss" scoped>
-.metrics-page { padding: 24px; }
+.metrics-page {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
 .metrics-output {
   background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 8px;

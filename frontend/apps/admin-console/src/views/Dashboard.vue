@@ -123,7 +123,13 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 </template>
 
 <style lang="scss" scoped>
-.dashboard { padding: 24px; }
+.dashboard {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .stat-card { margin-bottom: 20px; }
 .error-card { margin-bottom: 20px; .hint { margin-top: 12px; color: #909399; code { background: #f4f4f5; padding: 2px 6px; border-radius: 4px; } } }
 .flow-mini {

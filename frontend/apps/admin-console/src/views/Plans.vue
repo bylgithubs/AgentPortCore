@@ -242,7 +242,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.plans-view { padding: 16px; }
+.plans-view {
+  padding: 16px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .toolbar { display: flex; gap: 12px; margin-bottom: 16px; align-items: center; }
 .filters { display: flex; gap: 8px; flex: 1; }
 .plan-id { font-size: 12px; color: #606266; }

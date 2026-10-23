@@ -1988,7 +1988,13 @@ onUnmounted(() => stopPolling())
 </template>
 
 <style lang="scss" scoped>
-.kb-page { padding: 24px; }
+.kb-page {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .stat-card { text-align: center; }
 .webhook-response {
   max-height: 240px;

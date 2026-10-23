@@ -57,6 +57,12 @@ onMounted(loadAgents)
 </template>
 
 <style lang="scss" scoped>
-.agents-page { padding: 24px; }
+.agents-page {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
 </style>

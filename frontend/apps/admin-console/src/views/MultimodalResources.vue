@@ -231,7 +231,13 @@ onMounted(loadObjects)
 </template>
 
 <style scoped>
-.multimodal-page { padding: 16px; }
+.multimodal-page {
+  padding: 16px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .header-card { border-radius: 8px; }
 .header-row { display: flex; justify-content: space-between; align-items: center; }
 .header-row h2 { margin: 0 0 4px; font-size: 20px; }

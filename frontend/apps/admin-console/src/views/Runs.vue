@@ -149,7 +149,13 @@ onMounted(() => {
 </template>
 
 <style lang="scss" scoped>
-.runs-page { padding: 24px; }
+.runs-page {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .toolbar { display: flex; gap: 12px; align-items: center; }
 .payload { font-size: 11px; color: #909399; }
 </style>
