@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/AgentHexCore.iml" filepath="$PROJECT_DIR$/.idea/AgentHexCore.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/AgentPortCore.iml" filepath="$PROJECT_DIR$/.idea/AgentPortCore.iml" />
     </modules>
   </component>
 </project>
