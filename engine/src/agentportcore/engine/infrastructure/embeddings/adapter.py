@@ -14,8 +14,8 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
         base_url: str | None = None,
         default_model: str = "text-embedding-3-small",
     ) -> None:
-        self._api_key = api_key
-        self._base_url = base_url
+        self._api_key: str | None = _unwrap_secret(api_key)
+        self._base_url: str | None = _unwrap_secret(base_url)
         self._default_model = default_model
         self._client_instances: dict[str, Any] = {}
 
@@ -59,8 +59,15 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
             tracer.end_span(span)
 
 
+def _unwrap_secret(val):
+    if hasattr(val, "get_secret_value"):
+        return val.get_secret_value()
+    return val
+
+
 class DashScopeEmbeddingsAdapter(EmbeddingsPort):
     _API_URL = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding"
+    _SUPPORTED_MODELS = {"text-embedding-v2", "text-embedding-v3", "text-embedding-v4", "text-embedding-v1"}
 
     def __init__(
         self,
@@ -69,9 +76,18 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
         default_model: str = "text-embedding-v3",
         default_dim: int = 1024,
     ) -> None:
-        self._api_key = api_key
+        self._api_key: str | None = _unwrap_secret(api_key)
         self._default_model = default_model
         self._default_dim = default_dim
+
+    def _resolve_model(self, model: str | None) -> str:
+        if model and model in self._SUPPORTED_MODELS:
+            return model
+        if model and model.startswith("text-embedding-"):
+            logger.warning(
+                f"DashScope: model '{model}' is OpenAI-style, falling back to '{self._default_model}'"
+            )
+        return self._default_model
 
     async def embed(
         self,
@@ -83,9 +99,10 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
 
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
 
+        resolved = self._resolve_model(model)
         span = tracer.start_span(
             "embeddings.embed",
-            attributes={"backend": "dashscope", "model": model, "batch_size": len(texts)},
+            attributes={"backend": "dashscope", "model": resolved, "batch_size": len(texts)},
         )
         try:
             if not self._api_key:
@@ -108,7 +125,7 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
                             "Content-Type": "application/json",
                         },
                         json={
-                            "model": model or self._default_model,
+                            "model": resolved,
                             "input": {"texts": batch},
                             "parameters": {"dimension": self._default_dim},
                         },

@@ -40,9 +40,6 @@ async def dense_retrieve(
         return []
 
     effective_filters = dict(filters) if filters else {}
-    if kb_embedding_models:
-        effective_filters["_kb_embedding_models"] = kb_embedding_models
-    effective_filters["_query_embedding_model"] = model
 
     store = get_vector_store()
     return await store.search(
@@ -52,7 +49,7 @@ async def dense_retrieve(
         dim=dim,
         kb_ids=kb_ids,
         uid=uid,
-        filters=effective_filters,
+        filters=effective_filters if effective_filters else None,
     )
 
 @traced("retrieval.multi_backend_dense_retrieve", attr_keys=("query", "kb_ids", "backends_count"))

@@ -70,6 +70,12 @@ watch(agentSlug, () => {
   }
 })
 
+watch(selectedKbs, (ids) => {
+  if (ids.length) {
+    localStorage.setItem('agentportcore:selectedKbId', ids[0])
+  }
+})
+
 watch(
   () => route.query.thread,
   async () => {
@@ -532,9 +538,33 @@ const statusText = (s?: string) => {
   }
 }
 
+const LS_SELECTED_KB = 'agentportcore:selectedKbId'
+
+function applySmartKB() {
+  if (!availableKBs.value.length) return
+  const queryKbId = (route.query.kb_id as string) || ''
+  const savedKbId = localStorage.getItem(LS_SELECTED_KB) || ''
+  const candidate =
+    availableKBs.value.find((k) => k.id === queryKbId) ||
+    availableKBs.value.find((k) => k.id === savedKbId && k.chunk_count > 0) ||
+    availableKBs.value.find((k) => k.chunk_count > 0) ||
+    availableKBs.value.find((k) => k.file_count > 0) ||
+    availableKBs.value[0]
+  selectedKbs.value = [candidate.id]
+}
+
+window.addEventListener('storage', (e) => {
+  if (e.key === LS_SELECTED_KB && e.newValue) {
+    if (availableKBs.value.some((k) => k.id === e.newValue)) {
+      selectedKbs.value = [e.newValue]
+    }
+  }
+})
+
 onMounted(async () => {
   await loadAgents()
   await loadKBs()
+  applySmartKB()
   if (route.query._new !== '1') {
     await loadHistory()
   }

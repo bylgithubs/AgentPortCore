@@ -117,7 +117,7 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         kb_ids: list[str],
         query: str,
         *,
-        uid: str,
+        uid: str | None = None,
         top_k: int = 10,
         retrieval_strategy: RetrievalStrategy | None = None,
         filters: dict[str, Any] | None = None,

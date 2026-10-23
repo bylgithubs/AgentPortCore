@@ -157,7 +157,6 @@ class ChatbotAgent(BaseAgent):
                 resolved = retrieval_strategy if retrieval_strategy in valid else "hybrid_rerank"
                 results = await knowledge_base.search(
                     resolved_kb_ids, query,
-                    uid="tool-kb-search",
                     top_k=top_k,
                     retrieval_strategy=resolved,
                 )

@@ -290,6 +290,13 @@ class FileIngestor:
             except Exception as exc:
                 logger.debug(f"dedup pipeline skipped: {exc}")
 
+            if not text_chunks:
+                result.file_status = "skipped"
+                result.error = "All chunks deduplicated against existing knowledge base content"
+                logger.warning(result.error)
+                self._cleanup_temp(local_path, file_path)
+                return result
+
             total_tokens = sum(_estimate_tokens(c.content) for c in text_chunks)
             result.token_count = total_tokens
             span.set_attribute("chunk_count", len(text_chunks))

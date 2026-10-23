@@ -298,11 +298,14 @@ async function loadKBs() {
   }
 }
 
+const LS_SELECTED_KB = 'agentportcore:selectedKbId'
+
 async function selectKB(kb: KnowledgeBase) {
   selectedKbId.value = kb.id
   selectedNodeId.value = null
   _treeLoadedOnce = false
   canWrite.value = false
+  localStorage.setItem(LS_SELECTED_KB, kb.id)
   await Promise.all([loadTree(), loadTasks(), loadCanWrite()])
 }
 
@@ -1189,7 +1192,6 @@ function startPolling() {
   pollTimer = setInterval(() => {
     if (selectedKbId.value) {
       loadTasks()
-      loadTree()
     }
   }, 3000)
 }
@@ -1237,6 +1239,15 @@ function fileIconByExt(name: string): { icon: string; color: string } {
 
 onMounted(async () => {
   await Promise.all([loadKBs(), loadStats()])
+  const savedKbId = localStorage.getItem(LS_SELECTED_KB)
+  const targetKb = savedKbId
+    ? kbs.value.find((k: KnowledgeBase) => k.id === savedKbId)
+    : null
+  if (targetKb) {
+    await selectKB(targetKb)
+  } else if (kbs.value.length > 0) {
+    await selectKB(kbs.value[0])
+  }
   startPolling()
 })
 
@@ -1317,7 +1328,6 @@ onUnmounted(() => stopPolling())
                 </template>
               </el-dropdown>
               <el-button
-                v-if="kb.capabilities?.includes('write')"
                 class="kb-delete"
                 size="small"
                 link
@@ -1369,23 +1379,29 @@ onUnmounted(() => stopPolling())
   :class="{ 'kb-drop-active': canWrite }"
   @dragover="onTableDragOver"
   @drop="onTableDrop"
-  style="margin-bottom: 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap"
+  style="margin-bottom: 12px"
 >
-  <span style="color:#606266; font-size:13px">位置：</span>
-  <el-breadcrumb separator="/">
-    <el-breadcrumb-item :to="{ path: '' }" @click.prevent="enterFolder(null as any)">
-      <a style="cursor:pointer" :style="{ color: !selectedNodeId ? '#409eff' : '' }">📂 根目录</a>
-    </el-breadcrumb-item>
-    <el-breadcrumb-item v-for="node in currentBreadcrumb" :key="node.id">
-      <a style="cursor:pointer" :style="{ color: selectedNodeId === node.id ? '#409eff' : '' }" @click.prevent="enterFolder(node)">{{ node.filename }}</a>
-    </el-breadcrumb-item>
-  </el-breadcrumb>
-  <span style="flex:1" />
-  <el-tag v-if="selectedNodeId" size="small" effect="plain" type="info">当前：{{ currentBreadcrumb[currentBreadcrumb.length-1]?.filename || '—' }}</el-tag>
-  <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
-    <el-icon style="margin-right:4px"><UploadFilled /></el-icon>上传文件到{{ selectedNodeId ? '当前目录' : '根目录' }}
-  </el-button>
-  <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ 新建文件夹</el-button>
+  <div style="display:flex; align-items:center; gap:8px; overflow-x:auto; white-space:nowrap; padding-bottom:4px">
+    <span style="color:#606266; font-size:13px; flex-shrink:0">位置：</span>
+    <el-breadcrumb separator="/" style="flex-shrink:0">
+      <el-breadcrumb-item :to="{ path: '' }" @click.prevent="enterFolder(null as any)">
+        <a style="cursor:pointer" :style="{ color: !selectedNodeId ? '#409eff' : '' }">📂 根目录</a>
+      </el-breadcrumb-item>
+      <el-breadcrumb-item v-for="node in currentBreadcrumb" :key="node.id">
+        <a style="cursor:pointer" :style="{ color: selectedNodeId === node.id ? '#409eff' : '' }" @click.prevent="enterFolder(node)">{{ node.filename }}</a>
+      </el-breadcrumb-item>
+    </el-breadcrumb>
+  </div>
+  <div style="display:flex; align-items:center; gap:8px; margin-top:8px">
+    <el-button size="small" plain @click="loadTree" :loading="treeLoading" title="刷新文件结构">
+      <el-icon style="margin-right:4px"><Refresh /></el-icon>刷新
+    </el-button>
+    <span style="flex:1" />
+    <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
+      <el-icon style="margin-right:4px"><UploadFilled /></el-icon>上传文件到{{ selectedNodeId ? '当前目录' : '根目录' }}
+    </el-button>
+    <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ 新建文件夹</el-button>
+  </div>
 </div>
 
 <el-table
@@ -1489,7 +1505,7 @@ onUnmounted(() => stopPolling())
             <template #header>
               <div class="toolbar">
                 <span>摄入任务（实时轮询）</span>
-                <el-tag size="small" type="info" effect="plain">3s 自动刷新</el-tag>
+                <el-tag size="small" type="info" effect="plain">3s 轮询</el-tag>
               </div>
             </template>
             <el-table :data="tasks" v-loading="tasksLoading" stripe size="default">

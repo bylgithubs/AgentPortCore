@@ -6,6 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
 from agentportcore.engine.application.deps import metrics
 from agentportcore.engine.domain.ports.knowledge_base import ChunkInput, KnowledgeBaseSpec
 from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
@@ -353,6 +355,60 @@ async def preview_file(
             "content": content,
             "truncated": truncated,
         }
+
+
+@router.get("/kbs/{kb_id}/files/{file_id}/download")
+async def download_file(kb_id: str, file_id: str, uid: str = "default-user") -> StreamingResponse:
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import KnowledgeChunk, KnowledgeFile
+    from sqlalchemy import select
+
+    async with db_manager.read_session(uid=uid) as session:
+        result = await session.execute(
+            select(KnowledgeFile).where(KnowledgeFile.id == file_id)
+        )
+        file_row = result.scalar_one_or_none()
+        if file_row is None or file_row.kb_id != kb_id or file_row.uid != uid:
+            raise HTTPException(status_code=404, detail="文件不存在或无权限")
+
+    source = Path(file_row.source_path) if file_row.source_path else None
+    if source and source.is_file():
+        ct = (file_row.content_type or "application/octet-stream").split(";")[0].strip()
+        from fastapi.responses import FileResponse
+        return FileResponse(
+            path=str(source),
+            filename=file_row.filename,
+            media_type=ct,
+        )
+
+    async with db_manager.read_session(uid=uid) as session:
+        chunk_result = await session.execute(
+            select(KnowledgeChunk)
+            .where(
+                KnowledgeChunk.kb_id == kb_id,
+                KnowledgeChunk.file_id == file_id,
+                KnowledgeChunk.uid == uid,
+                ~KnowledgeChunk.is_deleted,
+            )
+            .order_by(KnowledgeChunk.chunk_index)
+        )
+        chunks = chunk_result.scalars().all()
+
+    if not chunks:
+        raise HTTPException(status_code=404, detail="文件已清理且无备份可下载")
+
+    content = "\n\n".join(c.content for c in chunks)
+    media = "text/plain; charset=utf-8"
+    import urllib.parse
+    encoded = urllib.parse.quote(file_row.filename)
+    headers = {
+        "Content-Disposition": f'attachment; filename="{encoded}"; filename*=UTF-8\'\'{encoded}',
+    }
+    return StreamingResponse(
+        iter([content.encode("utf-8")]),
+        media_type=media,
+        headers=headers,
+    )
 
 
 @router.post("/kbs/{kb_id}/chunks", response_model=list[str])

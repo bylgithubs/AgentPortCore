@@ -116,7 +116,11 @@ class KnowledgeFileService:
         async with db_manager.read_session(uid=uid) as db:
             result = await db.execute(
                 select(FileModel)
-                .where(FileModel.kb_id == kb_id, FileModel.uid == uid)
+                .where(
+                    FileModel.kb_id == kb_id,
+                    FileModel.uid == uid,
+                    FileModel.status != "deleted",
+                )
                 .order_by(FileModel.created_at.desc())
             )
             return [file_model_to_domain(m) for m in result.scalars().all()]
