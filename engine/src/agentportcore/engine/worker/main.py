@@ -57,3 +57,18 @@ async def health() -> HealthResponse:
         version=__version__,
         uptime_seconds=uptime,
     )
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    import uvicorn
+
+    _pkg_root = str(Path(__file__).resolve().parent.parent)
+    uvicorn.run(
+        "agentportcore.engine.worker.main:app",
+        host="0.0.0.0",
+        port=5051,
+        reload=True,
+        reload_dirs=[_pkg_root],
+    )

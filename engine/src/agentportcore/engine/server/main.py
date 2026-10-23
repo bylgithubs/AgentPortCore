@@ -257,3 +257,18 @@ for _router in API_ROUTERS:
 
 for _router in PROTOCOL_ROUTERS:
     app.include_router(_router)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    import uvicorn
+
+    _pkg_root = str(Path(__file__).resolve().parent.parent)
+    uvicorn.run(
+        "agentportcore.engine.server.main:app",
+        host="0.0.0.0",
+        port=5050,
+        reload=True,
+        reload_dirs=[_pkg_root],
+    )

@@ -177,6 +177,88 @@ uv run pytest tests/ -q
 # → 516 passed, 64 skipped, 0 failed
 ```
 
+## 服务启动方式
+
+项目共 4 个可独立启动的服务：
+
+| 服务 | 模块路径 | 端口 | 说明 |
+|------|---------|------|------|
+| Engine API | `agentportcore.engine.server.main:app` | 5050 | 主 API 网关（内嵌 Worker 能力，单进程可覆盖后端全部） |
+| Engine Worker | `agentportcore.engine.worker.main:app` | 5051 | 独立后台 Worker（分布式部署时单独启动） |
+| Product A | `agentportcore.apps.product_a.server.main:app` | 5060 | Layer4 产品 BFF |
+| Frontend Gateway | `pnpm dev:gateway` | 5180 | 前端 Vite dev gateway |
+
+### 方式 1：直接运行 main.py（推荐开发时最方便）
+
+每个服务入口文件都带 `if __name__ == "__main__"` 块，内部用 `uvicorn.run()` 启动：
+
+```bash
+cd engine/src
+python -m agentportcore.engine.server.main      # Engine API :5050
+python -m agentportcore.engine.worker.main     # Engine Worker :5051
+
+cd apps/product_a/src
+python -m agentportcore.apps.product_a.server.main   # Product A :5060
+```
+
+**原理**：入口文件内用 `Path(__file__).resolve().parent.parent` 推导包根目录作为 `reload_dirs`，监控整个包的 `.py` 文件变动触发热重载。
+
+### 方式 2：uvicorn CLI
+
+```bash
+# Engine API
+uv run uvicorn agentportcore.engine.server.main:app \
+  --host 0.0.0.0 --port 5050 --reload \
+  --reload-dir engine/src/agentportcore/engine
+
+# Engine Worker
+uv run uvicorn agentportcore.engine.worker.main:app \
+  --host 0.0.0.0 --port 5051 --reload \
+  --reload-dir engine/src/agentportcore/engine
+
+# Product A
+uv run uvicorn agentportcore.apps.product_a.server.main:app \
+  --host 0.0.0.0 --port 5060 --reload \
+  --reload-dir apps/product_a/src/agentportcore/apps/product_a
+```
+
+### 方式 3：Makefile 命令
+
+```bash
+make dev             # 一键全栈：api + worker + product-a + frontend-gateway
+make backend-all     # 仅后端 3 个进程
+make api             # 只起 Engine API
+make worker          # 只起 Engine Worker
+make product-a       # 只起 Product A
+make frontend        # 只起 Frontend Gateway
+make dc-up           # Docker Compose 全栈
+```
+
+### 方式 4：PyCharm Run Configuration（IDE 内启停 + Debug）
+
+`.idea/runConfigurations/` 下预置 5 个配置：
+
+| 配置名 | 类型 | 说明 |
+|--------|------|------|
+| `Engine API (5050)` | Python | 单启 API，支持 Debug 下断点 |
+| `Engine Worker (5051)` | Python | 单启 Worker |
+| `Product A (5060)` | Python | 单启 Product A |
+| `Frontend Gateway (5180)` | Bash | pnpm dev:gateway |
+| **`Dev All (Backend)`** | Python | **一键启动 4 个服务**（脚本见 `scripts/dev_all.py`） |
+
+右上角下拉选 **Dev All (Backend)** → ▶️ 全部启动，Ctrl+C 全部停止。每个 Run Configuration 复用项目 `.venv` 解释器并自动加载 `.env`。
+
+### reload_dirs 设计
+
+入口文件不硬编码路径，而是用 `Path(__file__)` 推导，保证跨机器可用：
+
+```python
+_pkg_root = str(Path(__file__).resolve().parent.parent)
+# server/main.py → parent.parent = agentportcore/engine/
+# 改 agents/ / infrastructure/ / domain/ 任何子模块都会触发热重载
+uvicorn.run(..., reload_dirs=[_pkg_root])
+```
+
 ## 开发约定
 
 1. **构造注入**：禁止 Service Locator 反模式，Port 依赖通过 `CoreFacade` / `DynamicPortBundle` 单例工厂构造注入

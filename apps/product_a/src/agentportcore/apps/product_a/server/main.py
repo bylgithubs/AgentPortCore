@@ -64,3 +64,18 @@ async def get_run(run_id: str):
 async def list_runs(thread_id: str, limit: int = 50):
     client = get_engine_client()
     return await client.list_runs(thread_id, limit)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    import uvicorn
+
+    _pkg_root = str(Path(__file__).resolve().parent.parent)
+    uvicorn.run(
+        "agentportcore.apps.product_a.server.main:app",
+        host="0.0.0.0",
+        port=5060,
+        reload=True,
+        reload_dirs=[_pkg_root],
+    )
