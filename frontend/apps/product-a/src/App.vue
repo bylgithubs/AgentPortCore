@@ -126,6 +126,7 @@ watch(
 <style lang="scss" scoped>
 .app-shell {
   height: 100%;
+  overflow: hidden;
 }
 .p-sidebar {
   background: #fafbfc;
@@ -135,9 +136,10 @@ watch(
   padding: 16px 12px;
   gap: 12px;
   overflow: hidden;
+  height: 100%;
 
   .brand {
-    display: flex; align-items: center; gap: 10px; padding: 0 4px;
+    display: flex; align-items: center; gap: 10px; padding: 0 4px; flex-shrink: 0;
     .brand-logo {
       width: 36px; height: 36px; border-radius: 8px;
       background: linear-gradient(135deg, #409eff, #66b1ff);
@@ -152,6 +154,8 @@ watch(
     margin-top: 4px;
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
+    min-height: 0;
     .section-title { font-size: 11px; color: #c0c4cc; padding: 4px 8px; text-transform: uppercase; letter-spacing: 1px; }
   }
   .session-item {
@@ -167,13 +171,18 @@ watch(
     font-size: 12px; color: #c0c4cc; padding: 8px 12px; text-align: center;
   }
 }
+:deep(.el-container) {
+  height: 100%;
+  overflow: hidden;
+}
 .p-header {
   background: #fff; border-bottom: 1px solid #ebeef5;
-  display: flex; align-items: center;
+  display: flex; align-items: center; flex-shrink: 0 !important; height: 56px !important;
   .p-title { font-size: 15px; font-weight: 500; }
 }
 .p-main {
-  padding: 0; background: #f5f7fa; overflow: hidden;
+  padding: 0; background: #f5f7fa; overflow: hidden !important;
+  flex: 1; height: 0;
 }
 .fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }

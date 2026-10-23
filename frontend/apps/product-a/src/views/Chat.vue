@@ -712,12 +712,33 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
 </template>
 
 <style lang="scss" scoped>
-.chat-page { display: flex; height: 100%; background: #f5f7fa; }
-.chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.chat-page {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  background: #f5f7fa;
+  overflow: hidden;
+}
+.chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
 
 .chat-body {
-  flex: 1; overflow-y: auto; padding: 24px;
-  display: flex; flex-direction: column; gap: 20px;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+  min-width: 0;
+  align-items: stretch;
 
   .empty-state {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -768,6 +789,8 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
 .chat-input-area {
   padding: 12px 24px 16px; background: #fff; border-top: 1px solid #ebeef5;
   display: flex; flex-direction: column; gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
 
   .input-toolbar {
     display: flex; gap: 8px; align-items: center;

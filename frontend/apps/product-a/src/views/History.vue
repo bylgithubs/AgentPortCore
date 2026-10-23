@@ -66,6 +66,12 @@ onMounted(loadRuns)
 </template>
 
 <style scoped>
-.history-page { padding: 24px; }
+.history-page {
+  padding: 24px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
 .toolbar { display: flex; gap: 12px; align-items: center; }
 </style>
