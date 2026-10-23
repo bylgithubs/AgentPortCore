@@ -121,7 +121,13 @@ class LocalSandboxSession:
                 return True
         return False
 
-    async def execute(self, command: str, language: str | None = None, timeout: float | None = None) -> CommandResult:
+    async def execute(
+        self,
+        command: str,
+        language: str | None = None,
+        timeout: float | None = None,
+        chunk_callback: Callable[[str, str], Any] | None = None,
+    ) -> CommandResult:
         if not self._active:
             raise RuntimeError(f"Session {self._session_id} is not active")
         if not command or not command.strip():

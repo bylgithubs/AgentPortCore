@@ -49,6 +49,30 @@ async def build_langchain_messages(run: Run) -> list:
     return messages
 
 
+def _json_safe(obj: Any) -> Any:
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(i) for i in obj]
+    if hasattr(obj, "content"):
+        content = getattr(obj, "content", None)
+        if isinstance(content, str):
+            return content
+    if hasattr(obj, "model_dump"):
+        try:
+            return _json_safe(obj.model_dump())
+        except Exception:
+            pass
+    if hasattr(obj, "dict"):
+        try:
+            return _json_safe(obj.dict())
+        except Exception:
+            pass
+    return str(obj)[:2000]
+
+
 async def _iter_graph_events(
     graph: Any,
     messages: list,
@@ -98,16 +122,17 @@ async def _iter_graph_events(
             yield "tool_start", {"tool_name": event_name, "args": data.get("args", {})}, thread_id
 
         elif emit_tool_events and method == "on_tool_end":
-            yield "tool_end", {"tool_name": event_name, "output": data.get("output")}, thread_id
+            raw_out = data.get("output")
+            tool_out = str(raw_out)[:500] if not isinstance(raw_out, (str, int, float, bool, list, dict, type(None))) else raw_out
+            yield "tool_end", {"tool_name": event_name, "output": tool_out}, thread_id
 
         elif emit_custom_events and method == "on_custom_event":
-            yield "custom", data, thread_id
+            yield "custom", _json_safe(data), thread_id
 
-        elif emit_chat_model_end and method == "on_chat_model_end":
+        elif method == "on_chat_model_end":
             output = data.get("output") if isinstance(data, dict) else None
             if isinstance(output, AIMessage) and output.content:
                 full_content = output.content
-                yield "chat_model_end", {"message": output, "content": output.content}, thread_id
 
         elif emit_chain_end and method == "on_chain_end" and event_name == "LangGraph":
             output = data.get("output") if isinstance(data, dict) else None
@@ -115,9 +140,12 @@ async def _iter_graph_events(
                 msgs = output.get("messages", [])
                 if msgs:
                     last_msg = msgs[-1]
-                    if isinstance(last_msg, AIMessage) and last_msg.content and not full_content:
+                    if isinstance(last_msg, AIMessage) and last_msg.content:
                         full_content = last_msg.content
-                        yield "chat_model_end", {"message": last_msg, "content": last_msg.content}, thread_id
+                    elif not full_content and isinstance(last_msg, AIMessage):
+                        full_content = str(last_msg.content) if last_msg.content else ""
+            if full_content:
+                yield "chat_model_end", {"message": full_content, "content": full_content}, thread_id
 
     yield None, {"full_content": full_content}, None
 

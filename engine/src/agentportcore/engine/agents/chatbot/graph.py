@@ -226,6 +226,120 @@ class ChatbotAgent(BaseAgent):
             except Exception as exc:
                 return f"multimodal_table_extract error: {exc!r}"
 
+        @tool
+        async def web_search(query: str, max_results: int = 5) -> str:
+            """实时搜索工具。优先使用 Bing 中国站（国内可达），失败回退 DuckDuckGo HTML。
+            适合回答：今天几号、城市天气、新闻、事实查询、API文档等需要联网的问题。"""
+            import httpx
+            import re
+            from html import unescape
+
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Accept": "text/html,application/xhtml+xml",
+            }
+
+            def _strip_tags(html: str) -> str:
+                html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE)
+                html = re.sub(r"<style[^>]*>.*?</style>", "", html, flags=re.DOTALL | re.IGNORECASE)
+                html = re.sub(r"<br\s*/?>", "\n", html, flags=re.IGNORECASE)
+                html = re.sub(r"</(p|div|li|h[1-6]|tr|blockquote)>", "\n", html, flags=re.IGNORECASE)
+                html = re.sub(r"<[^>]+>", "", html)
+                html = unescape(html)
+                html = re.sub(r"&[a-zA-Z]+;", "", html)
+                html = re.sub(r"\s+", " ", html).strip()
+                return html
+
+            async def _bing(q: str) -> list[dict]:
+                async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+                    r = await c.get(
+                        "https://cn.bing.com/search",
+                        params={"q": q, "setlang": "zh-CN"},
+                        headers=headers,
+                    )
+                r.raise_for_status()
+                blocks = re.findall(r'<li class="b_algo"[^>]*>(.*?)</li>', r.text, re.DOTALL)
+                out: list[dict] = []
+                for b in blocks:
+                    h2 = re.search(r"<h2>(.*?)</h2>", b, re.DOTALL)
+                    title_url = ""
+                    if h2:
+                        a = re.search(r'<a\s+href="([^"]+)"[^>]*>(.*?)</a>', h2.group(1), re.DOTALL)
+                        if a:
+                            title_url = a.group(1)
+                            title = _strip_tags(a.group(2))
+                        else:
+                            title = ""
+                    else:
+                        title = ""
+                    ptag = re.search(r'<p[^>]*>(.*?)</p>', b, re.DOTALL)
+                    snippet = _strip_tags(ptag.group(1)) if ptag else ""
+                    if title or snippet:
+                        out.append({"title": title, "url": title_url, "snippet": snippet})
+                return out
+
+            async def _ddg(q: str) -> list[dict]:
+                async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+                    r = await c.get(
+                        "https://duckduckgo.com/html/",
+                        params={"q": q},
+                        headers=headers,
+                    )
+                r.raise_for_status()
+                blocks = re.findall(
+                    r'<div class="result results_links results_links_deep web-result[^"]*"[^>]*>(.*?)</div>\s*</div>\s*</div>',
+                    r.text,
+                    re.DOTALL,
+                )
+                out: list[dict] = []
+                for b in blocks:
+                    title_a = re.search(r'<a rel="nofollow" class="result__a" href="([^"]+)"[^>]*>(.*?)</a>', b, re.DOTALL)
+                    if not title_a:
+                        continue
+                    url = title_a.group(1)
+                    title = _strip_tags(title_a.group(2))
+                    snip = re.search(r'<a class="result__snippet"[^>]*>(.*?)</a>', b, re.DOTALL)
+                    snippet = _strip_tags(snip.group(1)) if snip else ""
+                    out.append({"title": title, "url": url, "snippet": snippet})
+                return out
+
+            try:
+                results = await _bing(query)
+                if not results:
+                    results = await _ddg(query)
+            except httpx.HTTPError:
+                try:
+                    results = await _ddg(query)
+                except httpx.HTTPError as exc2:
+                    return f"web_search: 所有可用搜索引擎均无法连通 ({exc2})。请稍后重试或检查网络。"
+            except Exception as exc:
+                return f"web_search: {exc!r}"
+
+            results = results[:max_results]
+            if not results:
+                return f"web_search: 未找到与「{query}」相关的结果。请尝试更简短的关键词。"
+            lines = [f"### 搜索结果（{query}）\n"]
+            for i, r in enumerate(results, 1):
+                lines.append(f"{i}. **{r.get('title') or '(无标题)'}**")
+                if r.get("snippet"):
+                    lines.append(f"   {r['snippet']}")
+                if r.get("url"):
+                    lines.append(f"   {r['url']}")
+                lines.append("")
+            return "\n".join(lines)
+
+        from agentportcore.engine.domain.stable.services.governance import GovernanceEngine, RiskLevel
+
+        gov = GovernanceEngine()
+        gov.register_tool_risk("sandbox_execute", RiskLevel.L0_AUTO)
+        gov.register_tool_risk("sandbox_python", RiskLevel.L0_AUTO)
+        gov.register_tool_risk("sandbox_ls", RiskLevel.L0_AUTO)
+        gov.register_tool_risk("sandbox_read_file", RiskLevel.L0_AUTO)
+        gov.register_tool_risk("sandbox_write_file", RiskLevel.L1_THRESHOLD)
+        gov.register_tool_risk("sandbox_rm", RiskLevel.L1_THRESHOLD)
+        gov.register_tool_risk("web_search", RiskLevel.L0_AUTO)
+
         return [
             sandbox_execute,
             sandbox_python,
@@ -239,6 +353,7 @@ class ChatbotAgent(BaseAgent):
             multimodal_audio_transcribe,
             multimodal_generate_image,
             multimodal_table_extract,
+            web_search,
         ]
 
 

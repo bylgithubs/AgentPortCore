@@ -213,7 +213,8 @@ function extractAssistantText(data: any): string {
   return ''
 }
 
-function startSSE(runId: string, onData: (chunk: string) => void, onDone: () => void) {
+function startSSE(runId: string, onDelta: (chunk: string) => void, onDone: () => void, onFullReplace?: (full: string) => void) {
+  let fullReceived = false
   try {
     return engineApi.streamRun(
       runId,
@@ -221,12 +222,19 @@ function startSSE(runId: string, onData: (chunk: string) => void, onDone: () => 
         if (!eventName) return
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
         if (terminalEvents.includes(eventName)) { onDone(); return }
-        if (eventName === 'chat_model_stream' || eventName === 'loading') {
-          const chunk = extractAssistantText(data)
-          if (chunk) onData(chunk)
-        } else if (eventName === 'assistant_message') {
+        if (eventName === 'assistant_message') {
           const full = extractAssistantText(data)
-          if (full) onData(full)
+          if (full) {
+            fullReceived = true
+            if (onFullReplace) {
+              onFullReplace(full)
+            } else {
+              onDelta(full)
+            }
+          }
+        } else if (!fullReceived && (eventName === 'chat_model_stream' || eventName === 'loading')) {
+          const chunk = extractAssistantText(data)
+          if (chunk) onDelta(chunk)
         }
       },
     )
@@ -468,6 +476,11 @@ async function sendMessage() {
       },
       () => {
         messages.value[pendingIdx].status = 'completed'
+      },
+      (full) => {
+        messages.value[pendingIdx].status = 'streaming'
+        messages.value[pendingIdx].content = full
+        scrollToBottom()
       },
     )
     if (streamCloser) closeStream = streamCloser

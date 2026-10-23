@@ -18,7 +18,13 @@ KEEPALIVE_TIMEOUT = 25.0
 
 
 def _sse_frame(event_type: str, payload: Any, seq: int | None = None) -> str:
-    body = _json.dumps(payload, ensure_ascii=False) if isinstance(payload, (dict, list)) else str(payload)
+    if isinstance(payload, (dict, list)):
+        try:
+            body = _json.dumps(payload, ensure_ascii=False)
+        except (TypeError, ValueError):
+            body = _json.dumps(payload, ensure_ascii=False, default=str)
+    else:
+        body = str(payload)
     lines = [f"event: {event_type}"]
     if seq is not None:
         lines.append(f"seq: {seq}")
