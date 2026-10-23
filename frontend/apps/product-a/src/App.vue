@@ -14,7 +14,7 @@ interface Session {
   agent_slug?: string
 }
 
-const uid = 'user-demo'
+const uid = 'default-user'
 const sessions = ref<Session[]>([])
 const loadingSessions = ref(false)
 

@@ -53,6 +53,14 @@ def _to_result_item(r: Any) -> SearchResultItem:
     )
 
 
+def _iso(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    return v.isoformat()
+
+
 def _kb_to_response(kb: Any) -> KnowledgeBaseResponse:
     return KnowledgeBaseResponse(
         id=kb.id,
@@ -72,8 +80,8 @@ def _kb_to_response(kb: Any) -> KnowledgeBaseResponse:
         vector_weight=kb.vector_weight,
         rrf_k=kb.rrf_k,
         extra_metadata=kb.extra_metadata,
-        created_at=kb.created_at,
-        updated_at=kb.updated_at,
+        created_at=_iso(kb.created_at),
+        updated_at=_iso(kb.updated_at),
     )
 
 
@@ -93,8 +101,8 @@ def _file_to_response(f: Any) -> KnowledgeFileResponse:
         error_message=f.error_message,
         parent_id=getattr(f, "parent_id", None),
         is_folder=bool(getattr(f, "is_folder", False)),
-        created_at=f.created_at,
-        updated_at=f.updated_at,
+        created_at=_iso(f.created_at),
+        updated_at=_iso(f.updated_at),
     )
 
 
@@ -185,6 +193,39 @@ async def list_files(kb_id: str, uid: str = "default-user") -> list[KnowledgeFil
     adapter = get_knowledge_base_adapter()
     files = await adapter.list_files(kb_id, uid=uid)
     return [_file_to_response(f) for f in files]
+
+
+@router.get("/kbs/{kb_id}/tree", response_model=list[KnowledgeFileResponse])
+async def get_kb_tree(kb_id: str, uid: str = "default-user") -> list[KnowledgeFileResponse]:
+    adapter = get_knowledge_base_adapter()
+    from agentportcore.engine.server.deps.knowledge_auth import require_kb_access
+    await require_kb_access(kb_id, uid, capability="read")
+
+    flat = await adapter.list_files(kb_id, uid=uid)
+    nodes = [_file_to_response(f) for f in flat]
+
+    by_id: dict[str, KnowledgeFileResponse] = {n.id: n for n in nodes}
+    roots: list[KnowledgeFileResponse] = []
+    for n in nodes:
+        if n.parent_id and n.parent_id in by_id:
+            parent = by_id[n.parent_id]
+            if parent.children is None:
+                parent.children = []
+            parent.children.append(n)
+        else:
+            roots.append(n)
+
+    def _sort(n: KnowledgeFileResponse) -> KnowledgeFileResponse:
+        if n.children:
+            n.children.sort(key=lambda c: (not c.is_folder, c.filename.lower()))
+            for c in n.children:
+                _sort(c)
+        return n
+
+    for r in roots:
+        _sort(r)
+    roots.sort(key=lambda c: (not c.is_folder, c.filename.lower()))
+    return roots
 
 
 @router.delete("/kbs/{kb_id}/files/{file_id}")
@@ -514,17 +555,38 @@ async def create_folder(
     from agentportcore.engine.infrastructure.postgres.database import db_manager
     from agentportcore.engine.infrastructure.postgres.models import KnowledgeFile
     from agentportcore.engine.server.deps.knowledge_auth import require_kb_access
+    from sqlalchemy import select
 
     await require_kb_access(kb_id, uid, capability="write")
 
     import uuid as _uuid
 
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="文件夹名不能为空")
+
+    if req.parent_id:
+        async with db_manager.read_session(uid=uid) as db:
+            parent = await db.get(KnowledgeFile, req.parent_id)
+            if parent is None or parent.kb_id != kb_id or not parent.is_folder:
+                raise HTTPException(status_code=400, detail="父目录不存在或不是文件夹")
+
     async with db_manager.session(uid=uid) as db:
+        dup_stmt = select(KnowledgeFile).where(
+            KnowledgeFile.kb_id == kb_id,
+            KnowledgeFile.parent_id == req.parent_id,
+            KnowledgeFile.filename == name,
+            KnowledgeFile.is_folder.is_(True),
+        )
+        dup = (await db.execute(dup_stmt)).scalar_one_or_none()
+        if dup:
+            raise HTTPException(status_code=409, detail=f"该目录下已存在同名文件夹：{name}")
+
         folder = KnowledgeFile(
             id=_uuid.uuid4().hex,
             kb_id=kb_id,
             uid=uid,
-            filename=req.name,
+            filename=name,
             content_type="folder",
             status="active",
             parent_id=req.parent_id,
@@ -774,6 +836,7 @@ async def upload_files_batch(
     kb_id: str,
     files: list[UploadFile] = File(...),
     chunking_strategy: str | None = Form(default=None),
+    parent_id: str | None = Form(default=None),
     uid: str = "default-user",
 ) -> dict:
     from agentportcore.engine.infrastructure.knowledge.ingest_queue import submit_ingest
@@ -799,6 +862,7 @@ async def upload_files_batch(
                 file_path=tmp_path,
                 file_name=file.filename,
                 chunking_strategy=chunking_strategy,
+                parent_id=parent_id,
             )
             if task.id.startswith("dedup_"):
                 duplicate_count += 1

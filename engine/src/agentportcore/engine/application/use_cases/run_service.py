@@ -132,6 +132,16 @@ async def create_chat_run(
                     uid=uid,
                     project_id=project_id or 1,
                 )
+            elif existing.get("uid") != uid:
+                import uuid as _uuid
+                thread_id = f"thread-{uid}-{_uuid.uuid4().hex[:12]}"
+                auto_title = text_message.strip().replace("\n", " ")[:64] if text_message else None
+                await conversation_repository.create(
+                    thread_id=thread_id,
+                    uid=uid,
+                    project_id=project_id or 1,
+                    title=auto_title,
+                )
 
         gate = await security_gateway.verify_four_layer_gate(
             uid=uid, project_id=project_id, thread_id=thread_id, run_id=None

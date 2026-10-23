@@ -219,6 +219,7 @@ export interface KnowledgeFile {
   error_message?: string | null
   created_at: string
   updated_at: string
+  children?: KnowledgeFile[] | null
 }
 
 export interface KnowledgeIngestTask {

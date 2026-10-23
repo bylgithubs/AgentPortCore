@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 
 const metricsText = ref('')
 const loading = ref(false)
-const endpoint = '/api/engine/metrics'
+const endpoint = '/api/engine/v1/metrics'
 let timer: ReturnType<typeof setInterval> | null = null
 
 async function loadMetrics() {

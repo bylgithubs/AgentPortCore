@@ -11,7 +11,7 @@ async function loadAgents() {
   loading.value = true
   try {
     const resp = await engineApi.listAgents()
-    agents.value = resp.agents
+    agents.value = Array.isArray(resp) ? resp : (resp as any).agents ?? []
   } catch {
     agents.value = []
   } finally {
@@ -36,18 +36,16 @@ onMounted(loadAgents)
         <el-table-column prop="agent_slug" label="Slug" width="160" />
         <el-table-column prop="name" label="名称" width="160" />
         <el-table-column prop="description" label="描述" show-overflow-tooltip />
-        <el-table-column label="风险等级" width="110">
+        <el-table-column label="能力" min-width="280">
           <template #default="{ row }">
-            <el-tag :type="row.risk_level === 'low' ? 'success' : row.risk_level === 'medium' ? 'warning' : 'danger'" size="small">
-              {{ row.risk_level }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag :type="row.is_active ? 'success' : 'info'" size="small">
-              {{ row.is_active ? '激活' : '停用' }}
-            </el-tag>
+            <el-tag
+              v-for="cap in (row.capabilities ?? [])"
+              :key="cap"
+              size="small"
+              effect="plain"
+              style="margin-right: 6px; margin-bottom: 2px;"
+            >{{ cap }}</el-tag>
+            <span v-if="!row.capabilities?.length" class="muted">-</span>
           </template>
         </el-table-column>
       </el-table>
@@ -65,4 +63,5 @@ onMounted(loadAgents)
   box-sizing: border-box;
 }
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
+.muted { color: #c0c4cc; font-size: 12px; }
 </style>

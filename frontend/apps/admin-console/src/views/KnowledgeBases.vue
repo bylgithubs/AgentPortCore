@@ -77,16 +77,103 @@ const chunkVersions = ref<Array<{
 const chunkVersionsLoading = ref(false)
 const chunkVersionsForId = ref<string | null>(null)
 
-const files = ref<KnowledgeFile[]>([])
-const filesLoading = ref(false)
-
 interface KBFolder { id: string; name: string; parent_id?: string | null; file_count?: number; created_at?: string }
-const folders = ref<KBFolder[]>([])
-const foldersLoading = ref(false)
-const currentFolderId = ref<string | null>(null)
+interface FlatRow extends KnowledgeFile {
+  _level: number
+  _hasChildren: boolean
+}
+
+const treeData = ref<KnowledgeFile[]>([])
+const treeLoading = ref(false)
+const selectedNodeId = ref<string | null>(null)
+const expandedKeys = ref<Set<string>>(new Set())
 const showCreateFolderDialog = ref(false)
 const createFolderName = ref('')
+const createFolderParentId = ref<string | null>(null)
+const createFolderParentName = ref<string>('根目录')
 const showFolderTreeDialog = ref(false)
+
+function _findNode(id: string, nodes: KnowledgeFile[]): KnowledgeFile | null {
+  for (const n of nodes) {
+    if (n.id === id) return n
+    if (n.children?.length) {
+      const hit = _findNode(id, n.children)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+function _findAncestors(id: string, nodes: KnowledgeFile[], trail: KnowledgeFile[] = []): KnowledgeFile[] | null {
+  for (const n of nodes) {
+    const next = [...trail, n]
+    if (n.id === id) return next
+    if (n.children?.length) {
+      const hit = _findAncestors(id, n.children, next)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
+function flattenTree(nodes: KnowledgeFile[], level = 0): FlatRow[] {
+  const out: FlatRow[] = []
+  for (const n of nodes) {
+    out.push({ ...n, _level: level, _hasChildren: !!(n.children && n.children.length > 0) })
+    if (n.children?.length) {
+      out.push(...flattenTree(n.children, level + 1))
+    }
+  }
+  return out
+}
+
+const flatRows = computed(() => flattenTree(treeData.value))
+
+const visibleRows = computed<FlatRow[]>(() => {
+  const rows = flatRows.value
+  const result: FlatRow[] = []
+  const flatMap = new Map(rows.map(r => [r.id, r]))
+  for (const row of rows) {
+    if (row._level === 0) {
+      result.push(row)
+      continue
+    }
+    let curParentId: string | null | undefined = row.parent_id
+    let visible = true
+    while (curParentId) {
+      const parent = flatMap.get(curParentId)
+      if (!parent) { visible = false; break }
+      if (!expandedKeys.value.has(parent.id)) { visible = false; break }
+      curParentId = parent.parent_id
+    }
+    if (visible) result.push(row)
+  }
+  return result
+})
+
+function toggleExpand(id: string) {
+  const s = new Set(expandedKeys.value)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  expandedKeys.value = s
+}
+
+const currentBreadcrumb = computed(() => {
+  if (!selectedNodeId.value) return [] as KnowledgeFile[]
+  return _findAncestors(selectedNodeId.value, treeData.value) || []
+})
+const currentFolderId = computed(() => selectedNodeId.value)
+
+function enterFolder(row: KnowledgeFile | null) {
+  if (!row) {
+    selectedNodeId.value = null
+    expandedKeys.value = new Set(treeData.value.filter(n => n.is_folder).map(n => n.id))
+    return
+  }
+  if (!row.is_folder) return
+  selectedNodeId.value = row.id
+  const ancestors = _findAncestors(row.id, treeData.value) || []
+  expandedKeys.value = new Set(ancestors.map(a => a.id))
+}
 
 const showIngestQueueDialog = ref(false)
 const ingestQueueSubmitting = ref(false)
@@ -115,9 +202,13 @@ const webhookResult = ref<any>(null)
 const tasks = ref<KnowledgeIngestTask[]>([])
 const tasksLoading = ref(false)
 
-const uploadRef = ref<any>(null)
-const uploading = ref(false)
+const rootInputRef = ref<HTMLInputElement | null>(null)
+const rowInputRefs = ref<Record<string, HTMLInputElement | null>>({})
+const uploadingFolderId = ref<string | null>(null)
+const dragOverRowId = ref<string | null>(null)
 const canWrite = ref(false)
+
+const ACCEPTED_MIME = '.pdf,.docx,.doc,.md,.markdown,.txt,.html,.htm,.csv,.json,.jsonl,.xlsx,.xls,.pptx,.ppt,.epub,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif,.heic,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.webm,.mp4,.mov,.avi,.mkv,.m4v'
 
 const showUrlDialog = ref(false)
 const urlForm = ref({ url: '', urls: '', chunking_strategy: '' })
@@ -201,42 +292,58 @@ async function loadKBs() {
 
 async function selectKB(kb: KnowledgeBase) {
   selectedKbId.value = kb.id
+  selectedNodeId.value = null
+  _treeLoadedOnce = false
   canWrite.value = false
-  await Promise.all([loadFolders(), loadFiles(), loadTasks(), loadCanWrite()])
+  await Promise.all([loadTree(), loadTasks(), loadCanWrite()])
 }
 
-async function loadFolders() {
+let _treeLoadedOnce = false
+async function loadTree() {
   if (!selectedKbId.value) return
-  foldersLoading.value = true
+  treeLoading.value = true
   try {
-    folders.value = await knowledgeApi.listFolders(selectedKbId.value, currentFolderId.value) || []
-  } catch { folders.value = [] }
-  finally { foldersLoading.value = false }
+    const newData = await knowledgeApi.getTree(selectedKbId.value)
+    if (!_treeLoadedOnce) {
+      expandedKeys.value = new Set(newData.filter(n => n.is_folder).map(n => n.id))
+      _treeLoadedOnce = true
+    } else {
+      const keep = expandedKeys.value
+      const rootFolders = newData.filter(n => n.is_folder && !n.parent_id).map(n => n.id)
+      const merged = new Set(keep)
+      for (const id of rootFolders) merged.add(id)
+      expandedKeys.value = merged
+    }
+    treeData.value = newData
+  } catch { treeData.value = [] }
+  finally { treeLoading.value = false }
 }
 
 async function submitCreateFolder() {
   if (!selectedKbId.value || !createFolderName.value.trim()) return
   try {
-    await knowledgeApi.createFolder(selectedKbId.value, { name: createFolderName.value.trim(), parent_id: currentFolderId.value })
+    await knowledgeApi.createFolder(selectedKbId.value, { name: createFolderName.value.trim(), parent_id: createFolderParentId.value })
     ElMessage.success('文件夹已创建')
     showCreateFolderDialog.value = false
     createFolderName.value = ''
-    await loadFolders()
+    createFolderParentId.value = null
+    await loadTree()
   } catch (e: any) { ElMessage.error(e?.message || '创建失败') }
 }
 
-async function navigateFolder(folderId: string | null) {
-  currentFolderId.value = folderId
-  await loadFolders()
+function openCreateFolderDialog(parentId: string | null = null) {
+  createFolderParentId.value = parentId
+  createFolderName.value = ''
+  showCreateFolderDialog.value = true
 }
 
-async function deleteFolder(f: KBFolder) {
+async function deleteFolder(f: KnowledgeFile) {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm(`确认删除文件夹「${f.name}」？其下文件不会被删除，但子文件夹会一起移除`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确认删除文件夹「${f.filename}」？其下文件不会被删除，但子文件夹会一起移除`, '删除确认', { type: 'warning' })
     await knowledgeApi.deleteFolder(selectedKbId.value, f.id)
     ElMessage.success('文件夹已删除')
-    await loadFolders()
+    await loadTree()
   } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.message || '删除失败') }
 }
 
@@ -248,7 +355,7 @@ async function submitIngestQueue() {
       selectedKbId.value,
       ingestQueueForm.value.file_path.trim(),
       ingestQueueForm.value.chunking_strategy || undefined,
-      currentFolderId.value ?? undefined
+      selectedNodeId.value ?? undefined
     )
     ElMessage.success('已提交摄入队列')
     showIngestQueueDialog.value = false
@@ -346,18 +453,6 @@ async function submitWebhook() {
     await loadStats()
   } catch (e: any) { ElMessage.error(e?.response?.data?.detail || e?.message || '触发失败') }
   finally { webhookSubmitting.value = false }
-}
-
-async function loadFiles() {
-  if (!selectedKbId.value) return
-  filesLoading.value = true
-  try {
-    files.value = await knowledgeApi.listFiles(selectedKbId.value)
-  } catch {
-    files.value = []
-  } finally {
-    filesLoading.value = false
-  }
 }
 
 async function loadTasks() {
@@ -797,7 +892,7 @@ async function handleDeleteKB(kb: KnowledgeBase) {
     ElMessage.success('知识库已删除')
     if (selectedKbId.value === kb.id) {
       selectedKbId.value = null
-      files.value = []
+      treeData.value = []
       tasks.value = []
     }
     await loadKBs()
@@ -806,19 +901,15 @@ async function handleDeleteKB(kb: KnowledgeBase) {
   }
 }
 
-async function handleFileUpload(_unused: any) {
-  if (!selectedKbId.value) return
-  const elUpload = uploadRef.value
-  const pending = (elUpload?.uploadFiles || []).map((uf: any) => uf.raw as File).filter(Boolean)
-  if (!pending.length) {
-    ElMessage.warning('请先选择文件')
-    return
-  }
-  uploading.value = true
+async function uploadToFolder(files: File[], folderId: string | null) {
+  if (!selectedKbId.value || !files.length) return
+  uploadingFolderId.value = folderId || '__root__'
   try {
-    const resp: any = await knowledgeApi.uploadFilesBatch(selectedKbId.value, pending, chunkingStrategy.value)
-    if (resp?.duplicate === pending.length) {
-      ElMessage.info(`所有 ${pending.length} 个文件已存在，全部跳过`)
+    const resp: any = await knowledgeApi.uploadFilesBatch(selectedKbId.value, files, {
+      parentId: folderId,
+    })
+    if (resp?.duplicate === files.length) {
+      ElMessage.info(`所有 ${files.length} 个文件已存在，全部跳过`)
     } else {
       const parts: string[] = []
       if (resp?.success) parts.push(`${resp.success} 个已提交入库`)
@@ -827,17 +918,62 @@ async function handleFileUpload(_unused: any) {
         parts.push(`${resp.failed} 个失败`)
         for (const err of resp.errors || []) ElMessage.warning(`失败：${err.filename} - ${err.error}`)
       }
-      ElMessage.success(parts.join('，') || `已处理 ${pending.length} 个文件`)
+      ElMessage.success(parts.join('，') || `已处理 ${files.length} 个文件`)
     }
     await loadTasks()
-    await loadFiles()
-    await loadKBs()
+    await loadTree()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '上传失败')
   } finally {
-    uploading.value = false
-    if (uploadRef.value) uploadRef.value.clearFiles()
+    uploadingFolderId.value = null
   }
+}
+
+function onRootFileInput(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  uploadToFolder(files, null)
+}
+function onRowFileInput(e: Event, rowId: string) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  uploadToFolder(files, rowId)
+}
+function triggerRowUpload(rowId: string) {
+  rowInputRefs.value[rowId]?.click()
+}
+
+function onRowDragOver(e: DragEvent, rowId: string) {
+  e.preventDefault()
+  e.stopPropagation()
+  if (rowId && _findNode(rowId, treeData.value)?.is_folder) {
+    dragOverRowId.value = rowId
+  }
+}
+function onRowDragLeave(_e: DragEvent, rowId: string) {
+  if (dragOverRowId.value === rowId) dragOverRowId.value = null
+}
+function onRowDrop(e: DragEvent, rowId: string) {
+  e.preventDefault()
+  e.stopPropagation()
+  dragOverRowId.value = null
+  if (!rowId) return
+  const node = _findNode(rowId, treeData.value)
+  if (!node?.is_folder) return
+  const files = Array.from(e.dataTransfer?.files || []).filter(f => f.size > 0)
+  if (!files.length) return
+  uploadToFolder(files, rowId)
+}
+function onTableDragOver(e: DragEvent) {
+  e.preventDefault()
+}
+function onTableDrop(e: DragEvent) {
+  e.preventDefault()
+  const files = Array.from(e.dataTransfer?.files || []).filter(f => f.size > 0)
+  if (!files.length) return
+  uploadToFolder(files, selectedNodeId.value)
 }
 
 async function handleDeleteFile(file: KnowledgeFile) {
@@ -850,11 +986,15 @@ async function handleDeleteFile(file: KnowledgeFile) {
   try {
     await knowledgeApi.deleteFile(selectedKbId.value, file.id)
     ElMessage.success('文件已删除')
-    await loadFiles()
+    await loadTree()
     await loadKBs()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '删除失败')
   }
+}
+
+function openImage(url: string | null | undefined) {
+  if (url) window.open(url, '_blank')
 }
 
 function handleDownload(file: KnowledgeFile) {
@@ -914,7 +1054,7 @@ async function submitUrlIngest() {
 
     showUrlDialog.value = false
     await loadTasks()
-    await loadFiles()
+    await loadTree()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || e?.message || 'URL 摄入失败')
   } finally {
@@ -979,6 +1119,7 @@ function startPolling() {
   pollTimer = setInterval(() => {
     if (selectedKbId.value) {
       loadTasks()
+      loadTree()
     }
   }, 3000)
 }
@@ -1034,7 +1175,7 @@ onUnmounted(() => stopPolling())
 
 <template>
 <div class="kb-page">
-  <el-row :gutter="12" style="margin-bottom: 16px">
+  <el-row :gutter="12" class="stats-row">
     <el-col :span="8">
       <el-card v-loading="statsLoading" shadow="hover" class="stat-card">
         <el-statistic title="知识库总数" :value="stats.kb_count ?? 0">
@@ -1058,8 +1199,8 @@ onUnmounted(() => stopPolling())
     </el-col>
   </el-row>
 
-  <el-row :gutter="16">
-    <el-col :span="8">
+  <el-row :gutter="16" class="main-row">
+    <el-col :span="8" class="kb-list-col">
         <el-card class="kb-list-card">
           <template #header>
             <div class="toolbar">
@@ -1096,7 +1237,7 @@ onUnmounted(() => stopPolling())
                 type="primary"
                 @click.stop="selectKB(kb); openAclDialog()"
               >权限</el-button>
-              <el-dropdown trigger="click" @command="(c) => handleExportKB(kb, c as 'mindmap' | 'markdown')">
+              <el-dropdown trigger="click" @command="(c: any) => handleExportKB(kb, c as 'mindmap' | 'markdown')">
                 <el-button class="kb-export" size="small" link type="success">导出</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
@@ -1119,14 +1260,14 @@ onUnmounted(() => stopPolling())
         </el-card>
       </el-col>
 
-      <el-col :span="16">
+      <el-col :span="16" class="kb-detail-col">
         <template v-if="selectedKB">
           <el-card class="kb-detail-card">
             <template #header>
-              <div class="toolbar">
-                <span>「{{ selectedKB.name }}」文件管理</span>
+              <div class="toolbar kb-detail-toolbar">
+                <div class="kb-detail-title">「{{ selectedKB.name }}」文件管理</div>
                 <div class="actions">
-      <el-button size="small" @click="loadFiles" :loading="filesLoading">刷新</el-button>
+      <el-button size="small" @click="loadTree" :loading="treeLoading">刷新</el-button>
       <el-button v-if="canWrite" size="small" @click="openEdit(selectedKB!)">编辑</el-button>
       <el-button v-if="canWrite" size="small" type="warning" @click="handleReindex">重索引</el-button>
       <el-button size="small" type="success" plain @click="openGraphDialog" :loading="graphLoading">知识图谱</el-button>
@@ -1151,121 +1292,127 @@ onUnmounted(() => stopPolling())
               </div>
             </template>
 
-            <el-upload
-              v-if="canWrite"
-              ref="uploadRef"
-              class="upload-area"
-              drag
-              :auto-upload="false"
-              :show-file-list="true"
-              :disabled="uploading"
-              multiple
-              :on-change="() => {}"
-              accept=".pdf,.docx,.doc,.md,.markdown,.txt,.html,.htm,.csv,.json,.jsonl,.xlsx,.xls,.pptx,.ppt,.epub,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif,.heic,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.webm,.mp4,.mov,.avi,.mkv,.m4v"
-            >
-              <el-icon class="upload-icon"><UploadFilled /></el-icon>
-              <div class="el-upload__text">
-                将文件拖到此处，或 <em>点击选择</em>
-              </div>
-              <template #tip>
-    <div class="el-upload__tip">
-      📄 PDF/DOCX/TXT/MD/HTML/CSV/JSON/XLSX/PPTX/EPUB · 🖼 PNG/JPG/WEBP/GIF/TIFF/HEIC · 🎵 MP3/WAV/OGG/FLAC · 🎬 MP4/MOV
-      <br />
-      单文件 ≤ 200MB · 单知识库文件上限 1000
-    </div>
-  </template>
-  <el-button
-    v-if="uploadRef && (uploadRef.uploadFiles?.length || 0) > 0"
-    size="small"
-    type="primary"
-    :loading="uploading"
-    style="margin-top:8px"
-    @click="handleFileUpload(null)"
-  >批量上传 ({{ uploadRef.uploadFiles?.length || 0 }} 个文件)</el-button>
-</el-upload>
+<input ref="rootInputRef" type="file" :accept="ACCEPTED_MIME" multiple style="display:none" @change="onRootFileInput" />
 
-<div class="kb-folder-bar" style="margin-bottom: 12px; display:flex; align-items:center; gap:8px">
-  <span style="color:#606266; font-size:13px">当前位置：</span>
+<div
+  class="kb-folder-bar"
+  :class="{ 'kb-drop-active': canWrite }"
+  @dragover="onTableDragOver"
+  @drop="onTableDrop"
+  style="margin-bottom: 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap"
+>
+  <span style="color:#606266; font-size:13px">位置：</span>
   <el-breadcrumb separator="/">
-    <el-breadcrumb-item>
-      <a style="cursor:pointer" @click="navigateFolder(null)">📂 根目录</a>
+    <el-breadcrumb-item :to="{ path: '' }" @click.prevent="enterFolder(null as any)">
+      <a style="cursor:pointer" :style="{ color: !selectedNodeId ? '#409eff' : '' }">📂 根目录</a>
+    </el-breadcrumb-item>
+    <el-breadcrumb-item v-for="node in currentBreadcrumb" :key="node.id">
+      <a style="cursor:pointer" :style="{ color: selectedNodeId === node.id ? '#409eff' : '' }" @click.prevent="enterFolder(node)">{{ node.filename }}</a>
     </el-breadcrumb-item>
   </el-breadcrumb>
   <span style="flex:1" />
-  <el-button v-if="canWrite" size="small" @click="showCreateFolderDialog = true">+ 新建文件夹</el-button>
+  <el-tag v-if="selectedNodeId" size="small" effect="plain" type="info">当前：{{ currentBreadcrumb[currentBreadcrumb.length-1]?.filename || '—' }}</el-tag>
+  <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
+    <el-icon style="margin-right:4px"><UploadFilled /></el-icon>上传文件到{{ selectedNodeId ? '当前目录' : '根目录' }}
+  </el-button>
+  <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId)">+ 新建文件夹</el-button>
 </div>
 
 <el-table
-  v-if="folders.length > 0"
-  :data="folders"
-  v-loading="foldersLoading"
-  stripe size="small"
-  max-height="240"
-  style="margin-bottom: 12px"
+  :data="visibleRows"
+  v-loading="treeLoading"
+  row-key="id"
+  :row-class-name="({ row }: any) => {
+    const cls: string[] = []
+    if (row.is_folder && row.id === selectedNodeId) cls.push('row-selected-folder')
+    if (row.is_folder && row.id === dragOverRowId) cls.push('row-drop-target')
+    return cls.join(' ')
+  }"
+  stripe
+  size="default"
+  highlight-current-row
+  @row-click="(row: KnowledgeFile) => { if (row.is_folder) selectedNodeId = row.id }"
+  @row-dblclick="(row: KnowledgeFile) => { if (row.is_folder) enterFolder(row) }"
+  :empty-text="'暂无文件，请先上传或新建文件夹'"
 >
-  <el-table-column label="#" width="60" align="center">
-    <template #default="{ $index }">{{ $index + 1 }}</template>
-  </el-table-column>
-  <el-table-column label="文件夹" min-width="200">
-    <template #default="{ row }">
-      <el-icon style="margin-right:4px"><Folder /></el-icon>
-      <a style="cursor:pointer" @click="navigateFolder(row.id)">{{ row.name }}</a>
-    </template>
-  </el-table-column>
-  <el-table-column prop="file_count" label="文件数" width="90" align="right" />
-  <el-table-column label="操作" width="120" fixed="right">
-    <template #default="{ row }">
-      <el-button size="small" link type="primary" @click="navigateFolder(row.id)">进入</el-button>
-      <el-button size="small" link type="danger" @click="deleteFolder(row)" :disabled="!canWrite">删除</el-button>
-    </template>
-  </el-table-column>
-</el-table>
-
-<el-divider content-position="left">文件列表</el-divider>
-
-            <el-table :data="files" v-loading="filesLoading" stripe size="default">
-              <el-table-column label="文件名" min-width="220" show-overflow-tooltip>
-    <template #default="{ row }">
-      <div style="display:flex;align-items:center;gap:8px">
+  <el-table-column label="名称" min-width="280" show-overflow-tooltip>
+  <template #default="{ row }">
+    <div
+      class="kb-name-cell"
+      :style="{ paddingLeft: (row._level * 24) + 'px' }"
+      @dragover.stop="onRowDragOver($event, row.id)"
+      @dragleave.stop="onRowDragLeave($event, row.id)"
+      @drop.stop="onRowDrop($event, row.id)"
+    >
+      <el-icon
+        v-if="row.is_folder && row._hasChildren"
+        class="kb-expand-icon"
+        @click.stop="toggleExpand(row.id)"
+        :style="{ cursor: 'pointer' }"
+      >
+        <ArrowDown v-if="expandedKeys.has(row.id)" />
+        <ArrowRight v-else />
+      </el-icon>
+      <span v-else class="kb-expand-placeholder" />
+      <el-icon v-if="row.is_folder" style="color:#e6a23c;margin-right:2px"><Folder v-if="!expandedKeys.has(row.id)" /><FolderOpened v-else /></el-icon>
+      <template v-else>
         <img
           v-if="row.thumbnail_url"
           :src="row.thumbnail_url"
           class="file-thumb"
-          @click="row.content_type === 'image' ? window.open(row.thumbnail_url, '_blank') : null"
+          @click="row.content_type === 'image' ? openImage(row.thumbnail_url) : null"
         />
         <span v-else style="margin-right:2px;font-size:14px" :style="{ color: fileIconByExt(row.filename).color }">{{ fileIconByExt(row.filename).icon }}</span>
-        <span>{{ row.filename }}</span>
-      </div>
+      </template>
+      <span :style="{ fontWeight: row.is_folder ? 600 : 400 }">{{ row.filename }}</span>
+    </div>
+  </template>
+</el-table-column>
+  <el-table-column label="类型" width="110">
+    <template #default="{ row }">
+      <el-tag v-if="row.is_folder" size="small" type="warning" effect="plain">文件夹</el-tag>
+      <el-tag v-else size="small" effect="plain">{{ row.content_type }}</el-tag>
     </template>
   </el-table-column>
-              <el-table-column prop="content_type" label="类型" width="120">
-                <template #default="{ row }">
-                  <el-tag size="small" effect="plain">{{ row.content_type }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="110">
-                <template #default="{ row }">
-                  <el-tag :type="statusTag(row.status).type as any" size="small">
-                    {{ statusTag(row.status).text }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="大小" width="110">
-                <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
-              </el-table-column>
-              <el-table-column prop="chunk_count" label="分块" width="80" align="right" />
-              <el-table-column prop="token_count" label="Token" width="100" align="right" />
-              <el-table-column prop="version" label="版本" width="70" align="center" />
-              <el-table-column label="操作" width="270" fixed="right">
-                <template #default="{ row }">
-                  <el-button size="small" link type="success" @click="openPreview(row)">预览</el-button>
-                  <el-button size="small" link type="primary" @click="handleDownload(row)">下载</el-button>
-                  <el-button size="small" link type="info" @click="openChunks(row)">分块</el-button>
-                  <el-button v-if="canWrite" size="small" link type="danger" @click="handleDeleteFile(row)">删除</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-if="!filesLoading && files.length === 0" description="暂无文件，请先上传" />
+  <el-table-column label="状态" width="100">
+    <template #default="{ row }">
+      <el-tag v-if="!row.is_folder" :type="statusTag(row.status).type as any" size="small">{{ statusTag(row.status).text }}</el-tag>
+      <span v-else style="color:#909399;font-size:12px">—</span>
+    </template>
+  </el-table-column>
+  <el-table-column label="大小" width="110" align="right">
+    <template #default="{ row }">{{ row.is_folder ? '—' : formatSize(row.file_size) }}</template>
+  </el-table-column>
+  <el-table-column prop="chunk_count" label="分块" width="75" align="right" />
+  <el-table-column prop="token_count" label="Token" width="90" align="right" />
+  <el-table-column prop="version" label="版本" width="65" align="center" />
+  <el-table-column label="操作" width="340" fixed="right">
+    <template #default="{ row }">
+      <template v-if="row.is_folder">
+        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id)">+ 子目录</el-button>
+        <el-button v-if="canWrite" size="small" link type="success" @click="triggerRowUpload(row.id)" :loading="uploadingFolderId === row.id">
+          <el-icon style="vertical-align:-3px;margin-right:2px"><UploadFilled /></el-icon>上传
+        </el-button>
+        <input
+          :ref="(el: any) => { if (el) rowInputRefs[row.id] = el }"
+          type="file"
+          :accept="ACCEPTED_MIME"
+          multiple
+          style="display:none"
+          @change="(e: any) => onRowFileInput(e, row.id)"
+        />
+        <el-button size="small" link type="primary" @click="enterFolder(row)">进入</el-button>
+        <el-button v-if="canWrite" size="small" link type="danger" @click="deleteFolder(row)">删除</el-button>
+      </template>
+      <template v-else>
+        <el-button size="small" link type="success" @click="openPreview(row)">预览</el-button>
+        <el-button size="small" link type="primary" @click="handleDownload(row)">下载</el-button>
+        <el-button size="small" link type="info" @click="openChunks(row)">分块</el-button>
+        <el-button v-if="canWrite" size="small" link type="danger" @click="handleDeleteFile(row)">删除</el-button>
+      </template>
+    </template>
+  </el-table-column>
+</el-table>
           </el-card>
 
           <el-card class="tasks-card" style="margin-top: 16px">
@@ -1546,13 +1693,14 @@ onUnmounted(() => stopPolling())
   <el-empty v-if="!chunkVersionsLoading && chunkVersions.length === 0" description="暂无版本历史" />
 </el-dialog>
 
-<el-dialog v-model="showCreateFolderDialog" title="新建文件夹" width="400px" :close-on-click-modal="false">
+<el-dialog v-model="showCreateFolderDialog" :title="createFolderParentId ? `在「${createFolderParentName}」下新建文件夹` : '新建文件夹'" width="400px" :close-on-click-modal="false">
   <el-form label-width="80px">
     <el-form-item label="文件夹名">
       <el-input v-model="createFolderName" placeholder="例如：产品文档" maxlength="100" clearable />
     </el-form-item>
-    <el-form-item label="位置">
-      <span style="color:#606266">根目录</span>
+    <el-form-item label="父目录">
+      <el-tag v-if="!createFolderParentId" type="info" effect="plain">根目录</el-tag>
+      <el-tag v-else type="warning" effect="plain">📂 {{ createFolderParentName }}</el-tag>
     </el-form-item>
   </el-form>
   <template #footer>
@@ -1988,13 +2136,56 @@ onUnmounted(() => stopPolling())
 </template>
 
 <style lang="scss" scoped>
+
+:deep(.kb-detail-card .el-table) {
+  .el-table__expand-column { display: none !important; }
+  .el-table__header th.el-table__expand-column { display: none !important; width: 0 !important; padding: 0 !important; }
+  .el-table__header .cell .el-table__expand-icon { display: none !important; }
+  .el-table__body-wrapper .el-table__expand-icon { display: none !important; }
+}
+
+.kb-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+}
+.kb-expand-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 14px;
+  color: #606266;
+  flex-shrink: 0;
+  border-radius: 3px;
+  transition: background-color 0.15s;
+  &:hover { background: #e8e8e8; color: #303133; }
+}
+.kb-expand-placeholder {
+  width: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
 .kb-page {
-  padding: 24px;
+  padding: 16px;
   height: 100%;
   width: 100%;
-  overflow: auto;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
+.stats-row { flex-shrink: 0; margin-bottom: 12px !important; }
+.main-row { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; margin-left: -8px !important; margin-right: -8px !important; }
+.main-row > .el-col { height: 100%; overflow: hidden; padding-left: 8px !important; padding-right: 8px !important; }
+.kb-list-card, .kb-detail-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  :deep(.el-card__header) { flex-shrink: 0; }
+  :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; overflow: auto; }
+}
+.kb-list-card { min-height: 0; }
 .stat-card { text-align: center; }
 .webhook-response {
   max-height: 240px;
@@ -2008,9 +2199,15 @@ onUnmounted(() => stopPolling())
   margin: 0;
 }
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
-.actions { display: flex; gap: 8px; }
+.kb-detail-toolbar {
+  display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+}
+.kb-detail-title {
+  font-size: 15px; font-weight: 600; color: #303133; line-height: 1.4;
+  word-break: break-all;
+}
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.kb-list-card { min-height: 600px; }
 .kb-list { padding: 4px 0; }
 .kb-item {
   position: relative;
@@ -2032,9 +2229,23 @@ onUnmounted(() => stopPolling())
 .kb-desc { font-size: 12px; color: #606266; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-delete { position: absolute; top: 8px; right: 8px; }
 
-.kb-detail-card, .tasks-card { min-height: 400px; }
-.upload-area { width: 100%; margin-bottom: 8px; }
-.upload-icon { font-size: 48px; color: #c0c4cc; margin-bottom: 8px; }
+.tasks-card { margin-top: 16px; }
+
+.kb-drop-active {
+  border: 2px dashed #409eff;
+  border-radius: 6px;
+  background: #ecf5ff;
+  transition: all 0.2s;
+}
+
+:deep(.row-drop-target) {
+  background-color: #d1ecf1 !important;
+  outline: 2px dashed #409eff;
+  outline-offset: -2px;
+}
+:deep(.row-drop-target td) {
+  background-color: #d1ecf1 !important;
+}
 
 .file-thumb {
   width: 32px; height: 32px; border-radius: 6px;
@@ -2054,7 +2265,13 @@ onUnmounted(() => stopPolling())
   color: #909399;
   margin-left: 8px;
 }
-</style>
+
+:deep(.row-selected-folder) {
+  background-color: #ecf5ff !important;
+}
+:deep(.row-selected-folder td) {
+  background-color: #ecf5ff !important;
+}
 .preview-meta {
   display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
   .meta-item { font-size: 12px; color: #606266; }
@@ -2072,3 +2289,4 @@ onUnmounted(() => stopPolling())
   .binary-icon { font-size: 56px; margin-bottom: 12px; }
   p { font-size: 14px; margin: 0 0 16px; }
 }
+</style>

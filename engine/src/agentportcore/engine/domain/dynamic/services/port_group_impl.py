@@ -227,6 +227,9 @@ class _DictKV:
     def delete(self, key: str) -> None:
         self._d.pop(key, None)
 
+    def keys(self):
+        return self._d.keys()
+
     def snapshot(self) -> dict[str, Any]:
         return dict(self._d)
 

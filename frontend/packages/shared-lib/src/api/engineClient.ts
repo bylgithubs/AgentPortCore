@@ -12,7 +12,7 @@ export const engineApi = {
 
   listRuns: (threadId: string, limit = 50) =>
     engineClient
-      .get<RunSummary[]>('/v1/runs', { params: { thread_id: threadId, limit } })
+      .get<{ runs: RunSummary[]; count: number }>('/v1/runs', { params: { thread_id: threadId, limit } })
       .then(r => r.data),
 
   cancelRun: (id: string, reason?: string) =>
@@ -26,7 +26,7 @@ export const engineApi = {
       .then(r => r.data),
 
   listAgents: () =>
-    engineClient.get<{ agents: AgentInfo[] }>('/v1/agents').then(r => r.data),
+    engineClient.get<AgentInfo[]>('/v1/agents').then(r => r.data),
 
   getAgent: (slug: string) =>
     engineClient.get<AgentInfo>(`/v1/agents/${slug}`).then(r => r.data),
@@ -222,6 +222,9 @@ export const knowledgeApi = {
   listFiles: (kbId: string, uid = 'default-user') =>
     engineClient.get<KnowledgeFile[]>(`/v1/knowledge/kbs/${kbId}/files`, { params: { uid } }).then(r => r.data),
 
+  getTree: (kbId: string, uid = 'default-user') =>
+    engineClient.get<KnowledgeFile[]>(`/v1/knowledge/kbs/${kbId}/tree`, { params: { uid } }).then(r => r.data),
+
   uploadFile: (kbId: string, file: File, chunkingStrategy?: string, parentId?: string, uid = 'default-user') => {
     const form = new FormData()
     form.append('file', file)
@@ -233,10 +236,12 @@ export const knowledgeApi = {
     ).then(r => r.data)
   },
 
-  uploadFilesBatch: (kbId: string, files: File[], chunkingStrategy?: string, uid = 'default-user') => {
+  uploadFilesBatch: (kbId: string, files: File[], opts?: { chunkingStrategy?: string; parentId?: string | null; uid?: string }) => {
+    const { chunkingStrategy, parentId, uid = 'default-user' } = opts || {}
     const form = new FormData()
     for (const f of files) form.append('files', f)
     if (chunkingStrategy) form.append('chunking_strategy', chunkingStrategy)
+    if (parentId) form.append('parent_id', parentId)
     form.append('uid', uid)
     return engineClient.post<{
       total: number
@@ -460,29 +465,29 @@ export const multimodalApi = {
     form.append('file', file)
     form.append('folder', folder)
     form.append('uid', uid)
-    return engineClient.post<any>('/multimodal/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } }).then(r => r.data)
+    return engineClient.post<any>('/v1/multimodal/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } }).then(r => r.data)
   },
 
   listObjects: (folder?: string, uid = 'default-user') =>
-    engineClient.get<any[]>('/multimodal/objects', { params: { folder, uid } }).then(r => r.data),
+    engineClient.get<any[]>('/v1/multimodal/objects', { params: { folder, uid } }).then(r => r.data),
 
   getObject: (key: string, uid = 'default-user') =>
-    engineClient.get<any>(`/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
+    engineClient.get<any>(`/v1/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
 
   deleteObject: (key: string, uid = 'default-user') =>
-    engineClient.delete(`/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
+    engineClient.delete(`/v1/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
 
   ocr: (url: string) =>
-    engineClient.post<{ text?: string; confidence?: number }>('/multimodal/ocr', { url }).then(r => r.data),
+    engineClient.post<{ text?: string; confidence?: number }>('/v1/multimodal/ocr', { url }).then(r => r.data),
 
   visionAnalyze: (url: string, prompt: string) =>
-    engineClient.post<{ result?: string }>('/multimodal/vision-analyze', { url, prompt }).then(r => r.data),
+    engineClient.post<{ result?: string }>('/v1/multimodal/vision-analyze', { url, prompt }).then(r => r.data),
 
   transcribe: (url: string) =>
-    engineClient.post<{ text?: string; language?: string }>('/multimodal/transcribe', { url }).then(r => r.data),
+    engineClient.post<{ text?: string; language?: string }>('/v1/multimodal/transcribe', { url }).then(r => r.data),
 
   generateImage: (prompt: string, size = 'square_hd') =>
-    engineClient.post<{ url?: string }>('/multimodal/generate-image', { prompt, size }).then(r => r.data),
+    engineClient.post<{ url?: string }>('/v1/multimodal/generate-image', { prompt, size }).then(r => r.data),
 }
 
 export const promptTemplateApi = {

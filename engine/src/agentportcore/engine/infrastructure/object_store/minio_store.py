@@ -145,3 +145,24 @@ class MinioObjectStore:
                 return 0
 
         return await run_sync(_size)
+
+    async def list(self, prefix: str = "") -> list[dict[str, Any]]:
+        client = self._get_client()
+        await self._ensure_bucket()
+
+        def _list() -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            try:
+                for obj in client.list_objects(self._bucket, prefix=prefix, recursive=True):
+                    out.append({
+                        "key": obj.object_name,
+                        "size": obj.size,
+                        "last_modified": str(obj.last_modified) if obj.last_modified else None,
+                        "etag": getattr(obj, "etag", None),
+                        "content_type": getattr(obj, "content_type", None),
+                    })
+            except Exception as exc:
+                logger.warning(f"MinioObjectStore.list failed: {exc}")
+            return out
+
+        return await run_sync(_list)

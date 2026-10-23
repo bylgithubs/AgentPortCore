@@ -28,7 +28,7 @@ const router = useRouter()
 
 const agentSlug = ref('ChatbotAgent')
 const threadId = ref((route.query.thread as string) || `thread-product-a-${Date.now()}`)
-const uid = ref('user-demo')
+const uid = ref('default-user')
 const inputText = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])

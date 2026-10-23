@@ -152,6 +152,7 @@ class KnowledgeFileResponse(BaseModel):
     is_folder: bool = False
     created_at: str
     updated_at: str
+    children: list["KnowledgeFileResponse"] | None = None
 
 
 class ChunkAddRequest(BaseModel):

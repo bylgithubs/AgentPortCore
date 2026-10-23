@@ -227,6 +227,18 @@ async def upload_file(
     }
 
 
+@router.get("/objects")
+async def list_objects(prefix: str = "") -> list[dict[str, Any]]:
+    from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store, build_public_url
+
+    store = get_multimodal_store()
+    items = await store.list(prefix=prefix)
+    for it in items:
+        it["url"] = build_public_url(it["key"])
+        it["public_url"] = it["url"]
+    return items
+
+
 @router.get("/object/{key:path}")
 async def get_object(key: str):
     from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store

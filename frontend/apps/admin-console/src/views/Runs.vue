@@ -17,7 +17,8 @@ async function loadRuns() {
   loading.value = true
   try {
     if (threadId.value) {
-      runs.value = await engineApi.listRuns(threadId.value, 100)
+      const resp = await engineApi.listRuns(threadId.value, 100)
+      runs.value = (resp as any).runs ?? resp
     } else {
       runs.value = []
       ElMessage.info('请输入 thread_id 查询')
@@ -30,9 +31,9 @@ async function loadRuns() {
 }
 
 async function handleCancel(run: RunSummary) {
-  await ElMessageBox.confirm(`确定取消 Run ${run.id}？`, '确认', { type: 'warning' })
+  await ElMessageBox.confirm(`确定取消 Run ${run.run_id}？`, '确认', { type: 'warning' })
   try {
-    await engineApi.cancelRun(run.id, 'manual')
+    await engineApi.cancelRun(run.run_id, 'manual')
     ElMessage.success('已请求取消')
     loadRuns()
   } catch (e: any) {
@@ -99,22 +100,24 @@ onMounted(() => {
       </template>
 
       <el-table :data="runs" v-loading="loading" style="width: 100%">
-        <el-table-column prop="id" label="Run ID" width="220" show-overflow-tooltip />
+        <el-table-column prop="run_id" label="Run ID" width="220" show-overflow-tooltip />
         <el-table-column prop="agent_slug" label="Agent" width="150" />
         <el-table-column label="状态" width="180">
           <template #default="{ row }">
-            <RunBadge :status="row.status" :attempt-count="row.attempt_count" />
+            <RunBadge :status="row.status" :attempt-count="row.attempt_count ?? 0" />
           </template>
         </el-table-column>
-        <el-table-column prop="attempt_count" label="重试次数" width="90" />
+        <el-table-column prop="attempt_count" label="重试次数" width="90">
+          <template #default="{ row }">{{ row.attempt_count ?? 0 }}</template>
+        </el-table-column>
         <el-table-column prop="created_at" label="创建时间" width="220" />
         <el-table-column label="操作" width="160">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
+            <el-button size="small" link type="primary" @click="inspectEvents(row.run_id)">
               事件
             </el-button>
-            <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
-            <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
+            <el-button size="small" link type="info" @click="inspectTrace(row.run_id)">Trace</el-button>
+            <el-button size="small" link type="warning" @click="handleRollback(row.run_id)">Rollback</el-button>
             <el-button
               size="small" link type="danger"
               :disabled="['completed', 'failed', 'cancelled'].includes(row.status)"
