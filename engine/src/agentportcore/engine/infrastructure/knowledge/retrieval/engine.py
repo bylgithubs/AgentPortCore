@@ -1055,8 +1055,8 @@ async def hybrid_search(
 
     if _kb_span is not None:
         try:
-            _kb_span.set_attr("result_count", len(final_results))
-            _kb_span.set_attr("latency_ms", (time.perf_counter() - _total_start) * 1000)
+            _kb_span.set_attribute("result_count", len(final_results))
+            _kb_span.set_attribute("latency_ms", (time.perf_counter() - _total_start) * 1000)
             from agentportcore.engine.infrastructure.observability.otel_tracer import tracer as _kb_tracer
 
             _kb_tracer.end_span(_kb_span)

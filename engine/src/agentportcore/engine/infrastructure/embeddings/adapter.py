@@ -50,7 +50,7 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
         try:
             client = self._get_client(model)
             result = await client.aembed_documents(texts)
-            span.set_attr("result_count", len(result))
+            span.set_attribute("result_count", len(result))
             return result
         except Exception as exc:
             span.record_exception(exc)
@@ -118,7 +118,7 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
                     embeddings = data.get("output", {}).get("embeddings", [])
                     for emb in embeddings:
                         results.append(emb.get("embedding", []))
-            span.set_attr("result_count", len(results))
+            span.set_attribute("result_count", len(results))
             return results
         except Exception as exc:
             span.record_exception(exc)
@@ -162,7 +162,7 @@ class OllamaEmbeddingsAdapter(EmbeddingsPort):
                     resp.raise_for_status()
                     data = resp.json()
                     results.append(data.get("embedding", []))
-            span.set_attr("result_count", len(results))
+            span.set_attribute("result_count", len(results))
             return results
         except Exception as exc:
             span.record_exception(exc)

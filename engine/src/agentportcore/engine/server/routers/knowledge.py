@@ -280,6 +280,81 @@ async def list_file_chunks(kb_id: str, file_id: str, uid: str = "default-user") 
         )
 
 
+@router.get("/kbs/{kb_id}/files/{file_id}/preview")
+async def preview_file(
+    kb_id: str,
+    file_id: str,
+    max_bytes: int = 204800,
+    uid: str = "default-user",
+) -> dict[str, Any]:
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import KnowledgeChunk, KnowledgeFile
+    from sqlalchemy import select
+
+    async with db_manager.read_session(uid=uid) as session:
+        result = await session.execute(
+            select(KnowledgeFile).where(KnowledgeFile.id == file_id)
+        )
+        file_row = result.scalar_one_or_none()
+        if file_row is None or file_row.kb_id != kb_id or file_row.uid != uid:
+            return {"supported": False, "preview_type": "none", "message": "文件不存在或无权限"}
+
+        ct = (file_row.content_type or "").lower()
+        text_exts = {"txt", "md", "rst", "org", "csv", "tsv", "log", "yml", "yaml", "toml", "ini", "conf", "json", "xml", "html", "htm", "py", "js", "ts", "java", "c", "cpp", "h", "go", "rs", "sql", "sh", "bash", "zsh", "env", "docx", "doc", "pdf", "pptx", "ppt", "xlsx", "xls", "odt", "rtf", "epub"}
+        ext = (Path(file_row.filename).suffix.lstrip(".") or "").lower()
+        is_text = (
+            ct.startswith("text")
+            or ct in ("application/json", "application/xml", "application/pdf",
+                      "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            or ext in text_exts
+        )
+
+        if not is_text:
+            return {
+                "kb_id": kb_id,
+                "file_id": file_id,
+                "filename": file_row.filename,
+                "content_type": ct,
+                "file_size": file_row.file_size,
+                "chunk_count": file_row.chunk_count,
+                "source_path": file_row.source_path,
+                "supported": False,
+                "preview_type": "binary",
+                "message": f"不支持预览该类型文件（{ct}）",
+            }
+
+        chunk_result = await session.execute(
+            select(KnowledgeChunk)
+            .where(
+                KnowledgeChunk.kb_id == kb_id,
+                KnowledgeChunk.file_id == file_id,
+                KnowledgeChunk.uid == uid,
+                ~KnowledgeChunk.is_deleted,
+            )
+            .order_by(KnowledgeChunk.chunk_index)
+        )
+        chunks = chunk_result.scalars().all()
+        content = "\n\n".join(c.content for c in chunks)
+        truncated = len(content.encode("utf-8")) > max_bytes
+        if truncated:
+            content = content[:max_bytes] + "\n\n... [内容已截断]"
+
+        return {
+            "kb_id": kb_id,
+            "file_id": file_id,
+            "filename": file_row.filename,
+            "content_type": ct,
+            "file_size": file_row.file_size,
+            "chunk_count": file_row.chunk_count,
+            "source_path": file_row.source_path,
+            "supported": True,
+            "preview_type": "text",
+            "message": None,
+            "content": content,
+            "truncated": truncated,
+        }
+
+
 @router.post("/kbs/{kb_id}/chunks", response_model=list[str])
 async def add_chunks(kb_id: str, req: KnowledgeChunksAddRequest) -> list[str]:
     adapter = get_knowledge_base_adapter()
@@ -662,21 +737,41 @@ async def delete_folder(
         if folder_row is None or folder_row.kb_id != kb_id or not folder_row.is_folder:
             raise HTTPException(status_code=404, detail="folder not found")
 
-        result = await db.execute(
-            select(KnowledgeFile).where(
-                KnowledgeFile.kb_id == kb_id,
-                KnowledgeFile.parent_id == folder_id,
+        all_ids: set[str] = {folder_id}
+        all_files: list[KnowledgeFile] = [folder_row]
+        queue: list[str] = [folder_id]
+        while queue:
+            batch = queue[:]
+            queue.clear()
+            result = await db.execute(
+                select(KnowledgeFile).where(
+                    KnowledgeFile.kb_id == kb_id,
+                    KnowledgeFile.parent_id.in_(batch),
+                )
             )
-        )
-        child_ids = [r.id for r in result.scalars().all()]
-        child_ids.append(folder_id)
+            children = list(result.scalars().all())
+            for child in children:
+                if child.id not in all_ids:
+                    all_ids.add(child.id)
+                    all_files.append(child)
+                    queue.append(child.id)
 
-        await db.execute(delete(KnowledgeFile).where(KnowledgeFile.id.in_(child_ids)))
+        file_count = sum(1 for f in all_files if not f.is_folder)
+        folder_count = sum(1 for f in all_files if f.is_folder) - 1
+
+        await db.execute(delete(KnowledgeFile).where(KnowledgeFile.id.in_(all_ids)))
         await db.execute(
-            KnowledgeChunk.__table__.update().where(KnowledgeChunk.file_id.in_(child_ids)).values(is_deleted=True)
+            KnowledgeChunk.__table__.update().where(KnowledgeChunk.file_id.in_(all_ids)).values(is_deleted=True)
         )
+
     metrics.incr("knowledge_folder_deleted")
-    return {"deleted": True, "folder_id": folder_id, "children_removed": len(child_ids) - 1}
+    return {
+        "deleted": True,
+        "folder_id": folder_id,
+        "folders_removed": folder_count,
+        "files_removed": file_count,
+        "total_removed": len(all_ids) - 1,
+    }
 
 
 @router.get("/kbs/{kb_id}/chunks/{chunk_id}/versions")

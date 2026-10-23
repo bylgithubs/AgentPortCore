@@ -115,12 +115,15 @@ function _findAncestors(id: string, nodes: KnowledgeFile[], trail: KnowledgeFile
   return null
 }
 
-function flattenTree(nodes: KnowledgeFile[], level = 0): FlatRow[] {
+function flattenTree(nodes: KnowledgeFile[], level = 0, seen: Set<string> = new Set()): FlatRow[] {
   const out: FlatRow[] = []
   for (const n of nodes) {
-    out.push({ ...n, _level: level, _hasChildren: !!(n.children && n.children.length > 0) })
+    if (seen.has(n.id)) continue
+    seen.add(n.id)
+    const { children: _omit, ...rest } = n as any
+    out.push({ ...rest, _level: level, _hasChildren: !!(n.children && n.children.length > 0) })
     if (n.children?.length) {
-      out.push(...flattenTree(n.children, level + 1))
+      out.push(...flattenTree(n.children, level + 1, seen))
     }
   }
   return out
@@ -132,9 +135,12 @@ const visibleRows = computed<FlatRow[]>(() => {
   const rows = flatRows.value
   const result: FlatRow[] = []
   const flatMap = new Map(rows.map(r => [r.id, r]))
+  const pushed = new Set<string>()
   for (const row of rows) {
+    if (pushed.has(row.id)) continue
     if (row._level === 0) {
       result.push(row)
+      pushed.add(row.id)
       continue
     }
     let curParentId: string | null | undefined = row.parent_id
@@ -145,9 +151,11 @@ const visibleRows = computed<FlatRow[]>(() => {
       if (!expandedKeys.value.has(parent.id)) { visible = false; break }
       curParentId = parent.parent_id
     }
-    if (visible) result.push(row)
+    if (visible) { result.push(row); pushed.add(row.id) }
   }
-  return result
+  const final = new Map<string, FlatRow>()
+  for (const r of result) if (!final.has(r.id)) final.set(r.id, r)
+  return [...final.values()]
 })
 
 function toggleExpand(id: string) {
@@ -172,7 +180,7 @@ function enterFolder(row: KnowledgeFile | null) {
   if (!row.is_folder) return
   selectedNodeId.value = row.id
   const ancestors = _findAncestors(row.id, treeData.value) || []
-  expandedKeys.value = new Set(ancestors.map(a => a.id))
+  expandedKeys.value = new Set([...ancestors.map(a => a.id), row.id])
 }
 
 const showIngestQueueDialog = ref(false)
@@ -321,30 +329,92 @@ async function loadTree() {
 
 async function submitCreateFolder() {
   if (!selectedKbId.value || !createFolderName.value.trim()) return
+  const trimmed = createFolderName.value.trim()
+  const parentId = createFolderParentId.value
+  if (flatRows.value.some(r => r.is_folder && r.parent_id === parentId && r.filename === trimmed)) {
+    ElMessage.warning('该目录下已存在同名文件夹')
+    return
+  }
   try {
-    await knowledgeApi.createFolder(selectedKbId.value, { name: createFolderName.value.trim(), parent_id: createFolderParentId.value })
+    const resp: any = await knowledgeApi.createFolder(selectedKbId.value, { name: trimmed, parent_id: parentId })
     ElMessage.success('文件夹已创建')
     showCreateFolderDialog.value = false
     createFolderName.value = ''
     createFolderParentId.value = null
+    createFolderParentName.value = '根目录'
+    const newId = resp?.id
+    const idsToExpand: string[] = []
+    if (parentId) {
+      const parentAncestors = _findAncestors(parentId, treeData.value)
+      if (parentAncestors) idsToExpand.push(...parentAncestors.map(a => a.id))
+      idsToExpand.push(parentId)
+    }
+    if (newId) idsToExpand.push(newId)
+    if (idsToExpand.length) {
+      const s = new Set(expandedKeys.value)
+      idsToExpand.forEach(id => s.add(id))
+      expandedKeys.value = s
+    }
     await loadTree()
-  } catch (e: any) { ElMessage.error(e?.message || '创建失败') }
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '创建失败')
+  }
 }
 
-function openCreateFolderDialog(parentId: string | null = null) {
+function openCreateFolderDialog(parentId: string | null = null, parentName?: string) {
   createFolderParentId.value = parentId
+  createFolderParentName.value = parentName || (parentId ? '未知' : '根目录')
   createFolderName.value = ''
   showCreateFolderDialog.value = true
 }
 
+function _countDescendants(folderId: string): { files: number; folders: number } {
+  let files = 0, folders = 0
+  const queue = [folderId]
+  const seen = new Set<string>([folderId])
+  while (queue.length) {
+    const batch = queue.splice(0, queue.length)
+    for (const row of flatRows.value) {
+      if (row.parent_id && batch.includes(row.parent_id) && !seen.has(row.id)) {
+        seen.add(row.id)
+        if (row.is_folder) folders++
+        else files++
+        queue.push(row.id)
+      }
+    }
+  }
+  return { files, folders }
+}
+
 async function deleteFolder(f: KnowledgeFile) {
   if (!selectedKbId.value) return
+  const { files, folders } = _countDescendants(f.id)
+  const total = files + folders
+  let detail = `将递归删除「${f.filename}」`
+  if (total > 0) {
+    const parts: string[] = []
+    if (folders > 0) parts.push(`${folders} 个子文件夹`)
+    if (files > 0) parts.push(`${files} 个文件`)
+    detail += `，以及其下全部 ${parts.join('、')}`
+  } else {
+    detail += '（空文件夹）'
+  }
   try {
-    await ElMessageBox.confirm(`确认删除文件夹「${f.filename}」？其下文件不会被删除，但子文件夹会一起移除`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(
+      detail + '。此操作不可恢复，是否确认删除？',
+      '危险操作 · 递归删除文件夹',
+      {
+        type: 'error',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      }
+    )
     await knowledgeApi.deleteFolder(selectedKbId.value, f.id)
-    ElMessage.success('文件夹已删除')
+    ElMessage.success(`文件夹已删除${total > 0 ? `（含 ${total} 个后代项目）` : ''}`)
     await loadTree()
-  } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.message || '删除失败') }
+    if (selectedNodeId.value === f.id) selectedNodeId.value = null
+  } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || '删除失败') }
 }
 
 async function submitIngestQueue() {
@@ -1315,7 +1385,7 @@ onUnmounted(() => stopPolling())
   <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
     <el-icon style="margin-right:4px"><UploadFilled /></el-icon>上传文件到{{ selectedNodeId ? '当前目录' : '根目录' }}
   </el-button>
-  <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId)">+ 新建文件夹</el-button>
+  <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ 新建文件夹</el-button>
 </div>
 
 <el-table
@@ -1389,7 +1459,7 @@ onUnmounted(() => stopPolling())
   <el-table-column label="操作" width="340" fixed="right">
     <template #default="{ row }">
       <template v-if="row.is_folder">
-        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id)">+ 子目录</el-button>
+        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ 子目录</el-button>
         <el-button v-if="canWrite" size="small" link type="success" @click="triggerRowUpload(row.id)" :loading="uploadingFolderId === row.id">
           <el-icon style="vertical-align:-3px;margin-right:2px"><UploadFilled /></el-icon>上传
         </el-button>

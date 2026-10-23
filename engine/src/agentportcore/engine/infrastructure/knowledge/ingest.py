@@ -216,7 +216,7 @@ class FileIngestor:
             local_path, resolved_size, resolved_hash = await self._resolve_to_local(file_path, kb_id=kb_id)
             result.file_size = resolved_size
             result.content_hash = resolved_hash
-            span.set_attr("file_size", resolved_size)
+            span.set_attribute("file_size", resolved_size)
 
             parser = self._parser_registry.get_by_file(local_path)
             if not parser:
@@ -247,7 +247,7 @@ class FileIngestor:
 
             detected_ct = self._detect_content_type(local_path)
             detected_mime = self._guess_mime(local_path)
-            span.set_attr("content_type", detected_ct)
+            span.set_attribute("content_type", detected_ct)
             thumbnail_url: str | None = None
             try:
                 thumbnail_url = await self._maybe_generate_thumbnail(local_path, kb_id, detected_ct)
@@ -292,8 +292,8 @@ class FileIngestor:
 
             total_tokens = sum(_estimate_tokens(c.content) for c in text_chunks)
             result.token_count = total_tokens
-            span.set_attr("chunk_count", len(text_chunks))
-            span.set_attr("token_count", total_tokens)
+            span.set_attribute("chunk_count", len(text_chunks))
+            span.set_attribute("token_count", total_tokens)
 
             if progress_callback:
                 await progress_callback(40)
@@ -306,17 +306,18 @@ class FileIngestor:
                 kb_adapter = get_knowledge_base_adapter()
 
                 kf = await kb_adapter.add_file(
-                    kb_id=kb_id,
-                    file_path=file_path,
-                    uid=uid,
-                    content_type=detected_ct,
-                    mime_type=detected_mime,
-                    thumbnail_url=thumbnail_url,
-                    parent_id=parent_id,
-                    token_count=total_tokens,
-                    file_size=resolved_size or None,
-                    content_hash=resolved_hash,
-                )
+        kb_id=kb_id,
+        file_path=file_path,
+        uid=uid,
+        filename=file_name,
+        content_type=detected_ct,
+        mime_type=detected_mime,
+        thumbnail_url=thumbnail_url,
+        parent_id=parent_id,
+        token_count=total_tokens,
+        file_size=resolved_size or None,
+        content_hash=resolved_hash,
+    )
                 file_id = kf.id
                 result.file_id = file_id
 
@@ -348,8 +349,8 @@ class FileIngestor:
                     "chunker": chunker.__class__.__name__,
                     "total_tokens": total_tokens,
                 }
-                span.set_attr("file_id", file_id)
-                span.set_attr("chunks_written", result.chunks_written)
+                span.set_attribute("file_id", file_id)
+                span.set_attribute("chunks_written", result.chunks_written)
 
                 try:
                     from agentportcore.engine.config.settings import get_settings
@@ -471,7 +472,7 @@ class FileIngestor:
             span.record_exception(exc)
             raise
         finally:
-            span.set_attr("file_status", result.file_status)
+            span.set_attribute("file_status", result.file_status)
             tracer.end_span(span)
             if local_path is not None:
                 self._cleanup_temp(local_path, file_path)

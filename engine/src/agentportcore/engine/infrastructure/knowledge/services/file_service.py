@@ -34,6 +34,7 @@ class KnowledgeFileService:
         file_path: str,
         *,
         uid: str,
+        filename: str | None = None,
         content_type: str | None = None,
         mime_type: str | None = None,
         thumbnail_url: str | None = None,
@@ -68,8 +69,10 @@ class KnowledgeFileService:
             except Exception:
                 pass
 
-        filename = os.path.basename(file_path) if not is_object_store else file_path.rsplit("/", 1)[-1]
-        detected_ct = content_type or self._detect_content_type(filename)
+        resolved_filename = filename or (
+            os.path.basename(file_path) if not is_object_store else file_path.rsplit("/", 1)[-1]
+        )
+        detected_ct = content_type or self._detect_content_type(resolved_filename)
 
         async with db_manager.session(uid=uid) as db:
             kb_result = await db.execute(
@@ -87,12 +90,12 @@ class KnowledgeFileService:
                     limit=s.knowledge_max_files_per_kb,
                 )
 
-                new_id = uuid.uuid4().hex
+            new_id = uuid.uuid4().hex
             model = FileModel(
                 id=new_id,
                 kb_id=kb_id,
                 uid=uid,
-                filename=filename,
+                filename=resolved_filename,
                 source_path=file_path,
                 content_type=detected_ct,
                 mime_type=mime_type,

@@ -55,6 +55,7 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         file_path: str,
         *,
         uid: str,
+        filename: str | None = None,
         content_type: str | None = None,
         mime_type: str | None = None,
         thumbnail_url: str | None = None,
@@ -67,6 +68,7 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
             kb_id,
             file_path,
             uid=uid,
+            filename=filename,
             content_type=content_type,
             mime_type=mime_type,
             thumbnail_url=thumbnail_url,
@@ -140,8 +142,9 @@ class PostgresKnowledgeBaseAdapter(KnowledgeBasePort):
         chunks: list[ChunkInput],
         *,
         uid: str,
+        per_chunk_callback: Any | None = None,
     ) -> list[str]:
-        return await self._chunk.add_chunks(kb_id, chunks, uid=uid)
+        return await self._chunk.add_chunks(kb_id, chunks, uid=uid, per_chunk_callback=per_chunk_callback)
 
     async def update_chunk(
         self,
