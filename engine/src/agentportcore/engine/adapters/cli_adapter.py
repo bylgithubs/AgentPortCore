@@ -1,7 +1,6 @@
 """CLI Adapter — 命令行入口，双核心六边形架构 (DCHA) Layer 3 适配器层入口。
 
 分层约定（数字越小越基础，Layer 0 = 地基）：Layer 3 适配器层（本层） → Layer 2 应用门面层 → Layer 1 领域核心层
-"""
 
 使用方式:
   python -m agentportcore.engine.adapters.cli run "你好" --user alice
