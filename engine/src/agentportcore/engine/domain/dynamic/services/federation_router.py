@@ -1,6 +1,6 @@
 """FederationRouter — L4 级跨引擎子任务联邦路由。
 
-三层六边形 Dynamic Core 组件:
+双核心六边形架构 (DCHA) Layer 1 领域核心动态域组件:
   - SemanticPortImpl L4 级 decompose() 调用 route_task() 做联邦分配
   - 按 engine_type 匹配 endpoint，加权最小并发负载均衡
   - 完整 fallback: 类型无匹配 → 任意 healthy → fallback_engine 硬编码

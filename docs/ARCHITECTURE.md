@@ -1,27 +1,77 @@
 # AgentPortCore 架构文档
 
-> 分布式多 Agent 编排平台 — 三层六边形架构 + 稳定域/动态域双核心 + PostgreSQL 单库零额外依赖
->
-> **分层约定（从外到内边界对齐）**：Layer 4 消费层 → Layer 3 Adapter（外围技术实现）→ Layer 2 Application（编排用例）→ Layer 1 Domain Core（业务规则核心）。
+> 分布式多 Agent 编排平台 — 契约优先的双核心六边形架构（CFDCHA）+ PostgreSQL 单库零额外依赖
 
 ---
 
-## 1. 架构概览（三层六边形 + 稳定域/动态域双核心）
+## 架构命名
+
+### 短名 · 日常用语
+**双核心六边形架构**（Dual-Core Hexagonal Architecture，缩写 DCHA）
+
+### 别名 · 等价说法
+**双核心端口-适配器架构**（Dual-Core Ports and Adapters Architecture）
+
+> "六边形架构"和"端口-适配器架构"是同一个模式的两个名字。
+> Alistair Cockburn 在 2005 年论文中同时用两个叫法描述同一结构：
+> - 从**几何视角**叫 Hexagonal Architecture（六边形架构）—— 中间是核心域，六条边是不同方向的适配器
+> - 从**实现视角**叫 Ports and Adapters Architecture（端口-适配器架构）—— Domain 定义 Port 协议，外部技术实现 Adapter
+>
+> 本项目 Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，这是对经典六边形架构的核心增强。
+
+### 全名 · 正式文档
+**契约优先的双核心六边形架构**（Contract-First Dual-Core Hexagonal Architecture，缩写 CFDCHA）
+
+全名在短名基础上补充了 "Contract-First"——强调 Layer 0 跨包契约层的地基地位，所有上层对接先定义 Protocol 再实现。
+
+---
+
+## Layer 编号约定
+
+**数字越小越基础 / 越被依赖 / 变化越慢。Layer 0 = 地基。**
+
+| Layer | 名称 | 物理目录 | 变化速率 | 铁律约束 |
+|-------|------|---------|---------|---------|
+| **4** | 产品消费层 | `apps/product_a/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
+| **3** | 适配器层 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`adapters/` | 技术栈级 | Rule 1-3 |
+| **2** | 应用门面层 | `application/`、`apps/product_b/facade.py` | 业务流级 | Rule 4-6 |
+| **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-8 |
+| **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 9（Core 不能反向依赖） |
+
+依赖方向：`Layer 4 → 3 → 2 → 1 → 0`（单调递减）
+
+---
+
+## 1. 架构概览（契约优先的双核心六边形架构）
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ Layer 3: Adapters (外围技术实现)                              │
-│  FastAPI REST  /  CLI  /  (预留) SSE Telemetry              │
+│ Layer 4: 产品消费层 (apps/product_a/, frontend/)              │
+│  最外层消费者，通过 HTTP 或 EnginePort Protocol 调用 Engine    │
+└────────────────────────────────┬─────────────────────────────┘
+                                 │
+┌────────────────────────────────▼─────────────────────────────┐
+│ Layer 3: 适配器层 (外围技术翻译)                               │
+│                                                              │
+│  【入站方向】 FastAPI REST / CLI / SSE Telemetry / Protocol   │
+│  engine/src/agentportcore/engine/server/                     │
 │  engine/src/agentportcore/engine/adapters/                   │
-│  硬边界: 只 import application.EngineOrchestrator            │
-├──────────────────────────────────────────────────────────────┤
-│ Layer 2: Application Facade (统一编排入口)                    │
+│                                                              │
+│  【出站方向】 Postgres / LLM Gateway / EventBus / Sandbox     │
+│  engine/src/agentportcore/engine/infrastructure/             │
+│                                                              │
+│  硬边界: 只 import application.EngineOrchestrator             │
+└────────────────────────────────┬─────────────────────────────┘
+                                 │ CoreFacadePort / DynamicPortBundle (构造注入)
+┌────────────────────────────────▼─────────────────────────────┐
+│ Layer 2: 应用门面层 (统一编排入口)                              │
 │  EngineOrchestrator.run() → Permission→Quota→Planning        │
 │    →Execute→Intervention→DataModel 全链路串联                │
-│  contracts/ports.py = 唯一契约源 (9 Port Group Protocol) │
-│  orchestrator.py = 向后兼容 re-export                        │
-├──────────────────────────────────────────────────────────────┤
-│ Layer 1: Domain Core (最内，稳定域 + 动态域 双核心)            │
+│  contracts/ports.py = Layer 2 ↔ Layer 1 唯一跨层契约         │
+└────────────────────────────────┬─────────────────────────────┘
+                                 │ CoreFacadePort / DynamicPortBundle (构造注入)
+┌────────────────────────────────▼─────────────────────────────┐
+│ Layer 1: 领域核心层 (最内，stable + dynamic 双核心)           │
 │                                                              │
 │  ┌─ Stable Core (季度/年度级变化) ──────────────────────┐    │
 │  │  CoreFacadePort = 唯一对外 Facade                     │    │
@@ -41,10 +91,11 @@
 │  │  └── InterventionPort (L1规则→L2 LLM→L3人工 三层评估 │    │
 │  │            + CircuitBreaker 半开状态机熔断)          │    │
 │  └───────────────────────────────────────────────────────┘    │
-├──────────────────────────────────────────────────────────────┤
-│ Layer 0: Contracts + Shared (跨层唯一协议源)                  │
-│  注: Contracts/Shared 属于 Layer 3 Adapter 全侧的跨层契约源， │
-│  不独立成层。此处标注 Layer 0 仅表示其被所有层共享的地位。     │
+└────────────────────────────────┬─────────────────────────────┘
+                                 │ Domain 定义 Port Protocol
+┌────────────────────────────────▼─────────────────────────────┐
+│ Layer 0: 跨包契约层 (contracts/ + shared/)                    │
+│  地基层，被所有层依赖，变化最慢。                               │
 │  contracts/ports.py = 9 Port Group Protocol          │
 │  contracts/collaboration.py  = CollaborationPort (旧兼容)    │
 └──────────────────────────────────────────────────────────────┘
@@ -56,36 +107,24 @@
 └──────────────────────┘
 ```
 
-### 与 AgentOrch 的定位差异
-
-| 维度 | AgentOrch | AgentPortCore |
-|------|-----------|-----------|
-| 架构 | 单体全栈 | 三层六边形（contracts + engine{adapter/application/domain{stable,dynamic}} + apps） |
-| 调度 | 单节点 asyncio | CAS Lease 分布式抢占 + PG 事件流 |
-| 编排 | Agent-Flow 确定性流程 | DAG Wave 并行 + 加权共识协作 |
-| 扩展 | 插件式 Tool | 联邦路由跨节点协作 |
-| 测试 | pytest 单节点 | pytest + 自适应跳过 Postgres 依赖 |
-
----
-
-## 2. 六边形架构内核
+## 2. 六边形架构内核（DCHA）
 
 ```
 engine/src/agentportcore/engine/
-├── adapters/                 # Layer 3: 外围技术实现 (硬边界: 只 import EngineOrchestrator)
+├── adapters/                 # Layer 3 适配器层: 入站方向 (硬边界: 只 import EngineOrchestrator)
 │   ├── fastapi_adapter.py    #   FastAPI REST: /v1/run, /v1/eval, /v1/data/* ...
 │   ├── cli_adapter.py        #   CLI: run / quota / decompose / perms
 │   └── __init__.py
-├── application/              # Layer 2: 统一编排
+├── application/              # Layer 2 应用门面层: 统一编排
 │   ├── engine_orchestrator.py # ★ EngineOrchestrator.run() 全链路编排入口
 │   ├── orchestrator.py       #   向后兼容 re-export
 │   ├── run_service.py        #   RunApplicationService (21 port 老 DI — 渐进迁移)
 │   ├── deps.py               #   单例桥接
 │   ├── dag_executor.py       #   DagExecutor (LangGraph StateGraph 执行器)
 │   └── use_cases/            #   Run orchestration flows
-├── domain/                   # Layer 1: 领域双核心 (最内)
+├── domain/                   # Layer 1 领域核心层: 稳定域 + 动态域 双核心
 │   ├── stable/               # ★ 稳定域 (季度/年度级变化)
-│   │   ├── ports/core_facade.py  #   5 Port Group Protocol
+│   │   ├── ports/core_facade.py  #   6 Port Group Protocol
 │   │   ├── ports/clock.py        #   时钟注入 (ClockPort)
 │   │   └── services/core_facade_impl.py  #   CoreFacade 默认实现
 │   ├── dynamic/              # ★ 动态域 (周/日/运行时级变化)
@@ -95,10 +134,12 @@ engine/src/agentportcore/engine/
 │   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
 │   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...
 │   └── value_objects/
-└── infrastructure/           # (老适配器层 — 逐步迁移至 adapters/)
+└── infrastructure/           # Layer 3 适配器层: 出站方向
     ├── postgres/
     ├── event_bus/
     └── ...
+
+contracts/ + shared/          # Layer 0 跨包契约层 (地基层)
 ```
 
 ### 依赖规则（硬边界 v2.0 — 九条铁律）

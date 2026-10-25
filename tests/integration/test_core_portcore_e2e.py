@@ -1,4 +1,4 @@
-"""三层六边形核心域端到端集成测试
+"""双核心六边形架构 (DCHA) Layer 1 领域核心端到端集成测试
 
 链路: Permission RBAC → DagPlanBuilder(复杂度驱动) → LangGraph Wave + checkpoint
       → Intervention(eval_engine + HumanReviewQueue) → DataModel CRUD

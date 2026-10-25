@@ -1,4 +1,4 @@
-"""Core Port Protocol 双向契约验证测试 — 方案2三层六边形架构铁律③
+"""Core Port Protocol 双向契约验证测试 — 双核心六边形架构 (DCHA) 铁律③
 
 验证 Core Domain（stable + dynamic）的所有 Port 默认实现
 必须满足 Port Protocol 的方法签名、返回类型、运行时 isinstance 三重约束。

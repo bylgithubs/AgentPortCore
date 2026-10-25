@@ -1,7 +1,7 @@
 """ProductB_Facade - Knowledge QA product static orchestration.
 
-三层六边形架构 Layer 2 Application Facade 槽位。
-分层约定（从外到内边界对齐）：Layer 4 消费层 → Layer 3 Adapter → Layer 2 Facade（本槽位）→ Layer 1 Domain Core
+双核心六边形架构 (DCHA) Layer 2 应用门面层进程内直调槽位。
+分层约定（数字越小越基础，Layer 0 = 地基）：Layer 4 产品消费层 → Layer 3 适配器层 → Layer 2 应用门面层（本槽位）→ Layer 1 领域核心层
 
 Design doc: KnowledgePort -> AgentD(RAG) -> ResponsePort deterministic composition.
 

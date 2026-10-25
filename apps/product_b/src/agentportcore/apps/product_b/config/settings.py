@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class ProductBSettings(BaseSettings):
     """ProductB 知识问答产品配置。
 
-    三层六边形架构 Layer 2 Application Facade 配置。
+    双核心六边形架构 (DCHA) Layer 2 应用门面层配置。
     对应设计文档规划的 ProductB_Facade: KnowledgePort → AgentD(RAG) → ResponsePort。
     """
 

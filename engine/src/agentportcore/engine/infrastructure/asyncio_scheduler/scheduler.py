@@ -20,7 +20,7 @@ from loguru import logger
 
 
 class AsyncioTaskScheduler:
-    """自建 asyncio 任务调度器（六边形架构版本）
+    """自建 asyncio 任务调度器 — 双核心六边形架构 (DCHA) Layer 3 适配器层出站方向组件。
 
     设计要点：
     1. 本地内存队列 + PostgreSQL LISTEN/NOTIFY 分布式事件广播

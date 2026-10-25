@@ -1,6 +1,6 @@
-"""CLI Adapter — 命令行入口，三层六边形架构 Layer 3 入口。
+"""CLI Adapter — 命令行入口，双核心六边形架构 (DCHA) Layer 3 适配器层入口。
 
-分层约定（从外到内边界对齐）：Layer 3 Adapter（本层） → Layer 2 Application → Layer 1 Domain Core
+分层约定（数字越小越基础，Layer 0 = 地基）：Layer 3 适配器层（本层） → Layer 2 应用门面层 → Layer 1 领域核心层
 """
 
 使用方式:
@@ -65,7 +65,7 @@ async def _async_run(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="agentportcore-cli",
-        description="AgentPortCore Engine CLI — 三层六边形架构双核心入口",
+        description="AgentPortCore Engine CLI — 双核心六边形架构 (DCHA) Layer 3 入口",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

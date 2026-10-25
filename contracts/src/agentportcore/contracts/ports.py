@@ -1,10 +1,14 @@
-"""三层六边形架构双核心 6+5 端口组统一 Protocol 契约。
+"""双核心六边形架构（DCHA）Layer 0 跨包契约 — 6+4 端口组统一 Protocol。
 
-分层约定（从外到内边界对齐）：
+架构命名：短名「双核心六边形架构」(DCHA)，别名「双核心端口-适配器架构」，
+全名「契约优先的双核心六边形架构」(CFDCHA)。
+
+层编号约定（数字越小越基础/越被依赖，Layer 0 = 地基）：
   Layer 4 = 产品消费层（apps/product_a、frontend）
-  Layer 3 = Adapter 全侧（server/ agents/ interfaces/ infrastructure/ contracts/ shared/）
-  Layer 2 = Application Facade（application/、apps/product_b/facade.py）
-  Layer 1 = Domain Core（domain/stable/、domain/dynamic/、domain/ports/）
+  Layer 3 = 适配器层（server/ agents/ interfaces/ infrastructure/ protocol/ adapters/）
+  Layer 2 = 应用门面层（application/、apps/product_b/facade.py）
+  Layer 1 = 领域核心层（domain/stable/、domain/dynamic/、domain/ports/）
+  Layer 0 = 跨包契约层（contracts/ + shared/）← 本文件所在层
 
 此文件是 **Layer 2 Application → Layer 1 Domain Core** 跨层精简契约。
 Application 层 (EngineOrchestrator) 必须 import 此文件中的 Protocol；

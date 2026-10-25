@@ -1,4 +1,4 @@
-"""Mock Port 实现 — 方案2三层六边形架构的单元测试隔离层。
+"""Mock Port 实现 — 双核心六边形架构 (DCHA) Layer 1 领域核心的单元测试隔离层。
 
 所有 Mock Port 实现满足 Core Domain Port Protocol，
 但使用完全独立的内存状态（无 LangGraph / eval_engine / 真实存储依赖）。
@@ -6,7 +6,7 @@
 用法：
     from agentportcore.engine.domain.mocks import MockPlanningPort, MockDynamicBundle
     bundle = MockDynamicBundle()
-    # 注入到 Layer 2 Application Facade 进行隔离测试
+    # 注入到 Layer 2 应用门面层进行隔离测试
 """
 
 from __future__ import annotations

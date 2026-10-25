@@ -1,6 +1,6 @@
 """AAIF (Agent AI Governance Framework) — Agent 治理框架 Protocol + 默认实现。
 
-覆盖三层六边形架构的治理检查点:
+覆盖双核心六边形架构 (DCHA) 的治理检查点:
   1. 数据主权 (data_sovereignty) — Agent 处理的数据是否符合归属声明
   2. 偏见审计 (bias_audit)      — Subtask 描述是否包含敏感/偏见词
   3. 隐私隔离 (privacy_isolation) — Run 上下文是否泄露 PII 给越权 Agent

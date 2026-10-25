@@ -1,14 +1,14 @@
-"""EngineOrchestrator — Layer 2 Application Facade 真正的统一编排入口。
+"""EngineOrchestrator — 双核心六边形架构 (DCHA) Layer 2 应用门面层统一编排入口。
 
-分层约定（从外到内边界对齐）：Layer 3 Adapter → Layer 2 Application（本层）→ Layer 1 Domain Core
+分层约定（数字越小越基础，Layer 0 = 地基）：Layer 3 适配器层 → Layer 2 应用门面层（本层）→ Layer 1 领域核心层
 
-三层六边形架构的 Layer 2 核心:
-  - 持有 Stable CoreFacade (稳定域 5 端口组)
+本层核心职责:
+  - 持有 Stable CoreFacade (稳定域 6 端口组)
   - 持有 DynamicPortBundle (动态域 4 端口组)
   - 串联完整 run 链路: Permission RBAC → Quota 多维度 → Planning.build_graph
     → Planning.execute_plan (LangGraph Wave 并行) → Intervention.evaluate(level="all")
     → DataModel.save
-  - 硬边界: Adapter 层只能 import 此类；此类只能 import contracts 层的 Protocol
+  - 硬边界: 适配器层只能 import 此类；此类只能 import contracts 层的 Protocol
     和 domain/stable.get_core_facade + domain/dynamic.get_dynamic_bundle
 
 RunRequest / RunResponse 采用 dataclass，不依赖 contracts.run 已有的定义
@@ -59,7 +59,7 @@ class RunResponse:
 
 
 class EngineOrchestrator:
-    """三层六边形 Application Facade — 稳定域 + 动态域双核心统一编排。"""
+    """双核心六边形架构 (DCHA) 应用门面层 — 稳定域 + 动态域双核心统一编排。"""
 
     def __init__(
         self,

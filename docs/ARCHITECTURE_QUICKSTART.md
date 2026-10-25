@@ -2,40 +2,48 @@
 
 ## 一句话定位
 
-三层六边形架构（三核心角色簇）+ Core 内部双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
+**双核心六边形架构（DCHA）** — Core 内部 stable + dynamic 双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
 
-### 分层约定（从外到内边界对齐）
+> 别名：双核心端口-适配器架构。全名：契约优先的双核心六边形架构（CFDCHA）。
+> "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）。
+> 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
 
-| Layer | 角色 | 铁律违规范围 |
-|-------|------|-------------|
-| **4（最外）** | 产品消费层（可选） | 铁律不约束 |
-| **3（外围）** | Adapter 全侧（驱动+被驱动+契约+共享） | Rule 1-3：Adapter ↔ Core |
-| **2（中间）** | Application Facade（静态编排） | Rule 4-6：Application ↔ Domain |
-| **1（最内）** | Domain Core（双核心域，业务规则） | Rule 7-9：Core 内部 + Core ↔ Contracts |
+### Layer 编号约定（数字越小越基础，Layer 0 = 地基）
+
+| Layer | 角色 | 物理目录 | 铁律违规范围 |
+|-------|------|---------|-------------|
+| **4（最外）** | 产品消费层（可选） | `apps/product_a/`、`frontend/` | 铁律不约束 |
+| **3（外围）** | 适配器层（入站 + 出站方向） | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/` | Rule 1-3 |
+| **2（中间）** | 应用门面层（统一编排） | `application/`、`apps/product_b/facade.py` | Rule 4-6 |
+| **1（最内）** | 领域核心层（stable + dynamic 双核心） | `domain/stable/`、`domain/dynamic/`、`domain/ports/` | Rule 7-8 |
+| **0（地基）** | 跨包契约层 | `contracts/`、`shared/` | Rule 9（Core 不能反向依赖） |
 
 ---
 
-## 三层架构速记（三核心角色簇）
+## 架构速记（DCHA Layer 0-4）
 
 ```
 ┌────────────────────────────────────────────┐
-│ Layer 3: Adapter (外围，技术实现)           │  ← Rule 1-3：禁止 import domain.*.services
+│ Layer 3: 适配器层 (外围，入站+出站方向)      │  ← Rule 1-3：禁止 import domain.*.services
 │  server/ agents/ interfaces/ infrastructure │
-│  contracts/ports.py  shared/*               │
 └────────────────────────┬───────────────────┘
                          │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐
-│ Layer 2: Application (中间，编排用例)       │  ← Rule 4-6：禁止直连 stable/services 等
+│ Layer 2: 应用门面层 (中间，编排用例)        │  ← Rule 4-6：禁止直连 stable/services 等
 │  application/use_cases/  services/          │
 │  apps/product_b/facade.py (进程内槽位)      │
 └────────────────────────┬───────────────────┘
                          │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐
-│ Layer 1: Domain Core (最内，双核心域)       │  ← Rule 7-9：内部硬隔离
+│ Layer 1: 领域核心层 (最内，双核心域)         │  ← Rule 7-8：内部硬隔离
 │ ┌─ stable/ ─────┐ ┌─ dynamic/ ─────────┐  │
 │ │ 6 Port 组     │ │ 4 Port 组 + Bundle │  │
 │ │ + CoreFacade  │ │ + LangGraph StateGraph│  │
 │ └───────────────┘ └────────────────────┘  │
+└────────────────────────┬───────────────────┘
+                         │ Domain 定义 Port Protocol
+┌────────────────────────▼───────────────────┐
+│ Layer 0: 跨包契约层 (地基，contracts/ + shared/) │
 └────────────────────────────────────────────┘
 
   （可选最外层）Layer 4：apps/product_a/ → HTTP → Layer 3 Engine API
