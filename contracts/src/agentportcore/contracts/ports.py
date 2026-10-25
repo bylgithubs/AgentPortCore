@@ -1,6 +1,12 @@
 """三层六边形架构双核心 6+5 端口组统一 Protocol 契约。
 
-此文件是 Layer 2 Application → Layer 3 Domain 跨层精简契约。
+分层约定（从外到内边界对齐）：
+  Layer 4 = 产品消费层（apps/product_a、frontend）
+  Layer 3 = Adapter 全侧（server/ agents/ interfaces/ infrastructure/ contracts/ shared/）
+  Layer 2 = Application Facade（application/、apps/product_b/facade.py）
+  Layer 1 = Domain Core（domain/stable/、domain/dynamic/、domain/ports/）
+
+此文件是 **Layer 2 Application → Layer 1 Domain Core** 跨层精简契约。
 Application 层 (EngineOrchestrator) 必须 import 此文件中的 Protocol；
 禁止直连 domain/stable/services 或 domain/dynamic/services。
 

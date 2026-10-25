@@ -1,35 +1,62 @@
 # AgentPortCore
 
-> 分布式多 Agent 编排平台 — **方案2：三层六边形架构 + 核心域动态分裂**。
-> Layer1 Adapter（接口/协议/基础设施）→ Layer2 Application Facade（编排用例）→ Layer3 Domain Core（稳定域 + 动态域 双核心）。
+> 分布式多 Agent 编排平台 — **方案2：三层六边形架构（三核心角色簇） + 核心域动态分裂**。
+> 分层约定：Layer 1 Domain Core（最内，业务规则）→ Layer 2 Application Facade（中间，编排用例）→ Layer 3 Adapter（外围，技术实现）→ Layer 4 消费层（最外，可选）。
 > LangGraph 1.2 StateGraph 驱动动态域 Wave 级并行执行，PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
 
-## 三层六边形架构
+### 分层约定说明
+
+本项目采用**从外到内边界对齐编号**：Layer 数字越大越靠外层，越小越靠近业务规则核心，且**1:1 对齐架构铁律的违规检测范围**。六边形架构的"三层"指三个核心角色簇（Adapter / Application / Domain Core），与 Layer 编号无数量等价关系。
+
+| Layer | 角色 | 稳定度 | 物理目录 | 铁律违规范围 |
+|-------|------|--------|---------|-------------|
+| **4（最外，可选）** | 产品消费层 | 最不稳定 | `apps/product_a/`、`frontend/` | 铁律不约束（外部消费者） |
+| **3（外围）** | Adapter 全侧（驱动+被驱动+契约+共享） | 最不稳定 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`contracts/`、`shared/` | Rule 1-3：Adapter ↔ Core |
+| **2（中间）** | Application Facade（静态编排） | 次稳定 | `application/`、`apps/product_b/facade.py` | Rule 4-6：Application ↔ Domain |
+| **1（最内）** | Domain Core（双核心域） | 最稳定 | `domain/stable/`、`domain/dynamic/`、`domain/ports/` | Rule 7-9：Core 内部 + Core ↔ Contracts |
+
+### 旧→新映射表（过渡期兼容）
+
+| 原约定（从核心向外） | 新约定（从外到内边界对齐） | 角色 |
+|---------------------|------------------------|------|
+| 隐式 Layer 1 Adapter | **Layer 3** | Adapter 全侧（驱动+被驱动） |
+| Layer 2 Application | **Layer 2**（不变） | 编排用例 |
+| Layer 3 Domain Core | **Layer 1** | 业务规则核心 |
+| Layer 4 消费层 | **Layer 4**（不变） | 最外层消费者 |
+
+## 三层六边形架构（三核心角色簇）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Layer 1 — Adapter (接口/协议/基础设施)                                        │
+│ Layer 4 — 产品消费层（可选，最外）                                            │
 │                                                                              │
-│  interfaces/cli  server/routers  mcp_server  a2a  dev-gateway                │
-│  infrastructure/postgres  event_bus  llm_gateway  knowledge  federation       │
-│  contracts/ports.py ⭐跨层精简 Port 契约 (Application↔Domain 边界)    │
-│  agents/ (LangGraph middleware + agent orchestration — 纳入 Adapter 层)      │
-│  shared/* (config / database / observability)                                │
+│  apps/product_a/（HTTP 远程消费）  frontend/（前端）                         │
+│  通过 contracts.EnginePort 调用 Layer 3 Engine API                            │
+└──────────────────────────────────┬───────────────────────────────────────────┘
+                                   │ HTTP / EnginePort (可选消费路径)
+┌──────────────────────────────────▼───────────────────────────────────────────┐
+│ Layer 3 — Adapter 全侧（外围，技术实现）                                      │
 │                                                                              │
-│  ⚠️ 硬边界① Adapter/Agents 禁止 import domain.services（只允许 Port 协议）   │
+│ 【驱动侧】interfaces/cli  server/routers  adapters/cli_adapter  agents/      │
+│ 【被驱动侧】infrastructure/postgres  event_bus  llm_gateway  knowledge  ...   │
+│ 【契约层】contracts/ports.py ⭐跨层精简 Port 契约 (Application↔Domain)      │
+│ 【共享】shared/* (config / database / observability)                         │
+│                                                                              │
+│  ⚠️ 硬边界① Adapter 禁止 import domain.services（只允许 Port 协议）          │
 └──────────────────────────────────┬───────────────────────────────────────────┘
                                    │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌──────────────────────────────────▼───────────────────────────────────────────┐
-│ Layer 2 — Application Facade (编排用例)                                      │
+│ Layer 2 — Application Facade (中间，编排用例)                                │
 │                                                                              │
 │  application/use_cases/run_executor  agent_stream  dag_orchestrator          │
 │  application/services/dag_orchestrator                                       │
+│  apps/product_b/facade.py（进程内直调槽位）                                  │
 │                                                                              │
-│  ⚠️ 硬边界② 禁止 import 任何 infrastructure 内部实现，只能走 Core Port 协议   │
+│  ⚠️ 硬边界② 禁止 import infrastructure 内部实现 + domain.services，只能走 Port│
 └──────────────────────────────────┬───────────────────────────────────────────┘
-                                   │
+                                   │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌──────────────────────────────────▼───────────────────────────────────────────┐
-│ Layer 3 — Domain Core (双核心域)                                             │
+│ Layer 1 — Domain Core (最内，双核心域，业务规则核心)                          │
 │                                                                              │
 │ ┌─ stable/ ────────────────────────────────────────────────────────────────┐ │
 │ │ 稳定核心域 — 季度/年度级变化，唯一对外 Port 组 CoreFacadePort              │ │
@@ -79,19 +106,19 @@
 
 ```
 AgentPortCore/
-├── contracts/                  # Layer1 协议层: 纯 Protocol 定义
+├── contracts/                  # Layer 3 Adapter 契约层: 纯 Protocol 定义
 │   ├── ports.py        #   跨层精简 Port 契约 (6 stable + 4 dynamic + Bundle)
 │   ├── engine.py              #   EnginePort (create_run / stream_run / cancel / resume)
 │   ├── dag_session.py          #   DagSessionPort (DAG 并行会话管理)
 │   └── run.py / event.py / agent.py / exceptions.py
-├── shared/                     # Layer1 共享基础设施
+├── shared/                     # Layer 3 Adapter 共享基础设施
 │   ├── config/                #   pydantic-settings 统一配置
 │   ├── database/              #   asyncpg 连接池 + schema 常量
 │   ├── engine_registry.py     #   entry_points 自动发现注册
 │   └── observability/         #   OTel / Prometheus 管道
-├── engine/                     # Layer2 + Layer3 (执行引擎 + 领域内核)
+├── engine/                     # Layer 1 + Layer 2 + Layer 3 (Domain + App Facade + Adapter)
 │   └── src/agentportcore/engine/
-│       ├── domain/            # Layer3 Domain Core (双核心域)
+│       ├── domain/            # Layer 1 Domain Core (双核心域，最内)
 │       │   ├── stable/        #   稳定核心域 — 6 Port 组 + CoreFacade
 │       │   │   ├── ports/core_facade.py    #   Re-export 自 contracts.ports
 │       │   │   └── services/core_facade_impl.py
@@ -102,23 +129,24 @@ AgentPortCore/
 │       │   ├── entities/      #   DagPlan / DagSession / Run / ContentBlock / AgentManifest
 │       │   ├── ports/         #   跨域 Port 协议
 │       │   └── value_objects/ #   ComplexityLevel / TokenBudget / ...
-│       ├── application/       # Layer2 Application Facade
+│       ├── application/       # Layer 2 Application Facade (中间编排)
 │       │   ├── services/dag_orchestrator.py
 │       │   └── use_cases/run_executor.py / agent_stream.py / ...
-│       ├── agents/            # ⭐ Layer1 Adapter — LangGraph middleware + agent orchestration
-│       ├── infrastructure/    # Layer1 Adapter 实现
+│       ├── agents/            # ⭐ Layer 3 Adapter — LangGraph middleware + agent orchestration
+│       ├── infrastructure/    # Layer 3 Adapter 被驱动侧实现
 │       │   ├── postgres/      #   CAS Lease / RunRepository / SQLAlchemy / Alembic
 │       │   ├── event_bus/     #   PG LISTEN/NOTIFY 事件流
 │       │   ├── langgraph/     #   LangGraph runtime
 │       │   ├── knowledge/     #   RAG 全管道
 │       │   ├── llm_gateway/   #   多 Provider LLM 网关
 │       │   └── federation/    #   跨节点联邦
-│       ├── interfaces/        # Layer1 Adapter 接口
+│       ├── interfaces/        # Layer 3 Adapter 驱动侧接口
 │       ├── server/            #   FastAPI Control Plane
 │       ├── worker/            #   Data Plane Worker
 │       └── architecture_boundary_checker.py  # 架构铁律静态检查器
-├── apps/                       # Layer4 业务产品（只依赖 contracts.EnginePort）
-│   └── product_a/
+├── apps/                       # Layer 4 产品消费层（可选，最外）
+│   ├── product_a/             #   HTTP 远程消费引擎 API
+│   └── product_b/             #   Layer 2 Facade 进程内直调槽位
 ├── alembic.ini
 ├── docker-compose.yml
 ├── pyproject.toml             # uv workspace (contracts / shared / engine / apps / mcp_ecosystem)

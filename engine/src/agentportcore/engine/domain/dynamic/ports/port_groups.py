@@ -2,7 +2,7 @@
 
 与 contracts.ports 的分工（非重复定义，是合理分层）：
 ┌─────────────────────────────────────────────────────────────────┐
-│ contracts/ports.py   ← Layer2 Application → Layer3 Domain │
+│ contracts/ports.py   ← Layer 2 Application → Layer 1 Domain │
 │                                最小跨层契约（精简、稳定）         │
 │                                供 Application 层 + Adapter 层调用 │
 ├─────────────────────────────────────────────────────────────────┤

@@ -1,6 +1,6 @@
 """CoreFacadePort 默认绑定实现 — 稳定域唯一对外 Port 组 Facade。
 
-方案2硬边界关键：Layer 2 Application 和 Layer 3 动态域，
+方案2硬边界关键：Layer 2 Application 和 Layer 1 动态域，
 只能通过此 Facade Port 组访问稳定域，禁止直连稳定域内部 Service。
 """
 

@@ -1,4 +1,7 @@
-"""Adapter Layer (Layer 1) — 三层六边形架构的外部入口。
+"""Adapter Layer (Layer 3) — 三层六边形架构的外围技术实现层。
+
+分层约定（从外到内边界对齐）：
+  Layer 3 Adapter（本层） → Layer 2 Application → Layer 1 Domain Core
 
 唯一权威 FastAPI app 在 agentportcore.engine.server.main.app。
 此处仅做向后兼容 re-export，旧的 fastapi_adapter.py 已删除。

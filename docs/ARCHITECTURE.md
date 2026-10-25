@@ -1,6 +1,8 @@
 # AgentPortCore 架构文档
 
 > 分布式多 Agent 编排平台 — 三层六边形架构 + 稳定域/动态域双核心 + PostgreSQL 单库零额外依赖
+>
+> **分层约定（从外到内边界对齐）**：Layer 4 消费层 → Layer 3 Adapter（外围技术实现）→ Layer 2 Application（编排用例）→ Layer 1 Domain Core（业务规则核心）。
 
 ---
 
@@ -8,7 +10,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ Layer 1: Adapters (外部入口)                                 │
+│ Layer 3: Adapters (外围技术实现)                              │
 │  FastAPI REST  /  CLI  /  (预留) SSE Telemetry              │
 │  engine/src/agentportcore/engine/adapters/                   │
 │  硬边界: 只 import application.EngineOrchestrator            │
@@ -19,7 +21,7 @@
 │  contracts/ports.py = 唯一契约源 (9 Port Group Protocol) │
 │  orchestrator.py = 向后兼容 re-export                        │
 ├──────────────────────────────────────────────────────────────┤
-│ Layer 3: Domain Core (稳定域 + 动态域 双核心)                  │
+│ Layer 1: Domain Core (最内，稳定域 + 动态域 双核心)            │
 │                                                              │
 │  ┌─ Stable Core (季度/年度级变化) ──────────────────────┐    │
 │  │  CoreFacadePort = 唯一对外 Facade                     │    │
@@ -41,6 +43,8 @@
 │  └───────────────────────────────────────────────────────┘    │
 ├──────────────────────────────────────────────────────────────┤
 │ Layer 0: Contracts + Shared (跨层唯一协议源)                  │
+│  注: Contracts/Shared 属于 Layer 3 Adapter 全侧的跨层契约源， │
+│  不独立成层。此处标注 Layer 0 仅表示其被所有层共享的地位。     │
 │  contracts/ports.py = 9 Port Group Protocol          │
 │  contracts/collaboration.py  = CollaborationPort (旧兼容)    │
 └──────────────────────────────────────────────────────────────┘
@@ -68,7 +72,7 @@
 
 ```
 engine/src/agentportcore/engine/
-├── adapters/                 # Layer 1: 外部入口 (硬边界: 只 import EngineOrchestrator)
+├── adapters/                 # Layer 3: 外围技术实现 (硬边界: 只 import EngineOrchestrator)
 │   ├── fastapi_adapter.py    #   FastAPI REST: /v1/run, /v1/eval, /v1/data/* ...
 │   ├── cli_adapter.py        #   CLI: run / quota / decompose / perms
 │   └── __init__.py
@@ -79,7 +83,7 @@ engine/src/agentportcore/engine/
 │   ├── deps.py               #   单例桥接
 │   ├── dag_executor.py       #   DagExecutor (LangGraph StateGraph 执行器)
 │   └── use_cases/            #   Run orchestration flows
-├── domain/                   # Layer 3: 领域双核心
+├── domain/                   # Layer 1: 领域双核心 (最内)
 │   ├── stable/               # ★ 稳定域 (季度/年度级变化)
 │   │   ├── ports/core_facade.py  #   5 Port Group Protocol
 │   │   ├── ports/clock.py        #   时钟注入 (ClockPort)
@@ -159,7 +163,7 @@ engine/src/agentportcore/engine/
 #### 跨层契约源（双层设计，非重复）
 
 ```
-contracts/ports.py   ← Layer2→Layer3 最小跨层契约（Application/Adapter 可见）
+contracts/ports.py   ← Layer 2 → Layer 1 最小跨层契约（Application/Adapter 可见）
 dynamic/ports/port_groups.py ← Core 内部完整接口（含 PlanState 等细粒度方法）
 ```
 

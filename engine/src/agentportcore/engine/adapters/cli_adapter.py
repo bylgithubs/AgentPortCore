@@ -1,4 +1,7 @@
-"""CLI Adapter — 命令行入口，三层六边形架构 Layer 1 入口。
+"""CLI Adapter — 命令行入口，三层六边形架构 Layer 3 入口。
+
+分层约定（从外到内边界对齐）：Layer 3 Adapter（本层） → Layer 2 Application → Layer 1 Domain Core
+"""
 
 使用方式:
   python -m agentportcore.engine.adapters.cli run "你好" --user alice

@@ -1,6 +1,8 @@
 """ProductB_Facade - Knowledge QA product static orchestration.
 
-Three-layer hexagonal architecture Layer 2 Application Facade slot.
+三层六边形架构 Layer 2 Application Facade 槽位。
+分层约定（从外到内边界对齐）：Layer 4 消费层 → Layer 3 Adapter → Layer 2 Facade（本槽位）→ Layer 1 Domain Core
+
 Design doc: KnowledgePort -> AgentD(RAG) -> ResponsePort deterministic composition.
 
 Layer 2 iron rules:
@@ -25,7 +27,7 @@ class ProductBFacade:
 
     Responsibility: Map "knowledge QA" product scenario deterministically
     to EngineOrchestrator pipeline. Contains NO dynamic planning logic
-    (dynamic planning handled by Layer 3 dynamic core domain).
+    (dynamic planning handled by Layer 1 dynamic core domain).
     """
 
     PRODUCT_SLUG = "product_b"

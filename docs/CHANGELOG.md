@@ -126,7 +126,7 @@
 
 ### 🏗️ 架构升级
 
-- **Adapter Layer 1 落地**: `engine/adapters/` 目录 — FastAPI REST + CLI 两种外部入口
+- **Adapter Layer 落地**（v0.3.0 时标注为 Layer 1，按从外到内边界对齐约定重映射为 **Layer 3**）: `engine/adapters/` 目录 — FastAPI REST + CLI 两种外部入口
   - FastAPI: `/v1/run`, `/v1/permissions/check`, `/v1/quota/*`, `/v1/semantic/decompose`, `/v1/eval`, `/v1/data/*`
   - CLI: `run` / `quota` / `decompose` / `perms` 四 subcommand
   - **硬边界**: adapters 只 import `application.EngineOrchestrator` + `contracts.ports`

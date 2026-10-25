@@ -1,5 +1,7 @@
 """EngineOrchestrator — Layer 2 Application Facade 真正的统一编排入口。
 
+分层约定（从外到内边界对齐）：Layer 3 Adapter → Layer 2 Application（本层）→ Layer 1 Domain Core
+
 三层六边形架构的 Layer 2 核心:
   - 持有 Stable CoreFacade (稳定域 5 端口组)
   - 持有 DynamicPortBundle (动态域 4 端口组)

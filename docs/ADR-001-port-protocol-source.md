@@ -45,7 +45,7 @@ class PermissionPort(Protocol):
 port_groups.py 是 **Core 内部完整接口**，包含 PlanState 枚举、insert_step/rollback 等细粒度方法，与 ports.py 是合理分层而非重复定义。已加注释明确分工：
 
 ```
-contracts/ports.py   ← Layer2→Layer3 最小跨层契约
+contracts/ports.py   ← Layer 2 → Layer 1 最小跨层契约
 dynamic/ports/port_groups.py ← Core 内部完整实现接口
 ```
 

@@ -13,30 +13,33 @@
 
 ## 二、架构总览
 
-### 2.1 垂直层级（3层，调用链最大深度=2）
+### 2.1 垂直层级（4 Layer 编号，3 核心角色簇）
+
+分层约定（从外到内边界对齐）：Layer 1 Domain Core（最内）→ Layer 2 Application Facade（中间）→ Layer 3 Adapter（外围）→ Layer 4 消费层（最外）。
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ [Layer 1]  Adapter Layer（硬边界外）                          │
+│ [Layer 3]  Adapter 全侧（外围，硬边界外）                    │
 │  角色：协议转换器                                              │
 │  约束：仅做协议转换，零业务逻辑                                │
 │  槽位：                                                       │
 │  ├─ 入站Port组（按前端分裂：WebPort, MobilePort, A2APort...）│
 │  ├─ 入站干预Port组（暴露动态规划的可观测/干预能力，按前端）   │
-│  └─ 出站Port组（按外部依赖分裂：LLMPort, StoragePort, ...）  │
+│  ├─ 出站Port组（按外部依赖分裂：LLMPort, StoragePort, ...）  │
+│  └─ 契约层 contracts/ports.py + 共享基础设施 shared/*         │
 └───────────────────────────────┬─────────────────────────────┘
-                                │ 硬边界1：仅允许通过Layer 2的Facade Port交互
+                                │ 硬边界1：仅允许通过 Layer 2 的 Facade Port 交互
 ┌───────────────────────────────▼─────────────────────────────┐
-│ [Layer 2]  Application Facade Layer（六边形内）               │
+│ [Layer 2]  Application Facade Layer（中间编排）               │
 │  角色：静态编排 + 共享上下文提供者                              │
 │  约束：零动态规划逻辑，零核心规则访问                          │
 │  槽位：                                                       │
 │  ├─ 静态编排槽位（多产品确定性组合：ProductA_Facade, ...）   │
-│  └─ 共享上下文槽位（Layer 2内部实现，为Layer 3动态域提供运行时上下文）│
+│  └─ 共享上下文槽位（Layer 2 内部实现，为 Layer 1 动态域提供运行时上下文）│
 └───────────────────────────────┬─────────────────────────────┘
-                                │ 硬边界2：仅允许通过Layer 3的【稳定核心域Port组 / 动态核心域Port组】交互
+                                │ 硬边界2：仅允许通过 Layer 1 的【稳定核心域Port组 / 动态核心域Port组】交互
 ┌───────────────────────────────▼─────────────────────────────┐
-│ [Layer 3]  Domain Core Layer（六边形内，核心1层）             │
+│ [Layer 1]  Domain Core Layer（最内，核心规则）                │
 │  角色：所有核心业务规则的唯一承载者                            │
 │  约束：零外部依赖，内部横向分裂为两个并列域                    │
 │                                                               │
@@ -57,21 +60,24 @@
 │  **约束**：动态核心域仅通过稳定核心域的Port组调用，            │
 │          不能直接操作稳定核心域内部                             │
 └─────────────────────────────────────────────────────────────┘
+
+（可选最外层）Layer 4 — 产品消费层（apps/product_a、frontend）
+  通过 HTTP 调用 Layer 3 Engine API
 ```
 
 ### 2.2 三个硬边界的协议约束
 
 | # | 硬边界 | 位置 | 约束协议 | 静态检查 |
 |---|--------|------|---------|---------|
-| 1 | Adapter/Agents → Core services | Layer1 server/agents/adapters | 禁止 import domain.*.services | ✅ architecture_boundary_checker |
-| 2 | Adapter/Agents → Infrastructure | Layer1 adapters/agents | 只能通过 EngineOrchestrator 或 Port 协议 | ✅ |
-| 3 | Application → Core services | Layer2 application | 禁止 import stable/services / dynamic/services / domain/services | ✅ |
-| 4 | Application → dynamic 顶层 re-export | Layer2 application | 只允许 Port 协议 + DynamicPortBundle | ✅ |
-| 5 | Application → stable 顶层 re-export | Layer2 application | 只允许 Port 协议 + CoreFacade | ✅ |
-| 6 | Stable → Dynamic | Layer3 stable | 禁止 import 动态域 | ✅ |
-| 7 | Dynamic → stable/services | Layer3 dynamic | 只能通过 CoreFacadePort Port 协议访问 | ✅ |
-| 8 | Core 内部 → domain.services 顶层 | Layer3 全部 | 禁止 import 老路径（分流到 stable/dynamic） | ✅ |
-| 9 | Core → contracts 基础设施层 | Layer3 全部 | 禁止 import observability/llm/storage 等 | ✅ |
+| 1 | Adapter/Agents → Core services | Layer 3 server/agents/adapters | 禁止 import domain.*.services | ✅ architecture_boundary_checker |
+| 2 | Adapter/Agents → Infrastructure | Layer 3 adapters/agents | 只能通过 EngineOrchestrator 或 Port 协议 | ✅ |
+| 3 | Application → Core services | Layer 2 application | 禁止 import stable/services / dynamic/services / domain/services | ✅ |
+| 4 | Application → dynamic 顶层 re-export | Layer 2 application | 只允许 Port 协议 + DynamicPortBundle | ✅ |
+| 5 | Application → stable 顶层 re-export | Layer 2 application | 只允许 Port 协议 + CoreFacade | ✅ |
+| 6 | Stable → Dynamic | Layer 1 stable | 禁止 import 动态域 | ✅ |
+| 7 | Dynamic → stable/services | Layer 1 dynamic | 只能通过 CoreFacadePort Port 协议访问 | ✅ |
+| 8 | Core 内部 → domain.services 顶层 | Layer 1 全部 | 禁止 import 老路径（分流到 stable/dynamic） | ✅ |
+| 9 | Core → contracts 基础设施层 | Layer 1 全部 | 禁止 import observability/llm/storage 等 | ✅ |
 
 **唯一 Port 契约源**: `contracts/ports.py`（6+4 Port 组），domain 层做纯 re-export。
 **豁免规则**: TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止。
@@ -85,17 +91,17 @@
 
 | 变化轴 | 所属层级 | 所属槽位 | 扩展方式 | 跨层修改 |
 |--------|---------|---------|---------|---------|
-| **多前端** | Layer 1 | 入站Port组 | 横向新增Port组 | 零 |
+| **多前端** | Layer 3 | 入站Port组 | 横向新增Port组 | 零 |
 | **多产品** | Layer 2 | 静态编排槽位 | 横向新增Facade | 零 |
-| **多引擎** | Layer 3 稳定核心域 | Domain Service槽位 | 横向新增Service | 零 |
-| **多Agent自主规划** | Layer 3 动态核心域 | Port组横向扩展 | 新增Port组 | 零 |
-| **用户干预** | Layer 1 + Layer 3 | 入站干预Port组 + 动态域干预接入Port组 | 横向新增 | 零 |
-| **运行时观测** | Layer 3 动态核心域 | 动态域内部暴露 | 内部扩展 | 零 |
+| **多引擎** | Layer 1 稳定核心域 | Domain Service槽位 | 横向新增Service | 零 |
+| **多Agent自主规划** | Layer 1 动态核心域 | Port组横向扩展 | 新增Port组 | 零 |
+| **用户干预** | Layer 3 + Layer 1 | 入站干预Port组 + 动态域干预接入Port组 | 横向新增 | 零 |
+| **运行时观测** | Layer 1 动态核心域 | 动态域内部暴露 | 内部扩展 | 零 |
 
 ### 3.2 横向槽位正交性
 
 ```
-        Layer 1        Layer 2        Layer 3 稳定域     Layer 3 动态域
+        Layer 3        Layer 2        Layer 1 稳定域     Layer 1 动态域
 前端   ├───唯一──────→ │              │                  │
 产品   │               ├───唯一─────→ │                  │
 引擎   │               │              ├───唯一────────→ │
@@ -117,7 +123,7 @@
 | **变化频率** | 极低（季度/年度级） | 极高（周/日级，甚至运行时） |
 | **业务性质** | 必须稳定的规则（权限、配额、一致性、数据模型） | 高频变化的核心业务规则（规划策略、协作模式、拆解逻辑） |
 | **对外暴露** | 唯一Port组（Facade） | 四个Port组（规划/协作/映射/干预） |
-| **被谁依赖** | Layer 2 Application Facade + Layer 3 动态核心域 | Layer 1 Adapter（通过Layer 2间接调用） |
+| **被谁依赖** | Layer 2 Application Facade + Layer 1 动态核心域 | Layer 3 Adapter（通过 Layer 2 间接调用） |
 | **内部可见性** | Entity/ValueObject/Domain Service 完全隐藏，对外只有Port组 | 运行时共享上下文暴露给所有协作Agent，但通过Port组协议访问 |
 | **修改影响** | 任何上层修改完全不影响 | 高频修改完全不影响稳定域规则 |
 
@@ -171,7 +177,7 @@
 
 ---
 
-## 五、Layer 1 Adapter层详解
+## 五、Layer 3 Adapter 层详解
 
 ### 5.1 入站Port组（按前端分裂）
 
@@ -216,13 +222,13 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 ### 6.2 共享上下文槽位
 
-为Layer 3动态核心域提供运行时上下文的初始化和销毁能力（Layer 2内部实现，不涉及动态规划逻辑本身）。
+为 Layer 1 动态核心域提供运行时上下文的初始化和销毁能力（Layer 2 内部实现，不涉及动态规划逻辑本身）。
 
 ### 6.3 严格禁止
 
 - ❌ 禁止包含动态规划逻辑
-- ❌ 禁止直接调用Layer 3稳定核心域的内部Entity/Service
-- ❌ 禁止绕过Layer 3的Port组直接访问基础设施
+- ❌ 禁止直接调用 Layer 1 稳定核心域的内部 Entity/Service
+- ❌ 禁止绕过 Layer 1 的 Port 组直接访问基础设施
 
 ---
 
@@ -230,16 +236,16 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 | # | 场景硬要求 | 对应槽位 |
 |---|-----------|---------|
-| 1 | 多前端独立扩展 | Layer 1入站Port组 — 新增前端仅需扩展Adapter层Port组，零修改其他层 |
-| 2 | 多产品完全隔离 | Layer 2静态编排槽位 — 产品A的Facade修改完全不影响产品B |
-| 3 | 多引擎可替换 | Layer 3稳定域Domain Service — 引擎替换仅修改稳定域Service实现，零修改上层 |
-| 4 | 跨产品组合 | Layer 2静态编排槽位 — 任意产品Facade可自由组合任意引擎 |
-| 5 | 模糊输入→结构化（迭代式精炼） | Layer 3动态域 Port组1 + Port组3 — PlanGeneratorPort + IntentExtractorPort |
-| 6 | 动态计划修改（运行时插入/删除/调整） | Layer 3动态域 Port组1 — PlanModifierPort |
-| 7 | 多Agent协作（协商/拆解/聚合） | Layer 3动态域 Port组2 — AgentNegotiatorPort + TaskDecomposerPort + ResultAggregatorPort |
-| 8 | 运行时上下文（核心级共享，所有Agent读写一致） | Layer 3动态域 Port组2 — SharedContextPort |
-| 9 | 干预可观测+可回滚+不穿透核心规则 | Layer 3动态域 Port组4 — ExecutionTracerPort + InterventionPort + RollbackPort |
-| 10 | 核心规则稳定性（动态域高频修改零影响） | Layer 3稳定域唯一Port组 — 动态域高频修改完全不影响稳定域规则 |
+| 1 | 多前端独立扩展 | Layer 3 入站 Port 组 — 新增前端仅需扩展 Adapter 层 Port 组，零修改其他层 |
+| 2 | 多产品完全隔离 | Layer 2 静态编排槽位 — 产品 A 的 Facade 修改完全不影响产品 B |
+| 3 | 多引擎可替换 | Layer 1 稳定域 Domain Service — 引擎替换仅修改稳定域 Service 实现，零修改上层 |
+| 4 | 跨产品组合 | Layer 2 静态编排槽位 — 任意产品 Facade 可自由组合任意引擎 |
+| 5 | 模糊输入→结构化（迭代式精炼） | Layer 1 动态域 Port组1 + Port组3 — PlanGeneratorPort + IntentExtractorPort |
+| 6 | 动态计划修改（运行时插入/删除/调整） | Layer 1 动态域 Port组1 — PlanModifierPort |
+| 7 | 多Agent协作（协商/拆解/聚合） | Layer 1 动态域 Port组2 — AgentNegotiatorPort + TaskDecomposerPort + ResultAggregatorPort |
+| 8 | 运行时上下文（核心级共享，所有Agent读写一致） | Layer 1 动态域 Port组2 — SharedContextPort |
+| 9 | 干预可观测+可回滚+不穿透核心规则 | Layer 1 动态域 Port组4 — ExecutionTracerPort + InterventionPort + RollbackPort |
+| 10 | 核心规则稳定性（动态域高频修改零影响） | Layer 1 稳定域唯一 Port 组 — 动态域高频修改完全不影响稳定域规则 |
 
 ---
 
@@ -260,10 +266,10 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 | 新增需求 | 操作 | 修改范围 | 跨层修改 |
 |---------|------|---------|---------|
-| 新增前端（如企业微信） | Layer 1 入站Port组横向新增 WeComPort | 仅 Layer 1 | 零 |
+| 新增前端（如企业微信） | Layer 3 入站Port组横向新增 WeComPort | 仅 Layer 3 | 零 |
 | 新增产品（如财务报表） | Layer 2 静态编排槽位横向新增 FinanceReport_Facade | 仅 Layer 2 | 零 |
-| 新增引擎（如自研知识引擎） | Layer 3 稳定核心域 Domain Service横向新增 KnowledgeEngineService | 仅 Layer 3 稳定核心域 | 零 |
-| 新增动态规划能力（如多轮对话式规划） | Layer 3 动态核心域 横向新增 DialoguePlanningPort组 | 仅 Layer 3 动态核心域 | 零 |
+| 新增引擎（如自研知识引擎） | Layer 1 稳定核心域 Domain Service 横向新增 KnowledgeEngineService | 仅 Layer 1 稳定核心域 | 零 |
+| 新增动态规划能力（如多轮对话式规划） | Layer 1 动态核心域 横向新增 DialoguePlanningPort 组 | 仅 Layer 1 动态核心域 | 零 |
 
 ---
 
@@ -271,14 +277,14 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 | 检查项 | 要求 | 验证方式 |
 |--------|------|---------|
-| ✅ 垂直层级数 = 3 | Layer 1 Adapter / Layer 2 Application / Layer 3 Core | 代码目录结构 |
+| ✅ 垂直层级数 = 3（核心角色簇） | Layer 3 Adapter / Layer 2 Application / Layer 1 Core | 代码目录结构 |
 | ✅ 硬边界数 = 3 | Adapter↔Core + Application↔Domain + Core内部域隔离 | Port Protocol 定义位置 |
 | ✅ Core内部横向分裂 | 稳定核心域 + 动态核心域 并列无垂直依赖 | Domain Service 组织方式 |
 | ✅ 稳定域唯一Port组 | 对外只有一个Facade Port组 | import 路径检查 |
 | ✅ 动态域四个Port组 | 规划/协作/映射/干预 | import 路径检查 |
-| ✅ Layer 1 零业务逻辑 | 仅协议转换 | 代码审查 |
+| ✅ Layer 3 零业务逻辑 | 仅协议转换 | 代码审查 |
 | ✅ Layer 2 零动态逻辑 | 仅静态编排 | 代码审查 |
-| ✅ 动态逻辑全部在Core内部 | 规划/协作/映射/干预全部在Layer 3动态域 | import 路径检查 |
+| ✅ 动态逻辑全部在 Core 内部 | 规划/协作/映射/干预全部在 Layer 1 动态域 | import 路径检查 |
 | ✅ Core零外部依赖 | 无任何上层import | import 静态分析 |
 | ✅ 干预不穿透稳定域 | InterventionPort 仅修改动态域计划 | 代码审查 + 测试用例 |
 
@@ -290,24 +296,24 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 | 现有位置 | 目标位置 | 说明 |
 |---------|---------|------|
-| `contracts/` | Layer 1 Adapter Port组 | contracts 作为入站Port组的协议定义层 |
-| `engine/agents/` | Layer 3 稳定核心域 Domain Service | AgentRegistry/Router 属于稳定域的引擎路由 |
-| `engine/agents/chatbot/graph.py` | Layer 3 稳定核心域 Domain Service（Agent实现） | ChatbotAgent 是 AgentEngine 稳定域的具体实现 |
-| `engine/agents/subagent/graph.py` | Layer 3 动态核心域 Port组实现 | SubAgent 的动态调度属于动态域协作能力 |
-| `engine/planning/` | Layer 3 动态核心域 Port组 | 动态规划逻辑集中在此 |
-| `apps/product_a/` | Layer 2 静态编排槽位 | ProductA_Facade 作为静态编排入口 |
-| `apps/product_b/` | Layer 2 静态编排槽位 | ProductB_Facade 独立演进 |
-| 基础设施层（postgres/llm） | Layer 1 出站Port组实现 | 通过 Port Protocol 被 Core 调用 |
+| `contracts/` | Layer 3 Adapter Port组 | contracts 作为入站 Port 组的协议定义层 |
+| `engine/agents/` | Layer 1 稳定核心域 Domain Service | AgentRegistry/Router 属于稳定域的引擎路由 |
+| `engine/agents/chatbot/graph.py` | Layer 1 稳定核心域 Domain Service（Agent实现） | ChatbotAgent 是 AgentEngine 稳定域的具体实现 |
+| `engine/agents/subagent/graph.py` | Layer 1 动态核心域 Port组实现 | SubAgent 的动态调度属于动态域协作能力 |
+| `engine/planning/` | Layer 1 动态核心域 Port组 | 动态规划逻辑集中在此 |
+| `apps/product_a/` | Layer 2 静态编排槽位（HTTP 远程消费） | ProductA 通过 HTTP 调 Layer 3 Engine API |
+| `apps/product_b/` | Layer 2 静态编排槽位（进程内直调） | ProductB Facade 独立演进 |
+| 基础设施层（postgres/llm） | Layer 3 出站Port组实现 | 通过 Port Protocol 被 Core 调用 |
 
 ### 11.2 渐进式迁移步骤
 
 | 步骤 | 内容 | 风险 |
 |------|------|------|
-| **Step 1** | 在Layer 3 Core内部识别并标记"稳定域Service"和"动态域Service" | 低（仅标记，不改代码） |
-| **Step 2** | 为稳定域创建唯一Port组Facade Protocol | 低（新增Protocol，旧Service不动） |
-| **Step 3** | 为动态域创建四个Port组Protocol | 低（新增Protocol，旧Service不动） |
-| **Step 4** | 迁移Layer 2 Application层，仅保留静态编排，移除动态逻辑 | 中（需修改调用路径） |
-| **Step 5** | 迁移Layer 1 Adapter层，确保所有Port组独立 | 低 |
+| **Step 1** | 在 Layer 1 Core 内部识别并标记"稳定域 Service"和"动态域 Service" | 低（仅标记，不改代码） |
+| **Step 2** | 为稳定域创建唯一 Port 组 Facade Protocol | 低（新增Protocol，旧Service不动） |
+| **Step 3** | 为动态域创建四个 Port 组 Protocol | 低（新增Protocol，旧Service不动） |
+| **Step 4** | 迁移 Layer 2 Application 层，仅保留静态编排，移除动态逻辑 | 中（需修改调用路径） |
+| **Step 5** | 迁移 Layer 3 Adapter 层，确保所有 Port 组独立 | 低 |
 | **Step 6** | 硬边界静态检查工具接入（如import linter） | 低 |
 | **Step 7** | 全量测试 + 场景验证 | 中 |
 
@@ -363,9 +369,9 @@ Layer 2 仅处理确定性业务组合，不包含任何动态规划逻辑。
 
 | 设计 | 实现 | 备注 |
 |------|------|------|
-| Layer 1 Adapter（FastAPI） | ✅ 权威入口统一为 `server/main.py::app`（163 paths, 90 schemas）；旧的 `adapters/fastapi_adapter.py` 已删除 | 消除重复冗余设计 |
+| Layer 3 Adapter（FastAPI） | ✅ 权威入口统一为 `server/main.py::app`（163 paths, 90 schemas）；旧的 `adapters/fastapi_adapter.py` 已删除 | 消除重复冗余设计 |
 | Layer 2 Application Facade | ✅ `application/engine_orchestrator.py` — 工厂方法（`get_core_facade_with_clock` / `get_default_governance` / `get_circuit_breaker_store`）替代直接 import 内部 Service | `orchestrator.py` 向后兼容层改为 `__getattr__` 延迟 re-export + DeprecationWarning |
-| Layer 3 Domain Core（stable + dynamic） | ✅ 双核心分裂：`domain/stable`（唯一 facade Port 组）+ `domain/dynamic`（4 组动态 Port） | — |
+| Layer 1 Domain Core（stable + dynamic） | ✅ 双核心分裂：`domain/stable`（唯一 facade Port 组）+ `domain/dynamic`（4 组动态 Port） | — |
 
 ### 4 组动态域 Port 细粒度方法（设计 → 实现扩展）
 

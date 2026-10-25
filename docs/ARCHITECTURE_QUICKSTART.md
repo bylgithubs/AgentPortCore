@@ -2,30 +2,43 @@
 
 ## 一句话定位
 
-三层六边形架构 + Core 内部双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
+三层六边形架构（三核心角色簇）+ Core 内部双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
+
+### 分层约定（从外到内边界对齐）
+
+| Layer | 角色 | 铁律违规范围 |
+|-------|------|-------------|
+| **4（最外）** | 产品消费层（可选） | 铁律不约束 |
+| **3（外围）** | Adapter 全侧（驱动+被驱动+契约+共享） | Rule 1-3：Adapter ↔ Core |
+| **2（中间）** | Application Facade（静态编排） | Rule 4-6：Application ↔ Domain |
+| **1（最内）** | Domain Core（双核心域，业务规则） | Rule 7-9：Core 内部 + Core ↔ Contracts |
 
 ---
 
-## 三层架构速记
+## 三层架构速记（三核心角色簇）
 
 ```
 ┌────────────────────────────────────────────┐
-│ Layer 1: Adapter (接口/协议/agents)        │  ← 硬边界 1-2：禁止 import domain.*.services
-│  只能通过 CoreFacadePort / DynamicPortBundle │
+│ Layer 3: Adapter (外围，技术实现)           │  ← Rule 1-3：禁止 import domain.*.services
+│  server/ agents/ interfaces/ infrastructure │
+│  contracts/ports.py  shared/*               │
 └────────────────────────┬───────────────────┘
-                         │
+                         │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐
-│ Layer 2: Application (编排用例)             │  ← 硬边界 3-5：禁止直连 stable/services 等
-│  只通过 Port 协议访问 Domain                │
+│ Layer 2: Application (中间，编排用例)       │  ← Rule 4-6：禁止直连 stable/services 等
+│  application/use_cases/  services/          │
+│  apps/product_b/facade.py (进程内槽位)      │
 └────────────────────────┬───────────────────┘
-                         │
+                         │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐
-│ Layer 3: Domain Core (双核心域)            │  ← 硬边界 6-9：内部硬隔离
+│ Layer 1: Domain Core (最内，双核心域)       │  ← Rule 7-9：内部硬隔离
 │ ┌─ stable/ ─────┐ ┌─ dynamic/ ─────────┐  │
 │ │ 6 Port 组     │ │ 4 Port 组 + Bundle │  │
 │ │ + CoreFacade  │ │ + LangGraph StateGraph│  │
 │ └───────────────┘ └────────────────────┘  │
 └────────────────────────────────────────────┘
+
+  （可选最外层）Layer 4：apps/product_a/ → HTTP → Layer 3 Engine API
 ```
 
 ## 快速上手
