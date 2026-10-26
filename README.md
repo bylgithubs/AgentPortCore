@@ -133,7 +133,6 @@ AgentPortCore/
 │       │   ├── dynamic/       #   动态核心域 — 4 Port 组 + Bundle
 │       │   │   ├── ports/port_groups.py    #   完整版 Protocol (含 PlanState)
 │       │   │   └── services/port_group_impl.py
-│       │   ├── services/      #   ⚠️ DEPRECATED — 2026-Q4 移除 (shim 层)
 │       │   ├── entities/      #   DagPlan / DagSession / Run / ContentBlock / AgentManifest
 │       │   ├── ports/         #   跨域 Port 协议
 │       │   └── value_objects/ #   ComplexityLevel / TokenBudget / ...
@@ -148,8 +147,15 @@ AgentPortCore/
 │       │   ├── knowledge/     #   RAG 全管道
 │       │   ├── llm_gateway/   #   多 Provider LLM 网关
 │       │   └── federation/    #   跨节点联邦
-│       ├── interfaces/        # Layer 3 适配器层驱动侧接口
+│       ├── interfaces/        # Layer 3 适配器层驱动侧接口 (CLI + MCP Client)
+│       ├── protocol/          # ⭐ Layer 3 协议暴露层 — AG-UI / A2A / MCP 三层协议栈（AAIF 治理）
+│       │   ├── mcp_server.py  #   MCP Server（Streamable HTTP / SSE / stdio）
+│       │   ├── mcp_stdio.py   #   MCP 本地嵌入式 stdio 传输
+│       │   ├── a2a.py         #   A2A Agent ↔ Agent Task 协议 + Agent Card
+│       │   ├── a2a_trace.py   #   A2A 分布式追踪上下文
+│       │   └── ag_ui.py       #   AG-UI Agent ↔ User 事件流（12 种事件映射）
 │       ├── server/            #   FastAPI Control Plane
+│       ├── startup/           #   启动编排（含 protocol.init_protocol_stack）
 │       ├── worker/            #   Data Plane Worker
 │       └── architecture_boundary_checker.py  # 架构铁律静态检查器
 ├── apps/                       # Layer 4 产品消费层（可选，最外）
@@ -195,6 +201,66 @@ exec_result = await bundle.planning.execute_plan(plan, context)
 | TokenGovernor | LLM / Knowledge / MCP 三类 Token 统一预算治理 |
 | UnifiedReconciler | Lease 过期 + Checkpoint 中断 + Ingest 卡壳 三类场景统一恢复 |
 | 架构铁律 | `architecture_boundary_checker.py` 静态扫描 + CI/CD + pre-commit 三重守护 |
+
+## 开放协议生态（Layer 3 protocol/）
+
+AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框架，以三层协议模型对外暴露能力。**所有协议默认启用**，通过 `.env` 开关控制：
+
+```
+┌─────────────────────────────────────────────────────┐
+│  AG-UI   Agent ↔ User    人机交互事件流（SSE）      │
+│  A2A     Agent ↔ Agent   多 Agent 协调 Task 协议    │
+│  MCP     Agent ↔ Tool    工具/数据暴露（3 种传输）   │
+└─────────────────────────────────────────────────────┘
+   内部统一：LangGraph StateGraph + Asyncio 调度 + PG
+```
+
+### MCP (Model Context Protocol)
+
+| 维度 | 实现 |
+|------|------|
+| 暴露能力 | `tools`（可执行函数，Agent 也可作为 tool 暴露）· `resources`（知识库/图谱/运行状态）· `prompts`（预定义提示模板 JSON Schema） |
+| 传输层 | **Streamable HTTP**（2026 RC，支持 LB round-robin）· SSE Server-Sent Events（传统模式）· stdio（本地嵌入式） |
+| AAIF 合规 | 工具权限审计 · JSON Schema 参数校验 · 租户隔离（注入 tenant_id 到 request context）· 速率限制（按租户/按工具维度） |
+| 配置开关 | `MCP_ENABLED=true`（默认） / `MCP_SERVER_TRANSPORT=streamable_http` / `MCP_AGENT_ADDRESSING_ENABLED=true` |
+| 代码入口 | `protocol/mcp_server.py` · `protocol/mcp_stdio.py` · `interfaces/mcp_client.py` |
+
+### A2A (Agent-to-Agent)
+
+| 维度 | 实现 |
+|------|------|
+| 核心模型 | `A2ATaskStatus` 6 态生命周期：`submitted → working → input-required → completed / failed / canceled` |
+| Agent Card | 内部 Agent 自动注册为 `A2AAgentSkill`，支持 `build_internal_agent_cards()` 批量构建 |
+| 分布式追踪 | `a2a_trace.py` 注入 trace context 跨节点传播 |
+| 配置开关 | `A2A_ENABLED=true`（默认） / `A2A_TRACE_CONTEXT_ENABLED=true` |
+| 代码入口 | `protocol/a2a.py` · `protocol/a2a_trace.py` · `domain/ports/a2a_task_repository.py` |
+
+### AG-UI (Agent-User Interaction)
+
+| 维度 | 实现 |
+|------|------|
+| 标准事件映射 | 12 种内部事件 → AG-UI 标准事件（见 `protocol/ag_ui.py:6-23` 映射表） |
+| 事件模型 | EventSourceMessage 格式（`event` + `data` + 可选 `id` + 可选 `retry`） |
+| 输出通道 | `agui_event_bus` Singleton — 统一事件归一化，Server-Sent Events 推送到前端 |
+| 配置开关 | `AGUI_ENABLED=true`（默认） |
+| 代码入口 | `protocol/ag_ui.py` |
+
+### Skills 技能市场
+
+| 维度 | 实现 |
+|------|------|
+| 核心能力 | `SkillRepositoryPort` — 技能注册 / 发现 / 版本管理 / 执行授权 |
+| Use Case | `application/use_cases/skill_market.py` — 技能检索 + 能力匹配 + 执行编排 |
+| 持久化 | PostgreSQL `skill_repository_adapter.py` |
+| 配置开关 | `SKILL_MARKET_ENABLED=true`（默认） |
+
+### 启动日志示例（协议栈自检）
+
+```
+INFO  MCP Server enabled: transport=streamable_http               # 3 tools, 2 resources, 1 prompts
+INFO  A2A Service enabled: 3 agent cards                          # 内建 Agent 自动注册
+INFO  AG-UI protocol layer enabled (standardizing event streams)  # 12 种事件归一化
+```
 
 ## 快速启动
 
@@ -315,7 +381,8 @@ uvicorn.run(..., reload_dirs=[_pkg_root])
 | ORM | SQLAlchemy 2.0 async |
 | 包管理 | uv workspace (后端) / pnpm workspace (前端) |
 | 可观测性 | OpenTelemetry / Prometheus |
-| 协议 | MCP / A2A |
+| 协议生态 | **MCP** (Model Context Protocol, Streamable HTTP/SSE/stdio) · **A2A** (Agent-to-Agent, Task 协议 + Agent Card) · **AG-UI** (Agent-User Interaction, 12 种事件流) · **Skills** (技能市场, Port + UseCase 全栈) · 全部经 **AAIF** 治理框架合规（权限审计 / 租户隔离 / 速率限制） |
+| 联邦 | FederationRouter P2P 跨节点远程调用（可选，默认关闭） |
 | 质量 | pytest 9 / pytest-asyncio / ruff / basedpyright |
 ## 文档导航
 
@@ -323,5 +390,5 @@ uvicorn.run(..., reload_dirs=[_pkg_root])
 |------|------|---------|
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 4 种代码示例 + Port 速查表 + 9 铁律 Checklist | 新开发者 / 快速上手 |
 | [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |
-| [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
+| [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](notes/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
 | [frontend/packages/shared-lib/src/types/ports.ts](frontend/packages/shared-lib/src/types/ports.ts) | Port 协议 TypeScript 类型定义（1:1 映射 contracts） | 前端开发者 |
