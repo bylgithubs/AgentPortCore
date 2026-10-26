@@ -116,11 +116,7 @@ async def agent_market_match(req: AgentMatchRequest):
 
 import contextlib
 
-from agentportcore.engine.domain.dynamic import (
-    EvaluationSuite,
-    HumanReviewQueue,
-    get_dynamic_bundle,
-)
+from agentportcore.engine.domain.dynamic import EvaluationSuite, HumanReviewQueue, get_dynamic_bundle
 
 _eval_suites: dict[str, EvaluationSuite] = {}
 _review_queue = HumanReviewQueue()

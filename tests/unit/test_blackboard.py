@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentportcore.engine.domain.dynamic import ExecutionBlackboard
+from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 
 RUN_ID = "test-run-1"
 

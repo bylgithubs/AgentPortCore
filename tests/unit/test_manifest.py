@@ -1,5 +1,5 @@
 import pytest
-from agentportcore.engine.domain.stable import ManifestComputer
+from agentportcore.engine.domain.stable.services.manifest import ManifestComputer
 
 
 @pytest.fixture

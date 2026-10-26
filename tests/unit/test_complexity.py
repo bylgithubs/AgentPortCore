@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agentportcore.engine.domain.dynamic import ComplexityEstimator
+from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
 
 
 class TestComplexityEstimator:

@@ -1,9 +1,6 @@
 import pytest
-from agentportcore.engine.domain.dynamic import (
-    BoundedCollaborationConfig,
-    BoundedCollaborationOrchestrator,
-    CollaborationState,
-)
+from agentportcore.engine.domain.dynamic import BoundedCollaborationConfig, CollaborationState
+from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
 
 
 class TestCollaborationStateMachine:

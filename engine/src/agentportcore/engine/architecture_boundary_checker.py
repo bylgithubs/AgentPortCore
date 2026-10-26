@@ -67,7 +67,13 @@ ALLOWED_ADAPTER_STABLE_REEXPORTS = {
     "get_default_governance",
     "CoreFacade",
     "set_logger",
-    # 单例 / 枚举 — Adapter 层合法使用
+    "CoreFacadePort",
+    "ConsistencyPort", "DataModelPort", "EngineServicePort",
+    "PermissionPort", "QuotaPort",
+    "AAIFGovernanceDefault",
+    "AgentMarketCandidate",
+    "Fingerprint",
+    "PARAM_THRESHOLD_RULES",
     "governance",
     "RiskLevel",
     "RiskAssessment",
@@ -75,21 +81,21 @@ ALLOWED_ADAPTER_STABLE_REEXPORTS = {
     "Verdict",
     "run_verifier",
     "agent_market",
+    "tenant_resolver",
 }
 
 ALLOWED_ADAPTER_DYNAMIC_REEXPORTS = {
-    # Port 协议
     "CollaborationPort", "InterventionPort", "PlanningPort", "SemanticPort",
     "CollaborationPortImpl", "InterventionPortImpl", "PlanningPortImpl", "SemanticPortImpl",
     "DynamicPortBundle",
-    # 工厂函数
     "get_dynamic_bundle", "get_circuit_breaker_store",
-    # 数据容器 / DTO / Enum — Adapter 层构造请求/响应需要
-    "EvaluationSuite", "HumanReviewQueue", "BuildPlanInput", "CollaborationState",
-    "ComplexityLevel", "ComplexityAssessment", "BoundedCollaborationConfig",
-    "BoundedCollaborationResult", "BoundedCollaborator", "BlackboardEntry",
-    "CircuitBreakerStateStore", "EngineEndpoint", "ExecutionBlackboard",
-    "execution_blackboard",
+    "EvaluationSuite", "HumanReviewQueue",
+    "BlackboardEntry", "execution_blackboard",
+    "CircuitBreakerStateStore",
+    "BuildPlanInput", "CollaborationState",
+    "ComplexityLevel", "ComplexityAssessment",
+    "BoundedCollaborationConfig", "BoundedCollaborationResult", "BoundedCollaborator",
+    "EngineEndpoint",
 }
 
 ALLOWED_APP_DYNAMIC_REEXPORTS = {
@@ -104,6 +110,7 @@ ALLOWED_APP_DYNAMIC_REEXPORTS = {
 
 ALLOWED_APP_STABLE_REEXPORTS = {
     "CoreFacade",
+    "CoreFacadePort",
     "get_core_facade",
     "get_core_facade_with_clock",
     "get_default_governance",
@@ -112,7 +119,6 @@ ALLOWED_APP_STABLE_REEXPORTS = {
     "ConsistencyPort",
     "DataModelPort",
     "EngineServicePort",
-    "ToolRiskPort",
 }
 
 ALLOWED_APP_DOMAIN_TOP = (

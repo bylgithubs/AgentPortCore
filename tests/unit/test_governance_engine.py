@@ -1,12 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from agentportcore.engine.domain.stable import (
-    PARAM_THRESHOLD_RULES,
-    GovernanceEngine,
-    RiskLevel,
-    governance,
-)
+from agentportcore.engine.domain.stable import PARAM_THRESHOLD_RULES, RiskLevel
+from agentportcore.engine.domain.stable.services.governance import GovernanceEngine, governance
 
 
 @pytest.fixture(autouse=True)

@@ -22,12 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agentportcore.engine.domain.dynamic import DynamicPortBundle, get_circuit_breaker_store, get_dynamic_bundle
-from agentportcore.engine.domain.stable import (
-    CoreFacade,
-    get_core_facade,
-    get_core_facade_with_clock,
-    get_default_governance,
-)
+from agentportcore.engine.domain.stable import CoreFacade, get_core_facade, get_core_facade_with_clock, get_default_governance
 
 
 @dataclass

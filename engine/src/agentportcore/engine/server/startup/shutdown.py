@@ -5,7 +5,7 @@ from loguru import logger
 
 async def shutdown_all() -> None:
     try:
-        from agentportcore.engine.domain.stable import agent_market
+        from agentportcore.engine.domain.stable.services.agent_market import agent_market
 
         await agent_market.shutdown()
     except ImportError:

@@ -16,28 +16,8 @@ import inspect
 from typing import Protocol, get_type_hints
 
 import pytest
-from agentportcore.engine.domain.dynamic import (
-    CollaborationPort,
-    CollaborationPortImpl,
-    DynamicPortBundle,
-    InterventionPort,
-    InterventionPortImpl,
-    PlanningPort,
-    PlanningPortImpl,
-    SemanticPort,
-    SemanticPortImpl,
-    get_dynamic_bundle,
-)
-from agentportcore.engine.domain.stable import (
-    ConsistencyPort,
-    CoreFacade,
-    CoreFacadePort,
-    DataModelPort,
-    EngineServicePort,
-    PermissionPort,
-    QuotaPort,
-    get_core_facade,
-)
+from agentportcore.engine.domain.dynamic import CollaborationPort, CollaborationPortImpl, DynamicPortBundle, InterventionPort, InterventionPortImpl, PlanningPort, PlanningPortImpl, SemanticPort, SemanticPortImpl, get_dynamic_bundle
+from agentportcore.engine.domain.stable import ConsistencyPort, CoreFacade, CoreFacadePort, DataModelPort, EngineServicePort, PermissionPort, QuotaPort, get_core_facade
 
 STABLE_PORT_IMPL_MAP: list[tuple[object, type[Protocol], str]] = [
     (get_core_facade().permission, PermissionPort, "CoreFacade.permission"),

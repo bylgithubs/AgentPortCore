@@ -1,5 +1,5 @@
 import pytest
-from agentportcore.engine.domain.stable import UnifiedReconciler
+from agentportcore.engine.domain.stable.services.unified_reconciler import UnifiedReconciler
 
 
 class _FakeRunRepo:

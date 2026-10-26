@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from agentportcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel, DagPlanBuilder
+from agentportcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel
+from agentportcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
 
 
 class TestDagPlanBuilder:

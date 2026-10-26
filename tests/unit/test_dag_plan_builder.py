@@ -1,4 +1,5 @@
-from agentportcore.engine.domain.dynamic import BuildPlanInput, DagPlanBuilder
+from agentportcore.engine.domain.dynamic import BuildPlanInput
+from agentportcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 

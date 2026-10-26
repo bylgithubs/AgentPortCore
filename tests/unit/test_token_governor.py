@@ -1,5 +1,6 @@
 import pytest
-from agentportcore.engine.domain.stable import TokenBudget, TokenGovernor
+from agentportcore.engine.domain.stable import TokenBudget
+from agentportcore.engine.domain.stable.services.token_governor import TokenGovernor
 
 
 @pytest.fixture

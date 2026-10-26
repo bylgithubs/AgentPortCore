@@ -1,5 +1,5 @@
 import pytest
-from agentportcore.engine.domain.dynamic import ComplexityEstimator
+from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
 

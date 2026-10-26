@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from agentportcore.engine.domain.dynamic import execution_blackboard
+from agentportcore.engine.domain.dynamic.services.blackboard import execution_blackboard
 from loguru import logger
 
 
