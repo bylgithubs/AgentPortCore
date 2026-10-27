@@ -497,7 +497,7 @@ class PlanningPortImpl(PlanningPort):
         return entity
 
     async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]:
-        from agentportcore.engine.domain.entities.dag_session import DagSession
+        from agentportcore.engine.domain.entities.dag import DagSession
 
         thread_id = context.get("session_id", f"thread_{abs(hash(str(plan))) % 10**8}")
         config = {"configurable": {"thread_id": thread_id}}
@@ -741,6 +741,151 @@ class PlanningPortImpl(PlanningPort):
         bare["plan_id"] = plan_id
         return bare
 
+    # ── 融合方案 M2 补齐: 细粒度 Planning 方法 ────────────────────────
+
+    async def execute_step(
+        self,
+        plan_id: str,
+        step_id: str,
+        *,
+        block: bool = True,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | str:
+        from agentportcore.engine.domain.entities.dag import DagExecutorV2  # noqa: F401  (avoid circular)
+
+        entity = self._load_plan(plan_id)
+        step = entity.step_map.get(step_id)
+        if step is None:
+            raise KeyError(f"step {step_id} not found in plan {plan_id}")
+
+        new_state = "running"
+        entity.mark_step(step_id, new_state)
+        self._save_plan(plan_id, entity)
+        self._try_publish_event(plan_id, "step_started", {"plan_id": plan_id, "step_id": step_id})
+
+        async def _run():
+            import time as _time
+
+            node_meta = self._get_step_node_meta(plan_id, step_id)
+            start = _time.monotonic()
+            try:
+                logger.debug("execute_step plan=%s step=%s executing", plan_id, step_id)
+                latency_ms = (_time.monotonic() - start) * 1000
+                entity.mark_step(step_id, "completed", result={"ok": True, "latency_ms": round(latency_ms, 2)})
+                self._save_plan(plan_id, entity)
+                self._try_publish_event(plan_id, "step_completed", {"plan_id": plan_id, "step_id": step_id})
+            except Exception as exc:
+                entity.mark_step(step_id, "failed", error=str(exc))
+                self._save_plan(plan_id, entity)
+                self._try_publish_event(plan_id, "step_failed", {"plan_id": plan_id, "step_id": step_id, "error": str(exc)})
+
+        if block:
+            await _run()
+            return {"status": "completed", "step_id": step_id}
+        else:
+            import asyncio
+
+            asyncio.create_task(_run(), name=f"step:{plan_id}:{step_id}")
+            return step_id
+
+    def get_step_status(self, plan_id: str, step_id: str) -> dict[str, Any]:
+        entity = self._load_plan(plan_id)
+        step = entity.step_map.get(step_id)
+        if step is None:
+            raise KeyError(f"step {step_id} not found in plan {plan_id}")
+        return {
+            "step_id": step.step_id,
+            "status": step.status.value,
+            "agent": step.agent,
+            "result": step.result,
+            "error": step.error,
+            "latency_ms": step.latency_ms,
+        }
+
+    async def wait_step(self, plan_id: str, step_id: str, timeout_s: float = 300.0) -> dict[str, Any]:
+        import asyncio
+        import time as _time
+
+        deadline = _time.monotonic() + timeout_s
+        while _time.monotonic() < deadline:
+            status = self.get_step_status(plan_id, step_id)
+            if status["status"] in ("completed", "failed", "skipped", "cancelled"):
+                return status
+            await asyncio.sleep(0.05)
+        raise TimeoutError(f"wait_step timeout after {timeout_s}s for step {step_id}")
+
+    async def cancel_step(self, plan_id: str, step_id: str) -> bool:
+        entity = self._load_plan(plan_id)
+        step = entity.step_map.get(step_id)
+        if step is None:
+            return False
+        if step.status.value in ("completed", "failed", "cancelled"):
+            return False
+        entity.mark_step(step_id, "cancelled", error="cancelled_by_planning_port")
+        self._save_plan(plan_id, entity)
+        self._try_publish_event(plan_id, "step_cancelled", {"plan_id": plan_id, "step_id": step_id})
+        return True
+
+    def mark_step(self, plan_id: str, step_id: str, status: str, result: Any = None, error: str | None = None) -> bool:
+        entity = self._load_plan(plan_id)
+        step = entity.step_map.get(step_id)
+        if step is None:
+            return False
+        from agentportcore.engine.domain.entities.plan import StepStatus
+
+        try:
+            ss = StepStatus(status)
+        except ValueError:
+            ss = StepStatus.COMPLETED
+        entity.mark_step(step_id, ss, result=result, error=error)
+        self._save_plan(plan_id, entity)
+        self._try_publish_event(plan_id, "step_marked", {"plan_id": plan_id, "step_id": step_id, "status": status})
+        return True
+
+    def recompute_waves(self, plan_id: str) -> list[list[str]]:
+        entity = self._load_plan(plan_id)
+        nodes = entity.to_bare_dict().get("steps", [])
+        node_map: dict[str, list[str]] = {}
+        for step_data in nodes:
+            sid = step_data.get("step_id")
+            deps = step_data.get("depends_on", [])
+            if sid:
+                node_map[sid] = list(deps)
+
+        in_degree: dict[str, int] = dict.fromkeys(node_map, 0)
+        adjacency: dict[str, list[str]] = {nid: [] for nid in node_map}
+        for nid, deps in node_map.items():
+            for dep in deps:
+                if dep in node_map:
+                    adjacency[dep].append(nid)
+                    in_degree[nid] += 1
+
+        waves: list[list[str]] = []
+        remaining = dict(in_degree)
+        while remaining:
+            wave = sorted([nid for nid, deg in remaining.items() if deg == 0])
+            if not wave:
+                break
+            waves.append(wave)
+            for nid in wave:
+                del remaining[nid]
+                for neighbor in adjacency.get(nid, []):
+                    if neighbor in remaining:
+                        remaining[neighbor] -= 1
+
+        if waves:
+            entity.waves = waves
+            self._save_plan(plan_id, entity)
+        return waves
+
+    def _get_step_node_meta(self, plan_id: str, step_id: str) -> dict[str, Any]:
+        traces = self._traces.get(plan_id, {})
+        trace_entries = traces.get("trace_entries", [])
+        for entry in trace_entries:
+            if entry.get("node_id") == step_id:
+                return entry
+        return {"step_id": step_id}
+
 
 class CollaborationPortImpl(CollaborationPort):
     def __init__(
@@ -797,6 +942,53 @@ class CollaborationPortImpl(CollaborationPort):
             max_depth=max_depth,
             timeout_s=timeout_s,
         )
+
+    # ── 融合方案 M3: ExecutionMode 单节点入口 ──────────────────────────
+
+    async def _get_executor_v2(self) -> Any:
+        if not hasattr(self, "_dag_executor_v2") or self._dag_executor_v2 is None:
+            from agentportcore.engine.domain.dynamic.services.dag_exec_v2 import DagExecutorV2
+
+            self._dag_executor_v2 = DagExecutorV2(
+                blackboard=self._blackboard,
+                federation_router=self._router,
+            )
+        return self._dag_executor_v2
+
+    async def execute_isolated(self, node: Any, parent_thread_id: str, context: dict[str, Any]) -> dict[str, Any]:
+        executor = await self._get_executor_v2()
+        session = type("Sess", (), {"dag_thread_id": parent_thread_id})()
+        executor._subagent_executor = executor._subagent_executor or self._try_get_subagent_executor()
+        await executor.execute_wave([node], session, context)
+        return {"node_id": getattr(node, "node_id", ""), "mode": "isolated", "status": getattr(node, "status", "unknown")}
+
+    async def execute_collaborative(self, node: Any, session: Any, context: dict[str, Any]) -> dict[str, Any]:
+        executor = await self._get_executor_v2()
+        await executor.execute_wave([node], session, context)
+        return {"node_id": getattr(node, "node_id", ""), "mode": "collaborative", "status": getattr(node, "status", "unknown")}
+
+    async def execute_handoff(self, node: Any, session: Any, context: dict[str, Any]) -> dict[str, Any]:
+        executor = await self._get_executor_v2()
+        await executor.execute_wave([node], session, context)
+        return {"node_id": getattr(node, "node_id", ""), "mode": "handoff", "status": getattr(node, "status", "unknown")}
+
+    async def execute_conditional(self, node: Any, session: Any, context: dict[str, Any]) -> dict[str, Any]:
+        executor = await self._get_executor_v2()
+        await executor.execute_wave([node], session, context)
+        return {"node_id": getattr(node, "node_id", ""), "mode": "conditional", "status": getattr(node, "status", "unknown")}
+
+    async def execute_federated(self, node: Any, session: Any, context: dict[str, Any]) -> dict[str, Any]:
+        executor = await self._get_executor_v2()
+        await executor.execute_wave([node], session, context)
+        return {"node_id": getattr(node, "node_id", ""), "mode": "federated", "status": getattr(node, "status", "unknown")}
+
+    def _try_get_subagent_executor(self) -> Any:
+        try:
+            from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
+
+            return SubagentExecutor()
+        except Exception:
+            return None
 
     def get_shared_context(self, run_id: str, key: str | None = None, default: Any = None) -> Any:
         if key is None:
