@@ -111,3 +111,40 @@ class FederatedExecuteResponse(BaseModel):
     agent_slug: str
     executed_by: str = "local_fallback"
     error: str | None = None
+
+class ExecutionTreeNode(BaseModel):
+    run_id: str
+    run_type: str | None = None
+    status: str | None = None
+    agent_slug: str | None = None
+    children: list["ExecutionTreeNode"] = Field(default_factory=list)
+
+
+class ExecutionTreeResponse(BaseModel):
+    run_id: str
+    run_type: str | None = None
+    status: str | None = None
+    agent_slug: str | None = None
+    children: list[ExecutionTreeNode] = Field(default_factory=list)
+    subagent_threads: list[str] = Field(default_factory=list)
+    parent_run_id: str | None = None
+    replan_round: int = 0
+    dag_nodes: dict[str, Any] = Field(default_factory=dict)
+    depth_limit: int = 5
+    pg_fallback: str | None = None
+
+
+class WaveProgressResponse(BaseModel):
+    run_id: str
+    total_nodes: int = 0
+    completed_count: int = 0
+    failed_count: int = 0
+    running_count: int = 0
+    pending_count: int = 0
+    total_waves: int = 0
+    current_wave: int = 0
+    progress_pct: float = 0.0
+    completed_nodes: list[str] = Field(default_factory=list)
+    failed_nodes: list[str] = Field(default_factory=list)
+    running_nodes: list[str] = Field(default_factory=list)
+    pending_nodes: list[str] = Field(default_factory=list)

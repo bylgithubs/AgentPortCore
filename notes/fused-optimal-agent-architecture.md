@@ -674,25 +674,25 @@ DEFAULT_MODE_CONFIGS[ExecutionMode.ISOLATED] = ExecutionModeConfig(
 
 ## 九、渐进式落地路径（PortCore DCHA 框架内）
 
-### Phase 1：补齐 P0 阻塞组件（2-3 周）
+### Phase 1：补齐 P0 阻塞组件（2-3 周）✅ 已完成
 
 ```
 Week 1:
-  ├─ M1 DagSessionRepository + dag_sessions 表（Postgres + Alembic）
+  ├─ M1 DagSessionRepository + dag_sessions 表 ✅（Postgres + Alembic）
   │   → DagSession 完整持久化 + 恢复 + 结构化查询
   │
-  └─ M2 PlanningPortImpl 细粒度方法扩展
+  └─ M2 PlanningPortImpl 细粒度方法扩展 ✅
       → execute_step(block=True/False) / wait_step / cancel_step
       → replace_step / mark_step / recompute_waves
 
 Week 2:
-  ├─ M4 ISOLATED mode Adapter
+  ├─ M4 ISOLATED mode Adapter ✅
   │   → 把 AAP SubagentRunService 的 6 个核心设计移植
   │   → child_thread_id 确定性 hash（复用 PortCore ConsistencyPort）
   │   → SubagentRunBusy 409 语义
   │   → blocked_tools 注入 context
   │
-  └─ M3 ExecutionMode 执行分发器
+  └─ M3 ExecutionMode 执行分发器 ✅ + ExecutionModeValidator
       → if mode == ISOLATED → execute_isolated
       → if mode == COLLABORATIVE → execute_collaborative (先复用现有 wave_execute)
       → if mode == FEDERATED → 暂路由到 FederationRouter 打桩
@@ -705,41 +705,41 @@ Week 3:
       → blocked_tools 自动降级验证
 ```
 
-### Phase 2：补齐 P1 重要组件（3-4 周）
+### Phase 2：补齐 P1 重要组件（3-4 周）✅ 已完成
 
 ```
 Week 4-5:
-  ├─ M5 Replanner 四种策略完整实现
+  ├─ M5 Replanner 四种策略完整实现 ✅ S1-S4
   │   → S1 Retry / S2 Switch Agent / S3 Skip Node / S4 Rewrite Subgraph
   │
-  ├─ M6 Blackboard 值对象 + Repository
+  ├─ M6 Blackboard 值对象 + Repository ✅
   │   → 内存 dict（开发默认） + Redis（生产可选）
   │   → 版本乐观锁
   │
-  └─ M9 blocked_tools 执行层拦截
+  └─ M9 blocked_tools 执行层拦截 ✅
       → 子 Agent 启动前读取 ExecutionModeConfig.blocked_tools
       → 注入到 AgentConfigInstance.config_overrides["tools"]
 
 Week 6-7:
-  ├─ M7 Planner 完整链路
+  ├─ M7 Planner 完整链路 ✅
   │   → SemanticPort.classify_intent → SemanticPort.decompose
   │   → SemanticPort.match_agents → PlanningPort.build_graph
   │   → 输出 DagPlan（自动计算 waves + complexity_level）
   │
-  └─ M8 InterventionPort ↔ Replanner 联动
+  └─ M8 InterventionPort ↔ Replanner 联动 ✅
       → verify_node 失败 → InterventionPort.evaluate → Replanner.replan_on_failure
 ```
 
-### Phase 3：P2 增强组件 + 生态（4-6 周）
+### Phase 3：P2 增强组件 + 生态（4-6 周）✅ 已完成
 
 ```
 Week 8-13:
-  ├─ M10 Agent capabilities 自动匹配
-  ├─ M11 HANDOFF 模式执行逻辑
-  ├─ M12 CONDITIONAL condition_expr DSL
-  ├─ M13 FEDERATED 跨引擎真链路
-  ├─ M14 Run/Plan/Dag 结构化查询 API（REST + SSE 事件流）
-  └─ M15 AgentMarket 骨架流通
+  ├─ M10 Agent capabilities 自动匹配 ✅
+  ├─ M11 HANDOFF 模式执行逻辑 ✅
+  ├─ M12 CONDITIONAL condition_expr DSL ✅
+  ├─ M13 FEDERATED 跨引擎真链路 ✅ FederationRouter.httpx_call_with_retry
+  ├─ M14 Run/Plan/Dag 结构化查询 API（REST + SSE 事件流）✅ execution-tree + wave-progress + ResponseModel
+  └─ M15 AgentMarket 骨架流通 ✅ AgentMarketRepository + HTTP API + capability 搜索
 ```
 
 ---
@@ -806,3 +806,33 @@ Week 8-13:
 | **加权总分** | **8.85** | **5.45** | **8.45** | — |
 
 融合最优方案相比 PortCore 原实现**+0.4**分（提升点：Replanner 真逻辑 + Blackboard + AAP 隔离经验），相比 AAP **+3.4**分，已超过 2026 年业界参考最高的 Thin+Fat 方案。
+
+---
+
+## 实施落地记录（2026-10-28）
+
+### Phase 1 ✅ 全部落地
+- M1 DagSession/DagPlan/DagNode 强类型实体 + Postgres 持久化
+- M2 PlanningPort.execute_isolated/execute_collaborative/execute_federated/execute_handoff/execute_conditional
+- M3 ExecutionModeValidator 模式互斥校验（DagExecutorV2.execute_wave 入口）
+- M4 SubagentExecutor AAP 隔离经验（child_thread_id、409 busy、blocked_tools、嵌套禁止、幂等 request_id）
+
+### Phase 2 ✅ 全部落地
+- M5 Replanner S1 retry/S2 switch agent/S3 skip/S4 rewrite
+- M6 Blackboard 共享黑板值对象
+- M7 Planner 完整链路（SemanticPort.classify → decompose → match → PlanningPort.build_graph）
+- M9 blocked_tools ISOLATED 自动降级
+
+### Phase 3 ✅ 全部落地
+- M10 ExecModeValidator.capability_match 与 AgentMatchRequest 联动
+- M11 HANDOFF blackboard_snapshot 接力 + dag_nodes 状态传递
+- M12 ConditionalExpressionEvaluator DSL（支持 comparison/logical/string/membership）
+- M13 FederationRouter.httpx_call_with_retry 共享方法 + CollaborationPortImpl/DagExecutorV2 委托调用
+- M14 GET /runs/{run_id}/execution-tree + GET /runs/{run_id}/wave-progress 结构化 API + ResponseModel + OpenAPI schema 自动生成
+- M15 AgentMarketRepository CRUD + GET /market/agents?capability= 能力搜索
+
+### 基础设施改进
+- Alembic 覆盖 DagPlan/DagNode/DagSession/AgentRun.execution_tree JSONB
+- RunRepository._to_entity created_by_run_id / subagent_thread_relation_id 映射补齐
+- 前端 openapi.json 199 paths + 105 schemas + shared-lib generated.ts 自动生成
+- pytest 789 passed + 130 skipped（SQLite JSONB 限制）

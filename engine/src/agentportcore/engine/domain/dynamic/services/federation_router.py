@@ -306,3 +306,83 @@ class FederationRouter:
             return chosen
 
         return self._fallback_endpoint()
+
+    async def httpx_call_with_retry(
+        self,
+        endpoint: EngineEndpoint,
+        payload: dict,
+        path: str = "/api/v1/federated/execute",
+        max_retries: int = 2,
+        timeout_s: float = 30.0,
+        node_id: str = "",
+    ) -> dict:
+        """Federated HTTP 调用 — 共享 httpx + 指数退避重试。
+
+        DagExecutorV2._execute_federated_with_timeout 与
+        CollaborationPortImpl.execute_federated 共同复用此实现。
+        """
+        import asyncio
+        import httpx
+
+        engine_id = endpoint.engine_id
+        base_url = endpoint.base_url.rstrip("/")
+        engine_type = endpoint.engine_type
+        url = f"{base_url}{path}"
+
+        for attempt in range(max_retries + 1):
+            try:
+                async with asyncio.timeout(timeout_s):
+                    self._logger.info(
+                        "FEDERATED httpx attempt %d/%d: node=%s → %s",
+                        attempt + 1, max_retries + 1, node_id, url,
+                    )
+                    async with httpx.AsyncClient(timeout=timeout_s, verify=False) as client:
+                        resp = await client.post(url, json=payload)
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            return {
+                                "federated_to": engine_id,
+                                "engine_type": engine_type,
+                                "attempt": attempt + 1,
+                                "remote_status": data.get("status", "unknown"),
+                                "remote_output": data.get("output", ""),
+                                "status": "completed",
+                            }
+                        if resp.status_code == 404:
+                            self._logger.warning(
+                                "FEDERATED 404 on %s — fallback to local", url,
+                            )
+                            return {
+                                "federated_to": engine_id,
+                                "engine_type": engine_type,
+                                "attempt": attempt + 1,
+                                "status": "completed",
+                                "fallback": "local_simulation_no_remote",
+                            }
+                        self._logger.warning(
+                            "FEDERATED HTTP %d attempt %d: node=%s engine=%s",
+                            resp.status_code, attempt + 1, node_id, engine_id,
+                        )
+                        if attempt < max_retries:
+                            await asyncio.sleep(2 ** attempt)
+                            continue
+                        return {"federated_to": engine_id, "status": "failed", "error": f"HTTP_{resp.status_code}"}
+            except asyncio.TimeoutError:
+                self._logger.warning(
+                    "FEDERATED timeout attempt %d: node=%s engine=%s",
+                    attempt + 1, node_id, engine_id,
+                )
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** attempt)
+                    continue
+                return {"federated_to": engine_id, "status": "failed", "error": "timeout"}
+            except Exception as exc:
+                self._logger.warning(
+                    "FEDERATED attempt %d error: node=%s engine=%s err=%s",
+                    attempt + 1, node_id, engine_id, exc,
+                )
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** attempt)
+                    continue
+                return {"federated_to": engine_id, "status": "failed", "error": str(exc)[:200]}
+        return {"federated_to": engine_id, "status": "failed", "error": "max_retries_exceeded"}

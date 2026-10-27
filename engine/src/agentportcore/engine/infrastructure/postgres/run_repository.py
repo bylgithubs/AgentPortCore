@@ -179,6 +179,8 @@ class PostgresRunRepository(RunRepositoryPort):
                 manifest=getattr(model, "manifest", None) or {},
                 manifest_fingerprint=getattr(model, "manifest_fingerprint", None) or "",
                 execution_history=getattr(model, "execution_history", None) or [],
+                created_by_run_id=getattr(model, "created_by_run_id", None),
+                subagent_thread_relation_id=getattr(model, "parent_thread_id", None),
                 created_at=getattr(model, "created_at", None),
                 started_at=getattr(model, "started_at", None),
                 completed_at=getattr(model, "finished_at", None),

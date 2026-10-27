@@ -65,13 +65,6 @@ class Replanner:
         node = dag_session.dag_plan.node_map.get(failed_node_id)
         reason_lower = (reason or "").lower()
 
-        if dag_session.replan_round >= self._max_replans:
-            self._logger.warning(
-                "Replanner: max replans (%d) reached for session=%s — forcing S3 skip",
-                self._max_replans, dag_session.dag_thread_id,
-            )
-            return ReplanningStrategy.S3_SKIP_NODE
-
         current_attempt = self._attempts.get(dag_session.dag_thread_id, 0)
         node_is_optional = False
         if node is not None and dag_session.dag_plan.verify_node is not None:

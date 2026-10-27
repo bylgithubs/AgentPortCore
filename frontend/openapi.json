@@ -1754,6 +1754,104 @@
         }
       }
     },
+    "/v1/runs/{run_id}/execution-tree": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Get Execution Tree",
+        "description": "Run 执行树追溯 — 父 Run → 子 Run 链 + subagent 线程关联.\n\n查询优先级:\n1. agent_runs 表 execution_tree JSONB （Postgres 有数据时）\n2. DagSessionAdapter 内存态 fallback （开发模式无 Postgres）",
+        "operationId": "get_execution_tree_v1_runs__run_id__execution_tree_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 5,
+              "title": "Depth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionTreeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/wave-progress": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Get Wave Progress",
+        "description": "DAG 当前 wave 进度 — 已完成/进行中/待执行节点.\n\n数据源: agent_runs.execution_tree.dag_nodes + plan_data.waves",
+        "operationId": "get_wave_progress_v1_runs__run_id__wave_progress_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaveProgressResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runs/{run_id}/steps": {
       "get": {
         "tags": [
@@ -9313,12 +9411,40 @@
         ],
         "summary": "Agent Market List",
         "operationId": "agent_market_list_v1_market_agents_get",
+        "parameters": [
+          {
+            "name": "capability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Capability"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -10071,6 +10197,194 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{thread_id}": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Dag Session",
+        "operationId": "get_dag_session_v1_dag_sessions__thread_id__get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dag Session V1 Dag Sessions  Thread Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{thread_id}/nodes": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Dag Session Nodes",
+        "operationId": "get_dag_session_nodes_v1_dag_sessions__thread_id__nodes_get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dag Session Nodes V1 Dag Sessions  Thread Id  Nodes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{thread_id}/intervene": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Intervene Dag Session",
+        "operationId": "intervene_dag_session_v1_dag_sessions__thread_id__intervene_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "body",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "title": "Body"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Intervene Dag Session V1 Dag Sessions  Thread Id  Intervene Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/federated/execute": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Federated Execute",
+        "description": "Federated cross-engine execute endpoint.\n\nReceives requests from other Federation engines, ranks via FederationRouter,\nforwards with httpx, falls back to local AgentExecutor.\nmax_hop_count=3 prevents infinite Federation recursion.",
+        "operationId": "federated_execute_v1_federated_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Req"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Federated Execute V1 Federated Execute Post"
+                }
               }
             }
           },
@@ -11308,6 +11622,156 @@
           "session_id"
         ],
         "title": "ExecutionTraceResponse"
+      },
+      "ExecutionTreeNode": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTreeNode"
+            },
+            "type": "array",
+            "title": "Children"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "ExecutionTreeNode"
+      },
+      "ExecutionTreeResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTreeNode"
+            },
+            "type": "array",
+            "title": "Children"
+          },
+          "subagent_threads": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subagent Threads"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replan_round": {
+            "type": "integer",
+            "title": "Replan Round",
+            "default": 0
+          },
+          "dag_nodes": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Dag Nodes"
+          },
+          "depth_limit": {
+            "type": "integer",
+            "title": "Depth Limit",
+            "default": 5
+          },
+          "pg_fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pg Fallback"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "ExecutionTreeResponse"
       },
       "FlowCreateRequest": {
         "properties": {
@@ -14651,6 +15115,87 @@
           "user_id"
         ],
         "title": "VisibleListRequest"
+      },
+      "WaveProgressResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "title": "Total Nodes",
+            "default": 0
+          },
+          "completed_count": {
+            "type": "integer",
+            "title": "Completed Count",
+            "default": 0
+          },
+          "failed_count": {
+            "type": "integer",
+            "title": "Failed Count",
+            "default": 0
+          },
+          "running_count": {
+            "type": "integer",
+            "title": "Running Count",
+            "default": 0
+          },
+          "pending_count": {
+            "type": "integer",
+            "title": "Pending Count",
+            "default": 0
+          },
+          "total_waves": {
+            "type": "integer",
+            "title": "Total Waves",
+            "default": 0
+          },
+          "current_wave": {
+            "type": "integer",
+            "title": "Current Wave",
+            "default": 0
+          },
+          "progress_pct": {
+            "type": "number",
+            "title": "Progress Pct",
+            "default": 0.0
+          },
+          "completed_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Completed Nodes"
+          },
+          "failed_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Nodes"
+          },
+          "running_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Running Nodes"
+          },
+          "pending_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pending Nodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "WaveProgressResponse"
       }
     }
   }

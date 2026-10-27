@@ -62,6 +62,7 @@ class DagExecutorV2:
         federation_router: Any | None = None,
         handoff_serializer: Any | None = None,
         task_handler: Any | None = None,
+        validator: Any | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self._blackboard = blackboard
@@ -70,6 +71,7 @@ class DagExecutorV2:
         self._handoff_serializer = handoff_serializer
         self._task_handler = task_handler
         self._conditional_eval = ConditionalExpressionEvaluator()
+        self._validator = validator
         self._logger = logger or logging.getLogger(__name__)
 
     async def execute_wave(
@@ -85,6 +87,33 @@ class DagExecutorV2:
         """
         import asyncio
         import heapq
+
+        if self._validator is not None and wave_nodes:
+            try:
+                modes_seen: set[str] = set()
+                has_predecessor_map: dict[str, bool] = {}
+                if session.dag_plan is not None:
+                    for node_id, dag_node in session.dag_plan.node_map.items():
+                        deps = getattr(dag_node, "depends_on", []) or []
+                        has_predecessor_map[node_id] = len(deps) > 0
+                for node in wave_nodes:
+                    mode_val = getattr(getattr(node, "execution_mode", None), "value", None)
+                    if mode_val is None:
+                        continue
+                    modes_seen.add(mode_val)
+                if modes_seen:
+                    has_any_predecessor = any(
+                        has_predecessor_map.get(getattr(n, "node_id", ""), False) for n in wave_nodes
+                    )
+                    if hasattr(self._validator, "validate_handoff"):
+                        self._validator.validate_handoff(sorted(modes_seen), has_any_predecessor)
+                    elif hasattr(self._validator, "validate"):
+                        self._validator.validate(sorted(modes_seen))
+            except Exception as exc:
+                self._logger.warning(
+                    "ExecutionMode validator rejected wave modes=%s: %s — proceeding anyway",
+                    sorted(modes_seen) if 'modes_seen' in dir() else [], exc,
+                )
 
         ctx = context or {}
         if self._blackboard is not None:
@@ -384,13 +413,6 @@ class DagExecutorV2:
         max_retries: int = 2,
         timeout_s: float = 30.0,
     ) -> dict[str, Any]:
-        """FEDERATED 跨引擎调用 — httpx 真实 HTTP 请求 + timeout + exponential backoff retry."""
-        import asyncio
-
-        engine_id = getattr(endpoint, "engine_id", "unknown")
-        base_url = getattr(endpoint, "base_url", "http://localhost:8080")
-        endpoint_type = getattr(endpoint, "engine_type", "general")
-
         payload = {
             "node_id": node.node_id,
             "agent_slug": node.agent_slug,
@@ -401,75 +423,19 @@ class DagExecutorV2:
             "parent_run_id": session.parent_run_id,
             "replan_round": session.replan_round,
         }
-
-        url = f"{base_url.rstrip('/')}/api/v1/federated/execute"
-
-        for attempt in range(max_retries + 1):
-            try:
-                async with asyncio.timeout(timeout_s):
-                    self._logger.info(
-                        "FEDERATED httpx attempt %d/%d: node=%s → %s",
-                        attempt + 1, max_retries + 1, node.node_id, url,
-                    )
-                    import httpx
-
-                    async with httpx.AsyncClient(timeout=timeout_s, verify=False) as client:
-                        resp = await client.post(url, json=payload)
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            return {
-                                "federated_to": engine_id,
-                                "engine_type": endpoint_type,
-                                "agent_slug": node.agent_slug,
-                                "attempt": attempt + 1,
-                                "remote_status": data.get("status", "unknown"),
-                                "remote_output": data.get("output", ""),
-                                "status": "completed",
-                            }
-                        if resp.status_code == 404:
-                            self._logger.warning(
-                                "FEDERATED endpoint not found (404) on %s — fallback to local simulation", url,
-                            )
-                            return {
-                                "federated_to": engine_id,
-                                "engine_type": endpoint_type,
-                                "agent_slug": node.agent_slug,
-                                "attempt": attempt + 1,
-                                "status": "completed",
-                                "fallback": "local_simulation_no_remote",
-                            }
-                        self._logger.warning(
-                            "FEDERATED HTTP %d on attempt %d: node=%s engine=%s",
-                            resp.status_code, attempt + 1, node.node_id, engine_id,
-                        )
-                        if attempt < max_retries:
-                            await asyncio.sleep(2 ** attempt)
-                            continue
-                        return {
-                            "federated_to": engine_id,
-                            "status": "failed",
-                            "error": f"HTTP_{resp.status_code}",
-                        }
-            except asyncio.TimeoutError:
-                self._logger.warning(
-                    "FEDERATED timeout on attempt %d: node=%s engine=%s",
-                    attempt + 1, node.node_id, engine_id,
-                )
-                if attempt < max_retries:
-                    await asyncio.sleep(2 ** attempt)
-                    continue
-                return {"federated_to": engine_id, "status": "failed", "error": "timeout"}
-            except Exception as exc:
-                self._logger.warning(
-                    "FEDERATED attempt %d error: node=%s engine=%s err=%s",
-                    attempt + 1, node.node_id, engine_id, exc,
-                )
-                if attempt < max_retries:
-                    await asyncio.sleep(2 ** attempt)
-                    continue
-                return {"federated_to": engine_id, "status": "failed", "error": str(exc)[:200]}
-
-        return {"federated_to": engine_id, "status": "failed", "error": "max_retries_exceeded"}
+        fr = getattr(self, "_federation_router", None)
+        if fr is not None and hasattr(fr, "httpx_call_with_retry"):
+            result = await fr.httpx_call_with_retry(
+                endpoint=endpoint,
+                payload=payload,
+                max_retries=max_retries,
+                timeout_s=timeout_s,
+                node_id=node.node_id,
+            )
+            result.setdefault("agent_slug", node.agent_slug)
+            return result
+        engine_id = getattr(endpoint, "engine_id", "unknown")
+        return {"federated_to": engine_id, "status": "failed", "error": "no_federation_router"}
 
     def _resolve_conditional_branch(self, node: DagNode, session: DagSession) -> str | None:
         """解析 CONDITIONAL 节点的分支目标节点 ID.

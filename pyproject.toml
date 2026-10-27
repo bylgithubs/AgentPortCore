@@ -103,3 +103,7 @@ markers = [
     "integration: Architecture/contract integration tests",
     "e2e: End-to-end tests against running server",
 ]
+filterwarnings = [
+    "ignore::ResourceWarning:aiosqlite.*",
+    "ignore::pytest.PytestUnhandledThreadExceptionWarning:aiosqlite.*",
+]

@@ -46,8 +46,13 @@ async def agent_market_unregister(agent_id: str):
 
 
 @router.get("/market/agents")
-async def agent_market_list():
-    agents = agent_market_repository.list_all()
+async def agent_market_list(capability: str | None = None):
+    if capability:
+        agents = agent_market_repository.find_by_capabilities(
+            required=[capability] if capability else [], top_k=20,
+        )
+    else:
+        agents = agent_market_repository.list_all()
     return JSONResponse(
         content={
             "agents": [

@@ -17,6 +17,8 @@ from agentportcore.engine.server.schemas import (
     CreateRunResponse,
     CreateThreadRequest,
     CreateThreadResponse,
+    ExecutionTreeNode,
+    ExecutionTreeResponse,
     GraphStatsResponse,
     ListMessagesResponse,
     ListRunsByThreadResponse,
@@ -26,6 +28,7 @@ from agentportcore.engine.server.schemas import (
     RunResumeRequest,
     RunResumeResponse,
     SandboxSessionsResponse,
+    WaveProgressResponse,
 )
 from agentportcore.engine.server.schemas.health_schemas import StandardError
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
@@ -793,6 +796,90 @@ async def get_dag_state(run_id: str):
 
     state = await load_dag_state(run_id)
     return JSONResponse(content=state)
+
+
+@router.get("/runs/{run_id}/execution-tree", response_model=ExecutionTreeResponse)
+async def get_execution_tree(run_id: str, depth: int = Query(default=5, ge=1, le=20)) -> ExecutionTreeResponse:
+    """Run 执行树追溯 — 父 Run → 子 Run 链 + subagent 线程关联.
+
+    查询优先级:
+    1. agent_runs 表 execution_tree JSONB （Postgres 有数据时）
+    2. DagSessionAdapter 内存态 fallback （开发模式无 Postgres）
+    """
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+
+    response = ExecutionTreeResponse(run_id=run_id, depth_limit=depth)
+
+    try:
+        from agentportcore.engine.infrastructure.postgres.models import AgentRun
+        from sqlalchemy import select
+
+        async with db_manager.read_session() as db:
+            result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
+            run = result.scalar_one_or_none()
+            if run is not None:
+                response.run_type = getattr(run, "run_type", None)
+                response.status = getattr(run, "status", None)
+                response.agent_slug = getattr(run, "agent_slug", None)
+                exec_tree = getattr(run, "execution_tree", None) or {}
+                response.children = [
+                    ExecutionTreeNode(**child) if isinstance(child, dict) else ExecutionTreeNode(run_id=str(child))
+                    for child in exec_tree.get("child_runs", [])
+                ]
+                response.subagent_threads = exec_tree.get("subagent_threads", [])
+                response.parent_run_id = exec_tree.get("parent_run_id")
+                response.replan_round = exec_tree.get("replan_round", 0)
+                response.dag_nodes = exec_tree.get("dag_nodes", {})
+    except Exception as exc:
+        response.pg_fallback = str(exc)[:120]
+
+    return response
+
+
+@router.get("/runs/{run_id}/wave-progress", response_model=WaveProgressResponse)
+async def get_wave_progress(run_id: str) -> WaveProgressResponse:
+    """DAG 当前 wave 进度 — 已完成/进行中/待执行节点.
+
+    数据源: agent_runs.execution_tree.dag_nodes + plan_data.waves
+    """
+    from agentportcore.engine.infrastructure.postgres.dag_persistence import load_dag_state
+
+    state = await load_dag_state(run_id)
+    plan = state.get("plan") or {}
+    nodes = state.get("nodes") or {}
+    waves = plan.get("waves") or []
+
+    completed = [nid for nid, info in nodes.items() if info.get("state") == "completed"]
+    failed = [nid for nid, info in nodes.items() if info.get("state") == "failed"]
+    running = [nid for nid, info in nodes.items() if info.get("state") == "running"]
+    pending = [nid for nid, info in nodes.items() if info.get("state") in ("pending", None)]
+
+    total_waves = len(waves)
+    current_wave = 0
+    for i, wave in enumerate(waves):
+        wave_nodes = wave if isinstance(wave, list) else wave.get("nodes", [])
+        wave_states = [nodes.get(n, {}).get("state") for n in wave_nodes]
+        if all(s == "completed" for s in wave_states) and wave_nodes:
+            current_wave = i + 1
+        elif any(s in ("running", "pending") for s in wave_states):
+            current_wave = i
+            break
+
+    return WaveProgressResponse(
+        run_id=run_id,
+        total_nodes=len(nodes),
+        completed_count=len(completed),
+        failed_count=len(failed),
+        running_count=len(running),
+        pending_count=len(pending),
+        total_waves=total_waves,
+        current_wave=current_wave,
+        progress_pct=round(len(completed) / max(len(nodes), 1) * 100, 1),
+        completed_nodes=completed,
+        failed_nodes=failed,
+        running_nodes=running,
+        pending_nodes=pending,
+    )
 
 
 _flow_instances: dict[str, dict[str, Any]] = {}

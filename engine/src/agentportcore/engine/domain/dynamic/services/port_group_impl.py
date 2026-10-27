@@ -977,10 +977,67 @@ class CollaborationPortImpl(CollaborationPort):
         await executor.execute_wave([node], session, context)
         return {"node_id": getattr(node, "node_id", ""), "mode": "conditional", "status": getattr(node, "status", "unknown")}
 
-    async def execute_federated(self, node: Any, session: Any, context: dict[str, Any]) -> dict[str, Any]:
-        executor = await self._get_executor_v2()
-        await executor.execute_wave([node], session, context)
-        return {"node_id": getattr(node, "node_id", ""), "mode": "federated", "status": getattr(node, "status", "unknown")}
+    async def execute_federated(
+        self,
+        node: Any,
+        session: Any,
+        context: dict[str, Any],
+        *,
+        max_retries: int = 2,
+        timeout_s: float = 30.0,
+    ) -> dict[str, Any]:
+        endpoint = self._router.route_node(
+            node_id=getattr(node, "node_id", "unknown"),
+            agent_slug=getattr(node, "agent_slug", ""),
+        )
+
+        if endpoint is None:
+            logger.warning(
+                "FEDERATED no healthy endpoint — fallback local wave for node=%s",
+                getattr(node, "node_id", "?"),
+            )
+            executor = await self._get_executor_v2()
+            await executor.execute_wave([node], session, context)
+            return {
+                "node_id": getattr(node, "node_id", ""),
+                "mode": "federated",
+                "status": getattr(node, "status", "unknown"),
+                "fallback": "local_no_endpoint",
+            }
+
+        engine_id = endpoint.engine_id
+        payload = {
+            "node_id": getattr(node, "node_id", ""),
+            "agent_slug": getattr(node, "agent_slug", ""),
+            "task": getattr(node, "prompt", "") or getattr(node, "description", ""),
+            "dag_thread_id": getattr(session, "dag_thread_id", ""),
+            "session_context": {k: v for k, v in context.items() if k != "_wave"},
+            "execution_mode": getattr(getattr(node, "execution_mode", None), "value", "federated"),
+            "parent_run_id": getattr(session, "parent_run_id", None),
+            "replan_round": getattr(session, "replan_round", 0),
+        }
+
+        try:
+            result = await self._router.httpx_call_with_retry(
+                endpoint=endpoint,
+                payload=payload,
+                max_retries=max_retries,
+                timeout_s=timeout_s,
+                node_id=payload["node_id"],
+            )
+        finally:
+            self._router.release(engine_id, delta=-1)
+
+        result["node_id"] = payload["node_id"]
+        result["mode"] = "federated"
+
+        if result.get("fallback") == "local_simulation_no_remote":
+            executor = await self._get_executor_v2()
+            await executor.execute_wave([node], session, context)
+            result["status"] = getattr(node, "status", "unknown")
+
+        return result
+
 
     def _try_get_subagent_executor(self) -> Any:
         try:

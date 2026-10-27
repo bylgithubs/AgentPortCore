@@ -186,7 +186,7 @@ class SubagentExecutor:
                 latency_ms=(time.monotonic() - start) * 1000,
             )
 
-        child_thread_id = context.get("handoff_thread_id") or self.compute_child_thread_id(
+        child_thread_id = (blackboard_snapshot or {}).get("handoff_thread_id") or self.compute_child_thread_id(
             parent_thread_id=parent_thread_id,
             node_id=node.node_id,
         )

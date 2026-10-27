@@ -32,6 +32,8 @@ class Run:
     manifest: dict[str, Any] = field(default_factory=dict)
     manifest_fingerprint: str = ""
     execution_history: list[dict[str, Any]] = field(default_factory=list)
+    created_by_run_id: UUID | None = None
+    subagent_thread_relation_id: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
     started_at: datetime | None = None
     completed_at: datetime | None = None
