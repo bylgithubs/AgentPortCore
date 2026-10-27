@@ -18,8 +18,10 @@ def upgrade() -> None:
     import sqlalchemy as sa
     from alembic import op
 
+    conn = op.get_bind()
     try:
-        op.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+        ac_conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        ac_conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
     except Exception:
         pass
 

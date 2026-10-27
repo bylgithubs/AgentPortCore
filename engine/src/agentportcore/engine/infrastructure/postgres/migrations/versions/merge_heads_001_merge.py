@@ -1,6 +1,6 @@
-"""merge two heads: m1n2o3p4q5r6 and n4o5p6q7r8s9
+"""merge two heads (no-op): m1n2o3p4q5r6 and n4o5p6q7r8s9
 
-Two branches from l1m2n3o4p5q6 needed a merge point before further work.
+No-op merge point — two branches from l1m2n3o4p5q6 needed a merge head before further work.
 
 Revision ID: merge_heads_001
 Revises: m1n2o3p4q5r6, n4o5p6q7r8s9

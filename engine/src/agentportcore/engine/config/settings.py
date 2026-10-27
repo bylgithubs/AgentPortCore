@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     database_statement_timeout_ms: int = Field(default=30000)
     redis_url: str | None = Field(default=None)
 
+    # ── Blackboard ────────────────────────────────────────────────
+    blackboard_max_snapshot_bytes: int = Field(
+        default=1_048_576,
+        description="export_for_isolated_node 快照大小上限 (字节), 默认 1MB",
+    )
+
     # ── App / Server ──────────────────────────────────────────────────
     app_host: str = Field(default="0.0.0.0")
     app_port: int = Field(default=5050)

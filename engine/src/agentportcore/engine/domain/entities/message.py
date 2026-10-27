@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-
 _ALLOWED_BLOCK_TYPES = {"text", "image", "image_url", "audio", "video", "document", "pdf", "file", "tool_use", "tool_result"}
 _URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-/:?#\[\]@!$&'()*+,;=%]+$")
 _DATA_URL_RE = re.compile(r"^data:(image|audio|video|application)/[a-zA-Z0-9.+\-]+;base64,[A-Za-z0-9+/=]+$")

@@ -116,18 +116,15 @@ class TestMaybeGenerateThumbnail:
 
     @pytest.mark.asyncio
     async def test_image_without_pil_fallback_to_none(self, ingestor, tiny_png, monkeypatch):
-        snapshot = dict(sys.modules)
-        try:
-            for key in list(sys.modules.keys()):
-                if key == "PIL" or key.startswith("PIL."):
-                    del sys.modules[key]
-            from agentportcore.engine.infrastructure.knowledge.ingest import FileIngestor
-            fi2 = FileIngestor()
-            url = await fi2._maybe_generate_thumbnail(tiny_png, "kb-1", "image")
-            assert url is None
-        finally:
-            sys.modules.clear()
-            sys.modules.update(snapshot)
+        monkeypatch.setitem(sys.modules, "PIL", None)
+        for key in list(sys.modules.keys()):
+            if key.startswith("PIL."):
+                monkeypatch.setitem(sys.modules, key, None)
+        from agentportcore.engine.infrastructure.knowledge.ingest import FileIngestor
+
+        fi2 = FileIngestor()
+        url = await fi2._maybe_generate_thumbnail(tiny_png, "kb-1", "image")
+        assert url is None
 
     @pytest.mark.asyncio
     async def test_store_put_exception_fallback_to_none(self, ingestor, tiny_png):

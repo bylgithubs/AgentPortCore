@@ -36,6 +36,30 @@ CRITICAL_TABLES_AFTER_UPGRADE = [
 ]
 
 
+
+def _detect_schema(dsn: str) -> str:
+    """从 PostgreSQL search_path 动态解析实际业务 schema (psycopg 同步版)。"""
+    import psycopg as _psycopg
+    try:
+        with _psycopg.connect(dsn) as _conn:
+            with _conn.cursor() as _cur:
+                _cur.execute("SELECT current_setting('search_path')")
+                _sp = _cur.fetchone()[0]
+                for _s in [x.strip().strip('"') for x in _sp.split(',')]:
+                    if _s in ('pg_catalog', 'information_schema'):
+                        continue
+                    if _s.startswith('$'):
+                        _cur.execute("SELECT current_user")
+                        _val = _cur.fetchone()[0]
+                        _s = _val
+                    _cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (_s,))
+                    if _cur.fetchone():
+                        return _s
+    except Exception:
+        pass
+    return "public"
+
+
 def static_check(mig_dir: Path) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     errors: list[str] = []
@@ -92,6 +116,9 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
     except ImportError:
         return False, ["psycopg not installed — `pip install psycopg[binary]`"]
 
+    _sync_dsn = dsn.replace("+asyncpg", "+psycopg")
+    _psycopg_dsn = dsn.replace("+asyncpg://", "://").replace("+psycopg://", "://")
+
     # 1. Terminate + drop + recreate
     print("[LIVE] resetting database ...")
     try:
@@ -104,13 +131,29 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
         admin.execute(f"DROP DATABASE IF EXISTS {db_name}")
         admin.execute(f"CREATE DATABASE {db_name}")
         admin.close()
+
+        # Re-create agentportcore schema (init-postgres.sql only runs on docker-entrypoint-initdb.d first start)
+        _init_conn = psycopg.connect(_psycopg_dsn)
+        _init_conn.autocommit = True
+        _init_cur = _init_conn.cursor()
+        _init_cur.execute("SELECT current_user")
+        _cur_user = _init_cur.fetchone()[0]
+        _init_cur.execute("CREATE SCHEMA IF NOT EXISTS agentportcore")
+        _init_cur.execute(f"GRANT ALL ON SCHEMA agentportcore TO {_cur_user}")
+        for _ext in ("vector", "pg_search", "pg_bm25"):
+            try:
+                _init_cur.execute(f"CREATE EXTENSION IF NOT EXISTS {_ext}")
+            except Exception:
+                pass
+        _init_conn.close()
     except Exception as exc:
         return False, [f"DB reset failed: {exc}"]
 
     # 2. alembic upgrade head
     print("[LIVE] alembic upgrade head ...")
-    env = {"DATABASE_URL": dsn}
-    res = _run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd, env=env)
+
+    env = {"DATABASE_URL": _sync_dsn}
+    res = _run([sys.executable, "-m", "alembic", "-x", f"sqlalchemy.url={_sync_dsn}", "upgrade", "head"], cwd, env=env)
     if res.returncode != 0:
         issues.append(f"upgrade head FAILED:\n{res.stderr[-1500:]}")
         return False, issues
@@ -119,12 +162,14 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
     # 3. verify critical tables exist
     print("[LIVE] verifying critical tables ...")
     try:
-        conn = psycopg.connect(dsn)
+        conn = psycopg.connect(_psycopg_dsn)
         conn.autocommit = True
         cur = conn.cursor()
+        _schema = _detect_schema(_psycopg_dsn)
+        print(f"[LIVE] target schema: {_schema}")
         cur.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(%s)",
-            (CRITICAL_TABLES_AFTER_UPGRADE,),
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = %s AND table_name = ANY(%s)",
+            (_schema, CRITICAL_TABLES_AFTER_UPGRADE),
         )
         found = {r[0] for r in cur.fetchall()}
         missing = set(CRITICAL_TABLES_AFTER_UPGRADE) - found
@@ -139,8 +184,13 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
         print(f"[LIVE] extensions: {exts}")
 
         # 5. verify alembic_version has single row
-        cur.execute("SELECT version_num FROM alembic_version")
-        versions = [r[0] for r in cur.fetchall()]
+        versions = []
+        for _sch in ("agentportcore", "public"):
+            try:
+                cur.execute(f"SELECT version_num FROM {_sch}.alembic_version")
+                versions.extend([r[0] for r in cur.fetchall()])
+            except Exception:
+                pass
         if len(versions) != 1:
             issues.append(f"alembic_version has {len(versions)} rows (expected 1): {versions}")
         else:
@@ -165,7 +215,7 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
 
     # 7. alembic downgrade base
     print("[LIVE] alembic downgrade base ...")
-    res = _run([sys.executable, "-m", "alembic", "downgrade", "base"], cwd, env=env)
+    res = _run([sys.executable, "-m", "alembic", "-x", f"sqlalchemy.url={_sync_dsn}", "downgrade", "base"], cwd, env=env)
     if res.returncode != 0:
         issues.append(f"downgrade base FAILED:\n{res.stderr[-1000:]}")
     else:

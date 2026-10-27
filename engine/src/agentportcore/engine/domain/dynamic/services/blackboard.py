@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 import inspect
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.domain.null_logger import NullLogger
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.logger import LoggerPort
@@ -42,6 +42,7 @@ class ExecutionBlackboard:
     """
 
     MAX_IDLE_SECONDS = 1800
+    MAX_SNAPSHOT_BYTES = 1_048_576
 
     def __init__(self, logger: LoggerPort | None = None) -> None:
         self._logger: LoggerPort = logger or NullLogger()
@@ -212,6 +213,80 @@ class ExecutionBlackboard:
     def snapshot(self, *, run_id: str) -> dict[str, dict]:
         store = self._ensure_run_store(run_id).entries
         return {k: {"value": e.value, "written_by": e.written_by, "version": e.version} for k, e in store.items()}
+
+    def export_for_isolated_node(
+        self,
+        *,
+        run_id: str | None = None,
+        selected_keys: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """导出当前 Blackboard 的可序列化快照 — 供 ISOLATED 模式子 Agent 初始上下文使用.
+
+        - 若 run_id 为 None, 返回空 dict (无父上下文)
+        - 若 selected_keys 指定, 仅导出这些 key (数据切片)
+        - 值要求 JSON 可序列化, 不可序列化的转为 str
+        - 总 payload 大小超过 settings.blackboard_max_snapshot_bytes (默认 1MB) 时抛 ValueError
+        """
+        if run_id is None:
+            return {}
+        snap = self.snapshot(run_id=run_id)
+        result: dict[str, Any] = {}
+        for k, v in snap.items():
+            if selected_keys is not None and k not in selected_keys:
+                continue
+            val = v.get("value")
+            try:
+                import json
+
+                json.dumps(val, default=str)
+            except (TypeError, ValueError):
+                val = str(val)
+            result[k] = val
+        try:
+            import json
+
+            payload_size = len(json.dumps(result, default=str).encode("utf-8"))
+            limit = self._resolve_snapshot_limit()
+            if payload_size > limit:
+                raise ValueError(
+                    f"blackboard snapshot too large: {payload_size} bytes "
+                    f"(limit {limit}). Use selected_keys to narrow scope."
+                )
+        except ImportError:
+            pass
+        return result
+
+    def _resolve_snapshot_limit(self) -> int:
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            return get_settings().blackboard_max_snapshot_bytes
+        except Exception:
+            return self.MAX_SNAPSHOT_BYTES
+
+    def import_from_isolated_node(
+        self,
+        *,
+        run_id: str,
+        source_run_id: str | None = None,
+        key_prefix: str = "isolated_",
+    ) -> None:
+        """将 ISOLATED 模式子 Agent 的 Blackboard 回写到父 Agent 的 Blackboard.
+
+        - source_run_id 为子 Run 的 run_id
+        - 回写时加 key_prefix 避免命名冲突
+        - 回写者标记为 "isolated_import"
+        """
+        if source_run_id is None:
+            return
+        source_snap = self.snapshot(run_id=source_run_id)
+        for k, v in source_snap.items():
+            self.write(
+                run_id=run_id,
+                key=f"{key_prefix}{k}",
+                value=v.get("value"),
+                writer="isolated_import",
+            )
 
 
 execution_blackboard = ExecutionBlackboard()

@@ -152,11 +152,12 @@ def hash_api_key(key: str) -> str:
 
 
 def _create_default_instance() -> TenantRepositoryPort:
-    settings = get_settings()
-    if settings.database_url.startswith("postgresql"):
-        logger.info("Using PostgresTenantRepository (multi-tenant production mode)")
+    from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
+
+    if DatabaseManager.is_available():
+        logger.info("Using PostgresTenantRepository (database available)")
         return PostgresTenantRepository()
-    logger.warning("Database is not PostgreSQL, falling back to InMemoryTenantRepository")
+    logger.warning("Database not available, falling back to InMemoryTenantRepository")
     return InMemoryTenantRepository()
 
 

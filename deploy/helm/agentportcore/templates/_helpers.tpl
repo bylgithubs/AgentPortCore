@@ -1,8 +1,8 @@
-{{- define "agenthexcore.name" -}}
+{{- define "agentportcore.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{- define "agenthexcore.fullname" -}}
+{{- define "agentportcore.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -11,27 +11,27 @@
 {{- end }}
 {{- end }}
 
-{{- define "agenthexcore.chart" -}}
+{{- define "agentportcore.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{- define "agenthexcore.labels" -}}
-helm.sh/chart: {{ include "agenthexcore.chart" . }}
-{{ include "agenthexcore.selectorLabels" . }}
+{{- define "agentportcore.labels" -}}
+helm.sh/chart: {{ include "agentportcore.chart" . }}
+{{ include "agentportcore.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
-{{- define "agenthexcore.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "agenthexcore.name" . }}
+{{- define "agentportcore.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "agentportcore.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
-{{- define "agenthexcore.apiLabels" -}}
-helm.sh/chart: {{ include "agenthexcore.chart" . }}
-app.kubernetes.io/name: {{ include "agenthexcore.name" . }}
+{{- define "agentportcore.apiLabels" -}}
+helm.sh/chart: {{ include "agentportcore.chart" . }}
+app.kubernetes.io/name: {{ include "agentportcore.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: api
 {{- if .Chart.AppVersion }}
@@ -40,9 +40,9 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
-{{- define "agenthexcore.workerLabels" -}}
-helm.sh/chart: {{ include "agenthexcore.chart" . }}
-app.kubernetes.io/name: {{ include "agenthexcore.name" . }}
+{{- define "agentportcore.workerLabels" -}}
+helm.sh/chart: {{ include "agentportcore.chart" . }}
+app.kubernetes.io/name: {{ include "agentportcore.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: worker
 {{- if .Chart.AppVersion }}
@@ -51,7 +51,7 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
-{{- define "agenthexcore.env" -}}
+{{- define "agentportcore.env" -}}
 {{- if .Values.database.secretRef }}
 - name: DATABASE_PASSWORD
   valueFrom:
@@ -75,8 +75,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   value: {{ .Values.database.port | quote }}
 - name: DATABASE_NAME
   value: {{ .Values.database.database | quote }}
-- name: DATABASE_URL
-  value: "postgresql+asyncpg://{{ .Values.database.username }}:$(DATABASE_PASSWORD)@{{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.database }}"
+- name: AGENTPORTCORE_DB_URL
+  value: "postgresql+asyncpg://$(DATABASE_USERNAME):$(DATABASE_PASSWORD)@{{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.database }}"
 - name: APP_HOST
   value: {{ .Values.app.host | quote }}
 - name: PROCESS_ROLE
@@ -132,7 +132,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end }}
 
-{{- define "agenthexcore.healthProbe" -}}
+{{- define "agentportcore.healthProbe" -}}
 httpGet:
   path: {{ .Values.probes.liveness.path }}
   port: http
@@ -142,7 +142,7 @@ timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
 failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
 {{- end }}
 
-{{- define "agenthexcore.readinessProbe" -}}
+{{- define "agentportcore.readinessProbe" -}}
 httpGet:
   path: {{ .Values.probes.readiness.path }}
   port: http

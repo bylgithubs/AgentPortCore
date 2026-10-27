@@ -405,3 +405,132 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 ### langgraph.json 部署清单
 - 根目录 `langgraph.json`：LangGraph Platform 标准部署入口，指向 `GraphRegistry`
+
+---
+
+## 多 Agent 融合执行模型 (ExecutionMode Fusion)
+
+> 融合 Agent 方案: 主-子隔离(①) + 平级黑板(②) + 联邦(④) + Handoff(⑥) → 统一 ExecutionMode 抽象.
+> 全部五种模式作为 DagNode 的可插拔执行策略，由 ExecutionModeAssigner 根据 AgentManifest 能力自动推荐.
+
+### 新增 Domain Entities
+
+| Entity | 文件 | 说明 |
+|--------|------|------|
+| `ExecutionMode` | `domain/entities/execution_mode.py` | 五模式枚举: ISOLATED / COLLABORATIVE / FEDERATED / HANDOFF / CONDITIONAL |
+| `ExecutionModeConfig` | 同上 | 每种模式的默认约束(工具策略/并行度/sandbox 需求等) |
+| `BaseContext` | `domain/entities/context.py` | 骨架配置 Schema, configurable() 装饰器支持 UI 驱动表单 |
+| `SharePolicy` / `ShareScope` | `domain/entities/share.py` | AgentConfigInstance 共享策略, scope=PRIVATE/DEPARTMENT/TENANT/PUBLIC |
+| `AgentConfigInstance` | `domain/entities/agent.py` | 骨架+配置覆盖+权限 = 用户级实例. 一个骨架派生多实例 |
+
+### 增强现有 Entities
+
+- **AgentManifest**: 新增 `context_schema_slug` / `default_config` / `supported_execution_modes` / `is_subagent_capable` 字段
+- **DagNode**: 新增 `config_instance_id` / `execution_mode` / `execution_mode_config` / `input_mapping` / `output_key` / `verify_by` / `condition_expr` / `thread_id` 字段, 新增 `resolved_mode_config` 属性
+- **DagSession**: 新增 `parent_run_id` / `node_thread_ids` / `replan_round` 字段, 新增 `all_waves_done()` 判断方法
+
+### 新增 Domain Ports
+
+| Port | 文件 | 说明 |
+|------|------|------|
+| `AgentConfigInstancePort` | `domain/ports/agent_config_instance.py` | 配置实例 CRUD + ACL 过滤 + 默认实例设置 + 乐观锁 (expected_version / AgentConfigVersionConflictError) |
+| `AgentConfigService` | `application/use_cases/agent_config_service.py` | 配置实例 Use Case — create/get/list_visible/update_instance(expected_version)/delete_instance/set_default_instance/resolve_context |
+| `QueuePort` | `domain/ports/queue.py` | 三种排队策略(enqueue/reject/steer) |
+| `ContextRegistryPort` | `domain/ports/context_registry.py` | BaseContext 子类动态注册 |
+
+### 新增 Domain Services
+
+| Service | 文件 | 说明 |
+|---------|------|------|
+| `SubagentExecutor` | `domain/dynamic/services/subagent_executor.py` | ISOLATED 模式执行器, 确定性 child_thread_id(OCC 幂等) + 工具裁剪 + 禁止嵌套 |
+| `ExecutionModeAssigner` | `domain/dynamic/services/dag_plan_builder_v2.py` | 根据 AgentManifest 能力自动为 DagNode 推荐 ExecutionMode |
+| `DagPlanBuilderV2` | 同上 | 增强版 DAG 构建器, 集成 ExecutionMode 自动分配 + input/output 自动连线 |
+
+### 新增 Application Layer
+
+| Component | 文件 | 说明 |
+|-----------|------|------|
+| `AgentConfigService` | `application/use_cases/agent_config_service.py` | 配置实例管理 Use Case, 创建/解析/列表过滤 |
+
+### 基础设施实现
+
+| 实现 | 文件 | 说明 |
+|------|------|------|
+| `InMemoryAgentConfigInstanceRepo` | `infrastructure/repo/in_memory_agent_config_instance_repo.py` | 开发/测试/单机模式实现 |
+
+### deps.py 工厂函数
+
+| 工厂函数 | 返回类型 | 说明 |
+|----------|----------|------|
+| `get_subagent_executor()` | SubagentExecutor | ISOLATED 模式执行器 |
+| `get_dag_plan_builder_v2()` | DagPlanBuilderV2 | 增强 DAG 构建器 |
+| `get_context_registry()` | _InMemoryContextRegistry | BaseContext 注册表(单例) |
+| `get_agent_config_instance_repo()` | InMemoryAgentConfigInstanceRepo | 配置实例仓库(单例) |
+| `get_agent_config_service()` | AgentConfigService | 配置服务 Use Case |
+
+### 融合方案核心设计原则
+
+1. **五种模式统一抽象**: 所有 DagNode 都有 `execution_mode` 属性, 执行时按模式路由到不同 run_handler
+2. **骨架-实例分离**: AgentManifest 是骨架, AgentConfigInstance 是用户级实例. 配置覆盖在 resolve_context 时合并
+3. **OCC 幂等 child_thread_id**: SubagentExecutor.compute_child_thread_id(parent, node_id, tool_call_id) → SHA256 取前 24 位
+4. **工具策略三种**: inherit(默认)/blocklist(默认屏蔽敏感工具)/allowlist(白名单)
+5. **权限校验三元组**: (user_id, created_by_run_id, run_id) 防越权嵌套
+6. **声明式 configurable()**: AgentManifest.default_config + AgentConfigInstance.config_overrides 合并生成最终 Context, 支持 role 过滤敏感字段
+
+---
+
+## 第二批落地组件 (2026-10-27 第二轮实施)
+
+### 增强 Domain Ports
+
+| Port | 文件 | 说明 |
+|------|------|------|
+| `SchedulerPort` (增强) | `domain/ports/scheduler.py` | submit_run 追加 queue_policy/thread_id/priority 参数, 融合 QueuePort 三种排队策略 |
+| `ACLPort` (增强) | `domain/ports/acl.py` | 追加 check_instance_access() / filter_instances() — 与 SharePolicy 协作的实例级 ACL |
+
+### 新增 Domain Services (第二批)
+
+| Service | 文件 | 说明 |
+|---------|------|------|
+| `ConditionalExpressionEvaluator` | `domain/dynamic/services/conditional_expr_engine.py` | AST 白名单安全求值器, DagNode.condition_expr 专用 |
+| `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 五种 ExecutionMode 路由的统一 DAG 执行引擎 |
+| `HandOffSerializer` | `domain/dynamic/services/handoff_serializer.py` | HANDOFF 模式上下文序列化 (JSON 协议 + 幂等 handoff_id + schema_version=v1 向后兼容 + from_dict(strict=True) 版本不匹配抛异常) |
+| `ExecutionModeValidator` | `domain/dynamic/services/execution_mode_validator.py` | AgentManifest.supported_execution_modes 合法性校验 (3 组互斥对: isolated↔federated, isolated↔handoff, collaborative↔federated) + validate_handoff() 运行时前驱校验 |
+| context_examples | `domain/dynamic/services/context_examples.py` | DeepResearchContext / CodeReviewContext / DataAnalysisContext 内置 Schema 示例 |
+
+### Blackboard 增强
+
+| 方法 | 文件 | 说明 |
+|------|------|------|
+| export_for_isolated_node() | `domain/dynamic/services/blackboard.py` | ISOLATED 模式下父 Agent → 子 Agent 的 Blackboard 快照切片导出 (settings.blackboard_max_snapshot_bytes=1MB 默认值 (可通过 AGENTPORTCORE_BLACKBOARD_MAX_SNAPSHOT_BYTES 配置)) |
+| import_from_isolated_node() | 同上 | ISOLATED 模式下子 Agent → 父 Agent 的 Blackboard 回写 (加 key_prefix 避免冲突) |
+
+### 基础设施 (第二批)
+
+> **统一可用性检测架构**: 所有 postgres repo 底层走 SQLAlchemy + `db_manager`, SQLite URL 天然可用;
+> PG URL 若 socket 不通则 repo 内部 fallback 内存实现. 统一入口 `DatabaseManager.is_available(timeout=1.0)`
+> 避免各 repo 重复实现 socket 探测 + SQLite 快速路径.
+>
+> **DatabaseManager 单例 + 环境变量优先级**: 通过 `__new__` 确保全局唯一 SQLAlchemy engine 实例, 避免测试间 engine 重建导致的状态污染;
+> 环境变量优先级 `AGENTPORTCORE_DB_URL` > `AGENTPORTCORE_DATABASE_URL` > `DATABASE_URL` > Settings 默认值, `__init__` 内 `hasattr(self, '_engine')` guard 防止重复初始化.
+> 生产环境通常不显式设置任何 AGENTPORTCORE_ 前缀变量
+> **Schema 初始化双层架构** (ensure_initialized):
+> 1. **Alembic upgrade head** (20 个 migration, head=t1u2v3w4x5y6) — 覆盖核心表 (sessions, knowledge_bases, tenants, plans, agent_config_instances, agent_memory_entries 等)
+>    - 每个 migration 自带 pgvector / pg_search graceful fallback（扩展缺失时跳过，不阻断链）
+>    - env.py 零业务导入，彻底隔离模块级副作用
+> 2. **SQLAlchemy create_all()** — Alembic 后始终执行（幂等），补齐 28 张未被 Alembic 覆盖的表（messages, users, projects, conversations, agent_runs 等）
+>    - create_all 前自动检测 pgvector 扩展缺失，将 Vector(dim) 列降级为 FLOAT ARRAY
+>    - 生产环境推荐 ParadeDB pg18（原生含 pgvector + pg_search），降级仅在标准 Postgres 容器上触发
+
+, 直接用 `DATABASE_URL`; 测试 fixture 同时设置三个 key 强制走 `sqlite+aiosqlite://` 内存数据库.
+
+| 实现 | 文件 | 说明 |
+|------|------|------|
+| `PostgresAgentConfigInstanceRepo` | `infrastructure/postgres/agent_config_instance_repository.py` | 生产级持久化, 统一走 `DatabaseManager.is_available()` socket 探测 + 自动降级 InMemory, JSONB SharePolicy 序列化, OCC 乐观锁 |
+| `AgentConfigInstance` DB Model | `infrastructure/postgres/models.py` | agent_config_instances 表, 带 tenant_id+owner_user_id 联合索引 |
+
+### API Router
+
+| Router | 文件 | 端点 |
+|--------|------|------|
+| `agent_config` | `server/routers/agent_config.py` | POST/GET/PUT/DELETE agent-configs + list-visible ACL 列表 + resolve-context |

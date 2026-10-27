@@ -102,7 +102,9 @@ def init_deps() -> None:
         from agentportcore.engine.infrastructure.llm_gateway.factory_adapter import get_llm_factory
         from agentportcore.engine.infrastructure.observability import metrics as _metrics_collector
         from agentportcore.engine.infrastructure.observability.logger_adapter import LoguruLogger
-        from agentportcore.engine.infrastructure.observability.step_span_bridge import step_span_bridge as _inf_step_span
+        from agentportcore.engine.infrastructure.observability.step_span_bridge import (
+            step_span_bridge as _inf_step_span,
+        )
         from agentportcore.engine.infrastructure.observability.step_tracer import step_tracer as _step_tracer_impl
         from agentportcore.engine.infrastructure.postgres.a2a_task_repository import PostgresA2ATaskRepository
         from agentportcore.engine.infrastructure.postgres.dag_state_repository import PostgresDAGStateRepository
@@ -363,3 +365,56 @@ def get_complexity_estimator():
     from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
 
     return ComplexityEstimator()
+
+
+def get_subagent_executor(run_repo=None):
+    from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
+
+    return SubagentExecutor(run_repo=run_repo)
+
+
+def get_dag_plan_builder_v2():
+    from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
+
+    return DagPlanBuilderV2()
+
+
+def get_context_registry():
+    from agentportcore.engine.domain.entities.context import BaseContext
+
+    class _InMemoryContextRegistry:
+        def __init__(self) -> None:
+            self._registry: dict[str, type[BaseContext]] = {}
+            self._registry["base"] = BaseContext
+
+        def register(self, slug: str, context_cls: type[BaseContext]) -> None:
+            self._registry[slug] = context_cls
+
+        def get(self, slug: str):
+            return self._registry.get(slug)
+
+        def list_all(self) -> dict[str, type[BaseContext]]:
+            return dict(self._registry)
+
+    if not hasattr(get_context_registry, "_instance"):
+        get_context_registry._instance = _InMemoryContextRegistry()
+    return get_context_registry._instance
+
+
+def get_agent_config_instance_repo():
+    from agentportcore.engine.infrastructure.repo.in_memory_agent_config_instance_repo import (
+        InMemoryAgentConfigInstanceRepo,
+    )
+
+    if not hasattr(get_agent_config_instance_repo, "_instance"):
+        get_agent_config_instance_repo._instance = InMemoryAgentConfigInstanceRepo()
+    return get_agent_config_instance_repo._instance
+
+
+def get_agent_config_service():
+    from agentportcore.engine.application.use_cases.agent_config_service import AgentConfigService
+
+    return AgentConfigService(
+        instance_port=get_agent_config_instance_repo(),
+        context_registry=get_context_registry(),
+    )

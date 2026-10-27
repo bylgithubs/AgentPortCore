@@ -288,7 +288,7 @@ class DeepAgentsOrchestrator:
                 ] if async_remote_list else [],
             }
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             elapsed = time.monotonic() - start
             logger.warning(
                 f"deepagents_adapter: timed out after {timeout_s}s (elapsed={elapsed:.1f}s), fallback"

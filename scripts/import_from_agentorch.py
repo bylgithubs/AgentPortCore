@@ -29,17 +29,43 @@ def hash_api_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-async def _fetch_tables(engine) -> list[str]:
+
+async def _detect_schema(engine) -> str:
+    """从 PostgreSQL search_path 动态解析实际业务 schema。"""
+    try:
+        async with engine.connect() as conn:
+            row = (await conn.execute(sa.text("SELECT current_setting('search_path')"))).scalar()
+            for s in [x.strip().strip('"') for x in row.split(',')]:
+                if s in ('pg_catalog', 'information_schema'):
+                    continue
+                if s.startswith('$'):
+                    cur_user = (await conn.execute(sa.text("SELECT current_user"))).scalar()
+                    s = cur_user
+                exists = (await conn.execute(
+                    sa.text("SELECT 1 FROM pg_namespace WHERE nspname = :n"),
+                    {"n": s},
+                )).scalar()
+                if exists:
+                    return s
+    except Exception:
+        pass
+    return "public"
+
+
+async def _fetch_tables(engine, schema: str) -> list[str]:
     async with engine.connect() as conn:
         result = await conn.execute(
-            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename ILIKE '%agent%'")
+            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = :s AND tablename ILIKE '%agent%'"),
+            {"s": schema},
         )
         return [r[0] for r in result]
 
 
-async def _count_table(engine, table: str) -> int:
+async def _count_table(engine, schema: str, table: str) -> int:
     async with engine.connect() as conn:
-        result = await conn.execute(sa.text(f"SELECT COUNT(*) FROM {table}"))
+        result = await conn.execute(
+            sa.text(f'SELECT COUNT(*) FROM "{schema}"."{table}"')
+        )
         return result.scalar() or 0
 
 
@@ -47,15 +73,18 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
     src = create_async_engine(source_url)
     dst = create_async_engine(target_url)
 
+    src_schema = await _detect_schema(src)
+    dst_schema = await _detect_schema(dst)
+
     print("=== AgentOrch → AgentPortCore Migration ===")
-    print(f"  Source : {source_url.split('@')[-1]}")
-    print(f"  Target : {target_url.split('@')[-1]}")
+    print(f"  Source : {source_url.split('@')[-1]}  (schema={src_schema})")
+    print(f"  Target : {target_url.split('@')[-1]}  (schema={dst_schema})")
     print(f"  Tenant : {tenant}")
     print(f"  Mode   : {mode}")
     print()
 
-    src_tables = await _fetch_tables(src)
-    dst_tables = await _fetch_tables(dst)
+    src_tables = await _fetch_tables(src, src_schema)
+    dst_tables = await _fetch_tables(dst, dst_schema)
     print(f"Source tables ({len(src_tables)}): {src_tables}")
     print(f"Target tables ({len(dst_tables)}): {dst_tables}")
     print()
@@ -68,8 +97,8 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
     total_imported = 0
 
     for src_tbl, dst_tbl, src_pk, dst_pk in plan:
-        src_count = await _count_table(src, src_tbl)
-        dst_count = await _count_table(dst, dst_tbl)
+        src_count = await _count_table(src, src_schema, src_tbl)
+        dst_count = await _count_table(dst, dst_schema, dst_tbl)
         print(f"[{src_tbl} → {dst_tbl}] source={src_count} target={dst_count}")
 
         if src_count == 0:
@@ -77,7 +106,7 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
             continue
 
         async with src.connect() as sc:
-            rows = (await sc.execute(sa.text(f"SELECT * FROM {src_tbl} LIMIT 100000"))).mappings().all()
+            rows = (await sc.execute(sa.text(f'SELECT * FROM "{src_schema}"."{src_tbl}" LIMIT 100000'))).mappings().all()
 
         print(f"  Batch import {len(rows)} rows with tenant_id='{tenant}'...")
 
@@ -108,7 +137,7 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
 
                 await dc.execute(
                     sa.text(
-                        f"INSERT INTO {dst_tbl} ({cols}) VALUES ({placeholders}) ON CONFLICT ({dst_pk}) DO NOTHING"
+                        f'INSERT INTO "{dst_schema}"."{dst_tbl}" ({cols}) VALUES ({placeholders}) ON CONFLICT ({dst_pk}) DO NOTHING'
                     ),
                     binds,
                 )

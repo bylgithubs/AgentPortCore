@@ -22,7 +22,6 @@ from agentportcore.engine.domain.dynamic.ports.port_groups import (
     PlanningPort,
     SemanticPort,
 )
-from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
 from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
 from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
@@ -30,6 +29,7 @@ from agentportcore.engine.domain.dynamic.services.dag_plan_builder import DagPla
 from agentportcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue, eval_engine
 from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
+from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
 from loguru import logger
 
 
@@ -317,8 +317,8 @@ class PlanningPortImpl(PlanningPort):
         self._state_store = _wrap_kv_backend(state_store_backend)
         self._traces: dict[str, dict[str, Any]] = {}
         if checkpointer is None:
-            from agentportcore.engine.infrastructure.checkpoint import DeltaCheckpointDecorator
             from agentportcore.engine.config.settings import get_settings
+            from agentportcore.engine.infrastructure.checkpoint import DeltaCheckpointDecorator
 
             settings = get_settings()
             store_type = getattr(settings, "checkpoint_store", "memory")

@@ -1,4 +1,5 @@
 from .advanced import router as advanced_router
+from .agent_config import router as agent_config_router
 from .core import router as core_router
 from .flows import router as flows_router
 from .knowledge import router as knowledge_router
@@ -10,6 +11,7 @@ from .tools import router as tools_router
 
 API_ROUTERS = [
     core_router,
+    agent_config_router,
     tools_router,
     knowledge_router,
     multimodal_router,

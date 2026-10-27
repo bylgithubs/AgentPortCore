@@ -218,6 +218,9 @@ test-unit: ## 只跑 unit 标记
 test-integration: ## 只跑 integration 标记
 	uv run pytest tests -v -m integration
 
+test-fusion: ## 只跑融合方案相关测试 (fusion_*)
+	uv run pytest tests/unit/test_fusion_*.py -v --tb=short
+
 # ═══════════════════════════════════════════════════════════════════════
 #  八、清理
 # ═══════════════════════════════════════════════════════════════════════
@@ -357,7 +360,7 @@ migration-check: ## CI: verify no empty pass-only migrations exist
 	uv run python scripts/check_migrations.py
 
 migration-downgrade-all: ## Reset DB (all migrations down)
-	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.reset_all_migrations())"
+	cd engine/src/agentportcore/engine/infrastructure/postgres/migrations && alembic downgrade base
 
 # ═══════════════════════════════════════════════════════════════════════
 #  十九、Docker Compose (两套部署方案 — 补全)

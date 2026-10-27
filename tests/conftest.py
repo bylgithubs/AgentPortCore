@@ -2,6 +2,8 @@ import asyncio
 import os
 
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite://")
+os.environ["AGENTPORTCORE_DATABASE_URL"] = "sqlite+aiosqlite://"
+os.environ["AGENTPORTCORE_DB_URL"] = "sqlite+aiosqlite://"
 
 import pytest
 
@@ -9,7 +11,7 @@ pytest_plugins = ["pytest_asyncio"]
 
 
 def _check_postgres():
-    _db_url = os.environ.get("DATABASE_URL", "")
+    _db_url = os.environ.get("AGENTPORTCORE_DB_URL") or os.environ.get("DATABASE_URL", "")
     if not (_db_url.startswith("postgresql") or _db_url.startswith("postgres")):
         return False
     try:
@@ -51,6 +53,23 @@ def pytest_collection_modifyitems(config, items):
             or "port_adapter_contract" in item.nodeid
         ):
             item.add_marker(skip_pg)
+
+
+@pytest.fixture(scope="function")
+def reset_db():
+    """Optional fixture that resets the DatabaseManager singleton before and after the test.
+
+    Use when a test needs a different database_url (e.g. switching from SQLite to Postgres)
+    or when the singleton engine state must be cleared between tests.
+    Mark the test with ``@pytest.mark.usefixtures("reset_db")`` or request it as a parameter.
+    """
+    from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
+
+    DatabaseManager.reset()
+    try:
+        yield
+    finally:
+        DatabaseManager.reset()
 
 
 @pytest.fixture(scope="session")

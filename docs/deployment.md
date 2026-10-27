@@ -30,7 +30,7 @@
 │  ┌──────────────────────▼──────────────────────────┐   │
 │  │        Postgres 16 (primary + replica)           │   │
 │  │   ── RLS row-level security on 20+ tables       │   │
-│  │   ── 9 Alembic migrations (all have real DDL)    │   │
+│  │   ── 20 Alembic migrations (41 表全覆盖)         │   │
 │  └─────────────────────────────────────────────────┘   │
 │                                                         │
 │  Observability: Prometheus → Grafana (+ Tempo + OTel)  │
@@ -221,18 +221,114 @@ make obs-down   # 关闭
 
 ## 九、DB Migration 管理
 
+### 9.1 基本命令
+
 ```bash
 make migration-head            # 查看当前版本
 make migration-up              # 升级到 head
 make migration-down            # 回滚 1 个
 make migration-downgrade-all  # 清空 (开发用)
 make migration-check           # CI 校验: 所有 migration 有真实 DDL
+```
 
-# 当前 migrations 链 (9 个，全部有真实 SQL):
-# bbbad13ed06e → a1b2c3d4e5f6 → c7d8e9f0a1b2 → d8e9f0a1b2c3 →
-# e9a1b2c3d4f5 → f1a2b3c4d5e6 → g2h3i4j5k6l7 → h4i5j6k7l8m9 → j0k1l2m3n4o5
-#                                                                          ↑
-#                                                          ENABLE ROW LEVEL SECURITY
+### 9.2 完整 Revision ↔ 语义对照表 (20 步)
+
+| Revision | 说明 | 文件名 |
+|----------|------|--------|
+| `bbbad13ed06e` | 初始 schema (users, projects, conversations, tenants, sessions 等核心表) | `bbbad13ed06e_initial_schema.py` |
+| `a1b2c3d4e5f6` | tenants 表 + tenant_id 回填 | `a1b2c3d4e5f6_add_tenants_table.py` |
+| `c7d8e9f0a1b2` | pgvector 扩展 (ParadeDB pg18 原生支持，标准 Postgres 需 CREATE EXTENSION vector) | `c7d8e9f0a1b2_add_vector_extension.py` |
+| `d8e9f0a1b2c3` | 扩展 knowledge schema (knowledge_files, knowledge_chunks) | `d8e9f0a1b2c3_expand_knowledge_schema.py` |
+| `e9a1b2c3d4f5` | knowledge 平台 ACL / folder / versioning | `e9a1b2c3d4f5_knowledge_platform_acl_folder_versioning.py` |
+| `f1a2b3c4d5e6` | ingest tasks + pg_search (formerly pg_bm25) | `f1a2b3c4d5e6_add_ingest_tasks_and_pg_bm25.py` |
+| `g2h3i4j5k6l7` | stat triggers | `g2h3i4j5k6l7_add_stat_triggers.py` |
+| `h4i5j6k7l8m9` | RLS (Row Level Security) 启用，tenant-scoped 表 | `h4i5j6k7l8m9_enable_row_level_security.py` |
+| `j0k1l2m3n4o5` | reindex tasks + rls key unified (no-op) | `j0k1l2m3n4o5_reindex_tasks_and_rls_key_unified.py` |
+| `k1l2m3n4o5p6` | plans + plan_steps 表 | `k1l2m3n4o5p6_add_plans_and_plan_steps.py` |
+| `l1m2n3o4p5q6` | fix tenants schema (branch point) | `l1m2n3o4p5q6_fix_tenants_schema.py` |
+| `m2n3o4p5q6r7` | message_content_blocks_multimodal (branch A) | `m2n3o4p5q6r7_add_message_content_blocks_multimodal.py` |
+| `m1n2o3p4q5r6` | run_events 表 (branch B) | `m1n2o3p4q5r6_add_run_events_table.py` |
+| `n4o5p6q7r8s9` | knowledge 多模态字段 (branch A 继续) | `n4o5p6q7r8s9_add_multimodal_fields_to_knowledge.py` |
+| `merge_heads_001` | merge two heads (m1n2o3p4q5r6 + n4o5p6q7r8s9) → 单一主线 | `merge_heads_001_merge.py` |
+| `q1r2s3t4u5v6` | agent_memory_entries + agent_procedural_entries | `q1r2s3t4u5v6_add_agent_memory_tables.py` |
+| `r1s2t3u4v5w6` | knowledge_bases.embedding_backends (multi-vector hybrid retrieval) | `r1s2t3u4v5w6_add_embedding_backends.py` |
+| `s1t2u3v4w5x6` | agent_config_instances 表 | `s1t2u3v4w5x6_add_agent_config_instances.py` |
+| `t1u2v3w4x5y6` | **HEAD** — 补齐 28 张缺失业务表 (a2a_tasks, agent_checkpoints, agent_runs 等) | `t1u2v3w4x5y6_add_missing_model_tables.py` |
+
+### 9.3 完整链路图 (20 步)
+
+```
+<base> → bbbad13ed06e → a1b2c3d4e5f6 → c7d8e9f0a1b2 → d8e9f0a1b2c3 →
+e9a1b2c3d4f5 → f1a2b3c4d5e6 → g2h3i4j5k6l7 → h4i5j6k7l8m9 →
+j0k1l2m3n4o5 → k1l2m3n4o5p6 → l1m2n3o4p5q6 ─┬─→ m2n3o4p5q6r7 → n4o5p6q7r8s9 ─┐
+                                              │                                │
+                                              └─→ m1n2o3p4q5r6 ────────────────┤
+                                                                               ↓
+                                                              merge_heads_001 → q1r2s3t4u5v6 →
+                                                              r1s2t3u4v5w6 → s1t2u3v4w5x6 →
+                                                              t1u2v3w4x5y6 ← HEAD (42 表全覆盖)
+```
+
+### 9.4 回滚策略 (Downgrade)
+
+**生产回滚流程 (PIN 版本降级)：**
+
+```bash
+# Step 1: 确认当前版本
+python -m alembic heads                    # → t1u2v3w4x5y6
+
+# Step 2: 回滚到指定 revision (PIN 版本)
+# 例: 回滚到合并点 (drop 最后 5 步)
+python -m alembic downgrade merge_heads_001
+
+# Step 3: 验证回滚结果
+python scripts/check_migrations.py --verify --dsn "$(cat ~/.pg/dsn.txt)"
+python scripts/prod-init-db.py --dsn-file ~/.pg/dsn.txt --verify
+
+# Step 4: 如需恢复到 HEAD
+python -m alembic upgrade head
+```
+
+**增量回滚 (开发/测试环境)：**
+
+```bash
+# 回滚 1 步
+python -m alembic downgrade -1
+
+# 回滚全部 (→ base，开发用)
+python -m alembic downgrade base
+```
+
+**蓝绿回滚 (生产推荐)：**
+
+1. 绿环境 upgrade head + smoke test → 成功
+2. 切流量到绿
+3. 蓝环境 downgrade 到目标 PIN 版本 + 保留
+4. 如绿环境出问题，切回蓝 (downgrade 过的版本仍然在线)
+
+### 9.5 Schema 关键设计
+
+```
+search_path = "$user", public
+  └─ $user 展开为连接用户名 (如 agentportcore)
+  └─ init-postgres.sql CREATE SCHEMA agentportcore
+  └─ Alembic/SQLAlchemy create_all 自动建到 agentportcore schema
+
+init-postgres.sql 幂等:
+  - CREATE SCHEMA IF NOT EXISTS agentportcore
+  - CREATE EXTENSION IF NOT EXISTS vector / pg_search
+  - pg_jieba / zhparser 自动探测: pg_available_extensions 查后跳过
+    (ParadeDB pg18 不带中文分词扩展)
+
+env.py 零导入原则:
+  - env.py 只 import logging, sqlalchemy, alembic — 零业务依赖
+  - 所有 DDL 在 migration 脚本里显式定义
+  - ensure_initialized() → subprocess 独立进程跑 Alembic, 不污染主进程 NullPool
+
+schema 自感知 (全部 3 个脚本):
+  - prod-init-db.py: _detect_target_schema() 从 search_path 解析
+  - check_migrations.py: DROP+CREATE DB 后重建 agentportcore schema + extension
+  - import_from_agentorch.py: 源和目标各 detect schema, SQL 全加前缀
 ```
 
 ## 十、CI/CD Pipeline
@@ -277,4 +373,3 @@ ALTER TABLE agent_runs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON agent_runs
     USING (tenant_id = current_setting('app.tenant_id', true));
 ```
-

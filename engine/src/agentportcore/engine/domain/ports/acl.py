@@ -25,3 +25,24 @@ class ACLPort(Protocol):
     async def authorize_kb(self, kb_id: str, uid: str, action: str = "read") -> bool: ...
 
     async def filter_readable_kbs(self, kb_ids: list[str], uid: str) -> list[str]: ...
+
+    async def check_instance_access(
+        self,
+        instance_id: str,
+        uid: str,
+        tenant_id: str,
+        department_id: str = "",
+        action: str = "read",
+    ) -> bool:
+        """AgentConfigInstance 实例级权限校验 — 与 SharePolicy 协作."""
+        ...
+
+    async def filter_instances(
+        self,
+        instance_ids: list[str],
+        uid: str,
+        tenant_id: str,
+        department_id: str = "",
+    ) -> list[str]:
+        """按 ACL 过滤实例 ID 列表."""
+        ...

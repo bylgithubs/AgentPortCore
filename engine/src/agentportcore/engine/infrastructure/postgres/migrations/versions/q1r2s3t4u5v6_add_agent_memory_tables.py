@@ -4,19 +4,14 @@ Revision ID: q1r2s3t4u5v6
 Revises: merge_heads_001
 Create Date: 2026-10-22 00:00:00.000000
 
-为 Agent Memory 持久化层新增两张 pgvector 表：
-- agent_memory_entries：语义记忆条目（SemanticMemoryStore 持久化）
-- agent_procedural_entries：程序记忆条目（ProceduralMemoryStore 持久化）
-
-两张表都带 Vector(384) embedding 列，需要 pgvector 扩展已安装。
-启动时从这两张表 seed 回内存 dict，避免进程重启后记忆丢失。
+为 Agent Memory 持久化层新增两张表。
+pgvector 存在时用 VECTOR(384)，否则回退 FLOAT ARRAY。
 """
 
 from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
-from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 revision = "q1r2s3t4u5v6"
@@ -25,7 +20,23 @@ branch_labels = None
 depends_on = None
 
 
+def _vector_col(conn, dim: int) -> sa.Column:
+    row = conn.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+    ).scalar()
+    if row:
+        try:
+            from pgvector.sqlalchemy import Vector
+            return sa.Column("embedding", Vector(dim), nullable=True)
+        except ImportError:
+            pass
+    return sa.Column("embedding", postgresql.ARRAY(sa.Float()), nullable=True)
+
+
 def upgrade() -> None:
+    conn = op.get_bind()
+    vec_col = _vector_col(conn, 384)
+
     op.create_table(
         "agent_memory_entries",
         sa.Column("id", sa.String(64), primary_key=True),
@@ -36,7 +47,7 @@ def upgrade() -> None:
         sa.Column("confidence", sa.Float(), nullable=False, server_default=sa.text("0.5")),
         sa.Column("tags", postgresql.JSONB(), server_default=sa.text("'[]'::jsonb"), nullable=False),
         sa.Column("extra_metadata", postgresql.JSONB(), server_default=sa.text("'{}'::jsonb"), nullable=False),
-        sa.Column("embedding", Vector(384), nullable=True),
+        vec_col.copy(),
         sa.Column("access_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column("accessed_at", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
@@ -56,7 +67,7 @@ def upgrade() -> None:
         sa.Column("success_rate", sa.Float(), nullable=False, server_default=sa.text("0.0")),
         sa.Column("usage_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column("quality_score", sa.Float(), nullable=False, server_default=sa.text("0.5")),
-        sa.Column("embedding", Vector(384), nullable=True),
+        vec_col.copy(),
         sa.Column("extra_metadata", postgresql.JSONB(), server_default=sa.text("'{}'::jsonb"), nullable=False),
         sa.Column("last_used_at", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),

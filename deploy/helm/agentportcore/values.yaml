@@ -27,6 +27,13 @@ checkpoint:
   store: postgres
   mode: delta
 database:
+  # Postgres image (可选 ParadeDB pg18 = 原生 pgvector + pg_search)
+  # 默认 postgres:18, 推荐 paradedb/paradedb:pg18
+  image:
+    repository: postgres
+    tag: "18"
+    # repository: paradedb/paradedb
+    # tag: pg18
   host: postgres
   port: 5432
   database: agentportcore
@@ -236,3 +243,14 @@ frontend:
     VITE_API_BASE_URL: /api/v1
     VITE_OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     VITE_SENTRY_DSN: ''
+
+# ═══════════════════════════════════════════════════════════════════════
+# 基础设施备注
+# ═══════════════════════════════════════════════════════════════════════
+# Postgres 扩展: 推荐 ParadeDB pg18 (paradedb/paradedb:pg18) 原生含 pgvector + pg_search
+#               标准 Postgres 需在 initdb job 里额外 `CREATE EXTENSION vector; CREATE EXTENSION pg_search;`
+#               生产环境未装 pgvector 时，create_all 会自动降级 Vector 列为 FLOAT ARRAY，功能不变（仅向量搜索精度略降）
+#
+# Alembic 迁移: 应用启动时自动 alembic upgrade head (20 个 migration (HEAD=t1u2v3w4x5y6))
+#               之后 SQLAlchemy create_all() 41 表全量 (Alembic 20 步建 20 张, create_all 补齐剩余 ~21 张)（幂等，不重复创建）
+#               CI migration-check 脚本: `make migration-check` (静态 AST + live DB 升/降级)

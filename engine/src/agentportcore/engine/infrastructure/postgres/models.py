@@ -712,3 +712,38 @@ class AgentProceduralEntry(Base):
     __table_args__ = (
         Index("ix_agent_procedural_uid", "uid"),
     )
+
+
+class AgentConfigInstance(Base):
+    """Agent 配置实例 (骨架 + config + 权限 → 用户级实例)."""
+
+    __tablename__ = "agent_config_instances"
+
+    id = Column(String(64), primary_key=True)
+    manifest_slug = Column(String(256), nullable=False, index=True)
+    tenant_id = Column(String(64), nullable=False, index=True)
+    owner_user_id = Column(String(64), nullable=False, index=True)
+
+    config_overrides_json = Column(JSONB, default=dict, nullable=False)
+
+    share_scope = Column(String(32), nullable=False, default="private")
+    share_allowed_users_json = Column(JSONB, default=list, nullable=False)
+    share_allowed_depts_json = Column(JSONB, default=list, nullable=False)
+
+    is_subagent = Column(Boolean, nullable=False, default=False)
+    referenced_subagents = Column(JSONB, default=list, nullable=False)
+
+    version = Column(String(32), nullable=False, default="1.0.0")
+    icon_url = Column(String(512), nullable=True)
+    description = Column(Text, nullable=True)
+    is_default = Column(Boolean, nullable=False, default=False)
+
+    preferred_execution_mode = Column(String(32), nullable=True)
+
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("ix_agent_config_tenant_owner", "tenant_id", "owner_user_id"),
+        Index("ix_agent_config_manifest", "manifest_slug"),
+    )

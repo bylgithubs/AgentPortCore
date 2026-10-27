@@ -4,17 +4,42 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from agentportcore.engine.domain.entities.execution_mode import (
+    ExecutionMode,
+    ExecutionModeConfig,
+    get_default_config,
+)
+
 
 @dataclass
 class DagNode:
     node_id: str
     agent_slug: str
-    description: str
+    description: str = ""
     depends_on: list[str] = field(default_factory=list)
+
+    config_instance_id: str | None = None
+
+    execution_mode: ExecutionMode = ExecutionMode.COLLABORATIVE
+    execution_mode_config: ExecutionModeConfig | None = None
+
+    input_mapping: dict[str, str] = field(default_factory=dict)
+    output_key: str | None = None
+
+    verify_by: str | None = None
+
+    condition_expr: str | None = None
+
     status: str = "pending"
-    result: dict[str, Any] | None = None
+    result: Any | None = None
     error: str | None = None
     latency_ms: float | None = None
+
+    thread_id: str | None = None
+
+    @property
+    def resolved_mode_config(self) -> ExecutionModeConfig:
+        return self.execution_mode_config or get_default_config(self.execution_mode)
 
 
 @dataclass
@@ -34,13 +59,19 @@ class DagPlan:
     def is_empty(self) -> bool:
         return len(self.nodes) == 0
 
+    @property
+    def node_map(self) -> dict[str, DagNode]:
+        return {n.node_id: n for n in self.nodes}
+
 
 @dataclass
 class DagSession:
     dag_thread_id: str
     dag_plan: DagPlan
+    parent_run_id: str | None = None
     node_thread_ids: dict[str, str] = field(default_factory=dict)
     status: str = "dag_running"
+    replan_round: int = 0
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
     completed_at: datetime | None = None
     final_output: str | None = None

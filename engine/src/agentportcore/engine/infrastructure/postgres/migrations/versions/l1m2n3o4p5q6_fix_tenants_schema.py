@@ -31,14 +31,8 @@ def upgrade() -> None:
     op.add_column("tenants", sa.Column("quota", sa.JSON(), nullable=False, server_default=sa.text("'{}'::jsonb")))
     op.add_column("tenants", sa.Column("usage", sa.JSON(), nullable=False, server_default=sa.text("'{}'::jsonb")))
 
-    try:
-        op.drop_column("tenants", "rate_limit_rpm")
-    except Exception:
-        pass
-    try:
-        op.drop_column("tenants", "max_runs_concurrent")
-    except Exception:
-        pass
+    conn.execute(sa.text("ALTER TABLE tenants DROP COLUMN IF EXISTS rate_limit_rpm"))
+    conn.execute(sa.text("ALTER TABLE tenants DROP COLUMN IF EXISTS max_runs_concurrent"))
 
     conn.execute(
         sa.text("ALTER TABLE tenants ALTER COLUMN api_key_hash TYPE VARCHAR(128) USING LEFT(api_key_hash, 128)")

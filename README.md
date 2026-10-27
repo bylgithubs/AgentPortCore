@@ -361,6 +361,36 @@ _pkg_root = str(Path(__file__).resolve().parent.parent)
 uvicorn.run(..., reload_dirs=[_pkg_root])
 ```
 
+## Engine API 端点概览（:5050）
+
+FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:5050/docs`。
+
+| Router | 路径前缀 | 核心端点 | 说明 |
+|--------|---------|---------|------|
+| **core** | `/v1/agents` `/v1/runs` `/v1/threads` | 注册表、Run CRUD、Thread、消息 | Agent 注册 → 调度执行 → 会话消息全链路 |
+| **flows** | `/v1/flows` `/v1/collaborations` `/v1/checkpoints` | Flow CRUD + 运行、Collaboration 状态机、Checkpoint 保存/恢复 | LangGraph DAG 执行、多 Agent 平级协作、线程持久化 |
+| **agent_config** | `/v1/agent-configs` | CRUD + `list-visible` (ACL 四种可见性) + `resolve-context` + `set-default` + OCC 409 | Agent 配置实例级管理，支持 ShareScope private/department/tenant/public 四种可见性 |
+| **knowledge** | `/v1/kbs` `/v1/search` | KB CRUD、文件上传、chunk 操作、向量搜索、图谱 | ParadeDB + pgvector 持久化 |
+| **advanced** | `/v1/market` `/v1/evaluations` `/v1/federation` | 市场匹配、评估运行、联邦节点注册/远程调用 | Agent 市场、离线评估、跨引擎联邦 |
+| **observability** | `/v1/otel` `/v1/metrics` `/v1/blackboard` `/v1/hitl` | Trace/Span 查询、Prometheus 导出、Blackboard 快照、人工审批 | OpenTelemetry + HITL 护栏 |
+| **protocol** | `/v1/mcp` `/v1/a2a` | MCP 协议入口 (Streamable HTTP) + A2A Task 协议 | 开放协议生态 |
+| **platform** | `/v1/scheduler` `/v1/admin` `/v1/security` `/v1/governance` | 调度器 stats、管理员快照、四层安全门控、治理评估 | 运维/安全视角 |
+| **tools** | `/v1/tools` `/v1/toolboxes` `/v1/graph` | 工具注册、Toolbox 版本管理、知识图谱查询/遍历/导入 | 工具与图谱 |
+
+**agent_config REST API 完整端点**（融合方案第二批新增）:
+
+```
+POST   /v1/agent-configs                         # 创建实例
+GET    /v1/agent-configs/{instance_id}           # 取单个
+PUT    /v1/agent-configs/{instance_id}           # 更新 (OCC: expected_version 不匹配 → 409)
+DELETE /v1/agent-configs/{instance_id}           # 删除
+POST   /v1/agent-configs/list-visible            # ACL 过滤 (tenant_id + user_id + department_id)
+PUT    /v1/agent-configs/{instance_id}/set-default   # 租户级默认实例
+POST   /v1/agent-configs/{instance_id}/resolve-context  # 合并 manifest overrides → 最终上下文
+```
+
+**ShareScope 四种可见性**: `private` (仅 owner + allowed_users), `department` (department_id 必须匹配 allowed_depts 且非空), `tenant` (同租户所有用户), `public` (跨租户所有用户可见)。
+
 ## 开发约定
 
 1. **构造注入**：禁止 Service Locator 反模式，Port 依赖通过 `CoreFacade` / `DynamicPortBundle` 单例工厂构造注入

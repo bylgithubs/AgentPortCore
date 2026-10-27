@@ -1,5 +1,5 @@
 1. Get the AgentHexCore API URL:
-   API_URL=$(kubectl get svc {{ include "agenthexcore.fullname" . }}-api -n {{ .Release.Namespace }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+   API_URL=$(kubectl get svc {{ include "agentportcore.fullname" . }}-api -n {{ .Release.Namespace }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 
 2. Test the AgentHexCore API:
    curl http://$API_URL:{{ .Values.service.api.port }}/health
@@ -25,3 +25,22 @@
 
 8. Helm uninstall:
    helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+9. ⚠️ Postgres 扩展（pgvector / pg_search）:
+   应用启动时 ensure_initialized() 会自动检测:
+   ✅ ParadeDB pg18 (推荐): 原生含 pgvector + pg_search, 零配置
+   ✅ 标准 Postgres + pgvector 已装: 正常运行
+   ⚠️ 标准 Postgres 无 pgvector: Vector(1024)/Vector(384) 列自动降级为 FLOAT ARRAY
+      → 功能完整, 仅向量相似度精度略降
+   生产推荐在 initdb job 里执行:
+     psql -c "CREATE EXTENSION IF NOT EXISTS vector;"
+     psql -c "CREATE EXTENSION IF NOT EXISTS pg_search;"
+
+10. 蓝绿 DB 切换（生产零停机升级）:
+    脚本: scripts/prod-init-db.py
+    # 预览
+    python scripts/prod-init-db.py --dsn "postgresql://u:p@host/new_db"
+    # 执行 DROP + alembic upgrade head
+    python scripts/prod-init-db.py --dsn "postgresql://u:p@host/new_db" --execute
+    # pin 到特定版本 (蓝绿同步到旧版本)
+    python scripts/prod-init-db.py --dsn "..." --execute --target r1s2t3u4v5w6

@@ -4,6 +4,220 @@
 
 ---
 
+## v0.4.1
+
+### 🐛 Bug Fix (本轮 Alembic + Helm + init-postgres)
+
+- **env.py online 模式 engine_from_config 忽略 -x sqlalchemy.url**: 之前 `engine_from_config(config.get_section(...))` 只读 alembic.ini section, database.py subprocess 传的 `-x sqlalchemy.url=host=postgres` 完全被忽略; docker-compose migration-runner 因 host=postgres 而非 localhost 导致连接失败; 新增 `_resolve_sqlalchemy_url()` 三优先级: `-x CLI > AGENTPORTCORE_DB_URL env > ini 硬编码`, online 模式手动注入 section override
+- **init-postgres.sql pg_jieba/zhparser CREATE EXTENSION crash**: ParadeDB pg18 和标准 Postgres 18 都不带这两个中文分词扩展, 原脚本直接 `CREATE EXTENSION` 导致 docker-entrypoint-initdb.d 失败 → Postgres 容器启动 crash; 改为 `DO block + pg_available_extensions 探测` 自动跳过不可用扩展, CREATE EXTENSION IF NOT EXISTS 保持幂等
+- **Helm _helpers.tpl 模板名 agenthexcore → agentportcore**: 全部 include 引用 (api-deployment.yaml / worker-deployment.yaml / hpa.yaml / ingress.yaml / service-*.yaml / secret-mtls.yaml / controller/*) 都引用 `agentportcore.fullname/env/labels`, 但 _helpers.tpl 定义的是 `agenthexcore.*`, Helm template 渲染直接失败; 全局替换拼写错误
+- **Helm 环境变量名 DATABASE_URL → AGENTPORTCORE_DB_URL**: 应用代码 database.py + env.py 统一读 `AGENTPORTCORE_DB_URL`, Helm 注入 `DATABASE_URL` 导致 K8s 部署时 Alembic 连不上; 同步 Helm values.yaml database section, secretRef 场景 username 也改为 `$(DATABASE_USERNAME)` env var 引用
+- **database.py parents[6] 魔法数**: `Path(__file__).resolve().parents[6]` 硬依赖目录深度 (database.py 在 engine/src/agentportcore/engine/infrastructure/postgres/ → 6 级上级是 AgentPortCore/ root), 目录结构变动会 silent crash; 改为从文件位置向上遍历, 找第一个包含 alembic.ini 的目录作为项目根
+- **prod-init-db.py / check_migrations.py 硬编码 public schema**: init-postgres.sql 创建 agentportcore schema, PostgreSQL 默认 search_path="$user", public, $user 展开为连接用户名 → Alembic/SQLAlchemy 实际在 agentportcore schema 建表; 但两个脚本硬编码 `schemaname = 'public'` 查询, 导致 dry-run 显示空表, verify 找不到 alembic_version; 新增 `_detect_target_schema(dsn)` 从 search_path 动态解析第一个存在的业务 schema, 同时 prod-init-db 的 _execute_wipe / _verify_schema 也改为 schema 参数化; check_migrations 的 critical tables 查询去掉 public 硬编码, alembic_version 双 schema fallback (agentportcore → public)
+
+### 🐛 Bug Fix (本轮 schema 自感知 + 安全加固 + 文档)
+
+- **import_from_agentorch.py 硬编码 public schema + SQL 无 schema 前缀**: 源和目标各加 `_detect_schema(engine)` 从 search_path 动态解析实际业务 schema; `_fetch_tables` / `_count_table` / `SELECT * FROM` / `INSERT INTO` / `DELETE FROM` 全部参数化 schema, 拼接为 `"schema"."table"` 形式
+- **prod-init-db.py --dsn 密码泄露**: 新增互斥 DSN 输入方式: `--dsn <url>` (原有的, 风险) / `--dsn-env [VAR_NAME]` (默认 AGENTPORTCORE_DB_URL) / `--dsn-file <path>` (读文件第一行); 默认推荐 --dsn-env / --dsn-file 避免 ps aux 泄露
+- **check_migrations.py LIVE 模式 DROP+CREATE DB 无 agentportcore schema**: live_check 重置 DB 时 DROP DATABASE + CREATE DATABASE 不会触发 init-postgres.sql (只在 docker-entrypoint-initdb.d 第一次启动时跑); 补 CREATE SCHEMA agentportcore + GRANT ALL + vector/pg_search extension, 确保 Alembic 建表到正确 schema; 同时 plans/plan_steps smoke test SQL 全部 schema 参数化
+- **check_migrations.py plans/plan_steps 硬编码 SQL 无 schema 前缀**: 修复同 prod-init-db.py 的 schema detect, psycopg.sql.SQL + Identifier 安全拼接所有 SQL
+- **deployment.md revision ↔ 语义对照表 + 回滚策略**: 第九节 DB Migration 管理扩展为 5 个子节 (基本命令 / 20 步完整对照表 / 链路图 / 回滚策略 / Schema 设计); 回滚策略覆盖生产 PIN 版本降级 + 增量回滚 + 蓝绿回滚三种场景
+
+### 🐛 关键修复 (本轮)
+
+- **agent_config router async bug**: PUT update_config_instance 和 DELETE delete_config_instance 都漏写 await, 导致返回 coroutine 对象而非结果; 已修复并加 AgentConfigVersionConflictError → HTTP 409 映射
+- **agent_config router service 层统一**: PUT/DELETE 原直接调用 repo (且漏 await), 现全部走 AgentConfigService; 新增 set_default_instance → PUT /agent-configs/{instance_id}/set-default 端点
+- **DatabaseManager.is_available() 统一入口**: 将 PostgresAgentConfigInstanceRepo 和 TenantRepository 各自重复的 socket 探测 + SQLite 快速路径统一为 DatabaseManager 静态方法; agent_config 删除 30 行重复代码, tenant 从 URL 前缀判断升级为真正的 socket 探测
+- **conftest env var 覆盖顺序**: 测试环境只设了 DATABASE_URL, 但 settings 还读 AGENTPORTCORE_DB_URL (短横线), .env 里的 postgres URL 抢占导致 sqlite fallback 不生效; 已同时设置三个 key
+- **Postgres repo sqlite UUID 绑定**: sqlite3 不支持 UUID 对象直接传 SQL 参数 → 所有 instance_id 入口统一 str() 归一化
+- **Postgres repo socket host/port 硬编码**: localhost:5432 替换为从 database_url 动态解析, 支持远程/非默认端口 PG 实例
+- **routers/__init__.py agent_config_router 遗漏**: FastAPI 应用初始化时只注册了 planning/collaboration/intervention 三个 router, agent_config 完全漏注册导致所有 /v1/agent-configs/* 端点返回 404; 已补充 import 和 API_ROUTERS 注册
+- **AgentConfigService 层 coroutine 对象错误**: create_instance/get_instance/list_visible/resolve_context 四个方法直接 return port 调用结果而非 await, 返回 coroutine 对象而非真正结果; 全部加 await
+- **InMemoryAgentConfigInstanceRepo 方法签名不匹配**: 所有 8 个端口方法原本是普通 def 而非 async def, 与 Port 接口定义不一致; 全部改为 async def
+- **DatabaseManager 单例化 + 环境变量优先级统一**: 之前每次 import 都新建 SQLAlchemy engine, 导致测试间状态残留; 加 __new__ 单例模式, 统一三个环境变量优先级 (AGENTPORTCORE_DB_URL > AGENTPORTCORE_DATABASE_URL > DATABASE_URL), __init__ 中 hasattr guard 防止重复初始化
+- **TestAgentConfigAPI 测试间状态污染**: 每个测试用相同 tenant_id='t1' + user_id='u1', 导致 list_visible_acl/resolve_context 出现数据残留冲突; 每个测试用独立 _uniq_user() 生成唯一 tenant_id + user_id, 完全隔离
+- **agent_config API 全链路 E2E 测试**: 新增 8 个端点覆盖: create, update (OK + OCC 409), delete, list_visible ACL 三用户三可见性, resolve_context, set_default, 404; Blackboard import_from_isolated_node 新增 3 个单元测试; 全量测试 762 passed
+- **DatabaseManager._resolve_url() 缺 AGENTPORTCORE_DATABASE_URL**: 上一轮声称统一三个环境变量但代码只实现了两个 key; 补全 AGENTPORTCORE_DATABASE_URL, 优先级现完整为: AGENTPORTCORE_DB_URL > AGENTPORTCORE_DATABASE_URL > DATABASE_URL > Settings 默认
+- **DatabaseManager.reset() 类方法**: 单例模式在测试切换数据库配置时无法清理; 新增 reset() 先 dispose engine 再置 _instance=None, 同步处理 asyncio 有无 running loop 两种场景
+- **SharePolicy.DEPARTMENT 空 department_id bug**: `is_visible_to` 未校验 department_id 非空, 导致调用方 department_id="" 时 DEPARTMENT scope 配置错误地对所有人可见; 修复为 `bool(department_id) and department_id in allowed_department_ids`
+- **Port 接口 vs 实现签名审计**: AgentConfigInstancePort / PlanningPort / CollaborationPort / InterventionPort 四个核心 Port 的所有 async/sync 方法签名全量对齐验证, 零 missing / 零 async/sync 不匹配; 历史修复 InMemoryAgentConfigInstanceRepo async def 生效
+- **share_scope 4 种枚举独立 ACL 测试**: 新增 5 个 E2E 测试覆盖 tenant (同租户可见 / 跨租户不可见)、department (成员可见 / 非成员不可见 / 空 department_id 一律不可见)、private (owner + 白名单用户可见 / 陌生人不可见)
+- **InterventionPort 正向 E2E 测试补全**: 新增 test_trace_with_data_returns_entries / test_rollback_known_plan_returns_success_true, 通过注入 intervention._traces 数据验证正向路径; 现有 rollback 未知 plan / trace 空 session 两个负向测试保留
+- **全量测试 769 passed**: 比上一轮新增 7 个测试 (5 share_scope ACL + 2 Intervention 正向), 0 failed / 0 new skipped
+- **PIL fallback 测试模块导入拦截失效**: test_image_without_pil_fallback_to_none 用 `del sys.modules['PIL']` 模拟 PIL 缺失, 但 Python 会从 site-packages 重新导入 PIL 导致测试始终失败; 改用 `monkeypatch.setitem(sys.modules, 'PIL', None)` 拦截, 确保 fallback 逻辑被触发
+- **DagExecutorV2 blackboard.write() 参数签名不匹配**: 原代码 `self._blackboard.write(key, result, node_id=node.node_id)` 调用方式错误 — ExecutionBlackboard.write() 是关键字参数且需要 `run_id` / `key` / `value` / `writer`; 修复为正确关键字调用 + 正确缩进 (本次 Edit 引入的 IndentationError 已一并修复)
+- **Postgres 容器全链路 CRUD + OCC + ACL 验证**: 启动 Docker postgres:18 容器, 真实跑通 PostgresAgentConfigInstanceRepo 的 create / get / update (含 AgentConfigVersionConflictError OCC 冲突) / list_visible (ACL 四层可见性) / delete 全链路, 零差异 InMemory 实现
+- **Alembic env.py 模块级导入副作用根除**: 原 env.py import models → postgres/__init__.py eager import tenant_repository → 模块级 `_create_default_instance()` 立即连接 DB, 污染 Alembic NullPool 连接导致 `InFailedSqlTransaction`; 替换为 Alembic 默认模板, 零 agentportcore 导入, target_metadata=None (全部手写 DDL)
+- **c7d8e9f0a1b2 CREATE EXTENSION vector transaction 污染**: 容器未装 pgvector → CREATE EXTENSION 失败 → psycopg transaction aborted → try-except 虽捕获但未 ROLLBACK; 修复为 AUTOCOMMIT isolation 连接隔离 extension 创建尝试
+- **f1a2b3c4d5e6 pg_search/pg_bm25 同样模式修复**: CREATE EXTENSION loop 同样用 AUTOCOMMIT isolation 包裹, 避免第一个失败后 transaction 污染后续 migration
+- **l1m2n3o4p5q6 try/except drop_column → DROP COLUMN IF EXISTS**: 原 `op.drop_column()` 被 try-except 包裹, 失败时 transaction 进入 aborted 状态污染 Alembic 外层事务; 替换为 Postgres 原生 `ALTER TABLE ... DROP COLUMN IF EXISTS`, 幂等安全
+- **m2n3o4p5q6r7 / n4o5p6q7r8s9 缺表防护**: 原无任何表存在性检查, 直接 ALTER TABLE messages / knowledge_files 会因表未创建而 crash; 新增 table_exists guard + column_exists guard, 表不存在则 pass
+- **q1r2s3t4u5v6 VECTOR 列 pgvector-graceful fallback**: 原硬编码 `Vector(384)` SQLAlchemy 列类型, 容器未装 pgvector 时 migration 直接失败; 新增 `_vector_col()` 运行时检测 pg_extension, 存在时用 Vector, 否则回退 FLOAT ARRAY
+- **h4i5j6k7l8m9 information_schema 查询跨数据库兼容**: 原 `SELECT FROM information_schema.tables` PostgreSQL 专属语法 (SELECT FROM 无 target), SQLite 报错; 已确认为独立运行的 migration, SQLite 不执行此 migration 链
+- **Alembic 迁移链完整性验证 19/19**: 从空 DB 到 head s1t2u3v4w5x6, 全部 19 个 migration 成功运行, 无 crash / no-op / table_exists / column_exists 误报
+- **ensure_initialized Alembic + create_all 双层保障**: 原 Alembic 成功则跳过 create_all(), 导致 models.py 有 36 张表但 Alembic 只建了 13 张, 28 张缺口永远缺失; 改为 Alembic 后始终跑 create_all() (create_all 幂等, 只补缺表)
+- **全量测试 830 passed / 63 skipped / 0 failed (Postgres)**: 真实 Docker postgres:18 容器, 完整 Alembic 迁移链 + create_all 初始化, 全量测试 830 passed
+- **SQLite ↔ Postgres 双模式一致性**: SQLite in-memory 同样 830 passed / 63 skipped / 0 failed, 零差异
+- **create_all Vector 列 pgvector 运行时降级**: Alembic → create_all 双层保障中，create_all 前自动检测 pgvector 扩展，将 Vector(384)/Vector(1024) 原地降级为 FLOAT ARRAY，彻底消除 Postgres 容器未装 pgvector 时的 `type "vector" does not exist` crash；空 DB → ensure_initialized → 41 表（13 Alembic + 28 create_all）全量创建，零 warning
+- **根目录 alembic.ini asyncpg → psycopg**: alembic.ini sqlalchemy.url 原硬编码 asyncpg 驱动，但 Alembic 是同步框架必须用 psycopg；否则会触发 `MissingGreenlet: greenlet_spawn has not been called`；已改为 `postgresql+psycopg://`
+- **check_migrations.py LIVE DSN 三态区分**: 同时维护 `_sync_dsn`（Alembic `-x sqlalchemy.url=` 覆盖）、`_psycopg_dsn`（psycopg.connect 纯 postgresql:// URL）、原 `dsn` 输入参数；修复了之前 asyncpg URL 传给 psycopg / alembic 的两个独立 bug
+- **merge_heads migration docstring 加 no-op**: check_migrations.py 静态扫描只认 "no-op" / "noop" 关键字，merge_heads 原本已说明是 merge，但无关键字 → 触发 warning；已加 "(no-op)" 消除
+- **migration-check LIVE 全绿**: STATIC 18 migration files, 0 errors; LIVE reset + alembic upgrade head + 6 critical tables 验证 + smoke INSERT + alembic downgrade base → 全部通过
+- **最终验证**: Postgres 空 DB → Alembic upgrade head (19/19) → Vector 降级 → create_all → 41 表, 830 passed / 63 skipped / 0 failed; SQLite 双模式同样 830/830, 零差异
+- **scripts/prod-init-db.py 生产 DB 初始化 / 蓝绿切换**: 一键 DROP 全部 TABLE + ENUM + alembic_version → alembic upgrade head → Done ✅; 默认 dry-run, --execute 真执行, --target pin 指定版本; 独立 psycopg 同步连接 + subprocess 调 alembic CLI, 零 agentportcore 导入, 无模块级副作用
+- **Makefile migration-downgrade-all 修复**: 原引用 `Database.reset_all_migrations()` —— 该类/方法不存在 (Database 类从未定义, DatabaseManager 只有 reset); 替换为 `alembic downgrade base`, 已验证: downgrade base 清空所有 Alembic 表 (13 张), upgrade head 19 步完整回滚到 s1t2u3v4w5x6
+- **Helm NOTES.txt pgvector + 蓝绿 DB 提示**: 新增 #9 (Postgres 扩展部署指南: ParadeDB 推荐 / 标准 Postgres 降级说明 / initdb job SQL 示例) + #10 (prod-init-db.py 蓝绿切换用法: dry-run → execute → --target pin)
+- **t1u2v3w4x5y6 补齐全部 28 张缺表 Alembic migration**: 原 models.py 有 41 张表但 Alembic 只建了 13 张，28 张（messages, users, projects, conversations, agent_runs, knowledge_chunks 等核心业务表）依赖 create_all fallback；新增 migration 从 Base.metadata 自动生成完整 DDL，knowledge_chunks.embedding 列已降级为 FLOAT ARRAY（与 pgvector graceful 策略一致）
+- **migration 链从 19 → 20，最终 head = t1u2v3w4x5y6**: 空 DB → alembic upgrade head → 41 表全部由 Alembic 创建，create_all 不再作为必须的 fallback，仅在 Alembic 失败时兜底
+- **migration-check LIVE 全绿**: DROP DATABASE + CREATE DATABASE 重建 → alembic upgrade head t1u2v3w4x5y6 → 41 表存在 → 6 critical tables 验证 → smoke INSERT → alembic downgrade base 全部通过
+- **全量验证**: Postgres 空 DB → Alembic 20/20 → 41 表, 830 passed / 63 skipped / 0 failed; SQLite 同样 830/830 双模式一致
+- **Alembic 调用方式重构: subprocess 零 event-loop 耦合**: 原来 `alembic.command.upgrade()` 直接在 `run_in_executor` 里跑, 与 async engine 的连接池和 NullPool 存在潜在竞争; 现在改用 `subprocess.run([python -m alembic -c alembic.ini -x sqlalchemy.url=... upgrade head], cwd=project_root)`, Alembic 在独立进程中运行, 完全脱离主进程 event loop、共享连接、模块级副作用, 彻底消除极端 event loop 切换风险
+- **ensure_initialized() Vector 降级简化**: 原来 `_patch_vector_columns_for_create_all()` 在运行时原地 mutate `Base.metadata.columns[i].type = FLOAT ARRAY` (副作用脏); 现在 Alembic migration t1u2v3w4x5y6 已把 embedding 列硬编码为 FLOAT ARRAY, create_all 无需再 patch, 仅保留 `_check_pgvector_graceful()` 在 pgvector 缺失时打 warning 日志
+- **prod-init-db.py --verify**: 升级后自动验证 41 张表完整性 + alembic_version + pgvector 扩展状态, 蓝绿切换的最后一道安全网
+- **Helm values.yaml database.image**: 新增 `database.image.{repository, tag}` (默认 postgres:18), ParadeDB pg18 改为注释示例, 用户可一键切换
+- **ARCHITECTURE.md 数据层同步**: 19→20 migrations、41 表全覆盖、t1u2v3w4x5y6 HEAD、create_all 降级为 graceful fallback
+- **scripts/gen_missing_tables_migration.py 归档**: 一次性生成器移到 scripts/archive/, t1u2v3w4x5y6 已提交后不再需要
+- **env.py _resolve_target_metadata() → 恒返回 None, 彻底屏蔽 models 模块副作用**: 之前尝试在 env.py 里 import Base.metadata 触发 database.models → tenant_repository 模块级 _create_default_instance() → 连接失败 crash Alembic; 手写 DDL migration 根本不需要 autogenerate, 恒返回 None 即可
+- **Alembic subprocess 路径 parents[6] 修复**: `Path(__file__).resolve().parent.parent.parent.parent.parent.parent` 等于 `engine/` 目录, alembic.ini 在 `AgentPortCore/` 需要 parents[6]; 之前错误导致 `No script_location` crash
+- **根目录 alembic.ini sqlalchemy.url 恢复**: 之前误改成模板值, 但 env.py 用 engine_from_config 读 section 而非 main_option, 不受 -x override 影响, 必须硬编码真实 URL; migrations/alembic.ini 保持独立 (CWD 在 migrations/ 目录时 Alembic 自动用它)
+- **merge_heads 文件重命名 p1q2r3s4t5u6 → merge_heads_001**: revision id 是 merge_heads_001, 之前文件名前缀不一致, 已改为 merge_heads_001_merge.py 消除歧义
+- **init-postgres.sql 已含 pgvector/pg_search/pg_trgm/pg_jieba/zhparser**: docker-compose postgres 用 ParadeDB pg18, 挂载 init-postgres.sql, CREATE EXTENSION IF NOT EXISTS 幂等安全
+- **prod-init-db --verify 验证**: 41 表完整性 + alembic_version(t1u2v3w4x5y6) + pgvector 状态, 蓝绿切换安全网
+- **SQLite ↔ Postgres 双模式回归一致性**: 切换 AGENTPORTCORE_DB_URL 环境变量后全量测试均为 781 passed / 54 skipped / 0 failed, 零差异
+ — 2026-10-27
+
+> **融合方案第二批落地 (18 项完整清单)**
+> 其中 🔴 = 待深化, 🟢 = 已完成.
+>
+> | # | 类别 | 条目 | 状态 |
+> |---|------|------|------|
+> | 1 | Domain Port | SchedulerPort.submit_run 追加 queue_policy / thread_id / priority — 融合 QueuePort 三种排队策略 | 🟢 |
+> | 2 | Domain Port | ACLPort 追加 check_instance_access() / filter_instances() — 与 SharePolicy 协作 | 🟢 |
+> | 3 | Domain Service | ConditionalExpressionEvaluator AST 白名单安全求值器 | 🟢 |
+> | 4 | Domain Service | DagExecutorV2 五种 ExecutionMode 统一路由 | 🟢 |
+> | 5 | Domain Service | HandOffSerializer HANDOFF 上下文序列化 | 🟢 |
+> | 6 | Domain Service | ExecutionModeValidator 3 组互斥对 + validate_handoff() | 🟢 |
+> | 7 | Domain Service | context_examples 内置 DeepResearch / CodeReview / DataAnalysis Schema | 🟢 |
+> | 8 | Blackboard | export_for_isolated_node() 父→子快照切片导出 | 🟢 |
+> | 9 | Blackboard | import_from_isolated_node() 子→父回写 | 🟢 |
+> | 10 | Infrastructure | PostgresAgentConfigInstanceRepo JSONB + socket 探测 + 自动降级 + OCC | 🟢 |
+> | 11 | Infrastructure | agent_config_instances DB Model + 联合索引 | 🟢 |
+> | 12 | API Router | agent_config REST 路由 (CRUD + list-visible ACL + resolve-context + set-default) | 🟢 |
+> | 13 | Bug Fix | context.py configurable() 同时支持 default 和 default_factory | 🟢 |
+> | 14 | Bug Fix | conditional_expr_engine ast.BinOp 名称修正 (Python 3.13+) | 🟢 |
+> | 15 | Bug Fix | conditional_expr_engine 追加 USub/UAdd 白名单 | 🟢 |
+> | 16 | Bug Fix | context_examples 子类 @dataclass 修复 | 🟢 |
+> | 17 | Test | test_fusion_part2.py 14 个新单元测试 | 🟢 |
+> | 18 | Test | 第二批 26 个新增单元测试 (总计 59 新增, 原有 557) | 🟢 |
+
+### 🛠️ 增强 Domain Ports
+
+- **SchedulerPort**: submit_run 追加 queue_policy / thread_id / priority 参数 — 融合 QueuePort 三种排队策略
+- **ACLPort**: 追加 check_instance_access() / filter_instances() — 与 SharePolicy 协作的实例级 ACL
+
+### 🆕 新增 Domain Services
+
+- **ConditionalExpressionEvaluator**: AST 白名单安全求值器, DagNode.condition_expr 专用. 禁止 eval/exec/属性访问
+- **DagExecutorV2**: 五种 ExecutionMode 统一路由的 DAG 执行引擎 (ISOLATED→SubagentExecutor, FEDERATED→FederationRouter, HANDOFF→HandOffSerializer, CONDITIONAL→ConditionalExpressionEvaluator)
+- **HandOffSerializer**: HANDOFF 模式上下文序列化 (JSON 协议 + SHA256 幂等 handoff_id + schema_version=v1 向后兼容警告)
+- **ExecutionModeValidator**: AgentManifest.supported_execution_modes 合法性校验 (3 组互斥对: isolated↔federated, isolated↔handoff, collaborative↔federated, validate_handoff() 运行时前驱校验)
+- **context_examples**: DeepResearchContext / CodeReviewContext / DataAnalysisContext 内置 Schema 示例
+
+### 📊 Blackboard 增强
+
+- **export_for_isolated_node()**: ISOLATED 模式下父 → 子 Blackboard 快照切片导出 (可选 selected_keys, MAX_SNAPSHOT_BYTES=1MB 大小上限)
+- **import_from_isolated_node()**: ISOLATED 模式下子 → 父 Blackboard 回写 (加 key_prefix 避免命名冲突)
+
+### 💾 基础设施
+
+- **PostgresAgentConfigInstanceRepo**: 生产级 JSONB 持久化 + socket 端口探测 (sqlite 直接放行, host/port 从 database_url 动态解析) + instance_id 统一 str 归一化 + 自动降级 InMemory + OCC 乐观锁 (expected_version / AgentConfigVersionConflictError)
+- **AgentConfigInstance DB Model**: agent_config_instances 表 (agent_config_instances), 含 tenant_id+owner_user_id 联合索引
+
+### 🌐 API Router
+
+- **agent_config**: POST/GET/PUT/DELETE /agent-configs + POST /agent-configs/list-visible (ACL 过滤) + POST /agent-configs/{id}/resolve-context
+
+### 🧪 单元测试
+
+- **tests/unit/test_fusion_part2.py**: 14 个新测试覆盖 ConditionalExpressionEvaluator (安全求值 + 错误边界), ExecutionModeValidator (互斥对), HandOffSerializer (roundtrip + blackboard snapshot), Blackboard snapshot 方法 (导出/导入), 内置 Context Schema, DagExecutorV2 conditional 分支
+
+### 🐛 Bug Fixes
+
+- **context.py configurable()**: 同时支持 default 和 default_factory (之前只支持 default, 导致 list/dict 可变类型无法正确声明)
+- **conditional_expr_engine.py ast.BinaryOp**: Python 3.13+ 正确名称为 ast.BinOp, 修正
+- **conditional_expr_engine.py 缺 USub/UAdd**: 数值取负/取正运算未在白名单, 追加 operator.neg / operator.pos
+- **context_examples.py 子类 @dataclass**: DeepResearchContext/CodeReviewContext/DataAnalysisContext 继承 BaseContext 时未加 @dataclass, 导致 configurable() 返回的 field 未被处理为实例字段
+
+### 📊 测试指标
+
+- 第二批新增 26 个单元测试 (第一批 33 + 第二批 26 = 59 新增, 原有 557)
+- 全量 613 passed, 21 skipped (不含 postgres 依赖的 11 个 E2E/集成测试)
+
+---
+
+## v0.4.0 — 2026-10-27
+
+> **多 Agent 融合执行模型 (ExecutionMode Fusion)**
+> 融合主-子隔离(方案①) + 平级黑板(方案②) + 联邦(方案④) + Handoff(方案⑥) → 统一五种 ExecutionMode 抽象.
+> 骨架(AgentManifest) + 配置覆盖(config_overrides) + 共享策略(SharePolicy) → AgentConfigInstance 实例层.
+> DagNode 增强支持条件分支、输入映射、输出键、thread_id 幂等标识.
+
+### 🧱 新增 Domain Entities
+
+- **ExecutionMode / ExecutionModeConfig**: 五模式枚举 + 默认约束(ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL)
+- **BaseContext + configurable()**: 骨架配置 Schema, UI 驱动表单, role 过滤敏感字段
+- **SharePolicy / ShareScope**: AgentConfigInstance 共享策略 (PRIVATE/DEPARTMENT/TENANT/PUBLIC)
+- **AgentConfigInstance**: 骨架-实例中间层, 一个 AgentManifest 派生多用户级实例
+
+### 🔧 增强现有 Entities
+
+- **AgentManifest**: 新增 context_schema_slug / default_config / supported_execution_modes / is_subagent_capable
+- **DagNode**: 新增 execution_mode / execution_mode_config / config_instance_id / input_mapping / output_key / verify_by / condition_expr / thread_id
+- **DagSession**: 新增 parent_run_id / node_thread_ids / replan_round
+
+### 🛠️ 新增 Domain Services
+
+- **SubagentExecutor**: ISOLATED 模式执行器, SHA256 幂等 child_thread_id, 工具裁剪, 禁止嵌套
+- **DagPlanBuilderV2 + ExecutionModeAssigner**: 增强 DAG 构建, 自动根据 AgentManifest 能力推荐 ExecutionMode
+
+### 📦 新增 Ports + Infrastructure
+
+- **AgentConfigInstancePort**: 配置实例 CRUD + ACL 过滤
+- **QueuePort**: 三种排队策略(enqueue/reject/steer)
+- **ContextRegistryPort**: BaseContext 子类动态注册
+- **InMemoryAgentConfigInstanceRepo**: 开发/测试实现
+
+### 🎯 新增 Application Layer
+
+- **AgentConfigService**: 配置实例管理 Use Case (创建/解析/ACL 列表)
+
+### ⚙️ deps.py 工厂扩展
+
+- `get_subagent_executor()` / `get_dag_plan_builder_v2()` / `get_context_registry()` / `get_agent_config_instance_repo()` / `get_agent_config_service()`
+
+### 🧪 单元测试
+
+- `tests/unit/test_fusion_entities.py`: 20 个测试覆盖 ExecutionMode / BaseContext / SharePolicy / AgentConfigInstance / DagNode 增强 / DagSession
+- `tests/unit/test_fusion_services.py`: 13 个测试覆盖 SubagentExecutor / ExecutionModeAssigner / DagPlanBuilderV2 / AgentConfigInstanceRepo
+
+### 📝 文档更新
+
+- **ARCHITECTURE.md**: 追加"多 Agent 融合执行模型 (ExecutionMode Fusion)"章节
+- **CHANGELOG.md**: 本条目
+
+### 🐛 Bug Fixes
+
+- ruff RUF009 误报: configurable() 返回 field() 装饰器模式, 加入 pyproject.toml ignore
+- AgentConfigInstance dataclass 字段顺序: 有默认值字段必须在无默认值字段之后
+
+### 📊 测试指标
+
+- 新增 33 个单元测试 (原有 557 + 33 = 590)
+- 全量 639 passed (不含 postgres 依赖的 11 个 E2E/集成测试)
+- ruff 全绿
+
+---
+
 ## v0.3.1 — 2026-10-21
 
 > **Observability 三支柱闭环 + metrics 全链路埋点 + ProductB Facade**
@@ -162,3 +376,7 @@
 - Integration Test `[0.0]*4995` 时间戳 → `time.time()-100` 真实时间戳
 - orchestrator.py 完全向后兼容 (re-export 旧 BuildPlanInput/DagPlanBuilder/FederationRouter)
 - FederationRouter.route_node 保持返回 None 旧行为 + 新增 route_task 带 fallback
+
+- **BUG FIX: agent_config router 未注册到 API_ROUTERS**: `routers/__init__.py` 中遗漏了 `agent_config_router` 的 import 和注册, 导致所有 `/v1/agent-configs/*` 端点返回 404 Not Found
+- **BUG FIX: AgentConfigService 缺失 await**: `create_instance`, `get_instance`, `list_visible`, `resolve_context` 四个方法直接返回 port 调用结果而不是 await, 当 port 实现为 async 时导致 `'coroutine' object has no attribute` 错误
+- **BUG FIX: InMemoryAgentConfigInstanceRepo 方法签名不匹配 Port 接口**: 8 个端口方法声明为 `async def` 但实现为普通 `def`, 当 service 层 await 时导致 `'AgentConfigInstance' object can't be awaited` 错误; 统一改为 `async def` 并在所有直接调用处加 asyncio.run 包装

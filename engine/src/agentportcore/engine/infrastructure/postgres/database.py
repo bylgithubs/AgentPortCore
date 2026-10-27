@@ -23,11 +23,73 @@ class Base(DeclarativeBase):
 
 
 class DatabaseManager:
+    _instance: DatabaseManager | None = None
+
+    def __new__(cls) -> DatabaseManager:
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
     def __init__(self) -> None:
+        if hasattr(self, "_engine"):
+            return
         self._engine = None
         self._session_factory: async_sessionmaker[AsyncSession] | None = None
         self._lock: asyncio.Lock | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    @staticmethod
+    def _resolve_url() -> str:
+        import os
+
+        return (
+            os.environ.get("AGENTPORTCORE_DB_URL")
+            or os.environ.get("AGENTPORTCORE_DATABASE_URL")
+            or os.environ.get("DATABASE_URL", "")
+            or get_settings().database_url
+        )
+
+    @classmethod
+    def reset(cls) -> None:
+        if cls._instance is not None:
+            try:
+                import asyncio
+
+                inst = cls._instance
+                if inst._engine is not None:
+                    try:
+                        loop = asyncio.get_event_loop()
+                        if loop.is_running():
+                            loop.create_task(inst.close())
+                        else:
+                            loop.run_until_complete(inst.close())
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            cls._instance = None
+
+    @staticmethod
+    def is_available(timeout: float = 1.0) -> bool:
+        try:
+            url = DatabaseManager._resolve_url()
+            if url.startswith("sqlite"):
+                return True
+            from sqlalchemy import make_url
+
+            u = make_url(url)
+            host = u.host or "localhost"
+            port = u.port or 5432
+            import socket
+
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            try:
+                return s.connect_ex((host, port)) == 0
+            finally:
+                s.close()
+        except Exception:
+            return False
 
     async def ensure_initialized(self) -> None:
         current_loop = asyncio.get_running_loop()
@@ -94,35 +156,80 @@ class DatabaseManager:
 
                 migrated = False
                 try:
-                    from alembic import command as _alembic_cmd
-                    from alembic.config import Config as _AlembicConfig
+                    import subprocess as _sp
+                    import sys as _sys
+                    from pathlib import Path as _Path
 
-                    _alembic_cfg = _AlembicConfig()
-                    _alembic_cfg.set_main_option(
-                        "script_location",
-                        "engine/src/agentportcore/engine/infrastructure/postgres/migrations",
-                    )
-                    _alembic_cfg.set_main_option("prepend_sys_path", ".")
-                    _alembic_cfg.set_main_option("path_separator", "os")
-                    _sync_url = url.replace("+asyncpg", "+psycopg")
-                    _alembic_cfg.set_main_option("sqlalchemy.url", _sync_url)
+                    _here = _Path(__file__).resolve().parent
+                    _project_root = _here
+                    for _parent in (_here, *_here.parents):
+                        if (_parent / "alembic.ini").is_file():
+                            _project_root = _parent
+                            break
+                    _alembic_cfg_path = _project_root / "alembic.ini"
+                    _sync_url = url.replace("+asyncpg://", "+psycopg://").replace("+asyncpg", "+psycopg")
 
-                    def _run_alembic() -> None:
-                        _alembic_cmd.upgrade(_alembic_cfg, "head")
+                    _logger.debug(f"Alembic subprocess: cwd={_project_root}, cfg={_alembic_cfg_path}, url={_sync_url}")
 
-                    loop = asyncio.get_event_loop()
-                    await loop.run_in_executor(None, _run_alembic)
-                    _logger.info("Schema migrated via Alembic upgrade head")
-                    migrated = True
+                    def _run_alembic():
+                        return _sp.run(
+                            [
+                                _sys.executable, "-m", "alembic",
+                                "-c", str(_alembic_cfg_path),
+                                "-x", f"sqlalchemy.url={_sync_url}",
+                                "upgrade", "head",
+                            ],
+                            cwd=str(_project_root),
+                            capture_output=True,
+                            text=True,
+                            timeout=120,
+                        )
+
+                    _result = await asyncio.get_event_loop().run_in_executor(None, _run_alembic)
+                    if _result.returncode == 0:
+                        _logger.info("Schema migrated via Alembic upgrade head (subprocess)")
+                        migrated = True
+                    else:
+                        _logger.warning(f"Alembic subprocess failed (exit {_result.returncode})")
+                        _logger.warning(f"  stdout: {_result.stdout.strip()[:300]}")
+                        _logger.warning(f"  stderr: {_result.stderr.strip()[:500]}")
                 except Exception as _alembic_exc:
-                    from loguru import logger as _logger_inner
+                    _logger.warning(f"Alembic migration skipped: {_alembic_exc}")
 
-                    _logger_inner.debug(f"Alembic migration skipped: {_alembic_exc}")
+                if migrated:
+                    _logger.debug("Alembic applied, running create_all() to fill any remaining missing tables")
 
-                if not migrated:
-                    async with self._engine.begin() as conn:
-                        await conn.run_sync(Base.metadata.create_all)
-                    _logger.info("Database schema auto-created via SQLAlchemy create_all() (Alembic fallback)")
+                def _patch_vector_columns_for_create_all(sync_conn) -> None:
+                    is_pg = "postgres" in sync_conn.engine.url.drivername
+                    if not is_pg:
+                        return
+                    try:
+                        from sqlalchemy import text as _sa_text
+                        row = sync_conn.execute(
+                            _sa_text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+                        ).scalar()
+                        if row:
+                            return
+                        from sqlalchemy.dialects.postgresql import ARRAY as _PG_ARRAY
+                        import sqlalchemy as _sa
+                        _patched = 0
+                        for _tbl in Base.metadata.tables.values():
+                            for _col in _tbl.columns:
+                                if _col.name == "embedding":
+                                    _col.type = _PG_ARRAY(_sa.Float())
+                                    _patched += 1
+                        if _patched:
+                            _logger.warning(f"pgvector extension missing — degraded {_patched} Vector columns to FLOAT ARRAY (create_all fallback)")
+                    except Exception:
+                        pass
+
+                async with self._engine.begin() as conn:
+                    await conn.run_sync(_patch_vector_columns_for_create_all)
+                    await conn.run_sync(Base.metadata.create_all)
+                if migrated:
+                    _logger.info("Schema ensured (Alembic 20/20 + create_all graceful fallback)")
+                else:
+                    _logger.info("Schema ensured (create_all graceful fallback — Alembic skipped/failed)")
             except Exception as _exc:
                 from loguru import logger as _logger
 

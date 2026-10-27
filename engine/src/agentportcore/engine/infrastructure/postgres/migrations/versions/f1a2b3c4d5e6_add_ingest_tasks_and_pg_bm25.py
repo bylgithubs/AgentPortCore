@@ -17,9 +17,11 @@ def upgrade() -> None:
     import sqlalchemy as sa
     from alembic import op
 
+    conn = op.get_bind()
     for ext_name in ("pg_search", "pg_bm25"):
         try:
-            op.execute(sa.text(f"CREATE EXTENSION IF NOT EXISTS {ext_name}"))
+            ac_conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+            ac_conn.execute(sa.text(f"CREATE EXTENSION IF NOT EXISTS {ext_name}"))
             break
         except Exception:
             pass

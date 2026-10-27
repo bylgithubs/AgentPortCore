@@ -3,9 +3,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
+
+from agentportcore.engine.domain.entities.context import BaseContext
+from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
+from agentportcore.engine.domain.entities.share import SharePolicy
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.value_objects.agent_capability import AgentCapability
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 @dataclass
@@ -58,5 +67,74 @@ class AgentManifest:
     metrics: AgentMetrics = field(default_factory=AgentMetrics)
     tags: list[str] = field(default_factory=list)
     is_active: bool = True
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
-    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = field(default_factory=utc_now)
+    updated_at: datetime = field(default_factory=utc_now)
+
+    context_schema_slug: str | None = None
+    default_config: dict[str, Any] = field(default_factory=dict)
+    supported_execution_modes: list[ExecutionMode] = field(default_factory=list)
+    is_subagent_capable: bool = True
+
+
+@dataclass
+class AgentConfigInstance:
+    """骨架(BaseAgent/AgentManifest) 和 运行时(AgentRun) 的中间层.
+
+    一个骨架可以派生多个实例 — 类似 AAP 的 Agent 表设计:
+      AgentManifest("深度研究编排器")
+        → AgentConfigInstance("用户A的研究员")  → AgentRun #1
+        → AgentConfigInstance("用户B的团队研究员") → AgentRun #2
+    """
+
+    manifest_slug: str
+    tenant_id: str
+    owner_user_id: str
+
+    instance_id: UUID = field(default_factory=uuid4)
+    config_overrides: dict[str, Any] = field(default_factory=dict)
+    resolved_context: BaseContext | None = None
+
+    share_policy: SharePolicy = field(default_factory=lambda: SharePolicy())
+
+    is_subagent: bool = False
+    referenced_subagents: list[str] = field(default_factory=list)
+
+    version: str = "1.0.0"
+    icon_url: str = ""
+    description: str = ""
+    is_default: bool = False
+
+    preferred_execution_mode: ExecutionMode | None = None
+
+    created_at: datetime = field(default_factory=utc_now)
+    updated_at: datetime = field(default_factory=utc_now)
+
+    def resolve_context(
+        self, manifest: AgentManifest, context_registry: dict[str, type[BaseContext]] | None = None
+    ) -> BaseContext:
+        ctx_cls: type[BaseContext] | None = None
+        if manifest.context_schema_slug and context_registry:
+            ctx_cls = context_registry.get(manifest.context_schema_slug)
+        if ctx_cls is None:
+            from agentportcore.engine.domain.entities.context import BaseContext
+            ctx_cls = BaseContext
+
+        base_ctx = ctx_cls()
+        merged = base_ctx.merge_overrides(manifest.default_config)
+        merged = merged.merge_overrides(self.config_overrides)
+        self.resolved_context = merged
+        return merged
+
+    def check_visible(self, user_id: str, dept_id: str, tenant_id: str) -> bool:
+        if self.owner_user_id == user_id:
+            return True
+        return self.share_policy.is_visible_to(user_id, dept_id, tenant_id)
+
+    def bump_version(self) -> None:
+        parts = self.version.split(".")
+        if len(parts) >= 3:
+            patch = int(parts[-1]) + 1
+            self.version = ".".join(parts[:-1]) + f".{patch}"
+        else:
+            self.version = f"{self.version}.1"
+        self.updated_at = utc_now()
