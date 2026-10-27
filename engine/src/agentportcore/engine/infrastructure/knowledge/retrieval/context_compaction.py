@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 if __name__ != "__main__":
-    from agentportcore.engine.domain.ports.knowledge_base import SearchResult
+    pass
 
 
 @dataclass
@@ -210,7 +210,7 @@ def compact_context(
                 )
             compacted_results.append(r)
 
-    total_compacted = sum(
+    sum(
         1 for r in compacted_results if (getattr(r, "metadata", None) or {}).get("_compacted")
     )
     compacted_chars = sum(

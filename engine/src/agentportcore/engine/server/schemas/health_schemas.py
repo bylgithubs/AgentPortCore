@@ -27,6 +27,7 @@ class HealthResponse(BaseModel):
     database: Literal["ok", "unavailable", "degraded"] = "ok"
     scheduler: Literal["ok", "unavailable"] = "ok"
     object_store: ObjectStoreStatus | None = None
+    db_version: str | None = None
 
 
 class GraphStatsResponse(BaseModel):

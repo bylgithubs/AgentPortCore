@@ -231,6 +231,7 @@ def main() -> None:
                             help="Read DSN from environment var (default: AGENTPORTCORE_DB_URL)")
     _dsn_group.add_argument("--dsn-file", default=None, help="Read DSN from file (first line)")
     parser.add_argument("--execute", action="store_true", help="Actually execute (default is dry-run)")
+    parser.add_argument("--yes", "-y", action="store_true", help="Skip CONFIRM prompt (CI only)")
     parser.add_argument("--target", default="head", help="Alembic revision to upgrade to (default: head)")
     parser.add_argument("--verify", action="store_true", help="After upgrade: verify all model tables exist + run SELECT count(*) sanity")
     args = parser.parse_args()
@@ -250,6 +251,13 @@ def main() -> None:
         print("\n[DRY RUN] — no changes made. Re-run with --execute to proceed.")
         return
 
+    if not args.yes:
+        _confirm = input(f"\n⚠️  This will DROP {len(tables)} tables + {len(enums)} enums in schema '{target_schema}'.\n"
+                        f"   Type 'CONFIRM' to proceed: ").strip()
+        if _confirm != "CONFIRM":
+            print("Aborted.")
+            return
+
     _print_header("Executing wipe...")
     _execute_wipe(dsn, tables, enums, target_schema)
 
@@ -263,7 +271,7 @@ def main() -> None:
     _print_header("Done ✅")
     print(f"  Tables wiped + alembic upgraded to {args.target}")
     if args.verify:
-        print(f"  Schema integrity verified ✅")
+        print("  Schema integrity verified ✅")
 
 
 if __name__ == "__main__":

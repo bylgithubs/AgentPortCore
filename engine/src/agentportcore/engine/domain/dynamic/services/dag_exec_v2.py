@@ -8,7 +8,7 @@ from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import
     ConditionalExpressionError,
     ConditionalExpressionEvaluator,
 )
-from agentportcore.engine.domain.entities.dag import DagNode, DagPlan, DagSession
+from agentportcore.engine.domain.entities.dag import DagNode, DagSession
 from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
 
 

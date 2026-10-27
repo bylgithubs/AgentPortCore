@@ -4,11 +4,10 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentConfigInstance
-    from agentportcore.engine.domain.entities.dag import DagNode, DagSession
+    from agentportcore.engine.domain.entities.dag import DagNode
     from agentportcore.engine.domain.entities.run import Run
 
 

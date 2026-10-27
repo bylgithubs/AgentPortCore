@@ -47,7 +47,6 @@ def get_object_store_status() -> dict:
 
 async def warmup_object_store(max_retries: int = 3) -> None:
     import asyncio as _aio
-    import time as _time_mod
 
     from loguru import logger
 

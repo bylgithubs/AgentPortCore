@@ -10,7 +10,7 @@ Reducer 定义如何合并冲突写入。支持三种策略:
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
 ReducerFn = Callable[[Any, Any], Any]
 

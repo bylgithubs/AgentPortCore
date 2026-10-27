@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import time as _time
-from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 

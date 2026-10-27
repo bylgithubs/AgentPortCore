@@ -347,6 +347,9 @@ openapi-check: ## CI 校验 OpenAPI spec 是否变更
 # ═══════════════════════════════════════════════════════════════════════
 #  十八、DB Migrations (Alembic)
 # ═══════════════════════════════════════════════════════════════════════
+migration-new: ## Create new migration revision (usage: make migration-new MSG="add foobar table")
+	cd engine/src/agentportcore/engine/infrastructure/postgres/migrations && alembic revision --autogenerate -m "$(MSG)"
+
 migration-up: ## Apply all pending migrations to head
 	uv run python -c "import asyncio; from agentportcore.engine.infrastructure.postgres.database import Database; asyncio.run(Database.run_migrations_up())"
 

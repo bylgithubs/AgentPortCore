@@ -39,7 +39,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    import sqlalchemy as sa
     from alembic import op
 
     op.drop_table("knowledge_ingest_tasks")

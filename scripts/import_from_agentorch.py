@@ -16,10 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
-import json
 import sys
-from datetime import datetime
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine

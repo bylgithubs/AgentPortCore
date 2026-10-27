@@ -328,18 +328,6 @@ class ChatbotAgent(BaseAgent):
                 lines.append("")
             return "\n".join(lines)
 
-        from agentportcore.engine.domain.stable import RiskLevel
-from agentportcore.engine.domain.stable.services.governance import governance
-
-        gov = governance
-        gov.register_tool_risk("sandbox_execute", RiskLevel.L0_AUTO)
-        gov.register_tool_risk("sandbox_python", RiskLevel.L0_AUTO)
-        gov.register_tool_risk("sandbox_ls", RiskLevel.L0_AUTO)
-        gov.register_tool_risk("sandbox_read_file", RiskLevel.L0_AUTO)
-        gov.register_tool_risk("sandbox_write_file", RiskLevel.L1_THRESHOLD)
-        gov.register_tool_risk("sandbox_rm", RiskLevel.L1_THRESHOLD)
-        gov.register_tool_risk("web_search", RiskLevel.L0_AUTO)
-
         return [
             sandbox_execute,
             sandbox_python,

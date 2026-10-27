@@ -96,7 +96,7 @@ def run() -> int:
     stable_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/stable/ports"
     stable_services_dir = ROOT / "engine/src/agentportcore/engine/domain/stable/services"
     dynamic_port = ROOT / "engine/src/agentportcore/engine/domain/dynamic/ports/port_groups.py"
-    dynamic_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/dynamic/ports"
+    ROOT / "engine/src/agentportcore/engine/domain/dynamic/ports"
     root_ports_dir = ROOT / "engine/src/agentportcore/engine/domain/ports"
     all_port_files: list[Path] = []
     for d in [stable_ports_dir, stable_services_dir, dynamic_port.parent, root_ports_dir]:

@@ -8,11 +8,12 @@ from typing import Any
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.ports.knowledge_base import SearchResult
 from agentportcore.engine.infrastructure.knowledge.graph.retriever import graph_retrieve
-from agentportcore.engine.infrastructure.knowledge.retrieval.dense_retriever import dense_retrieve, multi_backend_dense_retrieve
+from agentportcore.engine.infrastructure.knowledge.retrieval.dense_retriever import multi_backend_dense_retrieve
 from agentportcore.engine.infrastructure.knowledge.retrieval.rrf_fusion import rrf_fuse
 from agentportcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import sparse_retrieve
 from agentportcore.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
 from loguru import logger
+from sqlalchemy import select
 
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
@@ -402,7 +403,6 @@ def _apply_temporal_authority_rerank(results: list[SearchResult]) -> list[Search
         return results
 
     import datetime as _dt
-    import math
 
     def _temporal_weight(r: SearchResult) -> float:
         meta = r.metadata or {}

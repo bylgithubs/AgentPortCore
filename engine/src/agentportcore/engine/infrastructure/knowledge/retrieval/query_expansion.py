@@ -156,7 +156,6 @@ async def expand_query(
     min_query_length: int = 12,
 ) -> ExpandedQuery:
     import hashlib as _hl
-    import json as _j
 
     _settings = None
     try:

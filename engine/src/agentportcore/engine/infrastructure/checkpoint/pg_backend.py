@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import json
 from datetime import UTC, datetime
 
 def _safe_json(v):

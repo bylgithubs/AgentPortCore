@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from agentportcore.engine.application.deps import dag_state_repository, event_bus, logger
@@ -19,7 +20,7 @@ async def _execute_dag_waves(
     node_map = {n.node_id: n for n in plan.nodes}
 
     for wave in plan.waves:
-        if await _check_cancelled(cancel_checker):
+        if await check_cancelled(cancel_checker):
             logger.info(f"DAG execution cancelled during wave {wave}")
             break
 
@@ -41,7 +42,7 @@ async def _execute_dag_waves(
                 node.result = result
                 results[node_id] = result
 
-    if plan.verify_node and not await _check_cancelled(cancel_checker):
+    if plan.verify_node and not await check_cancelled(cancel_checker):
         plan.verify_node.status = "running"
         try:
             plan.verify_node.result = await run_handler(plan.verify_node, results)

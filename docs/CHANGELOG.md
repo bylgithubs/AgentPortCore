@@ -4,6 +4,31 @@
 
 ---
 
+### 🐛 Bug Fix & 架构加固 (本轮)
+
+- **23 个 F821 Undefined name 真实 bug 修复**:
+  - `graph.py :334`: 删除 git merge 污染的 RiskLevel/governance 垃圾代码块
+  - `dag_exec.py`: `asyncio` 未导入、`_check_cancelled` → `check_cancelled` (正确函数名)
+  - `runtime.py`: `inspect` 未导入
+  - `retrieval/engine.py`: `select` (sqlalchemy) 未导入
+  - `main.py`: `Literal` 未导入
+  - `multimodal.py`: `Any` 未导入 (ruff --fix 把 fastapi 导入搞坏 → 手动精确修复)
+  - `session.py`: `Any` 未导入
+  - `flows.py`: `FlowDefinition` lazy import 补全、`:620` dead code 删除 (return JSONResponse 后孤立的 return make_sse_response)
+- **ruff isort 错误自动修复**: 210 处 I 规则 import 排序自动整理; 配置 `extend-exclude = ["scripts/archive", "frontend", "deploy"]` 排除归档目录
+
+### 🛡️ 生产安全加固
+
+- **prod-init-db.py --execute CONFIRM 二次确认**: 默认强制输入 `CONFIRM` 才真的 DROP，`--yes/-y` 绕过 (CI 用)
+- **check_migrations.py LIVE fcntl 并发锁**: `LOCK_EX | LOCK_NB` 实现同一时刻只允许一个 LIVE check，防多个进程同时 DROP+CREATE DB
+- **/health 端点加 db_version**: HealthResponse schema 新增 `db_version: str | None` 字段，运行时探测 `agentportcore.alembic_version` 暴露当前 migration revision
+- **script.py.mako 改进模板**: 新增 AgentPortCore 特有的 psycopg.sql.Identifier schema 安全拼接注释、对称 downgrade 骨架、幂等 guard 提示、零业务导入原则
+
+### 🧰 DevEx 工具增强
+
+- **Makefile 加 migration-new target**: `make migration-new MSG="描述"` 一键创建 revision
+
+
 ## v0.4.1
 
 ### 🐛 Bug Fix (本轮 Alembic + Helm + init-postgres)

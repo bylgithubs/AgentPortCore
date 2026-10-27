@@ -25,7 +25,6 @@ class NotionKnowledgeSource(KnowledgeSource):
             )
 
         try:
-            import httpx
 
             headers = {
                 "Authorization": f"Bearer {token}",

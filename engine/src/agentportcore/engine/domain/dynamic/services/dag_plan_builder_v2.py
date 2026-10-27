@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from agentportcore.engine.domain.entities.dag import DagNode, DagPlan, DagSession
+from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 from agentportcore.engine.domain.entities.execution_mode import ExecutionMode, get_default_config
 
 if TYPE_CHECKING:

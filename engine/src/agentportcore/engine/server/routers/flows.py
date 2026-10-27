@@ -237,6 +237,7 @@ async def delete_flow(flow_id: str, version: str | None = None):
 @router.post("/flows/{flow_id}/run", response_model=FlowRunResponse)
 async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
     from agentportcore.engine.application.use_cases.flow_run import FlowRunState, FlowRunUseCase
+    from agentportcore.engine.domain.entities.flow import FlowDefinition
 
     flow_key = f"{flow_id}@{req.version}" if req.version else None
     flow: FlowDefinition | None = None
@@ -616,4 +617,3 @@ async def checkpoint_admin_run_janitor(
         "ttl_days": ttl_days,
         "keep_per_thread": keep_per_thread,
     })
-    return make_sse_response(generator())

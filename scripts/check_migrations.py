@@ -21,6 +21,7 @@ import ast
 import os
 import subprocess
 import sys
+import fcntl
 from pathlib import Path
 
 DEFAULT_DSN = "postgresql://postgres:ahex@localhost:5432/ahex"
@@ -104,6 +105,12 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> subpro
 
 
 def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
+    _lock_path = cwd / ".check_migrations.lock"
+    _lock_fd = open(_lock_path, "w")
+    try:
+        fcntl.flock(_lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False, [f"Another check_migrations --live is running (lock={_lock_path})"]
     import psycopg
 
     issues: list[str] = []

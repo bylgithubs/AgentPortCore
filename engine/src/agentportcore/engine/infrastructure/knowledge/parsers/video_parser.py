@@ -10,7 +10,6 @@ are both unavailable, only the audio transcript is returned.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import tempfile
 from pathlib import Path

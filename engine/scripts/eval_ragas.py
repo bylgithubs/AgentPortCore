@@ -15,7 +15,7 @@ async def run_eval(args: argparse.Namespace) -> int:
 
     from loguru import logger
 
-    logger.info(f"=== RAGAS-Style Evaluation ===")
+    logger.info("=== RAGAS-Style Evaluation ===")
     logger.info(f"  KB: {args.kb_id}")
     logger.info(f"  Strategy: {args.strategy}")
     logger.info(f"  Top-K: {args.top_k}")
@@ -24,8 +24,6 @@ async def run_eval(args: argparse.Namespace) -> int:
 
     from agentportcore.engine.infrastructure.knowledge.evaluations.service import (
         generate_and_save_benchmark,
-        run_evaluation,
-        list_benchmarks,
     )
 
     uid = args.uid or "eval-user"
@@ -80,7 +78,7 @@ async def run_eval(args: argparse.Namespace) -> int:
         "avg_latency_ms": report.avg_latency_ms,
     }
 
-    logger.info(f"--- Deterministic Retrieval Metrics ---")
+    logger.info("--- Deterministic Retrieval Metrics ---")
     for k, v in summary.items():
         logger.info(f"  {k}: {v}")
 
@@ -111,7 +109,7 @@ async def run_eval(args: argparse.Namespace) -> int:
             all_det.append(det)
 
         det_summary = summarize_deterministic(all_det)
-        logger.info(f"--- RAGAS-Style Deterministic Metrics ---")
+        logger.info("--- RAGAS-Style Deterministic Metrics ---")
         for k, v in det_summary.items():
             logger.info(f"  {k}: {v}")
         summary.update(det_summary)
@@ -142,7 +140,7 @@ async def run_eval(args: argparse.Namespace) -> int:
         logger.info(f"Running LLM judge on {len(llm_cases)} samples...")
         judges = await batch_llm_judge(llm_cases)
         judge_summary = summarize_judges(judges)
-        logger.info(f"--- LLM-as-Judge Metrics ---")
+        logger.info("--- LLM-as-Judge Metrics ---")
         for k, v in judge_summary.items():
             logger.info(f"  {k}: {v}")
         summary.update(judge_summary)

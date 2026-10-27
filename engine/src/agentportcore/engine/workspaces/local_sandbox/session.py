@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import re
-import secrets
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.workspaces.local_sandbox.config import LocalSandboxConfig
 from agentportcore.engine.workspaces.local_sandbox.workspace import LocalWorkspace

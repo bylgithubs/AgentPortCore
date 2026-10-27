@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 

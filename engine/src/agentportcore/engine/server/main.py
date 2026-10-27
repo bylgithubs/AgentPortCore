@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from agentportcore.engine import __version__
 from agentportcore.engine.config.settings import get_settings
@@ -27,7 +28,6 @@ from agentportcore.engine.server.startup import (
     init_protocol_stack,
     init_runtime,
     register_all_tools,
-    register_builtin_tools,
     shutdown_all,
 )
 from fastapi import FastAPI, Request
@@ -179,6 +179,7 @@ async def health() -> HealthResponse:
     overall_status: Literal["ok", "degraded"] = "ok"
 
     db_health: Literal["ok", "unavailable", "degraded"] = "ok"
+    db_version: str | None = None
     try:
         from agentportcore.engine.infrastructure.postgres.database import db_manager
 
@@ -186,6 +187,13 @@ async def health() -> HealthResponse:
             from sqlalchemy import text
 
             await db.execute(text("SELECT 1"))
+            try:
+                _row = (await db.execute(text(
+                    "SELECT version_num FROM agentportcore.alembic_version LIMIT 1"
+                ))).fetchone()
+                db_version = _row[0] if _row else None
+            except Exception:
+                pass
     except Exception as exc:
         from loguru import logger
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
 
 
 def get_knowledge_tools(*, uid: str = "tool-kb-search", skip: set[str] | None = None) -> list:

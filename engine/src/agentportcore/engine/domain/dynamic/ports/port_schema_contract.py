@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any, Protocol, get_type_hints
+from typing import Any, get_type_hints
 
 from loguru import logger
 

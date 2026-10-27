@@ -1175,7 +1175,6 @@ class InterventionPortImpl(InterventionPort):
     ) -> dict[str, Any]:
         import contextlib
 
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import EvaluationLevel
 
         suite = self._ensure_default_suite(suite_id, suite_id)
         l1_results = suite.evaluate_l1(run_output)

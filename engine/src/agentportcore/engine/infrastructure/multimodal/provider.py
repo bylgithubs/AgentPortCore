@@ -33,7 +33,7 @@ def _timed(name: str):
                 error_label = "false"
                 try:
                     return await func(*args, **kwargs)
-                except Exception as exc:
+                except Exception:
                     error_label = "true"
                     raise
                 finally:

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 
-from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.entities.tenant import Quota, Tenant, UsageBucket
 from agentportcore.engine.domain.ports.tenant_repository import TenantRepositoryPort
 from agentportcore.engine.infrastructure.postgres.database import db_manager

@@ -151,7 +151,6 @@ class DatabaseManager:
             self._loop = asyncio.get_running_loop()
 
             try:
-                import agentportcore.engine.infrastructure.postgres.models
                 from loguru import logger as _logger
 
                 migrated = False

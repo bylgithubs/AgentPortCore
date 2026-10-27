@@ -10,8 +10,6 @@ from sqlalchemy import select
 from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
 from agentportcore.engine.infrastructure.knowledge.evaluations import (
     evaluate_strategy,
-    run_strategy_comparison,
-    summarize_reports,
 )
 from agentportcore.engine.infrastructure.knowledge.evaluations.benchmark import (
     BenchmarkQA,

@@ -224,11 +224,12 @@ make obs-down   # 关闭
 ### 9.1 基本命令
 
 ```bash
-make migration-head            # 查看当前版本
-make migration-up              # 升级到 head
-make migration-down            # 回滚 1 个
-make migration-downgrade-all  # 清空 (开发用)
-make migration-check           # CI 校验: 所有 migration 有真实 DDL
+make migration-new MSG="add new table"  # 创建新 revision (autogenerate)
+make migration-head                     # 查看当前版本
+make migration-up                       # 升级到 head
+make migration-down                     # 回滚 1 个
+make migration-downgrade-all            # 清空 (开发用)
+make migration-check                    # CI 校验: 所有 migration 有真实 DDL
 ```
 
 ### 9.2 完整 Revision ↔ 语义对照表 (20 步)
@@ -329,7 +330,31 @@ schema 自感知 (全部 3 个脚本):
   - prod-init-db.py: _detect_target_schema() 从 search_path 解析
   - check_migrations.py: DROP+CREATE DB 后重建 agentportcore schema + extension
   - import_from_agentorch.py: 源和目标各 detect schema, SQL 全加前缀
+
+### 9.6 生产安全加固
+
 ```
+prod-init-db.py --execute CONFIRM 二次确认:
+  默认 dry-run, 显式 --execute 后强制输入 "CONFIRM" 才真 DROP
+  --yes/-y 绕过 (CI 自动化用, 无交互)
+
+check_migrations.py LIVE fcntl 并发锁:
+  - fcntl.LOCK_EX | LOCK_NB 同一时刻只允许一个 LIVE check 进程
+  - 防多个 check_migrations --live 同时 DROP+CREATE DB 互相踩
+  - .check_migrations.lock 文件锁在项目根目录
+
+/health/db-version 端点:
+  - HealthResponse.schema.db_version: str | None
+  - 实时探测 agentportcore.alembic_version 表 version_num
+  - 生产部署时监控 db_version vs alembic heads 一致性
+
+script.py.mako AgentPortCore 改进模板:
+  - _SCHEMA = "agentportcore" 常量
+  - psycopg.sql.Identifier 安全拼接提示
+  - upgrade/downgrade 严格对称注释
+  - 零业务导入原则: env.py 不 import AgentPortCore 代码
+```
+
 
 ## 十、CI/CD Pipeline
 

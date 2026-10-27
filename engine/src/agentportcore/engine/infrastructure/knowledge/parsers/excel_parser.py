@@ -19,7 +19,7 @@ class ExcelParser:
                     return self._parse_via_xlrd(file_path)
                 except ImportError:
                     raise RuntimeError(
-                        f"Excel parsing requires openpyxl, pandas, or xlrd. Install with: pip install openpyxl"
+                        "Excel parsing requires openpyxl, pandas, or xlrd. Install with: pip install openpyxl"
                     )
 
         return self._parse_via_openpyxl(file_path)

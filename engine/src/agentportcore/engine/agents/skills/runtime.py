@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from agentportcore.engine.agents.skills.base import skill_registry
@@ -51,6 +52,5 @@ async def invoke_skill_tool(
 
 
 def _iscoro(func: Any) -> bool:
-    import asyncio
 
     return inspect.iscoroutinefunction(func)
