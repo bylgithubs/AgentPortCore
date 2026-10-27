@@ -1,5 +1,22 @@
 # AgentPortCore 架构文档
 
+# 📚 AgentPortCore 文档索引
+
+| 文档 | 读者 | 内容 |
+|------|------|------|
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | 所有开发者 | 架构全景图、DDD 分层、核心数据流 |
+| [deployment.md](./deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm、DB Migration 管理 |
+| [ARCHITECTURE_QUICKSTART.md](./ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
+| [ADR-001-port-protocol-source.md](./ADR-001-port-protocol-source.md) | 架构师 | 端口协议源码溯源决策记录 |
+| [unique-features.md](./unique-features.md) | 产品/客户 | AgentPortCore 独有特性列表 |
+| [sandbox-api.md](./sandbox-api.md) | Sandbox 开发者 | 沙箱 API 规范 |
+| [CHANGELOG.md](./CHANGELOG.md) | 所有人 | 版本迭代记录 |
+| [openapi.json](./openapi.json) | API 消费者 | OpenAPI 3.0 规范 |
+
+---
+
+
+
 > 分布式多 Agent 编排平台 — 契约优先的双核心六边形架构（CFDCHA）+ PostgreSQL 单库零额外依赖
 
 ---

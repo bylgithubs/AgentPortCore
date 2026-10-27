@@ -22,6 +22,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
+def _fqtn(schema: str, table: str, dialect_name: str = "postgresql") -> str:
+    """Fully-qualified table name, dialect-aware."""
+    if dialect_name == "sqlite":
+        return f'"{table}"'
+    return f'"{schema}"."{table}"'
+
+
 def hash_api_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
@@ -50,18 +57,26 @@ async def _detect_schema(engine) -> str:
 
 
 async def _fetch_tables(engine, schema: str) -> list[str]:
+    dialect = engine.dialect.name
     async with engine.connect() as conn:
-        result = await conn.execute(
-            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = :s AND tablename ILIKE '%agent%'"),
-            {"s": schema},
-        )
+        if dialect == "sqlite":
+            result = await conn.execute(
+                sa.text("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%agent%'")
+            )
+        else:
+            result = await conn.execute(
+                sa.text("SELECT tablename FROM pg_tables WHERE schemaname = :s AND tablename ILIKE '%agent%'"),
+                {"s": schema},
+            )
         return [r[0] for r in result]
 
 
 async def _count_table(engine, schema: str, table: str) -> int:
+    dialect = engine.dialect.name
+    fqtn = _fqtn(schema, table, dialect)
     async with engine.connect() as conn:
         result = await conn.execute(
-            sa.text(f'SELECT COUNT(*) FROM "{schema}"."{table}"')
+            sa.text(f'SELECT COUNT(*) FROM {fqtn}')
         )
         return result.scalar() or 0
 
@@ -102,8 +117,9 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
             print("  (source empty, skip)")
             continue
 
+        src_fqtn = _fqtn(src_schema, src_tbl, src.dialect.name)
         async with src.connect() as sc:
-            rows = (await sc.execute(sa.text(f'SELECT * FROM "{src_schema}"."{src_tbl}" LIMIT 100000'))).mappings().all()
+            rows = (await sc.execute(sa.text(f'SELECT * FROM {src_fqtn} LIMIT 100000'))).mappings().all()
 
         print(f"  Batch import {len(rows)} rows with tenant_id='{tenant}'...")
 
@@ -132,12 +148,12 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
                 binds = {f"v{i}": v for i, v in enumerate(values_clean)}
                 cols = ", ".join(col_names_clean)
 
-                await dc.execute(
-                    sa.text(
-                        f'INSERT INTO "{dst_schema}"."{dst_tbl}" ({cols}) VALUES ({placeholders}) ON CONFLICT ({dst_pk}) DO NOTHING'
-                    ),
-                    binds,
-                )
+                dst_fqtn = _fqtn(dst_schema, dst_tbl, dst.dialect.name)
+                if dst.dialect.name == "sqlite":
+                    _conflict_sql = f"INSERT OR IGNORE INTO {dst_fqtn} ({cols}) VALUES ({placeholders})"
+                else:
+                    _conflict_sql = f"INSERT INTO {dst_fqtn} ({cols}) VALUES ({placeholders}) ON CONFLICT ({dst_pk}) DO NOTHING"
+                await dc.execute(sa.text(_conflict_sql), binds)
             await dc.commit()
 
         total_imported += len(rows)

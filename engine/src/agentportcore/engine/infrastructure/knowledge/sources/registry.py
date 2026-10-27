@@ -23,7 +23,7 @@ class KnowledgeSourceRegistry:
         self._register_builtins()
 
     @classmethod
-    def get(cls) -> KnowledgeSourceRegistry:
+    def instance(cls) -> KnowledgeSourceRegistry:
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance

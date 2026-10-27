@@ -29,6 +29,35 @@
 - **Makefile 加 migration-new target**: `make migration-new MSG="描述"` 一键创建 revision
 
 
+### 🔬 测试覆盖 + 兼容性修复
+
+- **import_from_agentorch.py 首次 pytest 覆盖** (`tests/scripts/test_import_from_agentorch.py`):
+  - TestHashApiKey: 确定性 / 不同 key 不同 hash / 64 位 hex
+  - TestDetectSchema: SQLite 返回 main schema
+  - TestFetchTables: 发现 SQLite 无 pg_tables → 新增 `sqlite_master` 回退
+  - TestCountTable: 计数正确性
+  - 6/6 通过
+- **import_from_agentorch.py dialect-aware 重构**:
+  - 新增 `_fqtn(schema, table, dialect_name)` helper → Postgres `"schema"."table"` / SQLite `"table"`
+  - `_fetch_tables` 双路径: Postgres `pg_tables` / SQLite `sqlite_master`
+  - `_count_table` SELECT COUNT FROM dialect-aware
+  - 主流程 SELECT * 和 INSERT INTO 全部用 `_fqtn` 拼接
+  - INSERT 冲突处理: Postgres `ON CONFLICT DO NOTHING` / SQLite `INSERT OR IGNORE`
+
+### 🐛 F811 Redefinition 真实 bug 修复 (ruff 扫描发现)
+
+- **content_block.py L12/L15**: Pydantic 字段 `text: str | None` 与 classmethod `text()` 同名 → classmethod 改名为 `from_text()`
+- **dense_retriever.py L56/L147**: `multi_backend_dense_retrieve` 函数完整定义了两次（后者覆盖前者）→ 删除第一个残留副本
+- **registry.py L26/L48**: `KnowledgeSourceRegistry.get()` classmethod 与实例方法 `get(kind)` 同名冲突 → classmethod 改名为 `instance()`, 同步所有 5 处调用点
+- **flows.py L4**: 删除 dead code 遗留的 `make_sse_response` unused import
+
+### 🧹 清理
+
+- **scripts/archive/** 整个目录删除: 包含语法损坏的 `gen_missing_tables_migration.py` (已完成使命)
+- **ruff per-file-ignores**: `routers/*.py` 加 `["E402", "I"]` 禁用 isort 自动拆分 FastAPI import (防止上次 fastapi import 被误拆的 bug 重演)
+- **ruff extend-exclude**: pyproject.toml 排除 `scripts/archive`, `frontend`, `deploy`
+
+
 ## v0.4.1
 
 ### 🐛 Bug Fix (本轮 Alembic + Helm + init-postgres)

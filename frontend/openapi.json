@@ -1794,6 +1794,330 @@
         }
       }
     },
+    "/v1/agent-configs": {
+      "post": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Create Config Instance",
+        "operationId": "create_config_instance_v1_agent_configs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConfigInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Config Instance V1 Agent Configs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/{instance_id}": {
+      "get": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Get Config Instance",
+        "operationId": "get_config_instance_v1_agent_configs__instance_id__get",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Config Instance V1 Agent Configs  Instance Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Update Config Instance",
+        "operationId": "update_config_instance_v1_agent_configs__instance_id__put",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConfigInstanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Config Instance V1 Agent Configs  Instance Id  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Delete Config Instance",
+        "operationId": "delete_config_instance_v1_agent_configs__instance_id__delete",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Config Instance V1 Agent Configs  Instance Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/list-visible": {
+      "post": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "List Visible",
+        "operationId": "list_visible_v1_agent_configs_list_visible_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisibleListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Visible V1 Agent Configs List Visible Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/{instance_id}/set-default": {
+      "put": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Set Default Instance",
+        "operationId": "set_default_instance_v1_agent_configs__instance_id__set_default_put",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Set Default Instance V1 Agent Configs  Instance Id  Set Default Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/{instance_id}/resolve-context": {
+      "post": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Resolve Context",
+        "operationId": "resolve_context_v1_agent_configs__instance_id__resolve_context_post",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Resolve Context V1 Agent Configs  Instance Id  Resolve Context Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/kb/{kb_id}/search": {
       "post": {
         "tags": [
@@ -2729,6 +3053,62 @@
         }
       }
     },
+    "/v1/knowledge/kbs/{kb_id}/tree": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Get Kb Tree",
+        "operationId": "get_kb_tree_v1_knowledge_kbs__kb_id__tree_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KnowledgeFileResponse"
+                  },
+                  "title": "Response Get Kb Tree V1 Knowledge Kbs  Kb Id  Tree Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/knowledge/kbs/{kb_id}/files/{file_id}": {
       "delete": {
         "tags": [
@@ -2772,129 +3152,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/files/{file_id}/download": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Download File",
-        "operationId": "download_file_v1_knowledge_kbs__kb_id__files__file_id__download_get",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          },
-          {
-            "name": "file_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "File Id"
-            }
-          },
-          {
-            "name": "uid",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "default-user",
-              "title": "Uid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/acl-check": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Check Kb Access",
-        "operationId": "check_kb_access_v1_knowledge_kbs__kb_id__acl_check_get",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          },
-          {
-            "name": "capability",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "read",
-              "title": "Capability"
-            }
-          },
-          {
-            "name": "uid",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "default-user",
-              "title": "Uid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Check Kb Access V1 Knowledge Kbs  Kb Id  Acl Check Get"
-                }
               }
             }
           },
@@ -2961,6 +3218,138 @@
                   },
                   "title": "Response List File Chunks V1 Knowledge Kbs  Kb Id  Files  File Id  Chunks Get"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/kbs/{kb_id}/files/{file_id}/preview": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Preview File",
+        "operationId": "preview_file_v1_knowledge_kbs__kb_id__files__file_id__preview_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "max_bytes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 204800,
+              "title": "Max Bytes"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Preview File V1 Knowledge Kbs  Kb Id  Files  File Id  Preview Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/kbs/{kb_id}/files/{file_id}/download": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Download File",
+        "operationId": "download_file_v1_knowledge_kbs__kb_id__files__file_id__download_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -3310,6 +3699,45 @@
                 "schema": {
                   "$ref": "#/components/schemas/KnowledgeSearchResponse"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/search/stream": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Search Stream",
+        "operationId": "search_stream_v1_knowledge_search_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeSearchMultiRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -4310,6 +4738,70 @@
         }
       }
     },
+    "/v1/knowledge/kbs/{kb_id}/upload/batch": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Upload Files Batch",
+        "operationId": "upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Files Batch V1 Knowledge Kbs  Kb Id  Upload Batch Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/knowledge/kbs/{kb_id}/ingest-queue": {
       "post": {
         "tags": [
@@ -4495,376 +4987,13 @@
         }
       }
     },
-    "/v1/knowledge/ingest-tasks/{task_id}/retry": {
+    "/v1/knowledge/{kb_id}/benchmarks": {
       "post": {
         "tags": [
           "knowledge"
         ],
-        "summary": "Retry Ingest Task",
-        "operationId": "retry_ingest_task_v1_knowledge_ingest_tasks__task_id__retry_post",
-        "parameters": [
-          {
-            "name": "task_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Task Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Retry Ingest Task V1 Knowledge Ingest Tasks  Task Id  Retry Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/ingest-tasks/{task_id}/cancel": {
-      "post": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Cancel Ingest Task",
-        "operationId": "cancel_ingest_task_v1_knowledge_ingest_tasks__task_id__cancel_post",
-        "parameters": [
-          {
-            "name": "task_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Task Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Cancel Ingest Task V1 Knowledge Ingest Tasks  Task Id  Cancel Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/sources/url": {
-      "post": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Ingest From Url",
-        "operationId": "ingest_from_url_v1_knowledge_kbs__kb_id__sources_url_post",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UrlIngestRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Ingest From Url V1 Knowledge Kbs  Kb Id  Sources Url Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/sources/url/batch": {
-      "post": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Ingest From Url Batch",
-        "operationId": "ingest_from_url_batch_v1_knowledge_kbs__kb_id__sources_url_batch_post",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UrlBatchIngestRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Ingest From Url Batch V1 Knowledge Kbs  Kb Id  Sources Url Batch Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/sources/webhook": {
-      "post": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Webhook Ingest",
-        "operationId": "webhook_ingest_v1_knowledge_sources_webhook_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Webhook Ingest V1 Knowledge Sources Webhook Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/sources/kinds": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "List Source Kinds",
-        "operationId": "list_source_kinds_v1_knowledge_sources_kinds_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array",
-                  "title": "Response List Source Kinds V1 Knowledge Sources Kinds Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/export/mindmap": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Export Kb Mindmap",
-        "operationId": "export_kb_mindmap_v1_knowledge_kbs__kb_id__export_mindmap_get",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          },
-          {
-            "name": "max_depth",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 3,
-              "title": "Max Depth"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Export Kb Mindmap V1 Knowledge Kbs  Kb Id  Export Mindmap Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/export/markdown": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Export Kb Markdown",
-        "operationId": "export_kb_markdown_v1_knowledge_kbs__kb_id__export_markdown_get",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "string",
-                  "title": "Response Export Kb Markdown V1 Knowledge Kbs  Kb Id  Export Markdown Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/evaluations/benchmark": {
-      "post": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Generate Benchmark",
-        "operationId": "generate_benchmark_v1_knowledge_kbs__kb_id__evaluations_benchmark_post",
+        "summary": "Generate Benchmarks",
+        "operationId": "generate_benchmarks_v1_knowledge__kb_id__benchmarks_post",
         "parameters": [
           {
             "name": "kb_id",
@@ -4883,69 +5012,6 @@
               "type": "integer",
               "default": 50,
               "title": "Max Questions"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Generate Benchmark V1 Knowledge Kbs  Kb Id  Evaluations Benchmark Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/knowledge/kbs/{kb_id}/files/{file_id}/preview": {
-      "get": {
-        "tags": [
-          "knowledge"
-        ],
-        "summary": "Preview Kb File",
-        "operationId": "preview_kb_file_v1_knowledge_kbs__kb_id__files__file_id__preview_get",
-        "parameters": [
-          {
-            "name": "kb_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Kb Id"
-            }
-          },
-          {
-            "name": "file_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "File Id"
-            }
-          },
-          {
-            "name": "max_bytes",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 204800,
-              "title": "Max Bytes"
             }
           },
           {
@@ -4967,7 +5033,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Preview Kb File V1 Knowledge Kbs  Kb Id  Files  File Id  Preview Get"
+                  "title": "Response Generate Benchmarks V1 Knowledge  Kb Id  Benchmarks Post"
                 }
               }
             }
@@ -4978,6 +5044,1018 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "List Benchmarks",
+        "operationId": "list_benchmarks_v1_knowledge__kb_id__benchmarks_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Benchmarks V1 Knowledge  Kb Id  Benchmarks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/benchmarks/{benchmark_id}": {
+      "delete": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Delete Benchmark",
+        "operationId": "delete_benchmark_v1_knowledge_benchmarks__benchmark_id__delete",
+        "parameters": [
+          {
+            "name": "benchmark_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Benchmark Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Benchmark V1 Knowledge Benchmarks  Benchmark Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/evaluations": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Run Evaluation",
+        "operationId": "run_evaluation_v1_knowledge_evaluations_post",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Evaluation V1 Knowledge Evaluations Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "List Evaluations",
+        "operationId": "list_evaluations_v1_knowledge_evaluations_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Evaluations V1 Knowledge Evaluations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/evaluations/{run_id}": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Get Evaluation",
+        "operationId": "get_evaluation_v1_knowledge_evaluations__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Evaluation V1 Knowledge Evaluations  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/evaluations/compare": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Run Strategy Comparison",
+        "operationId": "run_strategy_comparison_v1_knowledge_evaluations_compare_post",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Req"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Strategy Comparison V1 Knowledge Evaluations Compare Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/ingest-tasks/{task_id}/stream": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Stream Ingest Progress",
+        "operationId": "stream_ingest_progress_v1_knowledge_ingest_tasks__task_id__stream_get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "poll_interval_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 800,
+              "title": "Poll Interval Ms"
+            }
+          },
+          {
+            "name": "max_duration_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1800,
+              "title": "Max Duration Seconds"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Stream Ingest Progress V1 Knowledge Ingest Tasks  Task Id  Stream Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/prompt-templates": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "List Prompt Templates",
+        "operationId": "list_prompt_templates_v1_knowledge_prompt_templates_get",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response List Prompt Templates V1 Knowledge Prompt Templates Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Create Prompt Template",
+        "operationId": "create_prompt_template_v1_knowledge_prompt_templates_post",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Create Prompt Template V1 Knowledge Prompt Templates Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/prompt-templates/{template_id}": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Get Prompt Template",
+        "operationId": "get_prompt_template_v1_knowledge_prompt_templates__template_id__get",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Get Prompt Template V1 Knowledge Prompt Templates  Template Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Update Prompt Template",
+        "operationId": "update_prompt_template_v1_knowledge_prompt_templates__template_id__put",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Update Prompt Template V1 Knowledge Prompt Templates  Template Id  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Delete Prompt Template",
+        "operationId": "delete_prompt_template_v1_knowledge_prompt_templates__template_id__delete",
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Delete Prompt Template V1 Knowledge Prompt Templates  Template Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/prompt-templates/by-scene/{scene}": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Get Prompt Template By Scene",
+        "operationId": "get_prompt_template_by_scene_v1_knowledge_prompt_templates_by_scene__scene__get",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Get Prompt Template By Scene V1 Knowledge Prompt Templates By Scene  Scene  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/prompt-templates/render": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Render Prompt Template",
+        "operationId": "render_prompt_template_v1_knowledge_prompt_templates_render_post",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Render Prompt Template V1 Knowledge Prompt Templates Render Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/multimodal/upload": {
+      "post": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "Upload File",
+        "operationId": "upload_file_v1_multimodal_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_file_v1_multimodal_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/multimodal/objects": {
+      "get": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "List Objects",
+        "operationId": "list_objects_v1_multimodal_objects_get",
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Prefix"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Objects V1 Multimodal Objects Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/multimodal/object/{key}": {
+      "get": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "Get Object",
+        "operationId": "get_object_v1_multimodal_object__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "Delete Object",
+        "operationId": "delete_object_v1_multimodal_object__key__delete",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/multimodal/healthz": {
+      "get": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "Multimodal Healthz",
+        "operationId": "multimodal_healthz_v1_multimodal_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Multimodal Healthz V1 Multimodal Healthz Get"
                 }
               }
             }
@@ -9545,6 +10623,74 @@
         ],
         "title": "Body_upload_file_v1_knowledge_kbs__kb_id__upload_post"
       },
+      "Body_upload_file_v1_multimodal_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "compress": {
+            "type": "boolean",
+            "title": "Compress",
+            "default": true
+          },
+          "generate_thumbnail": {
+            "type": "boolean",
+            "title": "Generate Thumbnail",
+            "default": false
+          },
+          "prefix": {
+            "type": "string",
+            "title": "Prefix",
+            "default": "uploads"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_file_v1_multimodal_upload_post"
+      },
+      "Body_upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "chunking_strategy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunking Strategy"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post"
+      },
       "Body_upload_sandbox_session_file_v1_sandbox_sessions__session_id__files_upload_post": {
         "properties": {
           "file": {
@@ -9784,6 +10930,70 @@
         ],
         "title": "CollaboratorSchema"
       },
+      "CreateConfigInstanceRequest": {
+        "properties": {
+          "manifest_slug": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Manifest Slug",
+            "description": "AgentManifest slug"
+          },
+          "tenant_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Tenant Id"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Owner User Id"
+          },
+          "config_overrides": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config Overrides"
+          },
+          "share_scope": {
+            "type": "string",
+            "title": "Share Scope",
+            "description": "private/department/tenant/public",
+            "default": "private"
+          },
+          "share_allowed_users": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Share Allowed Users"
+          },
+          "share_allowed_depts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Share Allowed Depts"
+          },
+          "is_subagent": {
+            "type": "boolean",
+            "title": "Is Subagent",
+            "default": false
+          },
+          "referenced_subagents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Referenced Subagents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "manifest_slug",
+          "tenant_id",
+          "owner_user_id"
+        ],
+        "title": "CreateConfigInstanceRequest"
+      },
       "CreateRunRequest": {
         "properties": {
           "uid": {
@@ -9799,9 +11009,36 @@
             "default": "ChatbotAgent"
           },
           "message": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            ],
             "title": "Message",
-            "description": "用户消息"
+            "description": "用户消息：纯文本 str 或 多模态 content blocks 数组"
+          },
+          "content_blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Blocks",
+            "description": "独立多模态内容块（可选，当 message 为 str 时追加）"
           },
           "thread_id": {
             "anyOf": [
@@ -10706,6 +11943,28 @@
                 "type": "null"
               }
             ]
+          },
+          "db_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Version"
+          },
+          "db_heads_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Heads Match"
           }
         },
         "type": "object",
@@ -11362,6 +12621,28 @@
             "type": "string",
             "title": "Content Type"
           },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
           "status": {
             "type": "string",
             "title": "Status"
@@ -11430,6 +12711,20 @@
           "updated_at": {
             "type": "string",
             "title": "Updated At"
+          },
+          "children": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeFileResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children"
           }
         },
         "type": "object",
@@ -11529,6 +12824,67 @@
               }
             ],
             "title": "Filters"
+          },
+          "chat_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat History",
+            "description": "Conversational history for CRAG (multi-turn context-aware retrieval). Each entry: {'role':'user|assistant', 'content':'...'}"
+          },
+          "enable_query_expansion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Query Expansion",
+            "description": "Override knowledge_query_expansion_enabled for this request"
+          },
+          "enable_hyde": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Hyde"
+          },
+          "enable_sentence_window": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Sentence Window"
+          },
+          "enable_auto_merge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Auto Merge"
           }
         },
         "type": "object",
@@ -11632,6 +12988,65 @@
             "type": "string",
             "title": "Uid",
             "default": "default-user"
+          },
+          "chat_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat History"
+          },
+          "enable_query_expansion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Query Expansion"
+          },
+          "enable_hyde": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Hyde"
+          },
+          "enable_sentence_window": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Sentence Window"
+          },
+          "enable_auto_merge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Auto Merge"
           }
         },
         "type": "object",
@@ -12648,6 +14063,31 @@
           "source": {
             "type": "string",
             "title": "Source"
+          },
+          "citation_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Key",
+            "description": "Standard citation key for grounded answers, e.g. '[1]', '[2]', or 'KB_FILE_CHUNK'"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance",
+            "description": "Rich provenance: {'retrieval_strategies': [...], 'score_breakdown': {...}, 'resolved_query': '...', 'entities': [...]}"
           }
         },
         "type": "object",
@@ -13080,18 +14520,21 @@
         ],
         "title": "ToolsListResponse"
       },
-      "UrlBatchIngestRequest": {
+      "UpdateConfigInstanceRequest": {
         "properties": {
-          "urls": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 50,
-            "minItems": 1,
-            "title": "Urls"
+          "config_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Overrides"
           },
-          "chunking_strategy": {
+          "share_scope": {
             "anyOf": [
               {
                 "type": "string"
@@ -13100,63 +14543,51 @@
                 "type": "null"
               }
             ],
-            "title": "Chunking Strategy"
+            "title": "Share Scope"
           },
-          "uid": {
-            "type": "string",
-            "maxLength": 128,
-            "title": "Uid",
-            "default": "default-user"
+          "share_allowed_users": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Allowed Users"
+          },
+          "share_allowed_depts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Allowed Depts"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version",
+            "description": "乐观锁版本校验: 与 AgentConfigInstance.version 一致时才允许更新"
           }
         },
         "type": "object",
-        "required": [
-          "urls"
-        ],
-        "title": "UrlBatchIngestRequest"
-      },
-      "UrlIngestRequest": {
-        "properties": {
-          "url": {
-            "type": "string",
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url"
-          },
-          "chunking_strategy": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chunking Strategy"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
-          },
-          "uid": {
-            "type": "string",
-            "maxLength": 128,
-            "title": "Uid",
-            "default": "default-user"
-          }
-        },
-        "type": "object",
-        "required": [
-          "url"
-        ],
-        "title": "UrlIngestRequest"
+        "title": "UpdateConfigInstanceRequest"
       },
       "ValidationError": {
         "properties": {
@@ -13197,6 +14628,29 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VisibleListRequest": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "department_id": {
+            "type": "string",
+            "title": "Department Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "user_id"
+        ],
+        "title": "VisibleListRequest"
       }
     }
   }

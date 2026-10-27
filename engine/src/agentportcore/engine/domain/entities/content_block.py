@@ -12,7 +12,7 @@ class ContentBlock:
     metadata: dict | None = None
 
     @classmethod
-    def text(cls, content: str) -> ContentBlock:
+    def from_text(cls, content: str) -> ContentBlock:
         return cls(type="text", text=content, mime="text/plain")
 
     @classmethod

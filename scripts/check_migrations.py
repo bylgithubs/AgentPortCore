@@ -105,7 +105,14 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> subpro
 
 
 def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
+    import time as _time
+
     _lock_path = cwd / ".check_migrations.lock"
+    if _lock_path.exists():
+        _age = _time.time() - _lock_path.stat().st_mtime
+        if _age > 1800:
+            print(f"[LIVE] stale lock detected ({_age:.0f}s old), removing...")
+            _lock_path.unlink(missing_ok=True)
     _lock_fd = open(_lock_path, "w")
     try:
         fcntl.flock(_lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

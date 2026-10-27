@@ -201,6 +201,24 @@ async def health() -> HealthResponse:
         db_health = "unavailable"
         overall_status = "degraded"
 
+    db_heads_match: bool | None = None
+    if db_version:
+        try:
+            from alembic.config import Config as _AlembicConfig
+            from alembic.script import ScriptDirectory
+            import os as _os
+
+            _cwd = _os.getcwd()
+            for _ini in [_os.path.join(_cwd, "alembic.ini"),
+                        _os.path.join(_cwd, "engine", "src", "agentportcore", "engine", "infrastructure", "postgres", "migrations", "alembic.ini")]:
+                if _os.path.exists(_ini):
+                    _cfg = _AlembicConfig(_ini)
+                    _heads = ScriptDirectory.from_config(_cfg).get_heads()
+                    db_heads_match = db_version in _heads if _heads else None
+                    break
+        except Exception:
+            pass
+
     scheduler_health: Literal["ok", "unavailable"] = "ok"
     try:
         from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _scheduler
@@ -224,6 +242,8 @@ async def health() -> HealthResponse:
         "database": db_health,
         "scheduler": scheduler_health,
         "object_store": os_status,
+        "db_version": db_version,
+        "db_heads_match": db_heads_match,
     }
     _health_cache = payload
     _health_cache_ts = now

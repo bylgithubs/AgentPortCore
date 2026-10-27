@@ -28,6 +28,7 @@ class HealthResponse(BaseModel):
     scheduler: Literal["ok", "unavailable"] = "ok"
     object_store: ObjectStoreStatus | None = None
     db_version: str | None = None
+    db_heads_match: bool | None = None
 
 
 class GraphStatsResponse(BaseModel):

@@ -74,7 +74,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"engine/src/agentportcore/engine/server/routers/*.py" = ["E402"]
+"engine/src/agentportcore/engine/server/routers/*.py" = ["E402", "I"]
 "engine/src/agentportcore/engine/infrastructure/postgres/security_gateway_adapter.py" = ["E501", "F401"]
 "engine/src/agentportcore/engine/infrastructure/llm_gateway/model_factory.py" = ["E501", "F401"]
 "engine/src/agentportcore/engine/infrastructure/observability/otel_tracer.py" = ["F401"]
