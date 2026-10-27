@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.vector_store import VectorHit

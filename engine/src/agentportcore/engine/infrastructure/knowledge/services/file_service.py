@@ -4,9 +4,9 @@ import contextlib
 import uuid
 from typing import TYPE_CHECKING
 
-from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agentportcore.engine.domain.ports.knowledge_base import QuotaExceeded
 from agentportcore.engine.infrastructure.knowledge.mappers import file_model_to_domain, file_version_model_to_domain
+from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,

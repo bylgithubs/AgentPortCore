@@ -4,14 +4,13 @@ from typing import Any, Literal, Union
 
 from pydantic import BaseModel, Field
 
-
 _MultimodalContentBlock = dict[str, Any]
 
 
 class CreateRunRequest(BaseModel):
     uid: str = Field(default="default-user", description="用户ID")
     agent_slug: str = Field(default="ChatbotAgent", description="Agent标识")
-    message: Union[str, list[_MultimodalContentBlock]] = Field(
+    message: str | list[_MultimodalContentBlock] = Field(
         ..., description="用户消息：纯文本 str 或 多模态 content blocks 数组"
     )
     content_blocks: list[_MultimodalContentBlock] | None = Field(

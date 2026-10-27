@@ -3,9 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.domain.ports.vector_store import VectorHit, VectorStorePort
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 class QdrantVectorStore(VectorStorePort):

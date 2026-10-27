@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.vector_store import VectorHit
@@ -131,12 +130,12 @@ def _rrf_fuse_dense(result_groups: list[list[VectorHit]], *, rrf_k: int = 60) ->
             rrf_score = 1.0 / (rrf_k + rank + 1)
             if key in merged:
                 existing = merged[key]
-                setattr(existing, "score", getattr(existing, "score", 0.0) + rrf_score)
+                existing.score = getattr(existing, "score", 0.0) + rrf_score
             else:
                 from copy import deepcopy
 
                 new_hit = deepcopy(hit)
-                setattr(new_hit, "score", rrf_score)
+                new_hit.score = rrf_score
                 merged[key] = new_hit
 
     sorted_hits = sorted(merged.values(), key=lambda h: getattr(h, "score", 0.0), reverse=True)

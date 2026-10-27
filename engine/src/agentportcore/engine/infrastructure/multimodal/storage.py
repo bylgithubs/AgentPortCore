@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from loguru import logger
-
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.infrastructure.object_store.base import ObjectStorePort
-
+from loguru import logger
 
 _multimodal_store: ObjectStorePort | None = None
 
@@ -31,8 +29,9 @@ def get_multimodal_store() -> ObjectStorePort:
         )
         logger.info(f"get_multimodal_store: using MinIO bucket '{s.multimodal_minio_bucket}'")
     else:
-        from agentportcore.engine.infrastructure.object_store.local_store import LocalObjectStore
         import os as _os
+
+        from agentportcore.engine.infrastructure.object_store.local_store import LocalObjectStore
 
         base = _os.path.join(s.object_store_local_dir, "multimodal")
         _multimodal_store = LocalObjectStore(base_dir=base)

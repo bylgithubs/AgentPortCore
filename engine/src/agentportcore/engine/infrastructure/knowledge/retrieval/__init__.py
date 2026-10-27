@@ -1,23 +1,23 @@
 from __future__ import annotations
 
 from agentportcore.engine.infrastructure.knowledge.retrieval import (
-    crag,
+    circuit_breaker,
     contextual_rag,
+    crag,
     dense_retriever,
     engine,
     query_expansion,
     rrf_fusion,
     sparse_retriever,
-    circuit_breaker,
 )
 
 __all__ = [
-    "crag",
+    "circuit_breaker",
     "contextual_rag",
+    "crag",
     "dense_retriever",
     "engine",
     "query_expansion",
     "rrf_fusion",
     "sparse_retriever",
-    "circuit_breaker",
 ]

@@ -47,7 +47,6 @@ import sys
 from pathlib import Path
 
 
-
 def _resolve_dsn(args_dsn: str | None, args_dsn_env: str | None, args_dsn_file: str | None) -> str:
     """Resolve DSN from three mutually exclusive sources.
 
@@ -88,20 +87,19 @@ def _detect_target_schema(dsn: str) -> str:
     """
     import psycopg as _psycopg
     try:
-        with _psycopg.connect(dsn) as _conn:
-            with _conn.cursor() as _cur:
-                _cur.execute("SELECT current_setting('search_path')")
-                _sp = _cur.fetchone()[0]
-                for _s in [s.strip().strip('"') for s in _sp.split(',')]:
-                    if _s in ('pg_catalog', 'information_schema'):
-                        continue
-                    if _s.startswith('$'):
-                        _cur.execute("SELECT current_user")
-                        _val = _cur.fetchone()[0]
-                        _s = _val
-                    _cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (_s,))
-                    if _cur.fetchone():
-                        return _s
+        with _psycopg.connect(dsn) as _conn, _conn.cursor() as _cur:
+            _cur.execute("SELECT current_setting('search_path')")
+            _sp = _cur.fetchone()[0]
+            for _s in [s.strip().strip('"') for s in _sp.split(',')]:
+                if _s in ('pg_catalog', 'information_schema'):
+                    continue
+                if _s.startswith('$'):
+                    _cur.execute("SELECT current_user")
+                    _val = _cur.fetchone()[0]
+                    _s = _val
+                _cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (_s,))
+                if _cur.fetchone():
+                    return _s
     except Exception:
         pass
     return "public"
@@ -119,23 +117,22 @@ def _collect_drops(dsn: str) -> tuple[list[str], list[str], str]:
     target_schema = _detect_target_schema(dsn)
     tables: list[str] = []
     enums: list[str] = []
-    with psycopg.connect(dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename",
-                (target_schema,),
-            )
-            tables = [r[0] for r in cur.fetchall()]
-            cur.execute(
-                """
+    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename",
+            (target_schema,),
+        )
+        tables = [r[0] for r in cur.fetchall()]
+        cur.execute(
+            """
                 SELECT typname FROM pg_type t
                 JOIN pg_namespace n ON n.oid = t.typnamespace
                 WHERE n.nspname = %s AND t.typtype = 'e'
                 ORDER BY typname
                 """,
-                (target_schema,),
-            )
-            enums = [r[0] for r in cur.fetchall()]
+            (target_schema,),
+        )
+        enums = [r[0] for r in cur.fetchall()]
     return tables, enums, target_schema
 
 
@@ -143,14 +140,13 @@ def _execute_wipe(dsn: str, tables: list[str], enums: list[str], schema: str) ->
     import psycopg
     from psycopg.sql import SQL, Identifier
 
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        with conn.cursor() as cur:
-            for t in tables:
-                cur.execute(SQL("DROP TABLE IF EXISTS {}.{} CASCADE").format(Identifier(schema), Identifier(t)))
-                print(f"  DROP TABLE  {schema}.{t}")
-            for e in enums:
-                cur.execute(SQL("DROP TYPE IF EXISTS {}.{} CASCADE").format(Identifier(schema), Identifier(e)))
-                print(f"  DROP TYPE   {schema}.{e}")
+    with psycopg.connect(dsn, autocommit=True) as conn, conn.cursor() as cur:
+        for t in tables:
+            cur.execute(SQL("DROP TABLE IF EXISTS {}.{} CASCADE").format(Identifier(schema), Identifier(t)))
+            print(f"  DROP TABLE  {schema}.{t}")
+        for e in enums:
+            cur.execute(SQL("DROP TYPE IF EXISTS {}.{} CASCADE").format(Identifier(schema), Identifier(e)))
+            print(f"  DROP TYPE   {schema}.{e}")
 
 
 def _alembic_upgrade(target: str, dsn: str) -> None:

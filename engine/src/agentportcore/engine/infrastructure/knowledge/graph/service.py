@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-
-from loguru import logger
-
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgeGraphEntity,
     KnowledgeGraphRelation,
 )
+from loguru import logger
 
 
 async def extract_and_persist_graph_for_file(

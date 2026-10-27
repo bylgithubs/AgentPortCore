@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 import hashlib
 import os
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 from loguru import logger
 
 if TYPE_CHECKING:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import os
 import sys
 
 import sqlalchemy as sa
@@ -71,7 +72,25 @@ async def _fetch_tables(engine, schema: str) -> list[str]:
         return [r[0] for r in result]
 
 
+async def _table_exists(engine, schema: str, table: str) -> bool:
+    dialect = engine.dialect.name
+    async with engine.connect() as conn:
+        if dialect == "sqlite":
+            row = (await conn.execute(
+                sa.text("SELECT name FROM sqlite_master WHERE type='table' AND name=:t"),
+                {"t": table},
+            )).scalar()
+        else:
+            row = (await conn.execute(
+                sa.text("SELECT 1 FROM pg_tables WHERE schemaname=:s AND tablename=:t LIMIT 1"),
+                {"s": schema, "t": table},
+            )).scalar()
+        return row is not None
+
+
 async def _count_table(engine, schema: str, table: str) -> int:
+    if not await _table_exists(engine, schema, table):
+        return 0
     dialect = engine.dialect.name
     fqtn = _fqtn(schema, table, dialect)
     async with engine.connect() as conn:
@@ -79,6 +98,39 @@ async def _count_table(engine, schema: str, table: str) -> int:
             sa.text(f'SELECT COUNT(*) FROM {fqtn}')
         )
         return result.scalar() or 0
+
+
+def _resolve_dsn(url: str | None, dsn_env: str | None, dsn_file: str | None, label: str) -> str:
+    if url:
+        return url
+    if dsn_env:
+        val = os.environ.get(dsn_env)
+        if not val:
+            raise SystemExit(f"Error: env var {dsn_env!r} not set for --{label}-dsn-env")
+        return val
+    if dsn_file:
+        try:
+            with open(dsn_file) as f:
+                content = f.read().strip()
+            if not content:
+                raise SystemExit(f"Error: {label} DSN file {dsn_file!r} is empty")
+            return content
+        except OSError as exc:
+            raise SystemExit(f"Error: cannot read {label} DSN file {dsn_file!r}: {exc}")
+    raise SystemExit(
+        f"Error: --{label} required. Use --{label} URL, --{label}-dsn-env ENV_VAR, or --{label}-dsn-file PATH"
+    )
+
+
+TABLE_PAIRS = [
+    ("conversations", "sessions"),
+    ("agent_runs", "agent_runs"),
+]
+
+COLUMN_MAPPINGS: dict[str, dict[str, str]] = {
+    "conversations": {"conversation_id": "session_id"},
+}
+
 
 
 async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> int:
@@ -101,14 +153,13 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
     print(f"Target tables ({len(dst_tables)}): {dst_tables}")
     print()
 
-    plan = [
-        ("conversations", "sessions", "conversation_id", "session_id"),
-        ("agent_runs", "agent_runs", "run_id", "run_id"),
-    ]
-
     total_imported = 0
 
-    for src_tbl, dst_tbl, src_pk, dst_pk in plan:
+    for src_tbl, dst_tbl in TABLE_PAIRS:
+        _col_map = COLUMN_MAPPINGS.get(src_tbl, {})
+        # 确定 pk 列 (源表首列 / 映射后目标首列)
+        src_pk = next(iter(_col_map.keys())) if _col_map else None
+        dst_pk = next(iter(_col_map.values())) if _col_map else src_pk
         src_count = await _count_table(src, src_schema, src_tbl)
         dst_count = await _count_table(dst, dst_schema, dst_tbl)
         print(f"[{src_tbl} → {dst_tbl}] source={src_count} target={dst_count}")
@@ -120,6 +171,9 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
         src_fqtn = _fqtn(src_schema, src_tbl, src.dialect.name)
         async with src.connect() as sc:
             rows = (await sc.execute(sa.text(f'SELECT * FROM {src_fqtn} LIMIT 100000'))).mappings().all()
+        # 应用列映射
+        if _col_map:
+            rows = [{_col_map.get(k, k): v for k, v in row.items()} for row in rows]
 
         print(f"  Batch import {len(rows)} rows with tenant_id='{tenant}'...")
 
@@ -172,18 +226,24 @@ async def migrate(source_url: str, target_url: str, tenant: str, mode: str) -> i
         print("  1. make migration-up          # ensure RLS enabled")
         print("  2. Verify RLS isolation       # make chaos-test")
         print("  3. Regenerate API keys        # AgentTenant CRD")
-    return 0
+    return total_imported
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description="AgentOrch → AgentPortCore data importer")
-    p.add_argument("--source", required=True, help="AgentOrch Postgres URL")
-    p.add_argument("--target", required=True, help="AgentPortCore Postgres URL")
+    p.add_argument("--source", help="AgentOrch source DB URL")
+    p.add_argument("--source-dsn-env", help="Source DB env var name")
+    p.add_argument("--source-dsn-file", help="Source DB DSN file path")
+    p.add_argument("--target", help="AgentPortCore target DB URL")
+    p.add_argument("--target-dsn-env", help="Target DB env var name")
+    p.add_argument("--target-dsn-file", help="Target DB DSN file path")
     p.add_argument("--tenant", required=True, help="Target tenant_id for all imported rows")
     p.add_argument("--mode", choices=["dry-run", "apply"], default="dry-run")
     args = p.parse_args()
 
-    return asyncio.run(migrate(args.source, args.target, args.tenant, args.mode))
+    src_url = _resolve_dsn(args.source, args.source_dsn_env, args.source_dsn_file, "source")
+    dst_url = _resolve_dsn(args.target, args.target_dsn_env, args.target_dsn_file, "target")
+    return asyncio.run(migrate(src_url, dst_url, args.tenant, args.mode))
 
 
 if __name__ == "__main__":

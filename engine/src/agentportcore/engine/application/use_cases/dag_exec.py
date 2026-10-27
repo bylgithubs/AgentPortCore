@@ -4,11 +4,10 @@ import asyncio
 from typing import Any
 
 from agentportcore.engine.application.deps import dag_state_repository, event_bus, logger
-from agentportcore.engine.application.use_cases.dag_plan import DagNode, topological_sort, check_cancelled
+from agentportcore.engine.application.use_cases.dag_plan import DagNode, check_cancelled, topological_sort
 from agentportcore.engine.application.use_cases.llm_replan import handle_node_failure_with_replan
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.entities.dag import DagPlan
-
 
 
 async def _execute_dag_waves(

@@ -16,11 +16,11 @@ class HandoffPolicy:
     deny: list[str] = field(default_factory=list)
 
     @classmethod
-    def allow_all(cls) -> "HandoffPolicy":
+    def allow_all(cls) -> HandoffPolicy:
         return cls()
 
     @classmethod
-    def deny_all(cls) -> "HandoffPolicy":
+    def deny_all(cls) -> HandoffPolicy:
         return cls(allow=[])
 
     def is_allowed(self, source: str, target: str) -> bool:
@@ -28,9 +28,7 @@ class HandoffPolicy:
             return False
         if target in self.deny:
             return False
-        if self.allow and target not in self.allow:
-            return False
-        return True
+        return not (self.allow and target not in self.allow)
 
 
 def create_handoff_tool(*, agent_name: str, description: str | None = None):

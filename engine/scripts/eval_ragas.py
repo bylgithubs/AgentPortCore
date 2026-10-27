@@ -39,11 +39,11 @@ async def run_eval(args: argparse.Namespace) -> int:
 
     logger.info(f"Generated {len(benchmark)} benchmark QA pairs")
 
+    from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
     from agentportcore.engine.infrastructure.knowledge.evaluations import (
         RelevanceTestCase,
         evaluate_strategy,
     )
-    from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
 
     adapter = get_knowledge_base_adapter()
 

@@ -17,8 +17,8 @@ async def init_domain_services() -> None:
     from agentportcore.engine.agents.registry import agent_registry
     from agentportcore.engine.application.deps import logger as _app_logger
     from agentportcore.engine.domain.dynamic import execution_blackboard
-    from agentportcore.engine.domain.stable import agent_market, run_verifier, tenant_resolver
     from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+    from agentportcore.engine.domain.stable import agent_market, run_verifier, tenant_resolver
     from agentportcore.engine.domain.stable import set_logger as set_llm_sec_logger
     from agentportcore.engine.domain.stable import set_logger as set_manifest_logger
     from agentportcore.engine.domain.stable import set_logger as set_quota_logger

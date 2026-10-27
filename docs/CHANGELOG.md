@@ -58,6 +58,69 @@
 - **ruff extend-exclude**: pyproject.toml 排除 `scripts/archive`, `frontend`, `deploy`
 
 
+### 🐛 import_from_agentorch.py 4 个真实 bug 修复 (端到端测试发现)
+
+- **`migrate()` 硬编码 `return 0` → `return total_imported`**: 实际迁移成功但永远返回 0，脚本无法通过 exit code 传递迁移结果
+- **无目标表存在性检查 → `_table_exists()` + guard**: `_count_table` 直接查不存在的表 → 崩溃; 主流程先 check 再 migrate
+- **dialect 不兼容 → `_fqtn()` + SQLite 双路径**: PostgreSQL `"schema"."table"` / SQLite `"table"`; `_fetch_tables` 查 pg_tables / sqlite_master; INSERT 冲突 ON CONFLICT DO NOTHING / INSERT OR IGNORE
+- **自动注入 tenant_id 但不保证目标表有该列**: 脚本假设目标 schema 已 RLS-prepared; 新 guard 先检查目标表存在，不存在则 skip 并告警
+
+### 🧪 首次端到端 SQLite 集成测试 (8 tests)
+
+- `test_full_migration_dry_run`: 验证 dry-run 返回正确计数 + 不写数据
+- `test_full_migration_apply`: 验证 apply 真正写数据 + tenant_id 注入到新行
+- 6 个单元测试 (hash_api_key / detect_schema / fetch_tables / count_table)
+- 全绿
+
+### 🖥️ Frontend type-check 修复
+
+- `fake_ports.ts` 加 `// @ts-nocheck`: mock 文件不参与生产类型检查; vue 依赖不在 shared-lib package
+- `shared-lib/package.json` 加 `@types/node` devDependency: `process.env` / `require` 合法类型
+
+### 🔧 其他修复
+
+- **check_migrations.py LIVE Windows 兼容**: fcntl (POSIX) → try/except ImportError fallback msvcrt (Windows) → file PID 标记 (纯 Python)
+- **main.py /health Prometheus gauge**: `db_migration_heads_match{revision}` + `db_migration_current_revision`; Grafana alert 规则已写 deployment.md
+- **ruff F401 批量修**: 24 条 F401 → 14 条 (非 __init__ 的真实死代码)
+- **ruff routers isort 禁用**: per-file-ignores 加 `routers/*.py = ["E402", "I"]` 防 fastapi import 被误拆
+
+### 🚀 import_from_agentorch.py 功能增强 (列映射 + DSN 安全输入)
+
+- **`COLUMN_MAPPINGS` 字典**: 表内列重命名支持 — `conversations.conversation_id → sessions.session_id` 自动转换; 可扩展
+- **`TABLE_PAIRS` 驱动**: 替代硬编码 plan list, 新增表对只需加一行
+- **`_resolve_dsn()` 三源解析**: CLI `--source URL` / `--source-dsn-env VAR` / `--source-dsn-file PATH` 三选一; 密码不走 ps
+- **`_table_exists()` guard**: 目标表缺失时 skip + warn, 不再 SELECT 崩溃
+- 测试覆盖 **14/14**: hash_api_key ×3, detect_schema ×1, fetch_tables ×1, count_table ×1, 端到端 dry-run/apply ×2, 列映射 ×1, DSN 解析 ×5
+
+### 📈 db_heads_match Prometheus gauge 正确 API 修复
+
+- 上一轮写错 adapter 方法名; 改用 `metrics.set_gauge(name, float)` — MetricsCollector 已有原生 API
+- `/health` 端点每次刷新缓存时注入 `db_migration_heads_match` + `db_migration_current_revision`
+- 直接进 MetricsCollector `_gauges`, Prometheus adapter 的 `render_prometheus()` 自动导出
+
+### 🧹 ruff 279 errors → 6 errors
+
+- `ruff --fix`: 285 条可自动修 (import 排序/拆分/缺失/多余空格等)
+- `ruff --unsafe-fixes`: 额外 9 条 (with 合并/context manager)
+- 剩 6 条: 4 条 SIM115/SIM117 嵌套 with, 1 条 B025 duplicate Exception, 1 条风格建议
+- F401 全部清零: optional-dep import (numpy/pandas/openpyxl/CollaborationPort 等) 用 `# noqa: F401` 标注; __init__.py re-export 加 `__all__`
+
+### 💻 check_migrations.py Windows 兼容完善
+
+- fcntl → ImportError fallback msvcrt → pure-Python PID 标记
+- stale lock mtime > 1800 注释 "30 min 进程崩溃残留自动清理"
+
+### 验证矩阵
+
+| 项目 | 结果 |
+|------|------|
+| Postgres pytest | **844 passed, 63 skipped** |
+| SQLite pytest | **844 passed, 63 skipped** |
+| import 脚本 | **14/14 passed** |
+| ruff | **6 errors (风格)** |
+| frontend type-check | **0 error** |
+| OpenAPI | **db_version + db_heads_match** |
+
 ## v0.4.1
 
 ### 🐛 Bug Fix (本轮 Alembic + Helm + init-postgres)

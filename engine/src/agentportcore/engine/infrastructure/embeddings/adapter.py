@@ -96,7 +96,6 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
         model: str = "text-embedding-v3",
     ) -> list[list[float]]:
         import httpx
-
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
 
         resolved = self._resolve_model(model)
@@ -161,7 +160,6 @@ class OllamaEmbeddingsAdapter(EmbeddingsPort):
         model: str = "nomic-embed-text",
     ) -> list[list[float]]:
         import httpx
-
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
 
         span = tracer.start_span(

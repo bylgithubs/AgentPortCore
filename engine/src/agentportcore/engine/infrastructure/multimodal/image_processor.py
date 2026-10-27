@@ -3,10 +3,8 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
-
+from loguru import logger
 
 _IMAGE_EXTENSIONS: dict[str, str] = {
     ".jpg": "JPEG",

@@ -73,10 +73,9 @@ async def _persist_to_pg(entry: SemanticMemoryEntry, embedding: list[float] | No
 
 async def _seed_from_pg(store: SemanticMemoryStore, uid: str | None) -> int:
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import get_database
         from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry
+        from sqlalchemy import select
 
         db = get_database()
         count = 0

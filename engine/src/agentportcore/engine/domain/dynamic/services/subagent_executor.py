@@ -4,7 +4,6 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentConfigInstance
     from agentportcore.engine.domain.entities.dag import DagNode

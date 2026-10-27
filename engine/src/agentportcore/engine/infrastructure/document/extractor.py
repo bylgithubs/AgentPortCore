@@ -4,7 +4,6 @@ import io
 import re
 from urllib.parse import urlparse
 
-
 _MIME_PDF = "application/pdf"
 _MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _MIME_DOC = "application/msword"

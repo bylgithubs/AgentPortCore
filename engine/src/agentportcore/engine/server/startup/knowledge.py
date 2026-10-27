@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 from loguru import logger
 
 
@@ -181,9 +181,8 @@ async def init_knowledge_extensions() -> None:
         logger.debug(f"Graph build dispatcher start deferred: {exc}")
 
     try:
-        from agentportcore.engine.infrastructure.knowledge.janitor import orphan_cleanup_loop
-
         from agentportcore.engine.config.settings import get_settings as _gs2
+        from agentportcore.engine.infrastructure.knowledge.janitor import orphan_cleanup_loop
 
         _s2 = _gs2()
         safe_create_task(

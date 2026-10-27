@@ -4,9 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agentportcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 @dataclass
@@ -289,6 +288,7 @@ async def _generate_image_caption(pil_image: Any) -> str:
     try:
         import base64
         import io
+
         import httpx
 
         settings = _get_settings_safe()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 from agentportcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 
 class PlainTextParser(BaseDocParser):

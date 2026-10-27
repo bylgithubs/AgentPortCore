@@ -269,6 +269,4 @@ def _looks_complex(query: str) -> bool:
         return True
     if any(w in q.lower() for w in ["compare", "contrast", "difference between", "vs", "versus"]):
         return True
-    if any(w in q.lower() for w in ["how does", "why does", "what is the relationship", "which is better"]):
-        return True
-    return False
+    return bool(any(w in q.lower() for w in ["how does", "why does", "what is the relationship", "which is better"]))

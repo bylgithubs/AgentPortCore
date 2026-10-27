@@ -209,8 +209,8 @@ class DatabaseManager:
                         ).scalar()
                         if row:
                             return
-                        from sqlalchemy.dialects.postgresql import ARRAY as _PG_ARRAY
                         import sqlalchemy as _sa
+                        from sqlalchemy.dialects.postgresql import ARRAY as _PG_ARRAY
                         _patched = 0
                         for _tbl in Base.metadata.tables.values():
                             for _col in _tbl.columns:

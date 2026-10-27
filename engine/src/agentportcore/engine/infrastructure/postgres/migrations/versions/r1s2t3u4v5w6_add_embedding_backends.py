@@ -9,10 +9,9 @@ Create Date: 2026-10-22 00:00:00.000000
 - dense_retrieve 并行召回后 RRF 融合
 
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
-
 
 revision = "r1s2t3u4v5w6"
 down_revision = "q1r2s3t4u5v6"

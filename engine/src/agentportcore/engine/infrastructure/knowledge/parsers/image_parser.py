@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 from pathlib import Path
 
 from agentportcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 
 class ImageParser(BaseDocParser):

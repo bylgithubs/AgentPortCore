@@ -3,7 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from agentportcore.engine.infrastructure.federation.remote_registry import DiscoveredAgent, RemoteAgentRegistry, registry
+from agentportcore.engine.infrastructure.federation.remote_registry import (
+    DiscoveredAgent,
+    RemoteAgentRegistry,
+    registry,
+)
 from loguru import logger
 
 

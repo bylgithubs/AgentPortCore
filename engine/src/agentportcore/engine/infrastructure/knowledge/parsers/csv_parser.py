@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 import csv
 import io
+
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 
 class CsvParser:
@@ -11,11 +12,11 @@ class CsvParser:
     @traced("parser.csv", attr_keys=("file_path",))
     async def parse(self, file_path: str) -> str:
         try:
-            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            with open(file_path, encoding="utf-8", errors="ignore") as f:
                 content = f.read()
         except Exception:
             try:
-                with open(file_path, "r", encoding="latin-1", errors="ignore") as f:
+                with open(file_path, encoding="latin-1", errors="ignore") as f:
                     content = f.read()
             except Exception as exc:
                 raise RuntimeError(f"Failed to read CSV {file_path}: {exc}") from exc

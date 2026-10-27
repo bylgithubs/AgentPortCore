@@ -204,9 +204,10 @@ async def health() -> HealthResponse:
     db_heads_match: bool | None = None
     if db_version:
         try:
+            import os as _os
+
             from alembic.config import Config as _AlembicConfig
             from alembic.script import ScriptDirectory
-            import os as _os
 
             _cwd = _os.getcwd()
             for _ini in [_os.path.join(_cwd, "alembic.ini"),

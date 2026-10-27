@@ -43,7 +43,7 @@ from threading import Lock as _Lock
 
 
 class _TokenBucket:
-    __slots__ = ('capacity', 'tokens', 'refill_rate', 'last_refill', '_lock')
+    __slots__ = ('_lock', 'capacity', 'last_refill', 'refill_rate', 'tokens')
 
     def __init__(self, capacity: int, refill_rate: float):
         self.capacity = capacity
@@ -87,8 +87,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(
         self,
-        request: "Request",
-        call_next: "Callable[[Request], Awaitable[Response]]",
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         if request.url.path in self.SKIP_PATHS:
             return await call_next(request)

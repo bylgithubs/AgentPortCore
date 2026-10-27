@@ -21,8 +21,18 @@ import ast
 import os
 import subprocess
 import sys
-import fcntl
 from pathlib import Path
+
+try:
+    import fcntl
+    _HAS_FCNTL = True
+except ImportError:
+    _HAS_FCNTL = False
+    try:
+        import msvcrt
+        _HAS_MSVCRT = True
+    except ImportError:
+        _HAS_MSVCRT = False
 
 DEFAULT_DSN = "postgresql://postgres:ahex@localhost:5432/ahex"
 DEFAULT_SUPER_DSN = "postgresql://postgres:ahex@localhost:5432/postgres"
@@ -42,20 +52,19 @@ def _detect_schema(dsn: str) -> str:
     """从 PostgreSQL search_path 动态解析实际业务 schema (psycopg 同步版)。"""
     import psycopg as _psycopg
     try:
-        with _psycopg.connect(dsn) as _conn:
-            with _conn.cursor() as _cur:
-                _cur.execute("SELECT current_setting('search_path')")
-                _sp = _cur.fetchone()[0]
-                for _s in [x.strip().strip('"') for x in _sp.split(',')]:
-                    if _s in ('pg_catalog', 'information_schema'):
-                        continue
-                    if _s.startswith('$'):
-                        _cur.execute("SELECT current_user")
-                        _val = _cur.fetchone()[0]
-                        _s = _val
-                    _cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (_s,))
-                    if _cur.fetchone():
-                        return _s
+        with _psycopg.connect(dsn) as _conn, _conn.cursor() as _cur:
+            _cur.execute("SELECT current_setting('search_path')")
+            _sp = _cur.fetchone()[0]
+            for _s in [x.strip().strip('"') for x in _sp.split(',')]:
+                if _s in ('pg_catalog', 'information_schema'):
+                    continue
+                if _s.startswith('$'):
+                    _cur.execute("SELECT current_user")
+                    _val = _cur.fetchone()[0]
+                    _s = _val
+                _cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (_s,))
+                if _cur.fetchone():
+                    return _s
     except Exception:
         pass
     return "public"
@@ -110,13 +119,20 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
     _lock_path = cwd / ".check_migrations.lock"
     if _lock_path.exists():
         _age = _time.time() - _lock_path.stat().st_mtime
-        if _age > 1800:
+        if _age > 1800:  # 30 min stale — 进程崩溃残留的 lock 文件自动清理
             print(f"[LIVE] stale lock detected ({_age:.0f}s old), removing...")
             _lock_path.unlink(missing_ok=True)
     _lock_fd = open(_lock_path, "w")
     try:
-        fcntl.flock(_lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if _HAS_FCNTL:
+            fcntl.flock(_lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif _HAS_MSVCRT:
+            msvcrt.locking(_lock_fd.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            _lock_fd.write(str(os.getpid()))
+            _lock_fd.flush()
+    except (BlockingIOError, OSError):
+        _lock_fd.close()
         return False, [f"Another check_migrations --live is running (lock={_lock_path})"]
     import psycopg
 

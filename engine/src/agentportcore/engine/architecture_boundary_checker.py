@@ -273,9 +273,7 @@ def _collect_typing_checking_nodes(tree: ast.AST) -> set[str]:
 
 def _is_typing_checking_safe(module: str) -> bool:
     """TYPE_CHECKING 块仅豁免 Port 协议 import — services 内部实现即使在 TYPE_CHECKING 也禁止。"""
-    if any(sub in module for sub in TYPE_CHECKING_FORBIDDEN_SUBSTRINGS):
-        return False
-    return True
+    return not any(sub in module for sub in TYPE_CHECKING_FORBIDDEN_SUBSTRINGS)
 
 
 def _all_imports(tree: ast.AST) -> list[ast.stmt]:

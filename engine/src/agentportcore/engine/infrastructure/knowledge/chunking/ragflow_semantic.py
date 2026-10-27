@@ -5,7 +5,6 @@ from typing import Any
 
 from agentportcore.engine.domain.ports.chunker import TextChunk
 
-
 _BULLET_PATTERNS: list[list[str]] = [
     [
         r"第[零一二三四五六七八九十百0-9]+(分?编|部分)",

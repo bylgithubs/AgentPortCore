@@ -1,10 +1,8 @@
-from logging.config import fileConfig
 import os as _os
-
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import engine_from_config, pool
 
 config = context.config
 
@@ -29,7 +27,7 @@ def _resolve_sqlalchemy_url() -> str | None:
     Returns the resolved url or None if nothing found.
     """
     x_args = context.get_x_argument(as_dictionary=True)
-    if "sqlalchemy.url" in x_args and x_args["sqlalchemy.url"]:
+    if x_args.get("sqlalchemy.url"):
         return x_args["sqlalchemy.url"]
     env_url = _os.environ.get("AGENTPORTCORE_DB_URL")
     if env_url:

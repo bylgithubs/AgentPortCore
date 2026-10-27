@@ -5,9 +5,8 @@ import time
 from typing import Any
 
 from agentportcore.engine.domain.ports.reranker import RerankerPort, RerankHit
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 _RERANKER_MAX_CONCURRENCY = 4
 _RERANKER_MAX_LATENCY_MS = 1000

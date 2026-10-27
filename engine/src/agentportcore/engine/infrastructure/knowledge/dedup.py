@@ -23,7 +23,7 @@ def _content_hash(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def exact_dedupe_chunks(chunks: list["TextChunk"]) -> tuple[list["TextChunk"], int]:
+def exact_dedupe_chunks(chunks: list[TextChunk]) -> tuple[list[TextChunk], int]:
     seen_hashes: set[str] = set()
     kept: list[TextChunk] = []
     removed = 0
@@ -40,13 +40,13 @@ def exact_dedupe_chunks(chunks: list["TextChunk"]) -> tuple[list["TextChunk"], i
 
 
 async def semantic_dedupe_against_kb(
-    chunks: list["TextChunk"],
+    chunks: list[TextChunk],
     *,
     kb_id: str,
     uid: str,
     threshold: float = 0.92,
     max_compare_chunks: int = 200,
-) -> tuple[list["TextChunk"], int]:
+) -> tuple[list[TextChunk], int]:
     if not chunks or threshold >= 1.0:
         return chunks, 0
 
@@ -128,7 +128,7 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 async def dedup_pipeline(
-    chunks: list["TextChunk"],
+    chunks: list[TextChunk],
     *,
     kb_id: str | None = None,
     uid: str | None = None,

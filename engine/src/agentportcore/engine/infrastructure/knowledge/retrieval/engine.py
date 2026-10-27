@@ -1,21 +1,20 @@
 from __future__ import annotations
 
 import asyncio
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 import time
 from typing import Any
 
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.ports.knowledge_base import SearchResult
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 from agentportcore.engine.infrastructure.knowledge.graph.retriever import graph_retrieve
 from agentportcore.engine.infrastructure.knowledge.retrieval.dense_retriever import multi_backend_dense_retrieve
 from agentportcore.engine.infrastructure.knowledge.retrieval.rrf_fusion import rrf_fuse
 from agentportcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import sparse_retrieve
 from agentportcore.engine.infrastructure.knowledge.retrieval.trgm_retriever import trgm_retrieve
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 from loguru import logger
 from sqlalchemy import select
-
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 
 def _sla_incr(name: str, labels: dict[str, str] | None = None) -> None:
@@ -423,7 +422,7 @@ def _apply_temporal_authority_rerank(results: list[SearchResult]) -> list[Search
                 ts = _dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             else:
                 ts = updated_at
-            age_days = (_dt.datetime.now(_dt.timezone.utc) - ts.astimezone(_dt.timezone.utc)).total_seconds() / 86400.0
+            age_days = (_dt.datetime.now(_dt.UTC) - ts.astimezone(_dt.UTC)).total_seconds() / 86400.0
             return 1.0 / (1.0 + age_days / 30.0)
         except Exception:
             return 0.8

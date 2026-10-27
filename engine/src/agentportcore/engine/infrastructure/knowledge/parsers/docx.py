@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from agentportcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 class DocxParser(BaseDocParser):

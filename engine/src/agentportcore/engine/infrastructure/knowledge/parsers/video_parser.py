@@ -14,11 +14,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from loguru import logger
-
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
-
 from agentportcore.engine.infrastructure.knowledge.parsers.base import BaseDocParser
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 class VideoParser(BaseDocParser):
@@ -90,7 +88,7 @@ class VideoParser(BaseDocParser):
     async def _sample_and_ocr_frames(video_path: Path, max_frames: int = 5) -> list[str]:
         try:
             import cv2  # type: ignore
-            import numpy as np  # type: ignore
+            import numpy
         except ImportError:
             return []
 
@@ -141,9 +139,10 @@ class VideoParser(BaseDocParser):
             pass
 
         try:
+            import io
+
             import pytesseract  # type: ignore
             from PIL import Image  # type: ignore
-            import io
 
             img = Image.open(io.BytesIO(frame_bytes))
             return pytesseract.image_to_string(img, lang="eng+chi_sim")

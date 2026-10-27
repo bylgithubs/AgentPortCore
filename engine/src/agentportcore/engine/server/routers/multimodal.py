@@ -4,9 +4,9 @@ import io
 import os
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
@@ -145,7 +145,7 @@ async def upload_file(
         mime = detected_mime
 
     if mime not in _ALLOWED_MIMES:
-        category_candidate = _mime_to_category(mime)
+        _mime_to_category(mime)
         is_doc_ext = ext in _DOCUMENT_EXTS
         if not is_doc_ext and mime not in _DOCUMENT_MIMES:
             raise HTTPException(

@@ -6,9 +6,8 @@ Create Date: 2026-10-22 00:00:00.000000
 
 """
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "m2n3o4p5q6r7"
 down_revision = "l1m2n3o4p5q6"

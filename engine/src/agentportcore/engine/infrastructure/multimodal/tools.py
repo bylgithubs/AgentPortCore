@@ -4,12 +4,11 @@ from loguru import logger
 
 
 async def register_multimodal_tools() -> None:
-    from agentportcore.engine.interfaces.tool_registry import tool_registry
-    from agentportcore.engine.server.schemas import RegisteredTool
-
     from agentportcore.engine.infrastructure.multimodal.provider import (
         get_multimodal_provider,
     )
+    from agentportcore.engine.interfaces.tool_registry import tool_registry
+    from agentportcore.engine.server.schemas import RegisteredTool
 
     async def _vision_analyze(image_url: str, prompt: str) -> str:
         return await get_multimodal_provider().vision_analyze(image_url, prompt)

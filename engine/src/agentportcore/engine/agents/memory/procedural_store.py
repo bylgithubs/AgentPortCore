@@ -67,10 +67,9 @@ async def _persist_to_pg(entry: ProceduralMemoryEntry, uid: str | None) -> None:
 
 async def _seed_from_pg(store: ProceduralMemoryStore, uid: str | None) -> int:
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import get_database
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
+        from sqlalchemy import select
 
         db = get_database()
         count = 0

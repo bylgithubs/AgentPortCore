@@ -3,8 +3,8 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agentportcore.engine.infrastructure.knowledge.mappers import file_model_to_domain, kb_model_to_domain
+from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,

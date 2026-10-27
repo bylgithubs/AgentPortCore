@@ -5,6 +5,7 @@ import json
 import time
 from datetime import UTC, datetime
 
+
 def _safe_json(v):
     if v is None:
         return None

@@ -3,12 +3,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.knowledge.sources.base import (
     KnowledgeSource,
     SourceFetchResult,
 )
+from loguru import logger
 
 
 class NotionKnowledgeSource(KnowledgeSource):
@@ -211,7 +210,7 @@ class DatabaseKnowledgeSource(KnowledgeSource):
                     async with pool.acquire() as conn:
                         query = sql or f"SELECT * FROM {table} LIMIT {limit}"
                         result = await conn.fetch(query)
-                        columns = [desc for desc in result[0].keys()] if result else []
+                        columns = [desc for desc in result[0]] if result else []
                         rows = [list(r.values()) for r in result]
 
             elif dialect in ("mysql", "mariadb"):
@@ -231,13 +230,11 @@ class DatabaseKnowledgeSource(KnowledgeSource):
                     db=dbname,
                     minsize=1,
                     maxsize=2,
-                ) as pool:
-                    async with pool.acquire() as conn:
-                        async with conn.cursor() as cur:
-                            query = sql or f"SELECT * FROM {table} LIMIT {limit}"
-                            await cur.execute(query)
-                            columns = [d[0] for d in cur.description] if cur.description else []
-                            rows = await cur.fetchall()
+                ) as pool, pool.acquire() as conn, conn.cursor() as cur:
+                    query = sql or f"SELECT * FROM {table} LIMIT {limit}"
+                    await cur.execute(query)
+                    columns = [d[0] for d in cur.description] if cur.description else []
+                    rows = await cur.fetchall()
 
             else:
                 return SourceFetchResult(

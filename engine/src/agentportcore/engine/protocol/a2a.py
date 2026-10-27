@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 import contextlib
 import uuid
 from dataclasses import dataclass, field
@@ -10,6 +9,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine import __version__
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.a2a_task_repository import A2ATaskRepositoryPort

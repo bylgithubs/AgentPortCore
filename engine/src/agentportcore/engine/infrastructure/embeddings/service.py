@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 import logging
 
 from agentportcore.engine.infrastructure.embeddings.adapter import get_embeddings_backend
 from agentportcore.engine.infrastructure.embeddings.cache import get_embeddings_cache
+from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
 logger = logging.getLogger(__name__)
 

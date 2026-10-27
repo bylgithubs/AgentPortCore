@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.domain.null_logger import NullLogger
+from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 
 if TYPE_CHECKING:
     from collections.abc import Callable

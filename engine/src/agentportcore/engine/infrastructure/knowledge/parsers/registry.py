@@ -4,9 +4,8 @@ import mimetypes
 import os
 from typing import TYPE_CHECKING
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.doc_parser import DocParserPort

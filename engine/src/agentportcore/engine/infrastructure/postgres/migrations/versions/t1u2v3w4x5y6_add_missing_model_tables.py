@@ -9,8 +9,8 @@ Fill model tables previously only created by create_all fallback.
 
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "t1u2v3w4x5y6"

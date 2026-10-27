@@ -10,9 +10,8 @@ from typing import TYPE_CHECKING, Any
 from agentportcore.engine.infrastructure.knowledge.chunking.registry import get_chunker
 from agentportcore.engine.infrastructure.knowledge.parsers.registry import ParserRegistry
 from agentportcore.engine.infrastructure.object_store.uri import parse_object_store_uri
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -37,7 +36,6 @@ def _estimate_tokens(text: str) -> int:
         return 0
     try:
         import tiktoken
-
         from agentportcore.engine.config.settings import get_settings
 
         enc = tiktoken.encoding_for_model(get_settings().knowledge_default_embedding_model)
@@ -103,7 +101,7 @@ class FileIngestor:
             else:
                 try:
                     import cv2
-                    import numpy as np
+                    import numpy
 
                     cap = cv2.VideoCapture(local_path)
                     ok, frame = cap.read()

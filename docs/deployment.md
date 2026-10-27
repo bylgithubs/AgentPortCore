@@ -345,8 +345,40 @@ check_migrations.py LIVE fcntl 并发锁:
 
 /health/db-version 端点:
   - HealthResponse.schema.db_version: str | None
+  - HealthResponse.schema.db_heads_match: bool | None  ← db_version 是否等于 alembic heads
   - 实时探测 agentportcore.alembic_version 表 version_num
-  - 生产部署时监控 db_version vs alembic heads 一致性
+  - Prometheus metric: db_migration_heads_match{revision="xxx"} = 1.0/0.0
+  - Prometheus metric: db_migration_current_revision{revision="xxx"} = 1.0
+
+  PromQL 告警规则:
+  ```yaml
+  groups:
+    - name: agentportcore-db
+      rules:
+        - alert: DBSchemaDrift
+          expr: db_migration_heads_match == 0
+          for: 2m
+          labels: {severity: critical}
+          annotations:
+            summary: "DB schema drift detected"
+            description: "alembic_version mismatch with heads — schema drift possible"
+        - alert: DBMigrationNotApplied
+          expr: db_migration_current_revision{revision=~".+"} == 0
+          for: 10m
+          labels: {severity: warning}
+  ```
+
+  Grafana Dashboard 查询:
+  ```promql
+  # 当前 deployment revision
+  db_migration_current_revision
+  
+  # 是否与 heads 一致
+  db_migration_heads_match
+  
+  # /health HTTP probe
+  probe_success{job="agentportcore-health"}
+  ```
 
 script.py.mako AgentPortCore 改进模板:
   - _SCHEMA = "agentportcore" 常量

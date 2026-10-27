@@ -115,10 +115,7 @@ class LocalSandboxSession:
         for keyword in BLOCKED_KEYWORDS:
             if keyword in cmd_lower:
                 return True
-        for pattern in self._config.blocked_patterns:
-            if re.search(pattern, command, re.IGNORECASE):
-                return True
-        return False
+        return any(re.search(pattern, command, re.IGNORECASE) for pattern in self._config.blocked_patterns)
 
     async def execute(
         self,
@@ -161,7 +158,7 @@ class LocalSandboxSession:
                     stderr=stderr.decode(errors="replace"),
                     timed_out=False,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 result = CommandResult(exit_code=-1, stderr="Command timed out", timed_out=True)
         except Exception as e:

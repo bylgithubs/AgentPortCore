@@ -3,14 +3,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import select
-
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgePromptTemplate as TemplateModel,
 )
-
+from loguru import logger
+from sqlalchemy import select
 
 _DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
     "rag_qa": {

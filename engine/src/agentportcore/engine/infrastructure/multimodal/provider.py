@@ -11,10 +11,9 @@ import uuid as _uuid
 from typing import Any
 
 import httpx
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability import metrics as _metrics
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 def _timed(name: str):

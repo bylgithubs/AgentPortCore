@@ -50,9 +50,9 @@ async def shutdown_all() -> None:
         logger.debug(f"tracer flush error: {exc}")
 
     try:
-        from agentportcore.engine.server.startup.runtime import _JANITOR_TASKS
-
         import asyncio
+
+        from agentportcore.engine.server.startup.runtime import _JANITOR_TASKS
         for task in _JANITOR_TASKS:
             task.cancel()
         if _JANITOR_TASKS:

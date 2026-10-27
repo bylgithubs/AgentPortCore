@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 
-
 def get_knowledge_tools(*, uid: str = "tool-kb-search", skip: set[str] | None = None) -> list:
     from langchain_core.tools import tool as lc_tool
 

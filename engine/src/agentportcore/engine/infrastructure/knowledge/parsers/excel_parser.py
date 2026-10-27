@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
 
+
 class ExcelParser:
     supported_extensions = [".xlsx", ".xls"]
 
@@ -11,7 +12,7 @@ class ExcelParser:
             import openpyxl
         except ImportError:
             try:
-                import pandas as pd
+                import pandas
                 return self._parse_via_pandas(file_path)
             except ImportError:
                 try:

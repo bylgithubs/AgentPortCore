@@ -7,10 +7,9 @@ Create Date: 2026-10-27 21:00:00.000000
 """
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
-
 
 revision = "s1t2u3v4w5x6"
 down_revision = "r1s2t3u4v5w6"

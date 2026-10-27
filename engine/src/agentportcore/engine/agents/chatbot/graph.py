@@ -229,9 +229,10 @@ class ChatbotAgent(BaseAgent):
         async def web_search(query: str, max_results: int = 5) -> str:
             """实时搜索工具。优先使用 Bing 中国站（国内可达），失败回退 DuckDuckGo HTML。
             适合回答：今天几号、城市天气、新闻、事实查询、API文档等需要联网的问题。"""
-            import httpx
             import re
             from html import unescape
+
+            import httpx
 
             headers = {
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",

@@ -3,9 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.infrastructure.knowledge.retrieval.sparse_retriever import SparseHit
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.otel_tracer import traced
+from loguru import logger
 
 
 async def _pg_trgm_available() -> bool:

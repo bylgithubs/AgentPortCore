@@ -237,7 +237,7 @@ _token_budget_mgr = TokenBudgetManager()
 
 @router.post("/evals/run/{run_id}")
 async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
-    
+
 
     query = (body or {}).get("query", "")
     result_text = (body or {}).get("result", "")
@@ -261,7 +261,7 @@ async def evaluate_run_endpoint(run_id: str, body: dict | None = None):
 
 @router.post("/evals/human-review")
 async def eval_human_review(body: dict):
-    
+
 
     run_id = body.get("run_id", "")
     reviewer = body.get("reviewer_id", "human")
@@ -278,7 +278,7 @@ async def eval_human_review(body: dict):
 
 @router.get("/evals/run/{run_id}")
 async def get_run_evals(run_id: str):
-    
+
 
     return JSONResponse(
         content={
@@ -291,7 +291,7 @@ async def get_run_evals(run_id: str):
 
 @router.get("/evals/snapshot")
 async def evals_snapshot():
-    
+
 
     return JSONResponse(content=get_dynamic_bundle().intervention.snapshot())
 

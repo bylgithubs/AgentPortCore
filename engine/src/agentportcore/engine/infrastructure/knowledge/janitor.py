@@ -3,9 +3,8 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
+from loguru import logger
 
 
 async def orphan_cleanup_loop(

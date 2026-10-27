@@ -4,9 +4,6 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from loguru import logger
-from sqlalchemy import select
-
 from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
 from agentportcore.engine.infrastructure.knowledge.evaluations import (
     evaluate_strategy,
@@ -27,6 +24,8 @@ from agentportcore.engine.infrastructure.postgres.models import (
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgeEvaluationRun as EvalRunModel,
 )
+from loguru import logger
+from sqlalchemy import select
 
 
 async def generate_and_save_benchmark(

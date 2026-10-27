@@ -9,10 +9,6 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from agentportcore.engine.domain.stable.services.agent_market import AgentMarket
-from agentportcore.engine.domain.stable.services.governance import GovernanceEngine
-from agentportcore.engine.domain.stable.services.manifest_loader import load_agent_manifest_yaml, load_all_agent_manifests
-from agentportcore.engine.domain.stable.services.token_governor import TokenBudget, TokenGovernor
 from agentportcore.engine.domain.stable.ports.core_facade import (
     ConsistencyPort,
     CoreFacadePort,
@@ -22,6 +18,13 @@ from agentportcore.engine.domain.stable.ports.core_facade import (
     QuotaPort,
     ToolRiskPort,
 )
+from agentportcore.engine.domain.stable.services.agent_market import AgentMarket
+from agentportcore.engine.domain.stable.services.governance import GovernanceEngine
+from agentportcore.engine.domain.stable.services.manifest_loader import (
+    load_agent_manifest_yaml,
+    load_all_agent_manifests,
+)
+from agentportcore.engine.domain.stable.services.token_governor import TokenBudget, TokenGovernor
 
 
 class _PermissionAdapter(PermissionPort):

@@ -44,9 +44,7 @@ def _extract_protocol_methods(source_path: Path) -> dict[str, dict[str, ast.Func
             if is_protocol:
                 result[node.name] = {}
                 for item in node.body:
-                    if isinstance(item, ast.FunctionDef):
-                        result[node.name][item.name] = item
-                    elif isinstance(item, ast.AsyncFunctionDef):
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         result[node.name][item.name] = item
     return result
 
