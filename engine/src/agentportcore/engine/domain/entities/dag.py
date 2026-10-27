@@ -30,6 +30,10 @@ class DagNode:
 
     condition_expr: str | None = None
 
+    priority: int = 50
+
+    branches: dict[str, str] = field(default_factory=dict)
+
     status: str = "pending"
     result: Any | None = None
     error: str | None = None
@@ -72,6 +76,8 @@ class DagSession:
     node_thread_ids: dict[str, str] = field(default_factory=dict)
     status: str = "dag_running"
     replan_round: int = 0
+    active_nodes: list[str] = field(default_factory=list)
+    priority_queue: list[tuple[int, str]] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
     completed_at: datetime | None = None
     final_output: str | None = None

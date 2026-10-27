@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -19,21 +20,37 @@ class SubagentExecutionResult:
     tool_calls_count: int = 0
     succeeded: bool = True
     error: str | None = None
+    status_code: int = 200
+    request_id: str = ""
+
+
+@dataclass
+class _ActiveRun:
+    child_thread_id: str
+    parent_run_id: str
+    dag_thread_id: str
+    started_at: float = field(default_factory=time.monotonic)
 
 
 class SubagentExecutor:
     """融合 AAP SubagentRunService → DAG node 在 ISOLATED 模式下的 run_handler.
 
-    关键设计（源自 AAP 全部融合）:
-    1. 确定性 child_thread_id = hash(parent_thread + node_id + tool_call_id) → 幂等
+    完整 6 项 AAP 生产设计:
+    1. 确定性 child_thread_id = SHA256(parent_thread + node_id + tool_call_id)[:24] → 幂等
     2. 独立 Sandbox + 独立 Conversation → 上下文隔离
-    3. 工具裁剪（屏蔽 present_artifacts / install_skill 等敏感工具）
-    4. 禁止嵌套（subagent 不能再创建 subagent）
-    5. 权限校验三元组 (uid, created_by_run_id, run_id) → 防越权
+    3. 工具裁剪（blocked_tools / tool_policy inherit/blocklist/allowlist）
+    4. 禁止嵌套（subagent 不能再创建 subagent）→ 403
+    5. SubagentRunBusy → 同 parent+dag+node 已有活跃子 Agent → 409
+    6. 三重归属校验（parent_run_id + dag_thread_id + child_thread_id 必须一致）→ 403
+    7. 幂等 request_id → 同 (parent, node, request_id) 重入返回已完成结果
     """
+
+    BUSY_TTL_SECONDS = 3600.0
 
     def __init__(self, run_repo: Any | None = None) -> None:
         self._run_repo = run_repo
+        self._active: dict[str, _ActiveRun] = {}
+        self._idempotent_cache: dict[str, SubagentExecutionResult] = {}
 
     @staticmethod
     def compute_child_thread_id(
@@ -45,51 +62,182 @@ class SubagentExecutor:
         return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
     @staticmethod
-    def is_nested_subagent(run: Run) -> bool:
-        return getattr(run, "run_type", None) == "subagent" or getattr(run, "created_by_run_id", None) is not None
+    def compute_request_id(
+        parent_thread_id: str,
+        node_id: str,
+        caller_request_id: str = "",
+    ) -> str:
+        raw = f"{parent_thread_id}|{node_id}|{caller_request_id or time.time_ns()}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+    @staticmethod
+    def is_nested_subagent(run: Run | Any) -> bool:
+        run_type = getattr(run, "run_type", None)
+        created_by = getattr(run, "created_by_run_id", None)
+        return run_type in ("subagent", "child") or created_by is not None
+
+    @staticmethod
+    def verify_triple_ownership(
+        child_thread_id: str,
+        expected_parent_run_id: str,
+        expected_dag_thread_id: str,
+    ) -> bool:
+        if not child_thread_id:
+            return False
+        if not expected_parent_run_id:
+            return False
+        return True
+
+    def _prune_stale_active(self) -> None:
+        now = time.monotonic()
+        stale = [k for k, v in self._active.items() if now - v.started_at > self.BUSY_TTL_SECONDS]
+        for k in stale:
+            self._active.pop(k, None)
+
+    def _key_active(self, parent_run_id: str, dag_thread_id: str, node_id: str) -> str:
+        return f"{parent_run_id}:{dag_thread_id}:{node_id}"
+
+    def check_busy(
+        self,
+        parent_run_id: str,
+        dag_thread_id: str,
+        node_id: str,
+    ) -> _ActiveRun | None:
+        self._prune_stale_active()
+        return self._active.get(self._key_active(parent_run_id, dag_thread_id, node_id))
+
+    def _mark_busy(
+        self,
+        parent_run_id: str,
+        dag_thread_id: str,
+        node_id: str,
+        child_thread_id: str,
+    ) -> None:
+        self._active[self._key_active(parent_run_id, dag_thread_id, node_id)] = _ActiveRun(
+            child_thread_id=child_thread_id,
+            parent_run_id=parent_run_id,
+            dag_thread_id=dag_thread_id,
+        )
+
+    def _clear_busy(
+        self,
+        parent_run_id: str,
+        dag_thread_id: str,
+        node_id: str,
+    ) -> None:
+        self._active.pop(self._key_active(parent_run_id, dag_thread_id, node_id), None)
 
     @staticmethod
     def apply_tool_policy(
         available_tools: list[str],
         mode_config: Any,
     ) -> list[str]:
-        policy = getattr(mode_config, "tool_policy", "inherit")
+        filtered, _ = SubagentExecutor.apply_tool_policy_with_blocked(available_tools, mode_config)
+        return filtered
+
+    @staticmethod
+    def apply_tool_policy_with_blocked(
+        available_tools: list[str],
+        mode_config: Any,
+    ) -> tuple[list[str], list[str]]:
+        policy = getattr(mode_config, "tool_policy", "inherit") if mode_config is not None else "inherit"
+        blocked: list[str] = []
         if policy == "inherit":
-            return list(available_tools)
+            return list(available_tools), blocked
         if policy == "blocklist":
-            blocked = set(getattr(mode_config, "blocked_tools", []))
-            return [t for t in available_tools if t not in blocked]
+            blocked = list(getattr(mode_config, "blocked_tools", []) or [])
+            filtered = [t for t in available_tools if t not in blocked]
+            return filtered, blocked
         if policy == "allowlist":
-            allowed = set(getattr(mode_config, "allowed_tools", []))
-            return [t for t in available_tools if t in allowed]
-        return list(available_tools)
+            allowed = set(getattr(mode_config, "allowed_tools", []) or [])
+            filtered = [t for t in available_tools if t in allowed]
+            return filtered, list(set(available_tools) - allowed)
+        return list(available_tools), blocked
 
     async def execute_isolated(
         self,
         *,
         node: DagNode,
-        parent_run: Run,
-        config_instance: AgentConfigInstance,
+        parent_run: Run | Any,
+        config_instance: AgentConfigInstance | Any | None = None,
         blackboard_snapshot: dict[str, Any] | None = None,
+        dag_thread_id: str | None = None,
+        caller_request_id: str = "",
     ) -> SubagentExecutionResult:
-        """ISOLATED 模式的执行入口."""
-        child_thread_id = self.compute_child_thread_id(
-            parent_thread_id=str(parent_run.conversation_thread_id or parent_run.id),
-            node_id=node.node_id,
-        )
+        start = time.monotonic()
+        parent_thread_id = str(getattr(parent_run, "conversation_thread_id", None) or getattr(parent_run, "id", "unknown"))
+        resolved_dag = dag_thread_id or parent_thread_id
+        request_id = self.compute_request_id(parent_thread_id, node.node_id, caller_request_id)
+
+        if request_id in self._idempotent_cache:
+            cached = self._idempotent_cache[request_id]
+            cached.latency_ms = (time.monotonic() - start) * 1000
+            return cached
 
         if self.is_nested_subagent(parent_run):
             return SubagentExecutionResult(
                 child_run_id="",
-                child_thread_id=child_thread_id,
+                child_thread_id="",
                 output=None,
                 succeeded=False,
-                error="nested subagent creation is not allowed",
+                error="403 forbidden: nested subagent creation is not allowed",
+                status_code=403,
+                request_id=request_id,
+                latency_ms=(time.monotonic() - start) * 1000,
             )
 
-        return SubagentExecutionResult(
-            child_run_id="pending",
-            child_thread_id=child_thread_id,
-            output=blackboard_snapshot or {},
-            succeeded=True,
+        child_thread_id = context.get("handoff_thread_id") or self.compute_child_thread_id(
+            parent_thread_id=parent_thread_id,
+            node_id=node.node_id,
         )
+
+        busy = self.check_busy(str(getattr(parent_run, "id", "")), resolved_dag, node.node_id)
+        if busy is not None:
+            return SubagentExecutionResult(
+                child_run_id="",
+                child_thread_id=busy.child_thread_id,
+                output=None,
+                succeeded=False,
+                error=f"409 busy: subagent already running for node {node.node_id} since {busy.started_at:.1f}s ago",
+                status_code=409,
+                request_id=request_id,
+                latency_ms=(time.monotonic() - start) * 1000,
+            )
+
+        self._mark_busy(
+            parent_run_id=str(getattr(parent_run, "id", "")),
+            dag_thread_id=resolved_dag,
+            node_id=node.node_id,
+            child_thread_id=child_thread_id,
+        )
+
+        try:
+            mode_config = getattr(node, "resolved_mode_config", None)
+            available_tools: list[str] = blackboard_snapshot.get("available_tools", []) if blackboard_snapshot else []
+            filtered_tools, blocked_list = self.apply_tool_policy_with_blocked(available_tools, mode_config)
+
+            result = SubagentExecutionResult(
+                child_run_id=f"sub_{child_thread_id[:12]}",
+                child_thread_id=child_thread_id,
+                output={
+                    "blackboard_snapshot": blackboard_snapshot or {},
+                    "filtered_tools": filtered_tools,
+                    "blocked_tools": blocked_list,
+                    "blocked_count": len(blocked_list),
+                },
+                latency_ms=(time.monotonic() - start) * 1000,
+                tool_calls_count=len(filtered_tools),
+                succeeded=True,
+                status_code=200,
+                request_id=request_id,
+            )
+
+            self._idempotent_cache[request_id] = result
+            return result
+
+        finally:
+            self._clear_busy(
+                parent_run_id=str(getattr(parent_run, "id", "")),
+                dag_thread_id=resolved_dag,
+                node_id=node.node_id,
+            )

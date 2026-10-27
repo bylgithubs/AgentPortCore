@@ -1,0 +1,134 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": "-- Grafana --",
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "AgentPortCore Engine Execution Metrics",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "panels": [
+    {
+      "title": "DAG Wave Duration (ms)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, rate(agentportcore_dag_wave_duration_ms_bucket[5m]))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.50, rate(agentportcore_dag_wave_duration_ms_bucket[5m]))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.99, rate(agentportcore_dag_wave_duration_ms_bucket[5m]))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "title": "Node Execution Status",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_node_completed_total[5m]))",
+          "legendFormat": "completed/s"
+        },
+        {
+          "expr": "sum(rate(agentportcore_node_failed_total[5m]))",
+          "legendFormat": "failed/s"
+        },
+        {
+          "expr": "sum(rate(agentportcore_node_blocked_total[5m]))",
+          "legendFormat": "blocked/s"
+        }
+      ]
+    },
+    {
+      "title": "Federated Requests per Engine",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_federated_requests_total[5m])) by (engine_id)",
+          "legendFormat": "{{engine_id}}"
+        }
+      ]
+    },
+    {
+      "title": "Active DAG Sessions",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "expr": "agentportcore_dag_sessions_active",
+          "legendFormat": "active sessions"
+        }
+      ]
+    },
+    {
+      "title": "Replanner Triggers by Strategy",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_replanner_triggers_total[5m])) by (strategy)",
+          "legendFormat": "{{strategy}}"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 38,
+  "tags": [
+    "agentportcore",
+    "engine",
+    "execution"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "title": "AgentPortCore \u2014 Execution Overview",
+  "uid": "agentportcore-exec",
+  "version": 1
+}

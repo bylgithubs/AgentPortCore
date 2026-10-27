@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from enum import StrEnum
@@ -345,20 +346,38 @@ class Replanner:
 
         new_subgraph_nodes: list[DagNode] = []
         intent_summary = f"Rewrite after failure: {failed_node.description or failed_node_id}"
+
+        llm_describe = await self._call_llm_for_rewrite(failed_node, dag_session)
+        llm_input: dict | None = None
+        if llm_describe:
+            try:
+                parsed = json.loads(llm_describe)
+                llm_input = {
+                    "query": parsed.get("query", intent_summary),
+                    "primary_agent": parsed.get("primary_agent", failed_node.agent_slug),
+                    "sub_agents": parsed.get("sub_agents", []),
+                }
+                self._logger.info("Replanner S4: LLM describe parsed OK")
+            except (json.JSONDecodeError, AttributeError):
+                self._logger.warning("Replanner S4: LLM describe not valid JSON, using raw as query")
+                llm_input = {"query": llm_describe, "primary_agent": failed_node.agent_slug, "sub_agents": []}
+
         if self._builder is not None:
             try:
                 from agentportcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
 
-                primary_agent = failed_node.agent_slug
+                li = llm_input or {}
+                primary_agent = li.get("primary_agent") or failed_node.agent_slug
                 existing_slugs = {n.agent_slug for n in kept_nodes}
                 fallback_pool = ["researcher_agent", "analyst_agent", "writer_agent"]
-                sub_agents = [s for s in fallback_pool if s not in existing_slugs]
+                llm_sub = li.get("sub_agents", []) or []
+                sub_agents = [s for s in llm_sub + fallback_pool if s not in existing_slugs][:2]
 
                 rebuilt = self._builder.build(
                     BuildPlanInput(
-                        query=intent_summary,
+                        query=li.get("query") or intent_summary,
                         primary_agent=primary_agent,
-                        sub_agents=sub_agents[:2],
+                        sub_agents=sub_agents,
                         complexity_level=dag_session.dag_plan.complexity_level,
                         custom_nodes=[],
                     )
@@ -398,6 +417,45 @@ class Replanner:
             len(kept_nodes), len(new_subgraph_nodes), len(waves),
         )
         return new_plan
+
+
+    async def _call_llm_for_rewrite(
+        self,
+        failed_node: DagNode,
+        dag_session: DagSession,
+    ) -> str | None:
+        '''调用真实 LLM 根据失败节点 generate 新 DagPlan describe.
+
+        通过 agent_registry.get("planner_agent") 获取 LLM planner,
+        如果 agent_registry 不可用则返回 None, S4 自动 fallback 到 dag_plan_builder.
+        '''
+        try:
+            from agentportcore.engine.infrastructure.container import agent_registry
+            planner = agent_registry.get("planner_agent") or agent_registry.get("replan_agent")
+            if planner is None:
+                return None
+        except Exception:
+            return None
+
+        prompt_lines = [
+            "You are a DAG replanner. The following node FAILED in execution:",
+            f"  node_id: {failed_node.node_id}",
+            f"  description: {failed_node.description}",
+            f"  agent_slug: {failed_node.agent_slug}",
+            f"  reason: {dag_session.last_error or 'unknown'}",
+            "",
+            "Generate a JSON describe for a replacement subgraph with this shape:",
+            '{"query": str, "primary_agent": str, "sub_agents": [str]}',
+            "Return ONLY the JSON.",
+        ]
+        prompt = "\n".join(prompt_lines)
+        try:
+            result = await planner.generate(prompt)
+            if result:
+                return result.strip()
+        except Exception as exc:
+            self._logger.warning("Replanner S4 LLM call failed: %s", exc)
+        return None
 
     @staticmethod
     def _collect_descendants(nodes: list[DagNode], root_id: str) -> set[str]:

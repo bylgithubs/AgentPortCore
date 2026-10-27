@@ -46,6 +46,11 @@ class ConditionalExpressionError(Exception):
     pass
 
 
+class ConditionalExpressionPermissionError(ConditionalExpressionError):
+    """Variable not in allowed_names — 独立类型便于 DagExecutorV2 区分处理."""
+    pass
+
+
 class ConditionalExpressionEvaluator:
     """安全的条件表达式求值器 — DagNode.condition_expr 专用.
 
@@ -58,6 +63,9 @@ class ConditionalExpressionEvaluator:
     def __init__(self, allowed_names: list[str] | None = None) -> None:
         self._allowed_names = set(allowed_names or [])
 
+    def set_allowed_names(self, names: set[str] | list[str] | None) -> None:
+        self._allowed_names = set(names or [])
+
     def evaluate(self, expr: str, context: dict[str, Any]) -> Any:
         try:
             tree = ast.parse(expr, mode="eval")
@@ -68,9 +76,25 @@ class ConditionalExpressionEvaluator:
     def _eval_node(self, node: ast.AST, ctx: dict[str, Any]) -> Any:
         if isinstance(node, ast.Constant):
             return node.value
+        if isinstance(node, ast.List):
+            return [self._eval_node(e, ctx) for e in node.elts]
+        if isinstance(node, ast.Tuple):
+            return tuple(self._eval_node(e, ctx) for e in node.elts)
+        if isinstance(node, ast.Dict):
+            return {
+                self._eval_node(k, ctx): self._eval_node(v, ctx)
+                for k, v in zip(node.keys, node.values)
+                if k is not None
+            }
+        if isinstance(node, ast.Attribute):
+            obj = self._eval_node(node.value, ctx)
+            if hasattr(obj, node.attr):
+                return getattr(obj, node.attr)
+            raise ConditionalExpressionError(f"attribute '{node.attr}' not found on {type(obj).__name__}")
+
         if isinstance(node, ast.Name):
-            if self._allowed_names and node.id not in self._allowed_names and node.id not in ctx:
-                raise ConditionalExpressionError(f"name '{node.id}' is not allowed")
+            if self._allowed_names and node.id not in self._allowed_names:
+                raise ConditionalExpressionPermissionError(f"name '{node.id}' is not in allowed names: {self._allowed_names}")
             if node.id not in ctx:
                 raise ConditionalExpressionError(f"name '{node.id}' not found in context")
             return ctx[node.id]

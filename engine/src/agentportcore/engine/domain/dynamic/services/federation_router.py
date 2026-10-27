@@ -32,6 +32,8 @@ class EngineEndpoint:
     weight: float = 1.0
     healthy: bool = True
     concurrency: int = 0
+    agent_slug: str | None = None
+    capability_hints: list[str] = field(default_factory=list)
     last_heartbeat: float = field(default_factory=time.time)
 
 
@@ -170,3 +172,137 @@ class FederationRouter:
         if engine_id in self._endpoints:
             self._endpoints[engine_id].healthy = True
             self._endpoints[engine_id].last_heartbeat = time.time()
+
+    def register_from_config(self) -> int:
+        """从 Settings.federation_endpoints 批量注册端点（自动发现）.
+
+        配置格式: AGENTPORTCORE_FEDERATION_ENDPOINTS='[{"engine_id":"e1","base_url":"http://...","engine_type":"llm"}]'
+        返回注册数量.
+        """
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            endpoints_cfg = getattr(settings, "federation_endpoints", None) or []
+            count = 0
+            for ep_cfg in endpoints_cfg:
+                ep = EngineEndpoint(
+                    engine_id=ep_cfg.get("engine_id", f"engine_{count}"),
+                    base_url=ep_cfg.get("base_url", "http://localhost:8080"),
+                    engine_type=ep_cfg.get("engine_type", "general"),
+                    weight=float(ep_cfg.get("weight", 1.0)),
+                )
+                self.register(ep)
+                count += 1
+            return count
+        except Exception as exc:
+            self._logger.warning("FederationRouter.register_from_config failed: %s", exc)
+            return 0
+
+    def deregister_dead(self, dead_ids: list[str]) -> int:
+        for eid in dead_ids:
+            self.unregister(eid)
+        return len(dead_ids)
+
+    def rank_endpoints(
+        self,
+        agent_slug: str,
+        agent_type: str = "general",
+        capability_hints: list[str] | None = None,
+    ) -> list[EngineEndpoint]:
+        """按 capability_score × latency_factor 加权排序 healthy endpoints.
+
+        - capability_score: endpoint.engine_type 匹配 agent_type 或 endpoint.weight 高
+        - latency_factor: concurrency (越低越好) + weight (越高越好)
+        返回按 score 降序排列的 healthy endpoints.
+        """
+        self._mark_stale_unhealthy()
+        healthy = self.list_healthy()
+        if not healthy:
+            return []
+        cap_hints = set(capability_hints or [])
+
+        def _score(ep: EngineEndpoint) -> float:
+            cap_match = 1.5 if ep.engine_type == agent_type else (1.2 if ep.engine_type == "general" else 0.8)
+            latency_factor = max(0.01, 1.0 - (ep.concurrency / 10.0))
+            weight_bonus = ep.weight
+            ep_cap_hints = set(getattr(ep, "capability_hints", []))
+            all_hints = cap_hints | ep_cap_hints
+            cap_bonus = min(1.5, 1.0 + (len(all_hints) * 0.05 if ep.engine_type != "general" else 0.0))
+            return cap_match * latency_factor * weight_bonus * cap_bonus
+
+        ranked = sorted(healthy, key=_score, reverse=True)
+        return ranked
+
+    def register_local_capabilities(
+        self,
+        agent_slug: str,
+        engine_type: str = "general",
+        base_url: str = "local://localhost",
+        capability_hints: list[str] | None = None,
+    ) -> EngineEndpoint:
+        """把本地 agent 能力宣告为 Federation endpoint.
+
+        开发/单节点部署时代码无远程端点, 通过此方法让 FederationRouter rank
+        时包含本地 engine 作为 fallback.
+        """
+        ep = EngineEndpoint(
+            engine_id=f"local_{agent_slug}",
+            base_url=base_url,
+            engine_type=engine_type,
+            agent_slug=agent_slug,
+            weight=1.0,
+            capability_hints=capability_hints or [agent_slug, engine_type],
+        )
+        self.register(ep)
+        return ep
+
+    def rank_normalized(
+        self,
+        agent_slug: str,
+        agent_type: str = "general",
+        capability_hints: list[str] | None = None,
+    ) -> list[tuple[EngineEndpoint, float]]:
+        """rank_endpoints + score normalize to [0, 1]."""
+        ranked = self.rank_endpoints(agent_slug, agent_type, capability_hints)
+        if not ranked:
+            return []
+        scores = [ep.weight for ep in ranked]
+        max_s = max(scores) if scores else 1.0
+        min_s = min(scores) if scores else 0.0
+        norm = []
+        for ep in ranked:
+            if max_s == min_s:
+                n = 1.0
+            else:
+                n = (ep.weight - min_s) / (max_s - min_s)
+            norm.append((ep, round(n, 4)))
+        return norm
+
+    def route_by_capability(
+        self,
+        agent_slug: str,
+        agent_type: str = "general",
+        capability_hints: list[str] | None = None,
+        preferred_engine: str | None = None,
+    ) -> EngineEndpoint:
+        """Agent capabilities rank + FederationRouter weighted 选路."""
+        self._mark_stale_unhealthy()
+
+        if preferred_engine and preferred_engine in self._endpoints:
+            ep = self._endpoints[preferred_engine]
+            if ep.healthy:
+                self._assign(ep)
+                return ep
+
+        ranked = self.rank_endpoints(agent_slug, agent_type, capability_hints)
+        if ranked:
+            chosen = ranked[0]
+            self._assign(chosen)
+            self._logger.info(
+                "FederationRouter.route_by_capability: agent=%s type=%s → engine=%s",
+                agent_slug, agent_type, chosen.engine_id,
+            )
+            return chosen
+
+        return self._fallback_endpoint()

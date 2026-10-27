@@ -77,7 +77,12 @@ class AgentRun(Base):
     project_id = Column(Integer, index=True, nullable=True)
 
     status = Column(String(32), default="queued", index=True, nullable=False)
-    run_type = Column(String(32), default="chat", nullable=False)
+    run_type = Column(
+        String(32),
+        default="chat",
+        nullable=False,
+        comment="Run type: chat|agent_run|dag_session|subagent_run|replica_run|handoff_run|planner_run|sandbox_run",
+    )
     runtime_scope_id = Column(String(64), nullable=True, index=True)
 
     created_by_run_id = Column(String(64), nullable=True, index=True)

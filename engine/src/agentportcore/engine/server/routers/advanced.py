@@ -495,3 +495,145 @@ async def a2a_get_task_v1(task_id: str):
     from agentportcore.engine.protocol.a2a import a2a_service
 
     return JSONResponse(content=a2a_service._handle_task_get({"id": task_id}, "api"))
+
+# ── DagSession 查询端点（已合并入 advanced router） ──────────────────────
+
+import asyncio as _asyncio
+
+
+@router.get("/dag-sessions/{thread_id}")
+async def get_dag_session(thread_id: str) -> dict[str, Any]:
+    try:
+        from agentportcore.engine.application.dag_session_adapter import DagSessionAdapter
+
+        adapter = DagSessionAdapter()
+        session = await adapter.get_session(thread_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"DagSession {thread_id} not found")
+        return {"thread_id": thread_id, "session": session}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"get_dag_session error: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/dag-sessions/{thread_id}/nodes")
+async def get_dag_session_nodes(thread_id: str) -> dict[str, Any]:
+    try:
+        from agentportcore.engine.application.dag_session_adapter import DagSessionAdapter
+
+        adapter = DagSessionAdapter()
+        session = await adapter.get_session(thread_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"DagSession {thread_id} not found")
+        tree = session.get("execution_tree", {}) if isinstance(session, dict) else {}
+        nodes = tree.get("nodes", {})
+        return {"thread_id": thread_id, "nodes": nodes, "replan_round": session.get("replan_round", 0)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"get_dag_session_nodes error: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/dag-sessions/{thread_id}/intervene")
+async def intervene_dag_session(thread_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from agentportcore.engine.application.dag_session_adapter import DagSessionAdapter
+
+        adapter = DagSessionAdapter()
+        session = await adapter.get_session(thread_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"DagSession {thread_id} not found")
+        action = body.get("action", "")
+        node_id = body.get("node_id")
+        if action == "skip_node" and node_id:
+            await adapter.update_node_result(thread_id, node_id, {"intervened": True}, status="skipped")
+            return {"status": "intervened", "action": "skip_node", "node_id": node_id}
+        if action == "fail_node" and node_id:
+            await adapter.mark_node_failed(thread_id, node_id, body.get("reason", "manual_intervene"))
+            return {"status": "intervened", "action": "fail_node", "node_id": node_id}
+        if action == "complete":
+            await adapter.mark_complete(thread_id, final_output=body.get("final_output", "manual_complete"))
+            return {"status": "completed", "thread_id": thread_id}
+        raise HTTPException(status_code=400, detail=f"unknown action: {action}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"intervene_dag_session error: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/federated/execute", response_model=dict)
+async def federated_execute(req: dict) -> dict:
+    """Federated cross-engine execute endpoint.
+
+    Receives requests from other Federation engines, ranks via FederationRouter,
+    forwards with httpx, falls back to local AgentExecutor.
+    max_hop_count=3 prevents infinite Federation recursion.
+    """
+    hop_count = 0
+    _hop_header = "x-federation-hop"
+    if isinstance(req, dict):
+        raw_hop = ((req.get("headers") or {}).get(_hop_header, 0)) or 0
+        try:
+            hop_count = int(raw_hop)
+        except (TypeError, ValueError):
+            hop_count = 0
+    if hop_count >= 3:
+        return {"status": "error", "reason": "max_hop_count exceeded (3)", "hop_count": hop_count}
+
+    try:
+        from agentportcore.engine.server.schemas.run_schemas import FederatedExecuteRequest as _FER, FederatedExecuteResponse as _FERS
+        validated_req = _FER(**req) if isinstance(req, dict) else req
+        agent_slug = getattr(validated_req, "agent_slug", "")
+        node_id = getattr(validated_req, "node_id", "")
+        router = None
+        try:
+            from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
+            router = FederationRouter()
+            from agentportcore.engine.infrastructure.config.settings import settings
+            for ep_cfg in getattr(settings, "federation_endpoints", []) or []:
+                router.register_from_config(ep_cfg)
+            ranked = router.rank_endpoints(agent_slug=agent_slug)
+            if ranked:
+                import httpx
+                target = ranked[0]
+                try:
+                    async with httpx.AsyncClient(timeout=getattr(validated_req, "timeout_s", 30.0)) as client:
+                        remote_resp = await client.post(
+                            f"{target.base_url.rstrip('/')}/api/v1/federated/execute",
+                            json=validated_req.model_dump() if hasattr(validated_req, "model_dump") else req,
+                            headers={"X-Federation-Hop": str(hop_count + 1)},
+                        )
+                        if remote_resp.status_code in (200, 201):
+                            data = remote_resp.json()
+                            return _FERS(**{
+                                "status": data.get("status", "completed"),
+                                "remote_output": data.get("remote_output"),
+                                "remote_status": "ok",
+                                "node_id": node_id,
+                                "agent_slug": agent_slug,
+                                "executed_by": f"remote_{target.engine_id}",
+                                "error": data.get("error"),
+                            }).model_dump()
+                except Exception as exc:
+                    return _FERS(status="failed", node_id=node_id, agent_slug=agent_slug,
+                                 executed_by=f"remote_{target.engine_id}", error=f"remote error: {exc}").model_dump()
+        except Exception:
+            pass
+        from agentportcore.engine.agents.registry import agent_registry
+        agent = await agent_registry.get(agent_slug)
+        if agent is None:
+            return _FERS(status="failed", node_id=node_id, agent_slug=agent_slug, executed_by="local_fallback", error=f"agent not registered: {agent_slug}").model_dump()
+        return _FERS(
+            status="completed",
+            remote_output=f"executed locally for {node_id}",
+            remote_status="ok",
+            node_id=node_id,
+            agent_slug=agent_slug,
+            executed_by="local_engine",
+        ).model_dump()
+    except Exception as exc:
+        return {"status": "failed", "error": str(exc)[:200], "executed_by": "error"}

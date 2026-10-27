@@ -1127,7 +1127,22 @@ class SemanticPortImpl(SemanticPort):
             return []
         role = subtask.get("role", "")
         matched = [a for a in agents if role.lower() in a.get("slug", "").lower()]
-        return matched or agents[:3]
+        pool = matched or agents[:3]
+        try:
+            for a in pool:
+                slug = a.get("slug", a.get("agent_slug", ""))
+                etype = a.get("engine_type", a.get("type", "general"))
+                ranked = self._federation.rank_endpoints(agent_slug=slug, agent_type=etype)
+                if ranked:
+                    a["recommended_engine"] = ranked[0].engine_id
+                    a["engine_weight"] = ranked[0].weight
+            pool.sort(
+                key=lambda a: a.get("engine_weight", 1.0) * float(a.get("capability_score", 1.0)),
+                reverse=True,
+            )
+        except Exception:
+            pass
+        return pool[:3]
 
 
 class InterventionPortImpl(InterventionPort):

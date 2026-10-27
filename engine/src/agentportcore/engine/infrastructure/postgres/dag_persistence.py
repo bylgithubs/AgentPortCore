@@ -195,3 +195,151 @@ def _now_iso() -> str:
     from datetime import datetime
 
     return datetime.now(UTC).isoformat()
+
+
+# ═══════════════════════════════════════════════════════════════
+# DagSession 级持久化（融合方案落地 #1）
+# 复用 agent_runs 单表: run_type='dag_session' + execution_tree + plan_data JSONB
+# ═══════════════════════════════════════════════════════════════
+
+
+async def dag_session_create(
+    dag_thread_id: str,
+    *,
+    conversation_thread_id: str = "",
+    parent_run_id: str | None = None,
+    tenant_uid: str = "system",
+    dag_plan: dict[str, Any] | None = None,
+) -> str:
+    """创建 dag_session 类型的 AgentRun 行"""
+    plan = dag_plan or {}
+    tree = {
+        "dag_thread_id": dag_thread_id,
+        "replan_round": 0,
+        "node_thread_ids": {},
+        "active_nodes": [],
+        "waves": plan.get("waves", []),
+        "created_at": _now_iso(),
+    }
+    async with db_manager.session() as db:
+        existing = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        if existing.scalar_one_or_none() is not None:
+            return dag_thread_id
+        run = AgentRun(
+            id=dag_thread_id,
+            conversation_thread_id=conversation_thread_id or dag_thread_id,
+            uid=tenant_uid,
+            agent_slug="dag_orchestrator",
+            run_type="dag_session",
+            status="running",
+            created_by_run_id=parent_run_id,
+            execution_tree=tree,
+            plan_data=plan,
+        )
+        db.add(run)
+    return dag_thread_id
+
+
+async def dag_session_get(dag_thread_id: str) -> dict[str, Any] | None:
+    async with db_manager.read_session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return None
+        return {
+            "dag_thread_id": run.id,
+            "status": run.status,
+            "replan_round": (run.execution_tree or {}).get("replan_round", 0),
+            "node_thread_ids": (run.execution_tree or {}).get("node_thread_ids", {}),
+            "active_nodes": (run.execution_tree or {}).get("active_nodes", []),
+            "parent_run_id": run.created_by_run_id,
+            "waves": (run.execution_tree or {}).get("waves", []),
+            "plan_data": run.plan_data or {},
+        }
+
+
+async def dag_session_update_state(
+    dag_thread_id: str,
+    *,
+    status: str | None = None,
+    final_output: str | None = None,
+    replan_round: int | None = None,
+) -> None:
+    async with db_manager.session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return
+        if status is not None:
+            run.status = status
+        if final_output is not None:
+            run.error_message = final_output[:4000]
+        tree = run.execution_tree or {}
+        if replan_round is not None:
+            tree["replan_round"] = replan_round
+        run.execution_tree = tree
+
+
+async def dag_session_update_node_thread_id(
+    dag_thread_id: str,
+    node_id: str,
+    child_thread_id: str,
+) -> None:
+    async with db_manager.session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return
+        tree = run.execution_tree or {}
+        nti = tree.setdefault("node_thread_ids", {})
+        nti[node_id] = child_thread_id
+        run.execution_tree = tree
+
+
+async def dag_session_increment_replan_round(dag_thread_id: str) -> int:
+    async with db_manager.session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return 0
+        tree = run.execution_tree or {}
+        new_val = int(tree.get("replan_round", 0)) + 1
+        tree["replan_round"] = new_val
+        run.execution_tree = tree
+        return new_val
+
+
+async def dag_session_list_by_conversation(conversation_thread_id: str) -> list[dict[str, Any]]:
+    async with db_manager.read_session() as db:
+        result = await db.execute(
+            select(AgentRun).where(
+                AgentRun.conversation_thread_id == conversation_thread_id,
+                AgentRun.run_type == "dag_session",
+            )
+        )
+        runs = result.scalars().all()
+        return [
+            {
+                "dag_thread_id": r.id,
+                "status": r.status,
+                "replan_round": (r.execution_tree or {}).get("replan_round", 0),
+                "parent_run_id": r.created_by_run_id,
+                "updated_at": str(r.updated_at) if r.updated_at else None,
+            }
+            for r in runs
+        ]
+
+
+async def dag_session_update_plan(
+    dag_thread_id: str,
+    plan_data: dict[str, Any],
+) -> None:
+    async with db_manager.session() as db:
+        result = await db.execute(select(AgentRun).where(AgentRun.id == dag_thread_id))
+        run = result.scalar_one_or_none()
+        if run is None:
+            return
+        run.plan_data = plan_data
+        tree = run.execution_tree or {}
+        tree["waves"] = plan_data.get("waves", [])
+        run.execution_tree = tree

@@ -89,3 +89,25 @@ class RouteDecisionResponse(BaseModel):
     complexity_level: str
     sub_agents: list[str] | None = None
     need_verify: bool = False
+
+
+class FederatedExecuteRequest(BaseModel):
+    node_id: str
+    agent_slug: str
+    task: str = ""
+    dag_thread_id: str | None = None
+    session_context: dict[str, Any] = Field(default_factory=dict)
+    execution_mode: str = "collaborative"
+    parent_run_id: str | None = None
+    replan_round: int = 0
+    timeout_s: float = 30.0
+
+
+class FederatedExecuteResponse(BaseModel):
+    status: Literal["completed", "failed", "busy", "forbidden"] = "completed"
+    remote_output: Any = None
+    remote_status: str = "unknown"
+    node_id: str
+    agent_slug: str
+    executed_by: str = "local_fallback"
+    error: str | None = None

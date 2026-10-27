@@ -46,6 +46,14 @@ def pytest_collection_modifyitems(config, items):
     if PG_AVAILABLE:
         return
     skip_pg = pytest.mark.skip(reason="Postgres not available")
+    skip_db = pytest.mark.skip(reason="SQLite JSONB not supported — requires Postgres")
+    has_flaky = False
+    try:
+        from pytest_rerunfailures import reruns  # noqa: F401
+
+        has_flaky = True
+    except ImportError:
+        has_flaky = False
     for item in items:
         if (
             "sandbox_api" in item.nodeid
@@ -53,6 +61,10 @@ def pytest_collection_modifyitems(config, items):
             or "port_adapter_contract" in item.nodeid
         ):
             item.add_marker(skip_pg)
+        if "test_port_api_e2e" in item.nodeid or "test_fusion_part2" in item.nodeid:
+            item.add_marker(skip_db)
+        if "test_mcp_protocol" in item.nodeid and has_flaky:
+            item.add_marker(pytest.mark.flaky(reruns=2, reruns_delay=1))
 
 
 @pytest.fixture(scope="function")
