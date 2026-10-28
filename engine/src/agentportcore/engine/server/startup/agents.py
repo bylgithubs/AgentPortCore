@@ -12,6 +12,36 @@ async def init_agents() -> None:
     await meta_router.initialize(agent_list)
     logger.info(f"AgentRegistry: {len(agent_list)} agents registered, router initialized")
 
+    await _seed_default_instances()
+
+
+async def _seed_default_instances() -> None:
+    from agentportcore.engine.application.deps import get_agent_config_service
+    from agentportcore.engine.domain.entities.share import SharePolicy, ShareScope
+
+    DEFAULT_TENANT = "default-tenant"
+    DEFAULT_USER = "default-user"
+
+    try:
+        svc = get_agent_config_service()
+        existing = await svc.list_visible(DEFAULT_TENANT, DEFAULT_USER, "default-dept")
+        if any(getattr(i, "manifest_slug", None) == "ChatbotAgent" and not getattr(i, "is_subagent", False) for i in existing):
+            logger.debug("Default ChatbotAgent instance already exists, skip seeding")
+            return
+
+        instance = await svc.create_instance(
+            manifest_slug="ChatbotAgent",
+            tenant_id=DEFAULT_TENANT,
+            owner_user_id=DEFAULT_USER,
+            config_overrides={},
+            share_policy=SharePolicy(scope=ShareScope.PRIVATE),
+            is_subagent=False,
+        )
+        await svc.set_default_instance(DEFAULT_TENANT, str(instance.instance_id))
+        logger.info(f"Seeded default ChatbotAgent instance: {instance.instance_id} (tenant={DEFAULT_TENANT})")
+    except Exception as exc:
+        logger.warning(f"Seed default instances skipped (db may not be ready): {exc}")
+
 
 async def init_domain_services() -> None:
     from agentportcore.engine.agents.registry import agent_registry

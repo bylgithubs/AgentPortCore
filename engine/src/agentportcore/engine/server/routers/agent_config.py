@@ -87,16 +87,49 @@ async def get_config_instance(instance_id: str) -> dict[str, Any]:
 
 @router.post("/agent-configs/list-visible")
 async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
+    from agentportcore.engine.domain.entities.share import ShareScope
+
     instances = await _svc().list_visible(req.tenant_id, req.user_id, req.department_id)
-    return [
-        {
-            "instance_id": str(i.instance_id),
-            "manifest_slug": i.manifest_slug,
-            "version": i.version,
-            "is_default": i.is_default,
+
+    instances = [i for i in instances if not getattr(i, "is_subagent", False)]
+
+    def _sort_key(i) -> tuple:
+        scope_priority = {
+            ShareScope.PRIVATE.value: 0,
+            ShareScope.DEPARTMENT.value: 1,
+            ShareScope.TENANT.value: 2,
+            ShareScope.PUBLIC.value: 3,
         }
-        for i in instances
-    ]
+        scope_val = getattr(getattr(i, "share_policy", None), "scope", None)
+        scope_str = scope_val.value if hasattr(scope_val, "value") else str(scope_val) if scope_val else "private"
+        return (
+            0 if getattr(i, "is_default", False) else 1,
+            0 if getattr(i, "owner_user_id", None) == req.user_id else 1,
+            scope_priority.get(scope_str, 4),
+        )
+
+    instances.sort(key=_sort_key)
+
+    results: list[dict[str, Any]] = []
+    for i in instances:
+        sp = getattr(i, "share_policy", None)
+        scope_val = getattr(sp, "scope", None) if sp else None
+        scope_str = scope_val.value if hasattr(scope_val, "value") else str(scope_val) if scope_val else "private"
+        results.append(
+            {
+                "instance_id": str(i.instance_id),
+                "manifest_slug": i.manifest_slug,
+                "version": i.version,
+                "description": getattr(i, "description", None),
+                "icon_url": getattr(i, "icon_url", None),
+                "is_default": getattr(i, "is_default", False),
+                "is_owner": getattr(i, "owner_user_id", None) == req.user_id,
+                "share_scope": scope_str,
+                "is_subagent": getattr(i, "is_subagent", False),
+                "manifest_name": i.manifest_slug,
+            }
+        )
+    return results
 
 
 @router.put("/agent-configs/{instance_id}")

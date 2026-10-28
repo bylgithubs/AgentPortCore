@@ -31,7 +31,10 @@ const currentTitle = computed(() => route.meta.title || '引擎管理')
     <el-icon><Operation /></el-icon><span>Plan 监控</span>
   </el-menu-item>
   <el-menu-item index="/admin/agents">
-          <el-icon><Cpu /></el-icon><span>Agent 列表</span>
+          <el-icon><Cpu /></el-icon><span>Agent 骨架</span>
+        </el-menu-item>
+  <el-menu-item index="/admin/agent-instances">
+          <el-icon><Key /></el-icon><span>Agent 实例</span>
         </el-menu-item>
         <el-menu-item index="/admin/knowledge">
           <el-icon><Collection /></el-icon><span>知识库管理</span>

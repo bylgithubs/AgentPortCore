@@ -24,6 +24,7 @@ export interface RunResponse {
   conversation_thread_id: string
   uid: string
   agent_slug: string
+  instance_id?: string | null
   status: RunStatus
   run_type: string
   attempt_count: number
@@ -54,13 +55,33 @@ export interface RunSummary {
 export interface RunRequest {
   conversation_thread_id: string
   uid: string
-  agent_slug: string
+  instance_id?: string | null
+  agent_slug?: string | null
   input: Record<string, any>
   project_id?: number | null
   runtime_scope_id?: string | null
   max_retries?: number | null
   parent_run_id?: string | null
   parent_thread_id?: string | null
+}
+
+export interface AgentConfigInstance {
+  instance_id: string
+  manifest_slug: string
+  manifest_name: string
+  version: string
+  description?: string | null
+  icon_url?: string | null
+  is_default: boolean
+  is_owner: boolean
+  share_scope: 'private' | 'department' | 'tenant' | 'public'
+  is_subagent: boolean
+}
+
+export interface VisibleInstancesRequest {
+  tenant_id: string
+  user_id: string
+  department_id: string
 }
 
 export interface AgentInfo {

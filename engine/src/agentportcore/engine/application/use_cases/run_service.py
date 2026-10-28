@@ -96,10 +96,40 @@ def summarize_multimodal_blocks(blocks: list[dict] | None) -> dict:
     }
 
 
+async def _resolve_instance_context(
+    instance_id: str | None,
+    agent_slug: str | None,
+    extra_context: dict | None = None,
+) -> tuple[str, str | None, dict]:
+    from agentportcore.engine.application.deps import get_agent_config_service
+
+    """Resolve instance → (manifest_slug, instance_id, merged_context).
+
+    Resolution order:
+    1. instance_id 存在且能查到实例 → 用实例的 manifest_slug + 合并 config
+    2. agent_slug 存在 → 直接用骨架 slug + 骨架 default_config
+    3. 都没有 → ChatbotAgent + 空 context（由 router 层决定何时走这里）
+    """
+    if instance_id is not None:
+        svc = get_agent_config_service()
+        instance = await svc.get_instance(instance_id)
+        if instance is not None:
+            manifest_slug = instance.manifest_slug
+            ctx = await svc.resolve_context(instance_id)
+            merged = ctx.to_dict() if ctx else {}
+            if extra_context:
+                merged.update(extra_context)
+            return manifest_slug, instance_id, merged
+
+    fallback_slug = agent_slug or "ChatbotAgent"
+    merged = dict(extra_context) if extra_context else {}
+    return fallback_slug, instance_id, merged
+
+
 async def create_chat_run(
     *,
     uid: str,
-    agent_slug: str,
+    agent_slug: str | None = None,
     message: str | list[dict],
     content_blocks: list[dict] | None = None,
     thread_id: str | None = None,
@@ -107,11 +137,17 @@ async def create_chat_run(
     agent_context: dict | None = None,
     plan_type: str | None = None,
     plan_data: dict | None = None,
+    instance_id: str | None = None,
 ) -> CreateRunResult:
+    resolved_slug, resolved_instance_id, resolved_context = await _resolve_instance_context(
+        instance_id, agent_slug, agent_context
+    )
+
     span = tracer.start_span(
         "create_chat_run",
         attributes={
-            "agent_slug": agent_slug,
+            "agent_slug": resolved_slug,
+            "instance_id": resolved_instance_id or "(none)",
             "uid": uid,
             "thread_id": thread_id or "(new)",
             "plan_type": plan_type or "default",
@@ -158,7 +194,7 @@ async def create_chat_run(
         )
 
         run_id = uuid.uuid4().hex
-        input_payload: dict[str, Any] = {"message": text_message, "agent_context": agent_context or {}}
+        input_payload: dict[str, Any] = {"message": text_message, "agent_context": resolved_context or {}}
         if merged_blocks:
             input_payload["content_blocks"] = merged_blocks
             summary = summarize_multimodal_blocks(merged_blocks)
@@ -168,7 +204,8 @@ async def create_chat_run(
             "id": run_id,
             "conversation_thread_id": thread_id,
             "uid": uid,
-            "agent_slug": agent_slug,
+            "agent_slug": resolved_slug,
+            "instance_id": resolved_instance_id,
             "project_id": project_id,
             "run_type": "chat",
             "runtime_scope_id": thread_id,
@@ -200,12 +237,15 @@ async def create_subagent_run(
     description: str,
     tool_call_id: str,
     project_id: int | None = None,
+    instance_id: str | None = None,
+    agent_context: dict | None = None,
 ) -> CreateRunResult:
 
     span = tracer.start_span(
         "create_subagent_run",
         attributes={
             "agent_slug": agent_slug,
+            "instance_id": instance_id or "(none)",
             "parent_run_id": parent_run_id,
             "parent_thread_id": parent_thread_id,
             "tool_call_id": tool_call_id,
@@ -220,19 +260,29 @@ async def create_subagent_run(
             span.set_attribute("result", "reused")
             return CreateRunResult(run_id=str(existing_run.id), created=False)
 
+        resolved_slug = agent_slug
+        resolved_instance_id = instance_id
+        resolved_context: dict = dict(agent_context) if agent_context else {}
+
+        if instance_id is not None and not agent_context:
+            resolved_slug, resolved_instance_id, resolved_context = await _resolve_instance_context(
+                instance_id, agent_slug, agent_context
+            )
+
         run_id = uuid.uuid4().hex
         run_dict = {
             "id": run_id,
             "conversation_thread_id": thread_id,
             "uid": uid,
-            "agent_slug": agent_slug,
+            "agent_slug": resolved_slug,
+            "instance_id": resolved_instance_id,
             "project_id": project_id,
             "run_type": "subagent",
             "runtime_scope_id": parent_thread_id,
             "created_by_run_id": parent_run_id,
             "parent_thread_id": parent_thread_id,
             "status": "queued",
-            "input_payload": {"message": description, "agent_context": {}},
+            "input_payload": {"message": description, "agent_context": resolved_context},
         }
         await run_repository.save(run_dict)
 

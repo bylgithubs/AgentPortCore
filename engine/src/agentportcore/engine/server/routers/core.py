@@ -292,18 +292,32 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
     if not has_content:
         return _err("MESSAGE_REQUIRED", "message or content_blocks is required", status=400)
 
-    agent_id = req.agent_slug
-    if not agent_registry.is_enabled(agent_id):
+    agent_slug_for_service = req.agent_slug
+    via = "slug_override"
+
+    if req.instance_id is None and not req.agent_slug:
         agent_list = agent_registry.get_all()
         if agent_list and text_for_router:
             decision = await meta_router.route(text_for_router, agent_list)
-            agent_id = decision.primary_agent
+            agent_slug_for_service = decision.primary_agent
         else:
-            agent_id = "ChatbotAgent"
+            agent_slug_for_service = "ChatbotAgent"
+        via = "auto_route"
+    elif req.instance_id is None and req.agent_slug and not agent_registry.is_enabled(req.agent_slug):
+        agent_list = agent_registry.get_all()
+        if agent_list and text_for_router:
+            decision = await meta_router.route(text_for_router, agent_list)
+            agent_slug_for_service = decision.primary_agent
+        else:
+            agent_slug_for_service = "ChatbotAgent"
+        via = "auto_route_fallback"
+    elif req.instance_id is not None:
+        via = "instance"
 
     result = await run_service.create_chat_run(
         uid=req.uid,
-        agent_slug=agent_id,
+        agent_slug=agent_slug_for_service,
+        instance_id=req.instance_id,
         message=req.message,
         content_blocks=req.content_blocks,
         thread_id=req.thread_id,
@@ -312,7 +326,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         plan_type=req.plan_type,
         plan_data=req.plan_data,
     )
-    metrics.incr("runs_created", labels={"agent": agent_id})
+    metrics.incr("runs_created", labels={"agent": agent_slug_for_service, "via": via})
     return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created)
 
 

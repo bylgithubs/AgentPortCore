@@ -1,5 +1,5 @@
 import { engineClient } from '../utils/request'
-import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse, KnowledgeBase, KnowledgeFile, KnowledgeIngestTask, KnowledgeCreateRequest, KnowledgeUpdateRequest } from '../types'
+import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, AgentConfigInstance, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse, KnowledgeBase, KnowledgeFile, KnowledgeIngestTask, KnowledgeCreateRequest, KnowledgeUpdateRequest } from '../types'
 
 export const engineApi = {
   health: () => engineClient.get<EngineHealth>('/health').then(r => r.data),
@@ -30,6 +30,29 @@ export const engineApi = {
 
   getAgent: (slug: string) =>
     engineClient.get<AgentInfo>(`/v1/agents/${slug}`).then(r => r.data),
+
+  listVisibleInstances: (tenantId: string, userId: string, departmentId: string) =>
+    engineClient.post<AgentConfigInstance[]>('/v1/agent-configs/list-visible', {
+      tenant_id: tenantId,
+      user_id: userId,
+      department_id: departmentId,
+    }).then(r => r.data),
+
+  createInstance: (payload: {
+    manifest_slug: string
+    tenant_id: string
+    owner_user_id: string
+    config_overrides?: Record<string, any>
+    share_scope?: 'private' | 'department' | 'tenant' | 'public'
+    is_subagent?: boolean
+  }) =>
+    engineClient.post<AgentConfigInstance>('/v1/agent-configs', payload).then(r => r.data),
+
+  deleteInstance: (instanceId: string) =>
+    engineClient.delete(`/v1/agent-configs/${instanceId}`).then(r => r.data),
+
+  setDefaultInstance: (tenantId: string, instanceId: string) =>
+    engineClient.put(`/v1/agent-configs/${instanceId}/set-default`, { tenant_id: tenantId }).then(r => r.data),
 
   streamRun: (runId: string, onEvent: (event: any, eventName?: string) => void, resumeFrom?: number) => {
     const url = `/api/engine/v1/runs/${runId}/events`

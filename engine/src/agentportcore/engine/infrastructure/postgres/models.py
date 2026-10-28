@@ -74,6 +74,10 @@ class AgentRun(Base):
     conversation_thread_id = Column(String(64), index=True, nullable=False)
     uid = Column(String(64), index=True, nullable=False)
     agent_slug = Column(String(64), index=True, nullable=False)
+    instance_id = Column(
+        String(64), index=True, nullable=True,
+        comment="AgentConfigInstance ID — Run 通过哪个实例创建，可追溯到用户级配置覆盖",
+    )
     project_id = Column(Integer, index=True, nullable=True)
 
     status = Column(String(32), default="queued", index=True, nullable=False)

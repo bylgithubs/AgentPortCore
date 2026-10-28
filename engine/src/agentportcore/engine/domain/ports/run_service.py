@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass
@@ -18,9 +18,12 @@ class RunServicePort(Protocol):
         self,
         *,
         uid: str,
-        agent_slug: str,
-        message: str,
+        agent_slug: str | None = None,
+        message: str | list[dict[str, Any]],
         thread_id: str | None = None,
+        instance_id: str | None = None,
+        agent_context: dict[str, Any] | None = None,
+        project_id: int | None = None,
     ) -> RunResult: ...
 
     async def get_run(self, run_id: str) -> RunResult | None: ...

@@ -9,7 +9,14 @@ _MultimodalContentBlock = dict[str, Any]
 
 class CreateRunRequest(BaseModel):
     uid: str = Field(default="default-user", description="用户ID")
-    agent_slug: str = Field(default="ChatbotAgent", description="Agent标识")
+    instance_id: str | None = Field(
+        default=None,
+        description="AgentConfigInstance ID（优先）。指定后 resolve 出 manifest_slug + 合并 config",
+    )
+    agent_slug: str | None = Field(
+        default=None,
+        description="骨架 Manifest slug（instance_id 未指定或自动路由 fallback 时使用）",
+    )
     message: str | list[_MultimodalContentBlock] = Field(
         ..., description="用户消息：纯文本 str 或 多模态 content blocks 数组"
     )
@@ -18,7 +25,10 @@ class CreateRunRequest(BaseModel):
     )
     thread_id: str | None = None
     project_id: int | None = None
-    agent_context: dict[str, Any] | None = None
+    agent_context: dict[str, Any] | None = Field(
+        default=None,
+        description="可选的额外 context override，会在实例合并后再叠加一层",
+    )
     plan_type: Literal["direct", "sequential", "plan_execute", "full_orchestration"] | None = None
     plan_data: dict[str, Any] | None = None
 

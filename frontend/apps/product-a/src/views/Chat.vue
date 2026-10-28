@@ -2,7 +2,7 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
-import type { KnowledgeBase } from '@agentportcore/shared-lib'
+import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
 
 
 interface CreateRunResponse {
@@ -26,7 +26,8 @@ interface ChatMessage {
 const route = useRoute()
 const router = useRouter()
 
-const agentSlug = ref('ChatbotAgent')
+const agentSlug = ref<string | null>(null)
+const selectedInstanceId = ref<string | null>(null)
 const threadId = ref((route.query.thread as string) || `thread-product-a-${Date.now()}`)
 const uid = ref('default-user')
 const inputText = ref('')
@@ -46,7 +47,15 @@ const pendingAttachments = ref<PendingAttachment[]>([])
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const uploadingAttachment = ref(false)
 const isDragging = ref(false)
-const availableAgents = ref<string[]>([])
+const availableInstances = ref<AgentConfigInstance[]>([])
+const currentInstance = computed(() =>
+  availableInstances.value.find((i) => i.instance_id === selectedInstanceId.value),
+)
+const selectedInstanceDisplay = computed(() => {
+  const inst = currentInstance.value
+  if (!inst) return '自动路由'
+  return inst.description || inst.manifest_name || inst.manifest_slug
+})
 const availableKBs = ref<KnowledgeBase[]>([])
 const selectedKbs = ref<string[]>([])
 const scrollRef = ref<HTMLElement | null>(null)
@@ -64,7 +73,7 @@ function regenerateThread() {
   router.replace({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
 
-watch(agentSlug, () => {
+watch(selectedInstanceId, () => {
   if (messages.value.length > 0) {
     regenerateThread()
   }
@@ -90,15 +99,23 @@ watch(
   },
 )
 
-async function loadAgents() {
+async function loadInstances() {
   try {
-    const resp = await engineApi.listAgents()
-    availableAgents.value = resp.agents.map((a) => a.agent_slug)
-    if (availableAgents.value.length && !availableAgents.value.includes(agentSlug.value)) {
-      agentSlug.value = availableAgents.value[0]
+    const instances = await engineApi.listVisibleInstances(
+      'default-tenant',
+      uid.value,
+      'default-dept',
+    )
+    availableInstances.value = instances.filter((i) => !i.is_subagent)
+    const defaultInst = availableInstances.value.find((i) => i.is_default)
+    if (defaultInst) {
+      selectedInstanceId.value = defaultInst.instance_id
+    } else if (availableInstances.value.length > 0) {
+      selectedInstanceId.value = availableInstances.value[0].instance_id
     }
   } catch {
-    availableAgents.value = ['ChatbotAgent']
+    availableInstances.value = []
+    selectedInstanceId.value = null
   }
 }
 
@@ -456,10 +473,14 @@ async function sendMessage() {
       ? `[知识库上下文] 本次查询应使用知识库 kb_ids=[${kbIds.map(id => `"${id}"`).join(', ')}]（调 kb_search 工具时请传入 kb_ids 参数）。\n\n`
       : ''
     const req: any = {
-      agent_slug: agentSlug.value,
       thread_id: threadId.value,
       uid: uid.value,
       message: kbContext + (text || '请分析附件内容'),
+    }
+    if (selectedInstanceId.value) {
+      req.instance_id = selectedInstanceId.value
+    } else if (agentSlug.value) {
+      req.agent_slug = agentSlug.value
     }
     if (content_blocks.length) req.content_blocks = content_blocks
     if (kbIds.length) req.metadata = { ...(req.metadata || {}), kb_ids: kbIds }
@@ -562,7 +583,7 @@ window.addEventListener('storage', (e) => {
 })
 
 onMounted(async () => {
-  await loadAgents()
+  await loadInstances()
   await loadKBs()
   applySmartKB()
   if (route.query._new !== '1') {
@@ -577,7 +598,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
       <div ref="scrollRef" class="chat-body">
         <div v-if="messages.length === 0" class="empty-state">
           <div class="empty-icon">💬</div>
-          <div class="empty-title">我是 {{ agentSlug }} 助手</div>
+          <div class="empty-title">我是 {{ selectedInstanceDisplay }} 助手</div>
           <div class="empty-desc">输入你的问题，开始对话～</div>
           <div class="quick-prompts">
             <el-button
@@ -641,11 +662,31 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
 
       <div class="chat-input-area">
         <div class="input-toolbar">
-          <el-select v-model="agentSlug" size="small" style="width: 160px">
+          <el-select
+            v-model="selectedInstanceId"
+            size="small"
+            clearable
+            placeholder="自动路由（AI匹配）"
+            style="width: 200px"
+          >
             <template #prefix>
               <el-icon><Cpu /></el-icon>
             </template>
-            <el-option v-for="a in availableAgents" :key="a" :label="a" :value="a" />
+            <el-option
+              v-for="inst in availableInstances"
+              :key="inst.instance_id"
+              :label="inst.description || inst.manifest_name"
+              :value="inst.instance_id"
+            >
+              <div style="display: flex; justify-content: space-between; width: 100%">
+                <span>{{ inst.description || inst.manifest_name }}</span>
+                <span style="color: #c0c4cc; font-size: 12px">
+                  <el-tag v-if="inst.is_default" size="small" type="primary" style="margin-right: 4px">默认</el-tag>
+                  <el-tag v-if="inst.is_owner" size="small" type="success" style="margin-right: 4px">我的</el-tag>
+                  {{ inst.share_scope }}
+                </span>
+              </div>
+            </el-option>
           </el-select>
           <el-select
             v-model="selectedKbs"
