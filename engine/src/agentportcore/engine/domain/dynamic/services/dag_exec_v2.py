@@ -223,12 +223,14 @@ class DagExecutorV2:
                 })()
                 iso_ctx = self._apply_handoff_context(dict(context))
                 iso_ctx.setdefault("handoff_thread_id", getattr(node, "thread_id", None) or "")
+                parent_depth = int(context.get("subagent_depth", 0) or 0)
                 result = await self._subagent_executor.execute_isolated(
                     node=node,
                     parent_run=parent_run,
                     config_instance=type("Inst", (), {"instance_id": node.config_instance_id})(),
                     blackboard_snapshot=iso_ctx,
                     dag_thread_id=session.dag_thread_id,
+                    parent_subagent_depth=parent_depth,
                 )
                 node.thread_id = result.child_thread_id
                 node.result = result.output

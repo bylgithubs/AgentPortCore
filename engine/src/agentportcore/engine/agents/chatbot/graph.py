@@ -15,6 +15,13 @@ class ChatbotAgent(BaseAgent):
     name = "智能助手"
     description = "基础对话机器人，可使用工具解决问题"
     capabilities = ["knowledge_query", "mcp_tool_integration", "document_analysis"]
+    context_schema_slug = "ChatbotContext"
+    default_config = {
+        "temperature": 0.7,
+        "max_tokens": 4096,
+        "tool_approval_mode": "default",
+    }
+    max_subagent_depth = 1
 
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory

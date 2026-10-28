@@ -76,8 +76,12 @@ class AgentManifest:
 
     is_subagent_capable: bool = True
     max_subagent_depth: int = 1
+    referenced_subagents: list[str] = field(default_factory=list)
 
     default_middlewares: list[str] = field(default_factory=list)
+
+    scope: Literal["global", "tenant"] = "global"
+    required_roles: list[str] = field(default_factory=list)
 
     def validate(self) -> list[str]:
         errors: list[str] = []
@@ -90,7 +94,61 @@ class AgentManifest:
                 "max_subagent_depth=0 but is_subagent_capable=True — "
                 "set is_subagent_capable=False to prevent any recursion"
             )
+        for sub in self.referenced_subagents:
+            if self.max_subagent_depth < 1:
+                errors.append(
+                    f"manifest references subagent '{sub}' but max_subagent_depth={self.max_subagent_depth}"
+                )
+        if self.scope not in ("global", "tenant"):
+            errors.append(f"scope must be 'global' or 'tenant', got '{self.scope}'")
         return errors
+
+    def validate_with_registry(self, agent_registry: Any | None = None) -> list[str]:
+        errors = self.validate()
+        if not self.referenced_subagents:
+            return errors
+
+        registry = agent_registry
+        if registry is None:
+            try:
+                from agentportcore.engine.agents.registry import agent_registry as _global
+                registry = _global
+            except Exception:
+                return errors
+
+        for sub_slug in self.referenced_subagents:
+            sub_manifest = getattr(registry, "_manifests", {}).get(sub_slug) if registry else None
+            if sub_manifest is None:
+                errors.append(
+                    f"referenced_subagent '{sub_slug}' not found in agent_registry — "
+                    f"make sure the skeleton is registered before referencing"
+                )
+                continue
+            if not getattr(sub_manifest, "is_subagent_capable", True):
+                errors.append(
+                    f"referenced_subagent '{sub_slug}' has is_subagent_capable=False — "
+                    f"it cannot be referenced by other agents"
+                )
+        return errors
+
+    def derive_instance(
+        self,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        config_overrides: dict[str, Any] | None = None,
+        share_policy: SharePolicy | None = None,
+        is_subagent: bool = False,
+    ) -> AgentConfigInstance:
+        return AgentConfigInstance(
+            manifest_slug=self.slug,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            config_overrides=config_overrides or {},
+            share_policy=share_policy or SharePolicy(),
+            is_subagent=is_subagent,
+            referenced_subagents=list(self.referenced_subagents),
+        )
 
 
 @dataclass
@@ -127,11 +185,25 @@ class AgentConfigInstance:
     updated_at: datetime = field(default_factory=utc_now)
 
     def resolve_context(
-        self, manifest: AgentManifest, context_registry: dict[str, type[BaseContext]] | None = None
+        self, manifest: AgentManifest, context_registry: Any | None = None
     ) -> BaseContext:
         ctx_cls: type[BaseContext] | None = None
-        if manifest.context_schema_slug and context_registry:
-            ctx_cls = context_registry.get(manifest.context_schema_slug)
+        registry = context_registry
+        if registry is None:
+            from agentportcore.engine.domain.entities.context import context_registry as _global_registry
+            registry = _global_registry
+        if manifest.context_schema_slug and registry is not None:
+            ctx_cls = registry.get(manifest.context_schema_slug)
+            if ctx_cls is None:
+                try:
+                    from loguru import logger as _l
+                    _l.warning(
+                        f"[{manifest.slug}] resolve_context: context_schema_slug='{manifest.context_schema_slug}' "
+                        f"not found in context_registry — falling back to BaseContext. "
+                        f"Available: {list(registry.list_all().keys())}"
+                    )
+                except Exception:
+                    pass
         if ctx_cls is None:
             from agentportcore.engine.domain.entities.context import BaseContext
             ctx_cls = BaseContext
@@ -141,6 +213,61 @@ class AgentConfigInstance:
         merged = merged.merge_overrides(self.config_overrides)
         self.resolved_context = merged
         return merged
+
+    def resolve_available_resources(
+        self,
+        manifest: AgentManifest,
+        user_id: str | None = None,
+    ) -> dict[str, list[str]]:
+        tool_ids: list[str] = []
+        try:
+            from agentportcore.engine.interfaces.tool_registry import tool_registry
+            tool_ids = [getattr(t, "tool_id", str(t)) for t in tool_registry.list_all()]
+        except Exception:
+            pass
+        if not tool_ids:
+            tool_ids = [getattr(t, "tool_id", str(t)) for t in manifest.tools]
+
+        sub_slugs: list[str] = []
+        try:
+            from agentportcore.engine.agents.registry import agent_registry
+            all_subs = agent_registry.list_subagent_capable()
+            sub_slugs = [m.slug for m in all_subs]
+        except Exception:
+            pass
+        if not sub_slugs:
+            sub_slugs = list(manifest.referenced_subagents)
+
+        return {
+            "tools": tool_ids,
+            "knowledge_bases": list(manifest.knowledge_bases),
+            "mcp_servers": list(manifest.mcp_servers),
+            "referenced_subagents": sub_slugs,
+        }
+
+    def effective_max_subagent_depth(self, manifest: AgentManifest) -> int:
+        if self.is_subagent:
+            return 0
+        manifest_depth = manifest.max_subagent_depth
+        override_depth = self.config_overrides.get("max_subagent_depth")
+        if isinstance(override_depth, int) and override_depth >= 0:
+            return min(manifest_depth, override_depth)
+        return manifest_depth
+
+    def validate_tenant_scope(self, manifest: AgentManifest) -> list[str]:
+        errors: list[str] = []
+        if manifest.scope == "tenant" and not self.tenant_id:
+            errors.append(
+                f"manifest[{manifest.slug}] is tenant-scoped "
+                "but instance has empty tenant_id"
+            )
+        if manifest.scope == "global" and self.tenant_id:
+            errors.append(
+                f"manifest[{manifest.slug}] is global-scoped "
+                f"but instance has tenant_id={self.tenant_id} "
+                "(should be empty)"
+            )
+        return errors
 
     def check_visible(self, user_id: str, dept_id: str, tenant_id: str) -> bool:
         if self.owner_user_id == user_id:

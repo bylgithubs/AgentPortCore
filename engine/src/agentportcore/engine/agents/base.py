@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any
@@ -167,6 +168,21 @@ class GraphRegistry:
         serialized = json.dumps(normalized, sort_keys=True, default=str)
         return hashlib.sha256(serialized.encode()).hexdigest()[:16]
 
+    @property
+    def stats(self) -> dict[str, Any]:
+        total = self._hits + self._misses
+        hit_rate = self._hits / total if total > 0 else 0.0
+        return {
+            "hits": self._hits,
+            "misses": self._misses,
+            "hit_rate": round(hit_rate, 4),
+            "entries": len(self._cache),
+        }
+
+    def reset_stats(self) -> None:
+        self._hits = 0
+        self._misses = 0
+
     async def get_or_create(
         self,
         agent_id: str,
@@ -177,8 +193,10 @@ class GraphRegistry:
         cached = self._cache.get(cache_key)
         if cached is not None:
             self._hits += 1
+            logger.debug(f"[GraphRegistry] HIT agent={agent_id} hash={context_hash}")
             return cached
         self._misses += 1
+        logger.debug(f"[GraphRegistry] MISS agent={agent_id} hash={context_hash} — building...")
 
         async with self._lock:
             cached = self._cache.get(cache_key)
@@ -224,37 +242,34 @@ class GraphRegistry:
         await self._backend.invalidate_agent(agent_id)
         logger.info(f"GraphRegistry: cleared cached graphs for agent={agent_id} (backend_invalidate_agent)")
 
-    def stats(self) -> dict:
-        return {
-            "total_cached": len(self._cache),
-            "hits": self._hits,
-            "misses": self._misses,
-            "hit_rate": round(self._hits / max(self._hits + self._misses, 1), 4),
-            "backend": type(self._backend).__name__,
-        }
+
 
 
 graph_registry = GraphRegistry()
 
 
 async def prepare_runtime_context(
-    context: dict[str, Any],
+    context: dict[str, Any] | Any,
     *,
     is_subagent: bool = False,
 ) -> dict[str, Any]:
-    """运行时资源归一化入口 — 融合 AAP prepare_agent_runtime_context 模式.
+    """运行时资源归一化入口 — 融合 AAP prepare_agent_runtime_context 模式 + 强类型 Context.
 
-    将散落在各 Agent _build_graph 内部的 prompt 模板加载、默认值填充、
-    工具列表归一化统一收敛在此处. 所有 BaseAgent 子类的 _build_graph 应
-    先调用此函数拿到归一化后的 context 再构建 graph.
+    接受 dict 或 BaseContext 实例:
+      - dict: 直接使用, 按 hardcoded 默认值兜底
+      - BaseContext: 转 to_runtime_dict() 后, 再用 configurable 默认值补齐
 
     归一化内容:
-    1. system_prompt — 若为空则从模板系统加载, 仍为空则落 DEFAULT
+    1. system_prompt — 优先 context 值, 然后模板系统, 最后 DEFAULT
     2. model / temperature / max_tokens — 兜底默认值
-    3. tools — 归一化为 list[str], 空列表留给子类决定默认注入哪些工具
-    4. subagent 深度检查 — 若 context 带了 subagent_depth 则校验
+    3. tools / knowledges / subagents — 归一化为 list
+    4. is_subagent / subagent_depth — 注入运行时标记
+    5. runtime_only 字段(uid/run_id/thread_id/subagent_depth 等)不被 configurable override 覆盖
     """
-    ctx: dict[str, Any] = dict(context)
+    if hasattr(context, "to_runtime_dict"):
+        ctx: dict[str, Any] = context.to_runtime_dict()
+    else:
+        ctx = dict(context or {})
 
     if not ctx.get("system_prompt"):
         from agentportcore.engine.infrastructure.knowledge.prompt_templates import (
@@ -284,12 +299,25 @@ async def prepare_runtime_context(
     ctx.setdefault("tools", [])
     ctx.setdefault("knowledges", [])
     ctx.setdefault("mcp_servers", [])
+    ctx.setdefault("subagents", [])
     ctx.setdefault("tool_approval_mode", "default")
     ctx.setdefault("disable_default_tools", False)
     ctx.setdefault("skip_default_domain_tools", False)
+    ctx.setdefault("disabled_tools", [])
     ctx.setdefault("subagent_depth", 0)
+    ctx.setdefault("sandbox_workdir", None)
 
     ctx["is_subagent"] = is_subagent
+
+    if is_subagent:
+        ctx["temperature"] = min(float(ctx["temperature"]), 0.3)
+        ctx["max_tokens"] = min(int(ctx["max_tokens"]), 2048)
+        if not ctx.get("prompt_scene"):
+            ctx["prompt_scene"] = "subagent"
+        if not ctx.get("skip_default_domain_tools"):
+            ctx["skip_default_domain_tools"] = True
+        if not ctx.get("disable_default_tools"):
+            ctx["disable_default_tools"] = True
 
     return ctx
 
@@ -302,6 +330,14 @@ class BaseAgent:
 
     核心钩子（子类可 override）:
     ┌──────────────────────────────────┬──────────────────────────────────────────────┐
+    │ context_schema_slug (类属性)     │ 显式声明 Context Schema, AgentRegistry 会   │
+    │                                  │ 同步到 Manifest.context_schema_slug.        │
+    │                                  │ 不传则从 class 名反推 Context 子类.         │
+    ├──────────────────────────────────┼──────────────────────────────────────────────┤
+    │ default_config (类属性)          │ 骨架级默认配置 — 实例层没 override 时自动   │
+    │                                  │ 生效. 改骨架 default_config 后所有未显式    │
+    │                                  │ override 的实例自动受益.                     │
+    ├──────────────────────────────────┼──────────────────────────────────────────────┤
     │ max_subagent_depth (类属性)      │ 骨架级子智能体深度上限, 默认 1.              │
     │                                  │ SubAgent 应声明 max_subagent_depth = 0.     │
     ├──────────────────────────────────┼──────────────────────────────────────────────┤
@@ -312,11 +348,13 @@ class BaseAgent:
     │ get_default_tools(ctx, sub)      │ 骨架级默认工具注入钩子. 默认返回空列表.     │
     ├──────────────────────────────────┼──────────────────────────────────────────────┤
     │ _build_graph(ctx) [abstract]     │ 必须实现. ctx 已是 prepare_runtime_context  │
-    │                                  │ 归一化后的 context, 不要再手动 setdefault.  │
+    │                                  │ 归一化后的 dict, 不要再手动 setdefault.  │
     └──────────────────────────────────┴──────────────────────────────────────────────┘
 
     子类实现示例:
         class MyAgent(BaseAgent):
+            context_schema_slug = "ChatbotContext"
+            default_config = {"temperature": 0.5, "subagents": ["researcher"]}
             max_subagent_depth = 2  # 允许 2 层递归
 
             async def build_middlewares(self, ctx, *, is_subagent=False):
@@ -326,7 +364,6 @@ class BaseAgent:
                 return mws
 
             async def _build_graph(self, ctx):
-                # ctx 已是归一化后的 dict, 直接用
                 model = llm_factory.create_llm(model=ctx["model"])
                 return create_react_agent(model=model, tools=ctx["tools"])
 
@@ -338,6 +375,8 @@ class BaseAgent:
     name: str = "base_agent"
     description: str = "base_agent"
     capabilities: list[str] = []
+    context_schema_slug: str | None = None
+    default_config: dict[str, Any] = {}
     max_subagent_depth: int = MAX_SUBAGENT_DEPTH_DEFAULT
 
     def __init__(self, **kwargs: Any) -> None:
@@ -353,6 +392,8 @@ class BaseAgent:
             "name": self.name,
             "description": self.description,
             "capabilities": self.capabilities,
+            "context_schema_slug": self.context_schema_slug,
+            "default_config": self.default_config,
             "max_subagent_depth": self.max_subagent_depth,
         }
 
@@ -366,10 +407,33 @@ class BaseAgent:
 
         AAP 模式: SubAgent 自动裁剪 middleware 链(无 steer、无 subagent、无 memory).
         AgentPortCore 默认:
-          - ImageInput(必有) + OTel(可选)
-          - SubAgent 额外挂 ToolFilterMiddleware(硬过滤黑名单工具)
+          - MetricsMiddleware (Token 用量 + 耗时统计)
+          - ContextWindowMiddleware (上下文裁剪 + LLM 摘要)
+          - GovernanceMiddleware (Prompt 注入检测 + HITL 治理)
+          - ImageInput(必有)
+          - OTel(主Agent可选)
+          - ToolFilterMiddleware(SubAgent 硬过滤黑名单工具)
         """
         middlewares: list[Any] = []
+
+        try:
+            from agentportcore.engine.agents.middlewares.core import MetricsMiddleware
+            middlewares.append(MetricsMiddleware())
+        except Exception as exc:
+            logger.debug(f"MetricsMiddleware skipped: {exc}")
+
+        try:
+            from agentportcore.engine.agents.middlewares.core import ContextWindowMiddleware
+            middlewares.append(ContextWindowMiddleware())
+        except Exception as exc:
+            logger.debug(f"ContextWindowMiddleware skipped: {exc}")
+
+        try:
+            from agentportcore.engine.agents.middlewares.core import GovernanceMiddleware
+            disabled = context.get("disabled_tools") or []
+            middlewares.append(GovernanceMiddleware(disabled_tools=list(disabled)))
+        except Exception as exc:
+            logger.debug(f"GovernanceMiddleware skipped: {exc}")
 
         try:
             from agentportcore.engine.agents.middlewares.image_input import (
@@ -425,7 +489,34 @@ class BaseAgent:
         context: dict | None = None,
         **kwargs: Any,
     ) -> CompiledStateGraph:
-        ctx = dict(context or {})
+        """获取或构建编译后的 LangGraph, 按 (agent_id, config_hash) 缓存.
+
+        context 可以是:
+          - dict: 直接使用
+          - BaseContext 实例: 自动转 to_runtime_dict()
+          - None: 使用空 dict
+        """
+        if not getattr(self, "_base_mws_checked", False):
+            self._base_mws_checked = True
+            base_file = inspect.getsourcefile(BaseAgent.build_middlewares)
+            sub_file = inspect.getsourcefile(type(self).build_middlewares)
+            if sub_file and sub_file != base_file:
+                logger.debug(
+                    f"[{self.id}] build_middlewares is overridden by subclass — "
+                    "make sure to call `await super().build_middlewares(ctx, is_subagent=...)` "
+                    "to include default middleware chain."
+                )
+
+        ctx: dict[str, Any] = {}
+        if context is None:
+            ctx = {}
+        elif hasattr(context, "to_runtime_dict"):
+            ctx = context.to_runtime_dict()
+        elif isinstance(context, dict):
+            ctx = dict(context)
+        else:
+            ctx = dict(context or {})
+
         ctx.setdefault("subagent_depth", 0)
         ctx.setdefault("is_subagent", False)
 

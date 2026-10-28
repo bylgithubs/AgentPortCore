@@ -37,7 +37,15 @@ class SubAgent(BaseAgent):
     name = "子智能体"
     description = "由主Agent派生的专用执行单元，聚焦单一子任务"
     capabilities = ["chat", "tools", "knowledge_query", "multimodal"]
+    context_schema_slug = "SubAgentContext"
+    default_config = {
+    "temperature": 0.3,
+    "max_tokens": 2048,
+    "tool_approval_mode": "default",
+    "prompt_scene": "subagent",
+}
     max_subagent_depth = 0
+    is_subagent_capable = False
 
     async def build_middlewares(
         self,

@@ -4,7 +4,7 @@ import inspect
 import time
 from typing import Any
 
-from agentportcore.engine.agents.base import BaseAgent
+from agentportcore.engine.agents.base import BaseAgent, MAX_SUBAGENT_DEPTH_DEFAULT
 from agentportcore.engine.domain.entities.agent import AgentManifest
 from agentportcore.engine.domain.ports.agent_registry import AgentRegistryPort
 from loguru import logger
@@ -43,15 +43,40 @@ class AgentRegistry(AgentRegistryPort):
             f"register() expects type[BaseAgent] or AgentManifest, got {type(agent_cls_or_manifest).__name__}"
         )
 
+    def _auto_discover_context_slug(self, agent_cls: type[BaseAgent], instance: BaseAgent) -> str | None:
+        slug = getattr(instance, "context_schema_slug", None)
+        if slug:
+            return slug
+        try:
+            from agentportcore.engine.domain.entities.context import BaseContext as _BC
+            for klass in agent_cls.__mro__:
+                for attr_name in dir(klass):
+                    if attr_name.startswith("_"):
+                        continue
+                    try:
+                        attr = getattr(klass, attr_name, None)
+                    except Exception:
+                        continue
+                    if isinstance(attr, type) and issubclass(attr, _BC) and attr is not _BC:
+                        return attr.__name__
+        except Exception:
+            pass
+        return None
+
     def _register_class(self, agent_cls: type[BaseAgent], *, agent_id: str | None = None, enabled: bool = True) -> str:
         aid = agent_id or agent_cls.__name__
         self._agents[aid] = agent_cls
         self._enabled[aid] = enabled
         instance = agent_cls()
+        ctx_slug = self._auto_discover_context_slug(agent_cls, instance)
         self._metadata[aid] = {
             "name": instance.name,
             "description": instance.description,
             "capabilities": list(instance.capabilities),
+            "context_schema_slug": ctx_slug,
+            "default_config": getattr(instance, "default_config", {}),
+            "max_subagent_depth": getattr(instance, "max_subagent_depth", MAX_SUBAGENT_DEPTH_DEFAULT),
+            "is_subagent_capable": getattr(instance, "is_subagent_capable", True),
             "enabled": enabled,
             "registered_at": time.time(),
         }
@@ -138,18 +163,31 @@ class AgentRegistry(AgentRegistryPort):
 
         existing = self._manifests.get(aid)
         caps = [_AC.from_string(c) if isinstance(c, str) else c for c in instance.capabilities]
+        context_slug = getattr(instance, "context_schema_slug", None)
+        default_cfg = dict(getattr(instance, "default_config", {}) or {})
+        max_depth = getattr(instance, "max_subagent_depth", MAX_SUBAGENT_DEPTH_DEFAULT)
+        sub_capable = getattr(instance, "is_subagent_capable", max_depth > 0)
+
         if existing is None:
             self._manifests[aid] = AgentManifest(
                 slug=aid,
                 name=instance.name,
                 description=instance.description,
                 capabilities=caps,
+                context_schema_slug=context_slug,
+                default_config=default_cfg,
+                max_subagent_depth=max_depth,
+                is_subagent_capable=sub_capable,
                 is_active=self._enabled.get(aid, True),
             )
         else:
             existing.name = instance.name
             existing.description = instance.description
             existing.capabilities = caps
+            existing.context_schema_slug = context_slug
+            existing.default_config = default_cfg
+            existing.max_subagent_depth = max_depth
+            existing.is_subagent_capable = sub_capable
             existing.is_active = self._enabled.get(aid, True)
 
     # --- async AgentRegistryPort 接口 ---
@@ -162,6 +200,29 @@ class AgentRegistry(AgentRegistryPort):
             for m in self._manifests.values()
             if m.is_active and any((c.value if isinstance(c, _AC) else c) == capability for c in m.capabilities)
         ]
+
+    def list_subagent_capable(self) -> list[AgentManifest]:
+        """返回所有允许作为子智能体被引用的骨架 (is_subagent_capable=True && is_active).
+
+        SubAgent 自身 max_subagent_depth=0 但可以作为其他主 Agent 的引用目标 —
+        只要 is_subagent_capable 为 True 即可. ChatbotAgent 默认 True, SubAgent 默认 False.
+        """
+        return [
+            m
+            for m in self._manifests.values()
+            if m.is_active and m.is_subagent_capable
+        ]
+
+    def validate_manifest(self, manifest: AgentManifest) -> list[str]:
+        """对外部传入的 AgentManifest 做完整校验.
+
+        先跑 manifest.validate() 基础字段, 再跑 validate_with_registry() 引用真实存在性.
+        返回空列表 = 全部通过.
+        """
+        try:
+            return manifest.validate_with_registry(self)
+        except Exception:
+            return manifest.validate()
 
     async def get(self, agent_slug: str) -> AgentManifest | None:
         manifest = self._manifests.get(agent_slug)
@@ -203,3 +264,10 @@ def register_builtin_agents() -> None:
         agent_registry.register(ChatbotAgent, agent_id="ChatbotAgent")
         agent_registry.register(SubAgent, agent_id="SubAgent")
         logger.info("AgentRegistry: builtin agents registered (ChatbotAgent, SubAgent)")
+
+    for aid, m in agent_registry._manifests.items():
+        errors = agent_registry.validate_manifest(m)
+        if errors:
+            logger.warning(f"AgentRegistry: manifest[{aid}] validation warnings: {errors}")
+        else:
+            logger.debug(f"AgentRegistry: manifest[{aid}] validated OK")

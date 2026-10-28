@@ -173,6 +173,33 @@ class SubagentExecutor:
             cached.latency_ms = (time.monotonic() - start) * 1000
             return cached
 
+        effective_depth = parent_subagent_depth + 1
+
+        manifest = None
+        if config_instance is not None:
+            manifest = getattr(config_instance, "_manifest", None) or getattr(config_instance, "manifest", None)
+        if manifest is None and hasattr(parent_run, "_manifest"):
+            manifest = parent_run._manifest
+        if manifest is None:
+            try:
+                from agentportcore.engine.agents.registry import agent_registry
+                manifest = agent_registry._manifests.get(getattr(parent_run, "agent_slug", ""))
+            except Exception:
+                pass
+
+        allowed_depth = getattr(manifest, "max_subagent_depth", 0) if manifest else 0
+        if effective_depth > allowed_depth:
+            return SubagentExecutionResult(
+                child_run_id="",
+                child_thread_id="",
+                output=None,
+                succeeded=False,
+                error=f"403 forbidden: subagent depth {effective_depth} exceeds max_subagent_depth={allowed_depth}",
+                status_code=403,
+                request_id=request_id,
+                latency_ms=(time.monotonic() - start) * 1000,
+            )
+
         if self.is_nested_subagent(parent_run):
             return SubagentExecutionResult(
                 child_run_id="",
