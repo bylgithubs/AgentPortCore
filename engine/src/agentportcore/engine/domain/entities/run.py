@@ -33,6 +33,7 @@ class Run:
     manifest_fingerprint: str = ""
     execution_history: list[dict[str, Any]] = field(default_factory=list)
     created_by_run_id: UUID | None = None
+    subagent_depth: int = 0
     subagent_thread_relation_id: str | None = None
     replan_count: int = 0
     resume_from_run_id: UUID | None = None

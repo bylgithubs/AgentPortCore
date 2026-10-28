@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agentportcore.engine.agents.base import BaseAgent
+from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
 from langgraph.prebuilt import create_react_agent
 from loguru import logger
 
@@ -19,52 +19,42 @@ class ChatbotAgent(BaseAgent):
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory
 
-        model_name = context.get("model") or "deepseek-v4.1-flash"
-        temperature = context.get("temperature", 0.7)
+        ctx = await prepare_runtime_context(context)
 
-        system_prompt = context.get("system_prompt")
-        if not system_prompt:
-            template_id = context.get("prompt_template_id")
-            scene = context.get("prompt_scene", "chat")
-            uid = context.get("uid") or "default-user"
-            try:
-                from agentportcore.engine.infrastructure.knowledge.prompt_templates import (
-                    ensure_default_templates,
-                    get_template,
-                    get_template_for_scene,
-                )
+        model = llm_factory.create_llm(
+            model=ctx["model"],
+            temperature=ctx["temperature"],
+        )
 
-                await ensure_default_templates(uid=uid)
-                if template_id:
-                    tpl = await get_template(template_id, uid=uid)
-                else:
-                    tpl = await get_template_for_scene(scene, uid=uid)
-                if tpl:
-                    from agentportcore.engine.infrastructure.knowledge.prompt_templates import render_template
+        tools = list(ctx.get("tools") or [])
+        default_tools = await self.get_default_tools(ctx, is_subagent=False)
+        if not ctx.get("disable_default_tools"):
+            tools.extend(default_tools)
 
-                    system_prompt = render_template(tpl)
-                    logger.debug(f"loaded prompt template: {tpl['id']} (scene={tpl['scene']})")
-            except Exception as exc:
-                logger.debug(f"prompt template lookup failed: {exc}")
-            system_prompt = system_prompt or DEFAULT_PROMPT
-
-        model = llm_factory.create_llm(model=model_name, temperature=temperature)
-
-        tools = list(context.get("tools") or [])
-        if not context.get("disable_default_tools"):
-            tools.extend(self._default_tools())
+        middlewares = await self.build_middlewares(ctx, is_subagent=False)
 
         from agentportcore.engine.agents.middlewares.document_preprocess import document_preprocess_hook
 
         graph = create_react_agent(
             model=model,
             tools=tools,
-            prompt=system_prompt,
+            prompt=ctx["system_prompt"],
             pre_model_hook=document_preprocess_hook,
         )
 
-        logger.debug("ChatbotAgent graph built (langgraph-prebuilt v1.1 API)")
+        logger.debug(
+            f"ChatbotAgent graph built "
+            f"(tools={len(tools)}, middlewares={len(middlewares)})"
+        )
         return graph
+
+    async def get_default_tools(
+        self,
+        context: dict[str, Any],
+        *,
+        is_subagent: bool = False,
+    ) -> list[Any]:
+        return self._default_tools()
 
     def _default_tools(self) -> list:
         from langchain_core.tools import tool
@@ -344,18 +334,3 @@ class ChatbotAgent(BaseAgent):
             multimodal_table_extract,
             web_search,
         ]
-
-
-def _build_default_middlewares() -> list[Any]:
-    from agentportcore.engine.agents.middlewares.image_input import ImageInputCompatibilityMiddleware
-
-    middlewares: list[Any] = [ImageInputCompatibilityMiddleware()]
-
-    try:
-        from agentportcore.engine.agents.middlewares.otel_middleware import OTelModelMiddleware
-
-        middlewares.append(OTelModelMiddleware())
-    except Exception:
-        pass
-
-    return middlewares

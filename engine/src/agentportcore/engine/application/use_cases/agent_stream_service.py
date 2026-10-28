@@ -218,7 +218,22 @@ class AgentStreamService:
 
             agent = ChatbotAgent()
 
-        graph = await agent.get_graph(context=agent_context)
+        ctx: dict[str, Any] = dict(agent_context)
+        ctx.setdefault("subagent_depth", 0)
+        ctx["subagent_depth"] = int(ctx["subagent_depth"]) + 1
+
+        try:
+            graph = await agent.get_graph(context=ctx)
+        except Exception as exc:
+            from agentportcore.engine.agents.base import SubAgentDepthExceeded
+
+            if isinstance(exc, SubAgentDepthExceeded):
+                await dag_state_repository.persist_node_state(
+                    run_id, node.node_id, "failed",
+                    error_message=f"subagent depth exceeded: {exc}",
+                )
+                return f"[ERROR] {exc}"
+            raise
         checkpointer = await get_checkpointer()
         store = await get_store()
         dag_config: dict[str, Any] = {

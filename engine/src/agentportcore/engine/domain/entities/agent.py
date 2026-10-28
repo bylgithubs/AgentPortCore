@@ -73,7 +73,24 @@ class AgentManifest:
     context_schema_slug: str | None = None
     default_config: dict[str, Any] = field(default_factory=dict)
     supported_execution_modes: list[ExecutionMode] = field(default_factory=list)
+
     is_subagent_capable: bool = True
+    max_subagent_depth: int = 1
+
+    default_middlewares: list[str] = field(default_factory=list)
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        if not self.slug:
+            errors.append("slug is required")
+        if self.max_subagent_depth < 0:
+            errors.append("max_subagent_depth must be >= 0")
+        if self.max_subagent_depth == 0 and self.is_subagent_capable:
+            errors.append(
+                "max_subagent_depth=0 but is_subagent_capable=True — "
+                "set is_subagent_capable=False to prevent any recursion"
+            )
+        return errors
 
 
 @dataclass

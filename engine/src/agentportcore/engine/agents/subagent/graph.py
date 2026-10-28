@@ -2,22 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from agentportcore.engine.agents.base import BaseAgent
+from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
 from langgraph.prebuilt import create_react_agent
 from loguru import logger
-
-_SUBAGENT_DISABLED_TOOLS = frozenset(
-    {
-        "present_artifacts",
-        "ask_user_question",
-        "install_skill",
-        "create_subagent_run",
-        "spawn_subagent",
-        "delegate",
-        "handoff",
-    }
-)
-
 
 SUBAGENT_PROMPT = """你是一个SubAgent（子智能体），由主Agent派生来执行特定子任务。
 
@@ -37,47 +24,61 @@ SUBAGENT_PROMPT = """你是一个SubAgent（子智能体），由主Agent派生�
 
 
 class SubAgent(BaseAgent):
-    """方案12 SubAgent实现。
+    """方案12 SubAgent实现.
 
-    与 ChatbotAgent 共享同一套基础设施（GraphRegistry + 3核心Middleware），
-    但通过 GovernanceMiddleware 禁用敏感工具、使用专属 prompt 约束行为边界，
-    确保子智能体无法绕过主 Agent 的安全闸门。
+    与 ChatbotAgent 共享同一套基础设施（GraphRegistry + middleware 链），
+    但通过以下方式裁剪能力边界:
+    1. max_subagent_depth = 0 → 硬禁止进一步派生子智能体
+    2. build_middlewares(is_subagent=True) → 基类自动挂 ToolFilterMiddleware + 禁用 OTel
+    3. 基类 ToolFilterMiddleware 硬过滤黑名单工具(present_artifacts 等 7 类)
+    4. 专属 SUBAGENT_PROMPT — 语义约束行为边界
     """
 
     name = "子智能体"
     description = "由主Agent派生的专用执行单元，聚焦单一子任务"
     capabilities = ["chat", "tools", "knowledge_query", "multimodal"]
+    max_subagent_depth = 0
+
+    async def build_middlewares(
+        self,
+        context: dict[str, Any],
+        *,
+        is_subagent: bool = False,
+    ) -> list[Any]:
+        """SubAgent 裁剪 middleware 链 — 禁用 OTel，挂 ToolFilterMiddleware."""
+        return await super().build_middlewares(context, is_subagent=True)
 
     async def _build_graph(self, context: dict) -> Any:
+        from agentportcore.engine.agents.middlewares.core import _SUBAGENT_DEFAULT_BLACKLIST
         from agentportcore.engine.application.deps import llm_factory
 
-        model_name = context.get("model") or "deepseek-v4.1-flash"
-        system_prompt = context.get("system_prompt", SUBAGENT_PROMPT)
-        temperature = context.get("temperature", 0.3)
+        ctx = await prepare_runtime_context(context, is_subagent=True)
 
-        disabled = set(context.get("disabled_tools", [])) | _SUBAGENT_DISABLED_TOOLS
+        disabled = set(ctx.get("disabled_tools", [])) | set(_SUBAGENT_DEFAULT_BLACKLIST)
 
-        model = llm_factory.create_llm(model=model_name, temperature=temperature)
+        model = llm_factory.create_llm(
+            model=ctx["model"],
+            temperature=0.3,
+        )
 
-        tools = list(context.get("tools") or [])
+        tools = list(ctx.get("tools") or [])
 
-        if not context.get("skip_default_domain_tools"):
+        if not ctx.get("skip_default_domain_tools"):
             from agentportcore.engine.agents.domain_tools import inject_domain_tools
 
-            uid = context.get("uid") or "default-user"
+            uid = ctx.get("uid") or "default-user"
             tools = inject_domain_tools(tools, uid=uid, skip=disabled)
+
+        middlewares = await self.build_middlewares(ctx, is_subagent=True)
 
         graph = create_react_agent(
             model=model,
             tools=tools,
-            prompt=system_prompt,
+            prompt=ctx.get("system_prompt", SUBAGENT_PROMPT),
         )
 
-        logger.debug(f"SubAgent graph built (langgraph-prebuilt v1.1 API), disabled={len(disabled)} tools")
+        logger.debug(
+            f"SubAgent graph built "
+            f"(tools={len(tools)}, disabled={len(disabled)}, middlewares={len(middlewares)})"
+        )
         return graph
-
-def _build_default_middlewares() -> list:
-    from agentportcore.engine.agents.middlewares.image_input import ImageInputCompatibilityMiddleware
-
-    middlewares: list = [ImageInputCompatibilityMiddleware()]
-    return middlewares

@@ -77,7 +77,14 @@ class BoundedCollaborationOrchestrator:
     def total_weight(self) -> float:
         return sum(c.weight for c in self.collaborators)
 
-    def add_collaborator(self, agent_slug: str, role: str = "proposer", weight: float | None = None) -> None:
+    def add_collaborator(
+        self,
+        agent_slug: str,
+        role: str = "proposer",
+        weight: float | None = None,
+        *,
+        current_subagent_depth: int | None = None,
+    ) -> None:
         if self.state != CollaborationState.INIT:
             raise ValueError(f"只能在 INIT 状态添加协作者，当前状态: {self.state}")
         if len(self.collaborators) >= self.config.max_collaborators:
@@ -85,6 +92,20 @@ class BoundedCollaborationOrchestrator:
         if weight is None:
             weight = self.config.role_weights.get(role, 1.0)
         self.collaborators.append(BoundedCollaborator(agent_slug=agent_slug, role=role, weight=weight))
+
+        if current_subagent_depth is not None:
+            try:
+                from agentportcore.engine.agents.base import BaseAgent, SubAgentDepthExceeded
+                from agentportcore.engine.agents.registry import agent_registry
+
+                agent_cls = agent_registry.get_agent(agent_slug)
+                if agent_cls and issubclass(agent_cls, BaseAgent):
+                    agent_cls()._check_subagent_depth({"subagent_depth": current_subagent_depth})
+            except SubAgentDepthExceeded:
+                self.collaborators.pop()
+                raise
+            except Exception:
+                pass
 
     def transition_to(self, new_state: CollaborationState, metadata: dict[str, Any] | None = None) -> bool:
         if new_state not in ALLOWED_TRANSITIONS[self.state]:

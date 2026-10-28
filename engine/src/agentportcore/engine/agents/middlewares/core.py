@@ -203,3 +203,41 @@ class GovernanceMiddleware(AgentMiddleware):
             "requires_review": result.requires_review and self.hitl_enabled,
             "reason": result.reason,
         }
+
+
+_SUBAGENT_DEFAULT_BLACKLIST = frozenset(
+    {
+        "present_artifacts",
+        "ask_user_question",
+        "install_skill",
+        "create_subagent_run",
+        "spawn_subagent",
+        "delegate",
+        "handoff",
+    }
+)
+
+
+class ToolFilterMiddleware(AgentMiddleware):
+    """AAP 模式 SubAgent 工具黑名单过滤中间件.
+
+    与 GovernanceMiddleware 的 disabled_tools 互补: GovernanceMiddleware 做 HITL 治理，
+    ToolFilterMiddleware 做 **SubAgent 硬过滤** — 在工具列表注入阶段就剔除敏感工具，
+    让 LLM 永远看不到这些工具，比 prompt 约束更有效。
+
+    默认黑名单见 _SUBAGENT_DEFAULT_BLACKLIST. 主 Agent 不挂载此中间件，
+    由 BaseAgent.build_middlewares(is_subagent=True) 自动挂载。
+    """
+
+    def __init__(self, extra_disabled: set[str] | None = None) -> None:
+        super().__init__()
+        self.disabled: set[str] = set(_SUBAGENT_DEFAULT_BLACKLIST) | set(extra_disabled or set())
+
+    def filter_tools(self, tools: list[Any]) -> list[Any]:
+        return [
+            t for t in tools
+            if getattr(t, "name", None) not in self.disabled
+        ]
+
+    def is_blocked(self, tool_name: str) -> bool:
+        return tool_name in self.disabled

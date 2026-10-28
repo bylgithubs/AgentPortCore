@@ -161,6 +161,7 @@ class SubagentExecutor:
         blackboard_snapshot: dict[str, Any] | None = None,
         dag_thread_id: str | None = None,
         caller_request_id: str = "",
+        parent_subagent_depth: int = 0,
     ) -> SubagentExecutionResult:
         start = time.monotonic()
         parent_thread_id = str(getattr(parent_run, "conversation_thread_id", None) or getattr(parent_run, "id", "unknown"))
@@ -179,6 +180,31 @@ class SubagentExecutor:
                 output=None,
                 succeeded=False,
                 error="403 forbidden: nested subagent creation is not allowed",
+                status_code=403,
+                request_id=request_id,
+                latency_ms=(time.monotonic() - start) * 1000,
+            )
+
+        child_depth = parent_subagent_depth + 1
+        try:
+            from agentportcore.engine.agents.base import (
+                BaseAgent,
+                SubAgentDepthExceeded,
+            )
+            from agentportcore.engine.agents.registry import agent_registry
+
+            agent_slug = getattr(node, "agent_slug", None) or getattr(config_instance, "manifest_slug", None)
+            if agent_slug:
+                agent_cls = agent_registry.get_agent(agent_slug)
+                if agent_cls and issubclass(agent_cls, BaseAgent):
+                    agent_cls()._check_subagent_depth({"subagent_depth": child_depth})
+        except SubAgentDepthExceeded as exc:
+            return SubagentExecutionResult(
+                child_run_id="",
+                child_thread_id="",
+                output=None,
+                succeeded=False,
+                error=f"403 forbidden: {exc}",
                 status_code=403,
                 request_id=request_id,
                 latency_ms=(time.monotonic() - start) * 1000,
