@@ -28,7 +28,7 @@ class UsageBucket:
     llm_calls_last_minute: int = 0
     concurrent_runs: int = 0
     storage_mb: int = 0
-    last_reset_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    last_reset_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_minute_bucket: int = 0
 
     def increment_run(self, tokens: int = 0) -> None:
@@ -43,7 +43,7 @@ class UsageBucket:
         self.llm_calls_last_minute += 1
 
     def reset_daily_if_needed(self, now: datetime | None = None) -> None:
-        now = now or datetime.now(UTC).replace(tzinfo=None)
+        now = now or datetime.now(UTC)
         if (now - self.last_reset_at).days >= 1:
             self.runs_today = 0
             self.tokens_today = 0
@@ -52,7 +52,7 @@ class UsageBucket:
             self.last_minute_bucket = 0
 
     def reset_minute_if_needed(self, now: datetime | None = None) -> None:
-        now = now or datetime.now(UTC).replace(tzinfo=None)
+        now = now or datetime.now(UTC)
         current_bucket = int(now.timestamp() // 60)
         if current_bucket != self.last_minute_bucket:
             self.llm_calls_last_minute = 0
@@ -68,7 +68,7 @@ class Tenant:
     quota: Quota = field(default_factory=Quota)
     usage: UsageBucket = field(default_factory=UsageBucket)
     is_active: bool = True
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def check_run_allowed(self) -> tuple[bool, str | None]:
         if not self.is_active:

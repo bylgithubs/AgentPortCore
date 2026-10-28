@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 
 def _utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
 
 
 class PostgresAgentStatsRepository(AgentStatsRepositoryPort):

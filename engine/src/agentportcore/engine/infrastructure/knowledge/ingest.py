@@ -197,6 +197,7 @@ class FileIngestor:
         progress_callback: Callable[[int], Awaitable[Any]] | None = None,
         per_chunk_callback: Callable[[int], Awaitable[Any]] | None = None,
     ) -> IngestResult:
+        from agentportcore.engine.infrastructure.knowledge.adapter import get_knowledge_base_adapter
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
 
         span = tracer.start_span(
@@ -209,6 +210,51 @@ class FileIngestor:
         )
         result = IngestResult(file_status="pending")
         local_path: str | None = None
+        file_id_created: str | None = None
+
+        async def _create_file_record(ct: str | None = None, mime: str | None = None) -> str | None:
+            nonlocal file_id_created
+            if file_id_created is not None:
+                return file_id_created
+            try:
+                kb_adapter = get_knowledge_base_adapter()
+                kf = await kb_adapter.add_file(
+                    kb_id=kb_id,
+                    file_path=file_path,
+                    uid=uid,
+                    filename=file_name,
+                    content_type=ct,
+                    mime_type=mime,
+                    parent_id=parent_id,
+                    token_count=0,
+                    file_size=result.file_size or None,
+                    content_hash=result.content_hash,
+                )
+                file_id_created = kf.id
+                result.file_id = kf.id
+                span.set_attribute("file_id", kf.id)
+                return kf.id
+            except Exception as exc:
+                logger.error(f"Failed to create file record for {file_path}: {exc}")
+                return None
+
+        async def _update_file_status(status: str, error_msg: str | None = None) -> None:
+            if not file_id_created:
+                return
+            try:
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
+                from agentportcore.engine.infrastructure.postgres.models import KnowledgeFile
+
+                async with db_manager.session(uid=uid) as db:
+                    row = await db.get(KnowledgeFile, file_id_created)
+                    if row is None:
+                        return
+                    row.status = status
+                    if error_msg is not None:
+                        row.error_message = error_msg
+                    await db.flush()
+            except Exception as exc:
+                logger.debug(f"failed to update file {file_id_created} status to {status}: {exc}")
 
         try:
             local_path, resolved_size, resolved_hash = await self._resolve_to_local(file_path, kb_id=kb_id)
@@ -216,16 +262,20 @@ class FileIngestor:
             result.content_hash = resolved_hash
             span.set_attribute("file_size", resolved_size)
 
+            detected_ct = self._detect_content_type(local_path)
+            detected_mime = self._guess_mime(local_path)
+
             parser = self._parser_registry.get_by_file(local_path)
             if not parser:
                 result.file_status = "failed"
                 result.error = f"No parser registered for extension in: {local_path}"
                 logger.error(result.error)
+                await _create_file_record(ct=detected_ct, mime=detected_mime)
+                await _update_file_status("error", result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
 
-                if progress_callback:
-                    await progress_callback(100)
+            file_id = await _create_file_record(ct=detected_ct, mime=detected_mime)
 
             try:
                 text = await parser.parse(local_path)
@@ -233,6 +283,7 @@ class FileIngestor:
                 result.file_status = "failed"
                 result.error = f"Parser error: {exc}"
                 logger.error(result.error)
+                await _update_file_status("error", result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
 
@@ -240,11 +291,10 @@ class FileIngestor:
                 result.file_status = "failed"
                 result.error = f"Empty or unparseable file: {file_path}"
                 logger.error(result.error)
+                await _update_file_status("error", result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
 
-            detected_ct = self._detect_content_type(local_path)
-            detected_mime = self._guess_mime(local_path)
             span.set_attribute("content_type", detected_ct)
             thumbnail_url: str | None = None
             try:
@@ -260,6 +310,7 @@ class FileIngestor:
                 result.file_status = "failed"
                 result.error = "Chunking produced zero chunks"
                 logger.error(result.error)
+                await _update_file_status("error", result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
 
@@ -292,6 +343,7 @@ class FileIngestor:
                 result.file_status = "skipped"
                 result.error = "All chunks deduplicated against existing knowledge base content"
                 logger.warning(result.error)
+                await _update_file_status("skipped", result.error)
                 self._cleanup_temp(local_path, file_path)
                 return result
 
@@ -303,29 +355,10 @@ class FileIngestor:
             if progress_callback:
                 await progress_callback(40)
 
+            file_id = file_id_created
+            kb_adapter = get_knowledge_base_adapter()
+
             try:
-                from agentportcore.engine.infrastructure.knowledge.adapter import (
-                    get_knowledge_base_adapter,
-                )
-
-                kb_adapter = get_knowledge_base_adapter()
-
-                kf = await kb_adapter.add_file(
-        kb_id=kb_id,
-        file_path=file_path,
-        uid=uid,
-        filename=file_name,
-        content_type=detected_ct,
-        mime_type=detected_mime,
-        thumbnail_url=thumbnail_url,
-        parent_id=parent_id,
-        token_count=total_tokens,
-        file_size=resolved_size or None,
-        content_hash=resolved_hash,
-    )
-                file_id = kf.id
-                result.file_id = file_id
-
                 from agentportcore.engine.domain.ports.knowledge_base import ChunkInput
 
                 chunk_inputs = [
@@ -467,10 +500,13 @@ class FileIngestor:
                     f"{parser.__class__.__name__} + {chunker.__class__.__name__}"
                 )
 
+                await _update_file_status("indexed")
+
             except Exception as exc:
                 result.file_status = "failed"
                 result.error = str(exc)
                 logger.error(f"Ingest failed for {file_path}: {exc}")
+                await _update_file_status("error", result.error)
         except Exception as exc:
             span.record_exception(exc)
             raise

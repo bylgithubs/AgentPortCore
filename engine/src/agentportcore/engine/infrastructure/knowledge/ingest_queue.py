@@ -238,7 +238,7 @@ async def _try_acquire_lock(task_id: str, worker_id: str, timeout_seconds: int) 
     from agentportcore.engine.infrastructure.postgres.models import KnowledgeIngestTask
     from sqlalchemy import update
 
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=timeout_seconds)
 
     async with db_manager.session() as db:
@@ -275,7 +275,7 @@ async def recover_pending_tasks() -> int:
     from sqlalchemy import select
 
     recovered = 0
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
 
     async with db_manager.session() as db:
         running_stmt = select(KnowledgeIngestTask).where(

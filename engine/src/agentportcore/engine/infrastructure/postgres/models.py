@@ -23,7 +23,7 @@ class AppUser(Base):
     uid = Column(String(64), unique=True, index=True, nullable=False)
     username = Column(String(128), nullable=False)
     is_deleted = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class Project(Base):
@@ -34,8 +34,8 @@ class Project(Base):
     name = Column(String(256), nullable=False)
     description = Column(Text, nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (Index("ix_projects_uid_deleted", "uid", "is_deleted"),)
 
@@ -49,8 +49,8 @@ class Conversation(Base):
     project_id = Column(Integer, index=True, nullable=False)
     title = Column(String(512), nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 TERMINAL_RUN_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"})
@@ -89,7 +89,7 @@ class AgentRun(Base):
     parent_thread_id = Column(String(64), nullable=True, index=True)
 
     owner_worker_id = Column(String(128), nullable=True)
-    lease_expires_at = Column(DateTime, nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     cancel_requested = Column(Boolean, default=False, nullable=False)
 
     input_payload = Column(JSONB, default=dict, nullable=False)
@@ -109,10 +109,10 @@ class AgentRun(Base):
     error_type = Column(String(64), nullable=True)
     error_message = Column(Text, nullable=True)
 
-    started_at = Column(DateTime, nullable=True)
-    finished_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now, nullable=False)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
     __table_args__ = (
         Index("ix_agent_runs_status_uid", "status", "uid"),
@@ -129,7 +129,7 @@ class Message(Base):
     content = Column(Text, nullable=False)
     content_blocks = Column(JSONB, default=list, nullable=True)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
-    created_at = Column(DateTime, default=utc_now, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class KnowledgeBase(Base):
@@ -164,8 +164,8 @@ class KnowledgeBase(Base):
 
     extra_metadata = Column(JSONB, default=dict, nullable=False)
     is_deleted = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_knowledge_bases_uid_deleted", "uid", "is_deleted"),
@@ -201,8 +201,8 @@ class KnowledgeFile(Base):
     version = Column(Integer, default=1, nullable=False)
     graph_built = Column(Boolean, default=False, nullable=False)
 
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_knowledge_files_kb_status", "kb_id", "status"),
@@ -226,7 +226,7 @@ class KnowledgeFileVersion(Base):
     status = Column(String(32), nullable=True)
     snapshot = Column(JSONB, default=dict, nullable=False)
 
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (Index("ix_knowledge_file_versions_file", "file_id", "version"),)
 
@@ -252,8 +252,8 @@ class KnowledgeChunk(Base):
     embedding_version = Column(Integer, default=1, nullable=False)
     version = Column(Integer, default=1, nullable=False)
     is_deleted = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_knowledge_chunks_kb_uid_deleted", "kb_id", "uid", "is_deleted"),
@@ -269,7 +269,7 @@ class KnowledgeBaseACL(Base):
     owner_uid = Column(String(64), nullable=False)
     grantee_uid = Column(String(64), index=True, nullable=False)
     role = Column(String(16), default="viewer", nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (Index("ix_knowledge_base_acls_kb_grantee", "kb_id", "grantee_uid", unique=True),)
 
@@ -284,7 +284,7 @@ class KnowledgeChunkVersion(Base):
     version = Column(Integer, nullable=False)
     content = Column(Text, nullable=False)
     metadata_snapshot = Column(JSONB, default=dict, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class KnowledgeIngestTask(Base):
@@ -303,11 +303,11 @@ class KnowledgeIngestTask(Base):
     parent_id = Column(String(64), nullable=True)
     retry_count = Column(Integer, default=0, nullable=False)
     lock_owner = Column(String(128), nullable=True)
-    lock_expires_at = Column(DateTime, nullable=True)
+    lock_expires_at = Column(DateTime(timezone=True), nullable=True)
     progress_percent = Column(Integer, default=0, nullable=False)
     priority = Column(Integer, default=0, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (Index("ix_knowledge_ingest_tasks_status_kb", "status", "kb_id"),)
 
@@ -325,9 +325,9 @@ class KnowledgeReindexTask(Base):
     processed_chunks = Column(Integer, default=0, nullable=False)
     failed_chunks = Column(Integer, default=0, nullable=False)
     error_message = Column(Text, nullable=True)
-    started_at = Column(DateTime, default=utc_now)
-    finished_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
+    started_at = Column(DateTime(timezone=True), default=utc_now)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (Index("ix_knowledge_reindex_tasks_status_kb", "status", "kb_id"),)
 
@@ -342,7 +342,7 @@ class KnowledgeGraphEntity(Base):
     name = Column(String(256), nullable=False)
     entity_type = Column(String(64), nullable=True)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class KnowledgeGraphRelation(Base):
@@ -365,7 +365,7 @@ class KnowledgeGraphRelation(Base):
     target_entity_id = Column(String(64), index=True, nullable=False)
     relation_type = Column(String(128), nullable=False)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class AgentRunStep(Base):
@@ -385,9 +385,9 @@ class AgentRunStep(Base):
     latency_ms = Column(Integer, nullable=True)
     status = Column(String(32), default="pending", index=True)
     error_message = Column(Text, nullable=True)
-    started_at = Column(DateTime, nullable=True)
-    ended_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (Index("ix_run_steps_run_order", "run_id", "step_order"),)
 
@@ -405,9 +405,9 @@ class RunApprovalRequest(Base):
     risk_level = Column(Integer, nullable=True)
     status = Column(String(32), default="pending", index=True, nullable=False)
     approver_id = Column(String(128), nullable=True)
-    approved_at = Column(DateTime, nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
     reason = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (Index("ix_approval_run_status", "run_id", "status"),)
 
@@ -421,7 +421,7 @@ class RunWebhookSubscription(Base):
     url = Column(String(512), nullable=False)
     secret = Column(String(256), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class RunWebhookDelivery(Base):
@@ -436,7 +436,7 @@ class RunWebhookDelivery(Base):
     status = Column(String(32), default="pending", index=True, nullable=False)
     response_code = Column(Integer, nullable=True)
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class AgentSkill(Base):
@@ -454,7 +454,7 @@ class AgentSkill(Base):
     requires_approval = Column(Boolean, default=False, nullable=False)
     manifest_json = Column(JSONB, default=dict, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class AgentManifest(Base):
@@ -474,8 +474,8 @@ class AgentManifest(Base):
     version = Column(String(32), default="1.0.0", nullable=False)
     config_json = Column(JSONB, default=dict, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class AgentCheckpoint(Base):
@@ -487,7 +487,7 @@ class AgentCheckpoint(Base):
     full_state = Column(JSONB, nullable=True)
     state_sha256 = Column(String(64), nullable=False)
     is_full = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class RunEvaluation(Base):
@@ -501,7 +501,7 @@ class RunEvaluation(Base):
     dimensions = Column(JSONB, default=dict, nullable=False)
     notes = Column(JSONB, default=list, nullable=False)
     judge_mode = Column(String(64), nullable=False)
-    evaluated_at = Column(DateTime, default=utc_now)
+    evaluated_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 class RunBlackboardEntry(Base):
@@ -513,7 +513,7 @@ class RunBlackboardEntry(Base):
     entry_value = Column(JSONB, nullable=True)
     written_by = Column(String(128), nullable=False)
     version = Column(Integer, default=1, nullable=False)
-    written_at = Column(DateTime, default=utc_now)
+    written_at = Column(DateTime(timezone=True), default=utc_now)
 
 
 A2A_TASK_TERMINAL_STATUSES = frozenset({"completed", "failed", "canceled"})
@@ -530,8 +530,8 @@ class A2ATaskRecord(Base):
     extra_metadata = Column(JSONB, nullable=True)
     history = Column(JSONB, nullable=False, default=list)
     run_id = Column(String(128), nullable=True, index=True)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (Index("ix_a2a_tasks_status_agent", "status", "agent_name"),)
 
@@ -545,10 +545,10 @@ class AgentMarketStats(Base):
     successes = Column(Integer, nullable=False, default=0)
     total_latency_ms = Column(Integer, nullable=False, default=0)
     total_tokens = Column(Integer, nullable=False, default=0)
-    last_success_at = Column(DateTime, nullable=True)
-    last_failure_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    last_success_at = Column(DateTime(timezone=True), nullable=True)
+    last_failure_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class TenantRecord(Base):
@@ -562,8 +562,8 @@ class TenantRecord(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     quota = Column(JSONB, nullable=False, default=dict)
     usage = Column(JSONB, nullable=False, default=dict)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class SandboxSessionRecord(Base):
@@ -578,8 +578,8 @@ class SandboxSessionRecord(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     command_count = Column(Integer, nullable=False, default=0)
     extra_metadata = Column(JSONB, nullable=False, default=dict)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class SandboxCommandHistory(Base):
@@ -593,7 +593,7 @@ class SandboxCommandHistory(Base):
     stdout = Column(Text, nullable=True)
     stderr = Column(Text, nullable=True)
     execution_time_ms = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=utc_now, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, index=True)
 
 
 class RunEvent(Base):
@@ -605,7 +605,7 @@ class RunEvent(Base):
     event_type = Column(String(128), nullable=False)
     payload = Column(JSONB, nullable=False)
     thread_id = Column(String(64), nullable=True, index=True)
-    created_at = Column(DateTime, default=utc_now, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, index=True)
 
 
 class KnowledgeBenchmark(Base):
@@ -622,8 +622,8 @@ class KnowledgeBenchmark(Base):
     source_chunk_id = Column(String(64), nullable=True)
     source_file_id = Column(String(64), nullable=True)
     notes = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class KnowledgeEvaluationRun(Base):
@@ -650,9 +650,9 @@ class KnowledgeEvaluationRun(Base):
     notes = Column(JSONB, default=list, nullable=False)
     error_message = Column(Text, nullable=True)
     triggered_by = Column(String(64), nullable=True)
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 class KnowledgePromptTemplate(Base):
     __tablename__ = "knowledge_prompt_templates"
@@ -671,8 +671,8 @@ class KnowledgePromptTemplate(Base):
     is_default = Column(Boolean, default=False, nullable=False)
     version = Column(Integer, default=1, nullable=False)
     is_system = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class AgentMemoryEntry(Base):
@@ -688,9 +688,9 @@ class AgentMemoryEntry(Base):
     extra_metadata = Column(JSONB, default=dict, nullable=False)
     embedding = Column(Vector(384), nullable=True)
     access_count = Column(Integer, nullable=False, default=0)
-    accessed_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    accessed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_agent_memory_uid_kind", "uid", "kind"),
@@ -710,9 +710,9 @@ class AgentProceduralEntry(Base):
     quality_score = Column(Float, nullable=False, default=0.5)
     embedding = Column(Vector(384), nullable=True)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
-    last_used_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_agent_procedural_uid", "uid"),
@@ -745,8 +745,8 @@ class AgentConfigInstance(Base):
 
     preferred_execution_mode = Column(String(32), nullable=True)
 
-    created_at = Column(DateTime, default=utc_now)
-    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_agent_config_tenant_owner", "tenant_id", "owner_user_id"),

@@ -74,8 +74,8 @@ class PlanEntity(BaseModel):
     complexity_level: str = "L2"
     verify_step_id: str | None = None
     status: PlanStatus = PlanStatus.PENDING
-    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -181,4 +181,4 @@ class PlanEntity(BaseModel):
         return cls.model_validate(cleaned)
 
     def _touch(self) -> None:
-        self.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        self.updated_at = datetime.now(UTC)

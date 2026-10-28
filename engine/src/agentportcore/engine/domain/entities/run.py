@@ -36,7 +36,7 @@ class Run:
     subagent_thread_relation_id: str | None = None
     replan_count: int = 0
     resume_from_run_id: UUID | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     completed_at: datetime | None = None
 
@@ -54,7 +54,7 @@ class Run:
     def duration_ms(self) -> float | None:
         if self.started_at is None:
             return None
-        end = self.completed_at or datetime.now(UTC).replace(tzinfo=None)
+        end = self.completed_at or datetime.now(UTC)
         return (end - self.started_at).total_seconds() * 1000
 
     def resume_from(self, previous: Run) -> None:

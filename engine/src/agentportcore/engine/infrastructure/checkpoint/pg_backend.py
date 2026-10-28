@@ -124,7 +124,7 @@ class PgCheckpointBackend(BaseCheckpointSaver if _HAS_BASE else object):
                         "full_state": json.dumps(full_state, default=str) if full_state else None,
                         "sha256": sha256,
                         "is_full": full,
-                        "created_at": datetime.now(UTC).replace(tzinfo=None),
+                        "created_at": datetime.now(UTC),
                         "metadata": json.dumps(metadata or {}, default=str),
                     },
                 )

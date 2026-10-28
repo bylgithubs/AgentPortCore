@@ -15,4 +15,4 @@ class PromptTemplate:
     strategy: str = "system"
     is_active: bool = True
     ab_variant: str | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))

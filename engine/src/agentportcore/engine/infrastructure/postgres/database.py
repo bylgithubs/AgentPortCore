@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 def utc_now() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
@@ -128,6 +128,52 @@ class DatabaseManager:
                     }
                 )
             self._engine = create_async_engine(url, **engine_kwargs)
+
+            if not is_sqlite:
+                try:
+                    from pgvector.sqlalchemy.vector import VECTOR as _PGVECTOR_TYPE
+                    from pgvector.vector import Vector as _PGVector
+                    from pgvector.asyncpg import register_vector as _register_pgvector_codec
+
+                    _orig_bind_proc = _PGVECTOR_TYPE.bind_processor
+                    _orig_result_proc = _PGVECTOR_TYPE.result_processor
+
+                    def _patched_bind_proc(self, dialect):
+                        driver = (dialect.name or "") + str(getattr(dialect, "driver", ""))
+
+                        def process(value):
+                            if value is None:
+                                return None
+                            if "asyncpg" in driver:
+                                return value
+                            return _orig_bind_proc(self, dialect)(value)
+
+                        return process
+
+                    def _patched_result_proc(self, dialect, coltype):
+                        driver = (dialect.name or "") + str(getattr(dialect, "driver", ""))
+
+                        def process(value):
+                            if value is None:
+                                return None
+                            if "asyncpg" in driver:
+                                return value
+                            return _orig_result_proc(self, dialect, coltype)(value)
+
+                        return process
+
+                    _PGVECTOR_TYPE.bind_processor = _patched_bind_proc
+                    _PGVECTOR_TYPE.result_processor = _patched_result_proc
+
+                    @event.listens_for(self._engine, "async_connect")
+                    async def _on_asyncpg_connect(dbapi_connection, connection_record):
+                        try:
+                            await _register_pgvector_codec(dbapi_connection)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
             statement_timeout_ms = 30000
             try:
                 statement_timeout_ms = get_settings().database_statement_timeout_ms

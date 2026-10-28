@@ -15,7 +15,7 @@ def _tenant_from_record(row: TenantRecord) -> Tenant:
     quota_data = row.quota or {}
     usage_data = row.usage or {}
     quota = Quota(**{k: v for k, v in quota_data.items() if k in Quota.__dataclass_fields__})
-    usage_defaults = {"last_reset_at": datetime.now(UTC).replace(tzinfo=None), "last_minute_bucket": 0}
+    usage_defaults = {"last_reset_at": datetime.now(UTC), "last_minute_bucket": 0}
     usage_data = {**usage_defaults, **usage_data}
     usage = UsageBucket(**{k: v for k, v in usage_data.items() if k in UsageBucket.__dataclass_fields__})
     if isinstance(usage.last_reset_at, str):
@@ -28,7 +28,7 @@ def _tenant_from_record(row: TenantRecord) -> Tenant:
         quota=quota,
         usage=usage,
         is_active=row.is_active,
-        created_at=row.created_at or datetime.now(UTC).replace(tzinfo=None),
+        created_at=row.created_at or datetime.now(UTC),
     )
 
 

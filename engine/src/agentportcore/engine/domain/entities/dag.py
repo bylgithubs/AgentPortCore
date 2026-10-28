@@ -78,7 +78,7 @@ class DagSession:
     replan_round: int = 0
     active_nodes: list[str] = field(default_factory=list)
     priority_queue: list[tuple[int, str]] = field(default_factory=list)
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     final_output: str | None = None
 

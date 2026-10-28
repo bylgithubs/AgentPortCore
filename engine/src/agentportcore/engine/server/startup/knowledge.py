@@ -238,7 +238,7 @@ async def _ingest_queue_worker() -> None:
             from sqlalchemy import select
 
             async with db_manager.session() as db:
-                now = datetime.now(UTC).replace(tzinfo=None)
+                now = datetime.now(UTC)
 
                 running_rows = (
                     (
