@@ -334,109 +334,60 @@ async def transition_collaboration(collaboration_id: str, request: dict[str, str
 
 
 # ═══════════════════════════════════════════════════════════
-# v1.1.0 新增：Delta Checkpoint 端点
+# v1.1.0 新增：Checkpoint 管理端点（统一走 deps.checkpoint_store）
 # ═══════════════════════════════════════════════════════════
 
-from agentportcore.engine.infrastructure.checkpoint import DeltaCheckpointStore
 
-_checkpoint_store = DeltaCheckpointStore()
+def _checkpoint_backend():
+    from agentportcore.engine.application.deps import checkpoint_store
+
+    return checkpoint_store
 
 
 @router.get("/checkpoints/stats")
 async def checkpoint_stats():
-    return JSONResponse(
-        content={
-            "thread_count": _checkpoint_store.thread_count(),
-            "total_deltas": _checkpoint_store.total_deltas(),
-            "estimated_size_bytes": _checkpoint_store.estimated_size_bytes(),
-        }
-    )
+    backend = _checkpoint_backend()
+    info = await backend.info()
+    return JSONResponse(content=info)
+
+
+@router.get("/checkpoints/snapshot")
+async def checkpoint_backend_snapshot():
+    backend = _checkpoint_backend()
+    return JSONResponse(content=backend.snapshot())
 
 
 @router.post("/checkpoints/save")
 async def checkpoint_save(req: CheckpointSaveRequest):
-    cid = _checkpoint_store.save(req.thread_id, req.checkpoint_id, req.state, full=req.full)
+    backend = _checkpoint_backend()
+    cid = await backend.save(
+        thread_id=req.thread_id,
+        checkpoint_id=req.checkpoint_id,
+        state=req.state,
+    )
     return JSONResponse(content={"checkpoint_id": cid, "thread_id": req.thread_id, "saved": True})
 
 
 @router.get("/checkpoints/{thread_id}")
-async def checkpoint_load(thread_id: str, checkpoint_id: str | None = None):
-    state = _checkpoint_store.load(thread_id, checkpoint_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail=f"checkpoint not found for thread {thread_id}")
-    return JSONResponse(content={"thread_id": thread_id, "state": state})
-
-
-@router.get("/checkpoints/{thread_id}/list")
-async def checkpoint_list(thread_id: str, limit: int = 10):
-    cps = _checkpoint_store.list_checkpoints(thread_id, limit=limit)
-    return JSONResponse(content={"thread_id": thread_id, "checkpoints": cps})
-
-
-@router.delete("/checkpoints/{thread_id}/{checkpoint_id}")
-async def checkpoint_delete(thread_id: str, checkpoint_id: str, soft: bool = True):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-    if soft:
-        marked = await pg_checkpoint_backend.soft_delete_thread(thread_id)
-        return JSONResponse(content={"deleted": True, "mode": "soft", "thread_id": thread_id, "checkpoint_id": checkpoint_id, "soft_marked": marked})
-    else:
-        await pg_checkpoint_backend.delete_thread(thread_id)
-        return JSONResponse(content={"deleted": True, "mode": "hard", "thread_id": thread_id, "checkpoint_id": checkpoint_id})
-
-
-@router.post("/checkpoints/{thread_id}/restore")
-async def checkpoint_restore(thread_id: str):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-    restored = await pg_checkpoint_backend.restore_thread_from_trash(thread_id)
-    return JSONResponse(content={"thread_id": thread_id, "restored": restored})
-
-
-@router.post("/checkpoints/admin/purge")
-async def checkpoint_admin_purge(grace_days: int = Query(default=7, ge=1)):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-    purged = await pg_checkpoint_backend.purge_soft_deleted(grace_days=grace_days)
-    return JSONResponse(content={"purged": purged, "grace_days": grace_days})
-
-
-# ═══════════════════════════════════════════════════════════
-# v1.1.0 新增：Agent Market 动态注册端点
-# ═══════════════════════════════════════════════════════════
-
-from agentportcore.engine.infrastructure.postgres.agent_market_repository import (
-    AgentMarketRepository,
-)
-
-_agent_market = AgentMarketRepository()
-
-
-@router.get("/checkpoints/{thread_id}")
-async def list_checkpoints(thread_id: str, limit: int = 50):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-
-    cps = await pg_checkpoint_backend.list_checkpoints(thread_id=thread_id, limit=limit)
+async def checkpoint_list(thread_id: str, limit: int = 50):
+    backend = _checkpoint_backend()
+    cps = await backend.list_checkpoints(thread_id=thread_id, limit=limit)
     return JSONResponse(content={"thread_id": thread_id, "checkpoints": cps})
 
 
 @router.get("/checkpoints/{thread_id}/snapshot/{checkpoint_id}")
 async def load_checkpoint(thread_id: str, checkpoint_id: str):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-
-    state = await pg_checkpoint_backend.load(thread_id=thread_id, checkpoint_id=checkpoint_id)
+    backend = _checkpoint_backend()
+    state = await backend.load(thread_id=thread_id, checkpoint_id=checkpoint_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail=f"checkpoint {checkpoint_id} not found for thread {thread_id}")
     return JSONResponse(content={"thread_id": thread_id, "checkpoint_id": checkpoint_id, "state": state})
-
-
-@router.get("/checkpoints/snapshot")
-async def checkpoint_backend_snapshot():
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-
-    return JSONResponse(content=pg_checkpoint_backend.snapshot())
 
 
 @router.post("/checkpoints/{thread_id}/{checkpoint_id}/restore")
 async def restore_checkpoint(thread_id: str, checkpoint_id: str):
-    from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
-
-    state = await pg_checkpoint_backend.load(thread_id=thread_id, checkpoint_id=checkpoint_id)
+    backend = _checkpoint_backend()
+    state = await backend.load(thread_id=thread_id, checkpoint_id=checkpoint_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"checkpoint {checkpoint_id} not found for thread {thread_id}")
     return JSONResponse(
@@ -448,6 +399,49 @@ async def restore_checkpoint(thread_id: str, checkpoint_id: str):
             "message": "checkpoint state loaded; use POST /runs with resume_from_checkpoint to continue execution",
         }
     )
+
+
+@router.delete("/checkpoints/{thread_id}/{checkpoint_id}")
+async def checkpoint_delete(thread_id: str, checkpoint_id: str, soft: bool = True):
+    backend = _checkpoint_backend()
+    if soft:
+        marked = await backend.soft_delete_thread(thread_id)
+        return JSONResponse(content={"deleted": True, "mode": "soft", "thread_id": thread_id, "checkpoint_id": checkpoint_id, "soft_marked": marked})
+    else:
+        await backend.delete_thread(thread_id)
+        return JSONResponse(content={"deleted": True, "mode": "hard", "thread_id": thread_id, "checkpoint_id": checkpoint_id})
+
+
+@router.post("/checkpoints/{thread_id}/restore")
+async def checkpoint_restore(thread_id: str):
+    backend = _checkpoint_backend()
+    restored = await backend.restore_thread_from_trash(thread_id)
+    return JSONResponse(content={"thread_id": thread_id, "restored": restored})
+
+
+@router.post("/checkpoints/admin/purge")
+async def checkpoint_admin_purge(grace_days: int = Query(default=7, ge=1)):
+    backend = _checkpoint_backend()
+    purged = await backend.purge_soft_deleted(grace_days=grace_days)
+    return JSONResponse(content={"purged": purged, "grace_days": grace_days})
+
+
+@router.post("/checkpoints/admin/evict")
+async def checkpoint_admin_evict(ttl_days: int = Query(default=7, ge=1)):
+    backend = _checkpoint_backend()
+    result = await backend.evict_expired(ttl_seconds=ttl_days * 86400)
+    return JSONResponse(content=result)
+
+
+# ═══════════════════════════════════════════════════════════
+# v1.1.0 新增：Agent Market 动态注册端点
+# ═══════════════════════════════════════════════════════════
+
+from agentportcore.engine.infrastructure.postgres.agent_market_repository import (
+    AgentMarketRepository,
+)
+
+_agent_market = AgentMarketRepository()
 
 
 # ═══════════════════════════════════════════════════════════

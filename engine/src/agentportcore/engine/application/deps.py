@@ -73,6 +73,7 @@ _knowledge_base: KnowledgeBasePort | None = None
 _knowledge_acl: Any = None
 _knowledge_cache: Any = None
 _db_manager: Any = None
+_checkpoint_store: Any = None
 
 
 def init_deps() -> None:
@@ -83,6 +84,7 @@ def init_deps() -> None:
     global _metrics, _step_tracer, _step_span_bridge
     global _manifest_repository, _skill_repository, _logger, _scheduler, _event_bus
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
+    global _checkpoint_store
 
     if _initialized:
         return
@@ -233,9 +235,18 @@ def init_deps() -> None:
         _embeddings = get_embeddings_adapter()
         _db_manager = _inf_db_manager
 
+        try:
+            from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
+
+            _checkpoint_store = pg_checkpoint_backend
+        except Exception:
+            from agentportcore.engine.domain.ports.checkpoint_store import NullCheckpointStore
+
+            _checkpoint_store = NullCheckpointStore()
+
         _initialized = True
         logger.info(
-            "Application deps initialized: 21 ports wired (repositories, gateways, adapters, schedulers, event_bus)"
+            "Application deps initialized: 22 ports wired (repositories, gateways, adapters, schedulers, event_bus, checkpoint_store)"
         )
 
 
@@ -247,6 +258,7 @@ def reset_deps() -> None:
     global _metrics, _step_tracer, _step_span_bridge
     global _manifest_repository, _skill_repository, _logger, _scheduler, _event_bus
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
+    global _checkpoint_store
     _run_repository = None
     _agent_registry = None
     _llm_gateway = None
@@ -271,6 +283,7 @@ def reset_deps() -> None:
     _event_bus = None
     _embeddings = None
     _db_manager = None
+    _checkpoint_store = None
     _initialized = False
 
 
@@ -303,6 +316,7 @@ def __getattr__(name: str) -> Any:
         "event_bus": _event_bus,
         "embeddings": _embeddings,
         "db_manager": _db_manager,
+        "checkpoint_store": _checkpoint_store,
         "StreamEvent": StreamEvent,
     }
     if name in mapping and mapping[name] is not None:

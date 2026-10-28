@@ -53,29 +53,19 @@ async def _persist_manifest(run_id: str, manifest: dict, fingerprint: str) -> No
 
 
 async def get_checkpointer():
+    from agentportcore.engine.application import deps
     from agentportcore.engine.config.settings import get_settings
 
     settings = get_settings()
     if not settings.checkpoint_enabled:
         return None
 
+    backend = deps.checkpoint_store
+
     saver = None
 
     if settings.checkpoint_store == "postgres":
-        try:
-            import psycopg
-            from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-
-            db_url = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
-            conn_str = _append_query_param(db_url, "connect_timeout", "10")
-            conn = await psycopg.AsyncConnection.connect(conn_str)
-            await conn.set_autocommit(True)
-            saver = AsyncPostgresSaver(conn)
-            await saver.setup()
-        except Exception as exc:
-            logger.warning(f"Postgres checkpointer init failed, falling back to InMemorySaver: {exc}")
-            with contextlib.suppress(Exception):
-                conn.close()
+        saver = backend
 
     if saver is None:
         try:
@@ -87,7 +77,7 @@ async def get_checkpointer():
 
     if settings.checkpoint_mode == "delta":
         try:
-            from agentportcore.engine.infrastructure.checkpoint import DeltaCheckpointDecorator
+            from agentportcore.engine.infrastructure.checkpoint.delta_saver import DeltaCheckpointDecorator
 
             saver = DeltaCheckpointDecorator(saver)
         except Exception as exc:
