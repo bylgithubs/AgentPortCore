@@ -160,7 +160,10 @@ class BaseContext:
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for f in fields(self):
-            result[f.name] = _json_safe(getattr(self, f.name))
+            val = getattr(self, f.name)
+            if val is None and "list" in str(f.type):
+                val = []
+            result[f.name] = _json_safe(val)
         return result
 
     def to_runtime_dict(self) -> dict[str, Any]:

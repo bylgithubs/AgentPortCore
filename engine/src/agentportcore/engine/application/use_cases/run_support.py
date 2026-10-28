@@ -38,7 +38,7 @@ async def _compute_manifest(agent_slug: str, context: dict) -> tuple[dict, str]:
     manifest = {
         "agent_slug": agent_slug,
         "context_keys": sorted(context.keys()),
-        "tools_count": len(context.get("tools", [])),
+        "tools_count": len(context.get("tools") or []),
         "system_prompt_hash": hashlib.sha256(context.get("system_prompt", "").encode()).hexdigest()[:16],
     }
     fingerprint_data = json.dumps(manifest, sort_keys=True, default=str)

@@ -158,7 +158,7 @@ class GraphRegistry:
         normalized = {
             "slug": agent_slug,
             "system_prompt": context.get("system_prompt", ""),
-            "tools_count": len(context.get("tools", [])),
+            "tools_count": len(context.get("tools") or []),
             "model": context.get("model", ""),
             "temperature": context.get("temperature"),
             "is_subagent": context.get("is_subagent", False),
