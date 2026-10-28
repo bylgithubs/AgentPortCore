@@ -326,10 +326,7 @@ class Replanner:
         surviving_ids = {n.node_id for n in surviving_nodes}
         kept_nodes: list[DagNode] = []
         for n in surviving_nodes:
-            if n.node_id in failed_descendants and failed_descendants.issubset(surviving_ids):
-                n.depends_on = [d for d in n.depends_on if d in surviving_ids]
-                kept_nodes.append(n)
-            elif n.node_id not in failed_descendants:
+            if (n.node_id in failed_descendants and failed_descendants.issubset(surviving_ids)) or n.node_id not in failed_descendants:
                 n.depends_on = [d for d in n.depends_on if d in surviving_ids]
                 kept_nodes.append(n)
 
@@ -376,12 +373,11 @@ class Replanner:
                     )
                 )
                 idx = 0
-                for n in rebuilt.nodes:
+                for idx, n in enumerate(rebuilt.nodes):
                     new_id = f"rewrite_{uuid.uuid4().hex[:8]}_{idx}"
                     n.node_id = new_id
                     n.depends_on = list(n.depends_on)
                     new_subgraph_nodes.append(n)
-                    idx += 1
             except Exception as exc:
                 self._logger.warning("Replanner S4: builder failed: %s — falling back to simple retry", exc)
 
@@ -452,7 +448,6 @@ class Replanner:
 
     @staticmethod
     def _collect_descendants(nodes: list[DagNode], root_id: str) -> set[str]:
-        node_map = {n.node_id: n for n in nodes}
         descendants: set[str] = {root_id}
         changed = True
         while changed:

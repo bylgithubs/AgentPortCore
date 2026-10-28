@@ -10,9 +10,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 
 def _get_fed_hist():
@@ -50,9 +55,18 @@ class FederationRouter:
     FALLBACK_ENGINE_URL = "http://localhost:8080"
     HEARTBEAT_TIMEOUT_S = 300.0
 
-    def __init__(self, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self,
+        logger: logging.Logger | None = None,
+        cb_store: Any | None = None,
+        secret_key: str | None = None,
+        engine_id: str = "local_default",
+    ) -> None:
         self._endpoints: dict[str, EngineEndpoint] = {}
         self._logger = logger or logging.getLogger(__name__)
+        self._cb = cb_store
+        self._secret_key = secret_key
+        self._engine_id = engine_id
 
     def register(self, endpoint: EngineEndpoint) -> None:
         self._endpoints[endpoint.engine_id] = endpoint
@@ -103,7 +117,6 @@ class FederationRouter:
         Returns:
             EngineEndpoint 实例，永远不会返回 None（最坏情况返回 fallback）。
         """
-        _t0 = time.time()
         _t0 = time.time()
         self._mark_stale_unhealthy()
 
@@ -307,6 +320,60 @@ class FederationRouter:
 
         return self._fallback_endpoint()
 
+    @staticmethod
+    def _is_https(url: str) -> bool:
+        return url.startswith("https://")
+
+    def _sign_payload(self, payload: dict, timestamp: float, nonce: str) -> str:
+        if not self._secret_key:
+            return ""
+        canonical = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+        msg = f"{canonical}|{timestamp:.6f}|{nonce}".encode()
+        return hmac.new(
+            self._secret_key.encode("utf-8"), msg, hashlib.sha256
+        ).hexdigest()
+
+    def _build_auth_headers(self, payload: dict, url: str) -> dict[str, str]:
+        headers: dict[str, str] = {
+            "X-Engine-ID": self._engine_id,
+        }
+        if not self._secret_key:
+            self._logger.debug("FEDERATED no secret_key configured → unsigned request")
+            return headers
+        if not self._is_https(url):
+            self._logger.warning(
+                "FEDERATED target %s is HTTP (not HTTPS) — HMAC sign still applied but MITM possible",
+                url.split("?")[0],
+            )
+        timestamp = time.time()
+        nonce = os.urandom(16).hex()
+        signature = self._sign_payload(payload, timestamp, nonce)
+        headers.update({
+            "X-Federation-Timestamp": f"{timestamp:.6f}",
+            "X-Federation-Nonce": nonce,
+            "X-Federation-Signature": signature,
+        })
+        return headers
+
+    @staticmethod
+    def verify_signature(
+        payload: dict,
+        signature: str,
+        secret_key: str,
+        timestamp: float,
+        nonce: str,
+        *,
+        max_skew_s: float = 300.0,
+    ) -> bool:
+        if not signature or not secret_key:
+            return False
+        if abs(time.time() - timestamp) > max_skew_s:
+            return False
+        canonical = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+        msg = f"{canonical}|{timestamp:.6f}|{nonce}".encode()
+        expected = hmac.new(secret_key.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
     async def httpx_call_with_retry(
         self,
         endpoint: EngineEndpoint,
@@ -316,19 +383,55 @@ class FederationRouter:
         timeout_s: float = 30.0,
         node_id: str = "",
     ) -> dict:
-        """Federated HTTP 调用 — 共享 httpx + 指数退避重试。
+        """Federated HTTP 调用 — 共享 httpx + 指数退避重试 + CircuitBreaker 熔断保护.
 
         DagExecutorV2._execute_federated_with_timeout 与
-        CollaborationPortImpl.execute_federated 共同复用此实现。
+        CollaborationPortImpl.execute_federated 共同复用此实现.
+        CircuitBreaker: OPEN → 快速失败; HALF_OPEN → 允许半开探测; CLOSED → 正常流量.
         """
         import asyncio
+
         import httpx
 
         engine_id = endpoint.engine_id
         base_url = endpoint.base_url.rstrip("/")
         engine_type = endpoint.engine_type
         url = f"{base_url}{path}"
+        auth_headers = self._build_auth_headers(payload, url)
+        cb_level = f"federation:{engine_id}"
 
+        if self._cb is not None:
+            cb_state = self._cb.get_state(cb_level)
+            if cb_state == "OPEN":
+                open_until = self._cb.get_open_until(cb_level)
+                if time.time() < open_until:
+                    self._logger.warning(
+                        "FEDERATED CircuitBreaker OPEN for %s — fast-fail (resets in %.1fs)",
+                        engine_id, open_until - time.time(),
+                    )
+                    return {
+                        "federated_to": engine_id,
+                        "status": "failed",
+                        "error": f"circuit_breaker_open_until_{open_until:.0f}",
+                    }
+                self._logger.info("FEDERATED CircuitBreaker OPEN expired → transitioning to HALF_OPEN")
+                self._cb.set_state(cb_level, "HALF_OPEN")
+                self._cb.reset_half_open_calls(cb_level)
+            elif cb_state == "HALF_OPEN":
+                half_open_calls = self._cb.get_half_open_calls(cb_level)
+                if half_open_calls >= 3:
+                    self._logger.warning(
+                        "FEDERATED CircuitBreaker HALF_OPEN probes exhausted for %s — fast-fail",
+                        engine_id,
+                    )
+                    return {
+                        "federated_to": engine_id,
+                        "status": "failed",
+                        "error": "circuit_breaker_half_open_probes_exhausted",
+                    }
+                self._cb.inc_half_open_calls(cb_level)
+
+        final_result: dict | None = None
         for attempt in range(max_retries + 1):
             try:
                 async with asyncio.timeout(timeout_s):
@@ -336,11 +439,15 @@ class FederationRouter:
                         "FEDERATED httpx attempt %d/%d: node=%s → %s",
                         attempt + 1, max_retries + 1, node_id, url,
                     )
-                    async with httpx.AsyncClient(timeout=timeout_s, verify=False) as client:
+                    async with httpx.AsyncClient(
+                        timeout=timeout_s,
+                        verify=self._is_https(url),
+                        headers=auth_headers,
+                    ) as client:
                         resp = await client.post(url, json=payload)
                         if resp.status_code == 200:
                             data = resp.json()
-                            return {
+                            final_result = {
                                 "federated_to": engine_id,
                                 "engine_type": engine_type,
                                 "attempt": attempt + 1,
@@ -348,17 +455,19 @@ class FederationRouter:
                                 "remote_output": data.get("output", ""),
                                 "status": "completed",
                             }
+                            break
                         if resp.status_code == 404:
                             self._logger.warning(
                                 "FEDERATED 404 on %s — fallback to local", url,
                             )
-                            return {
+                            final_result = {
                                 "federated_to": engine_id,
                                 "engine_type": engine_type,
                                 "attempt": attempt + 1,
                                 "status": "completed",
                                 "fallback": "local_simulation_no_remote",
                             }
+                            break
                         self._logger.warning(
                             "FEDERATED HTTP %d attempt %d: node=%s engine=%s",
                             resp.status_code, attempt + 1, node_id, engine_id,
@@ -366,8 +475,12 @@ class FederationRouter:
                         if attempt < max_retries:
                             await asyncio.sleep(2 ** attempt)
                             continue
-                        return {"federated_to": engine_id, "status": "failed", "error": f"HTTP_{resp.status_code}"}
-            except asyncio.TimeoutError:
+                        final_result = {
+                            "federated_to": engine_id,
+                            "status": "failed",
+                            "error": f"HTTP_{resp.status_code}",
+                        }
+            except TimeoutError:
                 self._logger.warning(
                     "FEDERATED timeout attempt %d: node=%s engine=%s",
                     attempt + 1, node_id, engine_id,
@@ -375,7 +488,7 @@ class FederationRouter:
                 if attempt < max_retries:
                     await asyncio.sleep(2 ** attempt)
                     continue
-                return {"federated_to": engine_id, "status": "failed", "error": "timeout"}
+                final_result = {"federated_to": engine_id, "status": "failed", "error": "timeout"}
             except Exception as exc:
                 self._logger.warning(
                     "FEDERATED attempt %d error: node=%s engine=%s err=%s",
@@ -384,5 +497,28 @@ class FederationRouter:
                 if attempt < max_retries:
                     await asyncio.sleep(2 ** attempt)
                     continue
-                return {"federated_to": engine_id, "status": "failed", "error": str(exc)[:200]}
-        return {"federated_to": engine_id, "status": "failed", "error": "max_retries_exceeded"}
+                final_result = {"federated_to": engine_id, "status": "failed", "error": str(exc)[:200]}
+
+            if final_result is not None:
+                break
+
+        if final_result is None:
+            final_result = {"federated_to": engine_id, "status": "failed", "error": "max_retries_exceeded"}
+
+        if self._cb is not None:
+            succeeded = final_result.get("status") == "completed"
+            cb_state = self._cb.get_state(cb_level)
+            if succeeded:
+                self._cb.set_state(cb_level, "CLOSED")
+                self._cb.reset(cb_level)
+            else:
+                failures = self._cb.inc_failures(cb_level, threshold=3)
+                if failures >= 3 and cb_state != "OPEN":
+                    self._cb.set_state(cb_level, "OPEN")
+                    self._cb.set_open_until(cb_level, time.time() + 30.0)
+                    self._logger.warning(
+                        "FEDERATED CircuitBreaker OPENED for %s after %d failures",
+                        engine_id, failures,
+                    )
+
+        return final_result

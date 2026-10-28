@@ -13,7 +13,9 @@ class UnifiedReconciler:
         self._event_bus = event_bus
 
     async def run(self, lease_limit: int = 100, interrupted_limit: int = 50) -> dict:
-        summary = {"lease_expired": 0, "checkpoint_interrupted": 0, "errors": []}
+        lease_expired = 0
+        checkpoint_interrupted = 0
+        errors: list[str] = []
 
         try:
             if self._run_repo and hasattr(self._run_repo, "list_expired_leases"):
@@ -27,10 +29,10 @@ class UnifiedReconciler:
                             error_type="lease_expired",
                             error_message="CAS lease expired, reconciler force-terminated",
                         )
-                        summary["lease_expired"] += 1
+                        lease_expired += 1
                         _log.warning("Reconciler: lease expired -> force-terminated run=%s", run_id)
                     except Exception as e:
-                        summary["errors"].append(f"lease:{run_id}:{e}")
+                        errors.append(f"lease:{run_id}:{e}")
 
             if self._run_repo and hasattr(self._run_repo, "list_interrupted_runs"):
                 interrupted = await self._run_repo.list_interrupted_runs(limit=interrupted_limit)
@@ -39,19 +41,19 @@ class UnifiedReconciler:
                     try:
                         if self._lease_mgr and hasattr(self._lease_mgr, "release_lease"):
                             await self._lease_mgr.release_lease(run_id, worker_id="reconciler")
-                        summary["checkpoint_interrupted"] += 1
+                        checkpoint_interrupted += 1
                         _log.warning("Reconciler: checkpoint interrupted -> run=%s", run_id)
                     except Exception as e:
-                        summary["errors"].append(f"checkpoint:{run_id}:{e}")
+                        errors.append(f"checkpoint:{run_id}:{e}")
 
         except Exception as top:
-            summary["errors"].append(f"top-level:{top}")
+            errors.append(f"top-level:{top}")
             _log.error("Reconciler run error: %s", top)
 
         _log.info(
             "UnifiedReconciler done: lease_expired=%d checkpoint_interrupted=%d errors=%d",
-            summary["lease_expired"],
-            summary["checkpoint_interrupted"],
-            len(summary["errors"]),
+            lease_expired,
+            checkpoint_interrupted,
+            len(errors),
         )
-        return summary
+        return {"lease_expired": lease_expired, "checkpoint_interrupted": checkpoint_interrupted, "errors": errors}

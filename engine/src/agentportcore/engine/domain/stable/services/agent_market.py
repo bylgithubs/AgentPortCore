@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.logger import LoggerPort
 
 
+@dataclass
 class AgentMarketCandidate:
     agent_id: str
     score: float

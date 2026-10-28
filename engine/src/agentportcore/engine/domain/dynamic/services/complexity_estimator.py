@@ -181,7 +181,7 @@ class ComplexityEstimator:
             confidence = 0.4
             reason = "default L2 (no keyword match)"
         else:
-            level = max(scores, key=scores.get)
+            level = max(scores, key=lambda k: scores[k])
             total = sum(scores.values())
             max_score = scores[level]
             confidence = min(0.95, max_score / max(total, 1))

@@ -380,8 +380,6 @@ class FileIngestor:
                             result.extra_metadata["graph_relations"] = _kg_result.get("relations", 0)
                 except Exception as exc:
                     logger.debug(f"graph extraction skipped for {file_id}: {exc}")
-                except Exception as exc:
-                    logger.debug(f"graph extraction skipped for {file_id}: {exc}")
 
                 try:
                     quality = await _assess_file_quality(text_chunks, total_tokens)

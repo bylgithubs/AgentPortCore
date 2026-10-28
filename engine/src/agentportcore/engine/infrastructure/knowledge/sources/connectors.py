@@ -206,8 +206,7 @@ class DatabaseKnowledgeSource(KnowledgeSource):
                 conn_str = kwargs.get("connection_string") or (
                     f"postgresql://{user}:{password}@{host}:{port or 5432}/{dbname}"
                 )
-                async with asyncpg.create_pool(conn_str, min_size=1, max_size=2) as pool:
-                    async with pool.acquire() as conn:
+                async with asyncpg.create_pool(conn_str, min_size=1, max_size=2) as pool, pool.acquire() as conn:
                         query = sql or f"SELECT * FROM {table} LIMIT {limit}"
                         result = await conn.fetch(query)
                         columns = [desc for desc in result[0]] if result else []

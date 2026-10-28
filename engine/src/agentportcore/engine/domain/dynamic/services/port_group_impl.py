@@ -146,9 +146,9 @@ def _build_wave_parallel_state_graph(dag_plan: Any, checkpointer: Any = None):
                 next_wave = waves[wave_idx + 1]
                 for to_nid in next_wave:
                     target_node = node_by_id.get(to_nid)
-                    depends_on = []
+                    depends_on: list[str] = []
                     if target_node is not None:
-                        depends_on = getattr(target_node, "depends_on", []) or []
+                        depends_on = list(getattr(target_node, "depends_on", []) or [])
 
                     prev_wave_set = set(wave)
                     if depends_on:
@@ -636,7 +636,7 @@ class PlanningPortImpl(PlanningPort):
             return new_id
         finally:
             lk.release()
-            self._release_redis_lock(plan_id, rtoken)
+            self._release_redis_lock(plan_id, (rtoken or ""))
 
     def delete_step(self, plan_id: str, step_id: str) -> bool:
         rtoken = self._acquire_redis_lock(plan_id)
@@ -651,7 +651,7 @@ class PlanningPortImpl(PlanningPort):
             return ok
         finally:
             lk.release()
-            self._release_redis_lock(plan_id, rtoken)
+            self._release_redis_lock(plan_id, (rtoken or ""))
 
     def reorder_steps(self, plan_id: str, new_order: list[str]) -> None:
         rtoken = self._acquire_redis_lock(plan_id)
@@ -664,7 +664,7 @@ class PlanningPortImpl(PlanningPort):
             self._try_publish_event(plan_id, "steps_reordered", {"plan_id": plan_id, "order": new_order})
         finally:
             lk.release()
-            self._release_redis_lock(plan_id, rtoken)
+            self._release_redis_lock(plan_id, (rtoken or ""))
 
     def replace_step(self, plan_id: str, step_id: str, new_step: dict[str, Any]) -> bool:
         rtoken = self._acquire_redis_lock(plan_id)
@@ -681,7 +681,7 @@ class PlanningPortImpl(PlanningPort):
             return ok
         finally:
             lk.release()
-            self._release_redis_lock(plan_id, rtoken)
+            self._release_redis_lock(plan_id, (rtoken or ""))
 
     def cleanup(self, plan_id: str, thread_id: str | None = None) -> None:
         self._plan_store.delete(plan_id)
@@ -751,7 +751,7 @@ class PlanningPortImpl(PlanningPort):
         block: bool = True,
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any] | str:
-        from agentportcore.engine.domain.entities.dag import DagExecutorV2  # noqa: F401  (avoid circular)
+        from agentportcore.engine.domain.entities.dag import DagExecutorV2
 
         entity = self._load_plan(plan_id)
         step = entity.step_map.get(step_id)
@@ -766,7 +766,6 @@ class PlanningPortImpl(PlanningPort):
         async def _run():
             import time as _time
 
-            node_meta = self._get_step_node_meta(plan_id, step_id)
             start = _time.monotonic()
             try:
                 logger.debug("execute_step plan=%s step=%s executing", plan_id, step_id)
@@ -942,6 +941,8 @@ class CollaborationPortImpl(CollaborationPort):
             max_depth=max_depth,
             timeout_s=timeout_s,
         )
+
+    _dag_executor_v2: Any = None
 
     # ── 融合方案 M3: ExecutionMode 单节点入口 ──────────────────────────
 
@@ -1339,8 +1340,8 @@ class InterventionPortImpl(InterventionPort):
 
     async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]:
         run_id = f"port_eval_{abs(hash(str(output))) % 10**8}"
-        result_str = (
-            str(output) if not isinstance(output, dict) else output.get("result", output.get("output", str(output)))
+        result_str: str = str(output) if not isinstance(output, dict) else str(
+            output.get("result", output.get("output", str(output)))
         )
         query = output.get("query", "") if isinstance(output, dict) else ""
         if not query:

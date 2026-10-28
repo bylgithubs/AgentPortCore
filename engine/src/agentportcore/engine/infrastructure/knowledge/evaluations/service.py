@@ -177,7 +177,7 @@ async def run_evaluation(
                         )
                         for r in benchmark_rows
                     ],
-                    kb_ids[0] if len(kb_ids) == 1 else kb_ids[0],
+                    kb_ids[0],
                 )
 
         if not test_cases:

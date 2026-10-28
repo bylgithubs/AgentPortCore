@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -42,14 +43,14 @@ class DagSessionAdapter(DagSessionPort):
 
     MAX_MEMORY_TTL_SECONDS = 1800.0
 
-    _cleanup_task: "asyncio.Task | None" = None
+    _cleanup_task: asyncio.Task | None = None
     _cleanup_started: bool = False
     _cleanup_lock = threading.Lock()
 
     def __init__(self, plan_builder=None, *, force_memory: bool = False) -> None:
-        import time as _t
         import asyncio as _asyncio
         import threading as _threading
+        import time as _t
         self._builder = plan_builder or deps.get_dag_plan_builder()
         self._sessions: dict[str, DagSession] = {}
         self._session_ts: dict[str, float] = {}
@@ -232,7 +233,9 @@ class DagSessionAdapter(DagSessionPort):
     async def list_by_thread(self, conversation_thread_id: str) -> list[dict]:
         if self._check_pg():
             try:
-                from agentportcore.engine.infrastructure.postgres.dag_persistence import dag_session_list_by_conversation
+                from agentportcore.engine.infrastructure.postgres.dag_persistence import (
+                    dag_session_list_by_conversation,
+                )
 
                 pg_list = await dag_session_list_by_conversation(conversation_thread_id)
                 if pg_list:
@@ -257,7 +260,9 @@ class DagSessionAdapter(DagSessionPort):
 
         if self._check_pg():
             try:
-                from agentportcore.engine.infrastructure.postgres.dag_persistence import dag_session_increment_replan_round
+                from agentportcore.engine.infrastructure.postgres.dag_persistence import (
+                    dag_session_increment_replan_round,
+                )
 
                 new_val = await dag_session_increment_replan_round(dag_thread_id)
             except Exception:
@@ -273,7 +278,9 @@ class DagSessionAdapter(DagSessionPort):
 
         if self._check_pg():
             try:
-                from agentportcore.engine.infrastructure.postgres.dag_persistence import dag_session_update_node_thread_id
+                from agentportcore.engine.infrastructure.postgres.dag_persistence import (
+                    dag_session_update_node_thread_id,
+                )
 
                 await dag_session_update_node_thread_id(dag_thread_id, node_id, child_thread_id)
             except Exception:

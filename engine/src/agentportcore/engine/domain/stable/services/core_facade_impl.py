@@ -210,10 +210,10 @@ class _DataModelAdapter(DataModelPort):
             return True
         return False
 
-    async def list(self, model: str, limit: int = 50) -> list[Any]:
+    async def list(self, model: str, limit: int = 50) -> list[Any]:  # type: ignore[valid-type]
         return list(self._model_store(model).values())[:limit]
 
-    async def query(self, model: str, filter_expr: dict[str, Any] | None = None) -> list[Any]:
+    async def query(self, model: str, filter_expr: dict[str, Any] | None = None) -> list[Any]:  # type: ignore[valid-type]
         store = self._model_store(model)
         if not filter_expr:
             return list(store.values())

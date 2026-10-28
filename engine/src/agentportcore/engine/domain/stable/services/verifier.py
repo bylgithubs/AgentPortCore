@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import field
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.domain.null_logger import NullLogger
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from agentportcore.engine.domain.ports.logger import LoggerPort
 
 
+@dataclass
 class Verdict:
     passed: bool
     quality_score: float

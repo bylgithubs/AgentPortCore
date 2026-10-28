@@ -581,6 +581,18 @@ class TestErrorHandling:
 # ═══════════════════════════════════════════════════════════
 
 
+def _mcp_sdk_available() -> bool:
+    try:
+        from mcp.server import Server, InitializationOptions
+        from mcp.server import ServerRequestContext  # noqa: F401
+        return True
+    except (ImportError, AttributeError):
+        return False
+
+
+_mcp_sdk_skip = pytest.mark.skipif(not _mcp_sdk_available(), reason="mcp SDK package not installed")
+
+
 class TestMCPStdioTransport:
     """stdio transport 端到端测试：subprocess 真正跑 python -m mcp_stdio
 
@@ -685,6 +697,7 @@ class TestMCPStdioTransport:
             if proc.returncode is None:
                 proc.kill()
 
+    @_mcp_sdk_skip
     @pytest.mark.asyncio
     async def test_stdio_sdk_mode_initialize(self) -> None:
         """MCP_STDIO_MODE=sdk 时 SDK Server decorator 模式工作"""
@@ -730,6 +743,7 @@ class TestMCPStdioTransport:
             if proc.returncode is None:
                 proc.kill()
 
+    @_mcp_sdk_skip
     @pytest.mark.asyncio
     async def test_stdio_sdk_mode_resources_prompts(self) -> None:
         """SDK 模式 list_resources + list_prompts（逐次发送避免 SDK transport EOF 过早关闭）"""

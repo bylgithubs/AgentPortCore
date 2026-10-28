@@ -309,8 +309,8 @@ def check_file(filepath: Path) -> list[tuple[str, str, int]]:
         if "forbidden_imports" in rule:
             _FORBIDDEN_CACHE = [(fi, fi.rstrip(".")) for fi in rule["forbidden_imports"]]
 
-            def _matches(name: str) -> str | None:
-                for fi_raw, fi_clean in _FORBIDDEN_CACHE:
+            def _matches(name: str, _cache: list = _FORBIDDEN_CACHE) -> str | None:
+                for fi_raw, fi_clean in _cache:
                     if name == fi_clean or name.startswith(fi_raw) or name.startswith(fi_clean + "."):
                         return fi_raw
                 return None

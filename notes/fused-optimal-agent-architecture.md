@@ -836,3 +836,64 @@ Week 8-13:
 - RunRepository._to_entity created_by_run_id / subagent_thread_relation_id 映射补齐
 - 前端 openapi.json 199 paths + 105 schemas + shared-lib generated.ts 自动生成
 - pytest 789 passed + 130 skipped（SQLite JSONB 限制）
+
+---
+
+## 十一、生产级安全加固演进（2026-10-28）
+
+### 11.1 CircuitBreaker 双模式（Redis / fallback）
+
+动态域跨引擎调用天然需要熔断保护。`circuit_breaker_store.py` 实现了：
+
+| 状态 | 触发条件 | 行为 |
+|------|----------|------|
+| CLOSED → OPEN | 连续失败 3 次（默认） | 后续请求直接 fail-fast |
+| OPEN → HALF_OPEN | 30s 冷却超时 | 允许 1 次试探调用 |
+| HALF_OPEN → CLOSED | 试探成功 | 重置计数 |
+| HALF_OPEN → OPEN | 试探失败 | 回到 OPEN + 重新计时 |
+
+**双模式设计**：Redis 可用时用 `redis.setnx` 实现分布式熔断；Redis 不可用时自动 fallback 到进程内 dict，保证降级可用。
+
+### 11.2 Federation mTLS 签名加固
+
+跨引擎 Federation 调用在 `FederationRouter` 中自动注入 HMAC-SHA256 签名链：
+
+```
+X-Engine-ID     = self.engine_id
+X-Timestamp     = unix_ms()
+X-Nonce         = uuid4().hex
+X-Signature     = hmac_sha256(secret_key, canonical_json(payload) + "|" + timestamp + "|" + nonce)
+```
+
+接收端通过静态方法 `verify_signature()` 验签，容忍 300s 时钟 skew。HTTPS 环境自动 `verify=True`，开发环境可降级。`settings.py` 注入 `federation_engine_id` 和 `federation_secret_key` 配置项。
+
+### 11.3 Federation 循环防护
+
+`FederationRouter.visited_engines` 记录已访问引擎集 + `hop_count` 限制最大跳数，防止：
+- Federation A → B → A 无限循环
+- Federation A → B → C → D → ... 跨引擎雪崩
+
+默认 hop_limit = 5，超过直接返回 `423 Federation loop detected`。
+
+### 11.4 HANDOFF 上下文完整性
+
+ISOLATED → FEDERATED 接力时，`_apply_handoff_context()` 自动：
+1. 序列化源 Agent 完整 Blackboard 为 `blackboard_snapshot`
+2. 传递 `dag_nodes` 已执行/待执行状态
+3. 继承 `execution_tree` 父子关系（created_by_run_id）
+4. 保留 `thread_busy` 409 互斥语义
+
+### 11.5 Run.resume_from() 恢复能力
+
+Run 实体新增 `resume_from_run_id: UUID | None` + `resume_from(previous: Run)` 方法：
+- 从历史 Run 恢复 `execution_tree`、`wave_progress`、`replan_count`
+- 保留源 Run 的 `status` → 新 Run 状态设为 `interrupted` 可重新执行
+- 支持 `interrupted → running` 的断点续跑场景
+
+### 11.6 类型安全债务清零
+
+- **mypy engine/domain 层**: 从 55 errors → 0 errors ✅
+- **mypy contracts/ports.py**: 从 1 error → 0 errors ✅
+- **ruff**: All checks passed ✅
+- 根因修复：`unified_reconciler` summary 类型注解、`AgentMarketCandidate` → dataclass、`DataModelPort.list` 与内置 list 同名触发 mypy bug（方法级 `# type: ignore[valid-type]`）、`conditional_expr_engine` AST Python 3.14 兼容性
+

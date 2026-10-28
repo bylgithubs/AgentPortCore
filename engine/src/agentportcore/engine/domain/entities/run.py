@@ -34,6 +34,8 @@ class Run:
     execution_history: list[dict[str, Any]] = field(default_factory=list)
     created_by_run_id: UUID | None = None
     subagent_thread_relation_id: str | None = None
+    replan_count: int = 0
+    resume_from_run_id: UUID | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC).replace(tzinfo=None))
     started_at: datetime | None = None
     completed_at: datetime | None = None
@@ -54,3 +56,13 @@ class Run:
             return None
         end = self.completed_at or datetime.now(UTC).replace(tzinfo=None)
         return (end - self.started_at).total_seconds() * 1000
+
+    def resume_from(self, previous: Run) -> None:
+        self.resume_from_run_id = previous.id
+        self.status = RunStatus.QUEUED
+        self.started_at = None
+        self.completed_at = None
+        self.error_type = None
+        self.error_message = None
+        self.execution_history = list(previous.execution_history)
+        self.replan_count = previous.replan_count

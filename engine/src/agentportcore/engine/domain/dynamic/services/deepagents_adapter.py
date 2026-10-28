@@ -324,11 +324,12 @@ class DeepAgentsOrchestrator:
         }
 
 
+_instance: DeepAgentsOrchestrator | None = None
+
+
 def get_deep_agents_orchestrator() -> DeepAgentsOrchestrator:
     """全局 DeepAgentsOrchestrator 单例。"""
     global _instance
-    try:
-        return _instance
-    except NameError:
+    if _instance is None:
         _instance = DeepAgentsOrchestrator()
-        return _instance
+    return _instance

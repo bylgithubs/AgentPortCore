@@ -84,9 +84,7 @@ class SubagentExecutor:
     ) -> bool:
         if not child_thread_id:
             return False
-        if not expected_parent_run_id:
-            return False
-        return True
+        return bool(expected_parent_run_id)
 
     def _prune_stale_active(self) -> None:
         now = time.monotonic()

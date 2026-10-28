@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import ast
 import operator
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 _ALLOWED_OPS = {
     ast.And: operator.and_,
@@ -101,8 +102,7 @@ class ConditionalExpressionEvaluator:
         if isinstance(node, ast.Subscript):
             value = self._eval_node(node.value, ctx)
             slice_node = node.slice
-            if isinstance(slice_node, ast.Index):
-                slice_node = slice_node.value  # py<3.9 compat
+
             key = self._eval_node(slice_node, ctx)
             try:
                 return value[key]
@@ -114,7 +114,7 @@ class ConditionalExpressionEvaluator:
             op_fn = _ALLOWED_OPS.get(type(node.op))
             if op_fn is None:
                 raise ConditionalExpressionError(f"binary op {type(node.op).__name__} not allowed")
-            return op_fn(left, right)
+            return op_fn(left, right)  # type: ignore[operator]
         if isinstance(node, ast.Compare):
             left = self._eval_node(node.left, ctx)
             for op, comparator in zip(node.ops, node.comparators):
@@ -122,7 +122,7 @@ class ConditionalExpressionEvaluator:
                 op_fn = _ALLOWED_OPS.get(type(op))
                 if op_fn is None:
                     raise ConditionalExpressionError(f"compare op {type(op).__name__} not allowed")
-                if not op_fn(left, right):
+                if not op_fn(left, right):  # type: ignore[operator]
                     return False
                 left = right
             return True
@@ -133,21 +133,21 @@ class ConditionalExpressionEvaluator:
                 raise ConditionalExpressionError(f"bool op {type(node.op).__name__} not allowed")
             result = values[0]
             for v in values[1:]:
-                result = op_fn(result, v)
+                result = op_fn(result, v)  # type: ignore[operator]
             return result
         if isinstance(node, ast.UnaryOp):
             operand = self._eval_node(node.operand, ctx)
             op_fn = _ALLOWED_OPS.get(type(node.op))
             if op_fn is None:
                 raise ConditionalExpressionError(f"unary op {type(node.op).__name__} not allowed")
-            return op_fn(operand)
+            return op_fn(operand)  # type: ignore[operator]
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name):
                 raise ConditionalExpressionError("only name() function calls allowed")
-            func = _ALLOWED_FUNCS.get(node.func.id)
+            func: Any = _ALLOWED_FUNCS.get(node.func.id)
             if func is None:
                 raise ConditionalExpressionError(f"function '{node.func.id}' not allowed")
             args = [self._eval_node(a, ctx) for a in node.args]
             kwargs = {kw.arg: self._eval_node(kw.value, ctx) for kw in node.keywords if kw.arg is not None}
-            return func(*args, **kwargs)
+            return func(*args, **kwargs)  # type: ignore[operator]
         raise ConditionalExpressionError(f"unsupported AST node: {type(node).__name__}")

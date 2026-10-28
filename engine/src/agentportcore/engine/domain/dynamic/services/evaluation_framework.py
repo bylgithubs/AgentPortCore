@@ -461,7 +461,7 @@ class _LegacyEvalEngine:
         return results
 
     def _l1_rule_based(self, run_id: str, query: str, result: str) -> JudgeEvalResult:
-        rules = {**L1_EXACT_MATCH_RULES, **self._rule_overrides}
+        rules: dict[str, Any] = {**L1_EXACT_MATCH_RULES, **self._rule_overrides}
         notes: list[str] = []
         dimensions: dict[str, float] = {}
 

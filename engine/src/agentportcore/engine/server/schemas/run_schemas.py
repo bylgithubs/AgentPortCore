@@ -117,7 +117,7 @@ class ExecutionTreeNode(BaseModel):
     run_type: str | None = None
     status: str | None = None
     agent_slug: str | None = None
-    children: list["ExecutionTreeNode"] = Field(default_factory=list)
+    children: list[ExecutionTreeNode] = Field(default_factory=list)
 
 
 class ExecutionTreeResponse(BaseModel):

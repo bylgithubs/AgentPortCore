@@ -117,7 +117,7 @@ class DagExecutorV2:
 
         ctx = context or {}
         if self._blackboard is not None:
-            run_id = getattr(session, 'dag_thread_id', None) or context.get('session_id')
+            run_id = getattr(session, 'dag_thread_id', None) or ctx.get('session_id')
             try:
                 snapshot = self._blackboard.export_for_isolated_node(run_id=run_id)
                 ctx.update(snapshot)
@@ -221,7 +221,7 @@ class DagExecutorV2:
                     "run_type": None,
                     "created_by_run_id": session.parent_run_id,
                 })()
-                iso_ctx = dict(context)
+                iso_ctx = self._apply_handoff_context(dict(context))
                 iso_ctx.setdefault("handoff_thread_id", getattr(node, "thread_id", None) or "")
                 result = await self._subagent_executor.execute_isolated(
                     node=node,
@@ -329,7 +329,7 @@ class DagExecutorV2:
             _hists = getattr(_m, "_histograms", {})
             _hist = _hists.get("dag_wave_duration_ms")
             if _hist is not None:
-                _hist.observe(_METRICS["total_wave_latency_ms"])
+                _hist.observe((time.monotonic() - start) * 1000)
         except Exception:
             pass
 
@@ -353,7 +353,9 @@ class DagExecutorV2:
             cls._WAVE_METRICS.pop(wave_id, None)
 
     def _evaluate_conditional(self, node: DagNode, context: dict[str, Any]) -> bool:
-        from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import ConditionalExpressionPermissionError
+        from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import (
+            ConditionalExpressionPermissionError,
+        )
         if not node.condition_expr:
             return True
         try:
@@ -412,7 +414,24 @@ class DagExecutorV2:
         *,
         max_retries: int = 2,
         timeout_s: float = 30.0,
+        visited_engines: list[str] | None = None,
+        hop_count: int = 0,
     ) -> dict[str, Any]:
+        endpoint_id = getattr(endpoint, "engine_id", "")
+        blocked: list[str] = []
+        mode_config = getattr(node, "resolved_mode_config", None)
+        if mode_config is not None:
+            try:
+                from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
+
+                _, blocked = SubagentExecutor.apply_tool_policy_with_blocked([], mode_config)
+            except Exception:
+                pass
+
+        visited = list(visited_engines or [])
+        if endpoint_id and endpoint_id not in visited:
+            visited.append(endpoint_id)
+
         payload = {
             "node_id": node.node_id,
             "agent_slug": node.agent_slug,
@@ -422,6 +441,9 @@ class DagExecutorV2:
             "execution_mode": getattr(node.execution_mode, "value", str(node.execution_mode)),
             "parent_run_id": session.parent_run_id,
             "replan_round": session.replan_round,
+            "blocked_tools": blocked,
+            "visited_engines": visited,
+            "hop_count": hop_count + 1,
         }
         fr = getattr(self, "_federation_router", None)
         if fr is not None and hasattr(fr, "httpx_call_with_retry"):
@@ -443,7 +465,6 @@ class DagExecutorV2:
         根据 condition_expr 的 result 分支 + DagPlan.branch_map 或
         DagNode.branches 字段决定下一个要执行的 node_id.
         """
-        plan = session.dag_plan
         branches = getattr(node, "branches", None) or {}
         if not branches:
             return None

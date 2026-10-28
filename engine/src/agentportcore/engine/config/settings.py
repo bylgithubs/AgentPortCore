@@ -166,6 +166,8 @@ class Settings(BaseSettings):
     federation_enabled: bool = Field(default=False)
     federation_delegation_enabled: bool = Field(default=False)
     federation_endpoints: list[str] = Field(default_factory=list)
+    federation_engine_id: str = Field(default="local_default", description="本引擎唯一标识, Federation 签名头 X-Engine-ID 注入")
+    federation_secret_key: str | None = Field(default=None, description="Federation HMAC-SHA256 签名密钥, 所有引擎必须共享")
 
     # ── Observability: Tracing ────────────────────────────────────────
     otel_exporter: Literal["none", "jaeger", "otlp", "console"] = Field(default="none")

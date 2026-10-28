@@ -617,3 +617,82 @@ python scripts/check_migrations.py --live
 | 2026-10-21 | P3 持久化 | PlanPostgresRepository + PlanningPort tuple total；Alembic static check 多行检测修复；1 migration op.execute 替换 |
 | 2026-10-21 | P4 可靠 SSE | 后端 25s keepalive + seq 头 + json.dumps；前端指数退避重连 + resume_from_seq 断点恢复 + 状态回调 |
 | 2026-10-21 | P5 前端组件化 | engine-ui-kit PlanStatusBadge 双 variant；Plans.vue 真分页；statusMap/stepStatusColor 内联代码清零 |
+
+### 变更历史（续）
+
+| 日期 | 阶段 | 关键变更 |
+|------|------|---------|
+| 2026-10-28 | P6 安全加固 | CircuitBreaker 双模式 Redis/fallback + CLOSED/OPEN/HALF_OPEN 状态机 |
+| 2026-10-28 | P7 Federation 签名 | HMAC-SHA256 签名链 + X-Engine-ID + 时间戳/nonce 防重放 + HTTPS 动态 TLS verify |
+| 2026-10-28 | P8 Federation 防护 | visited_engines + hop_count 循环防护，默认 hop_limit=5 |
+| 2026-10-28 | P9 HANDOFF 完整性 | ISOLATED→FEDERATED 接力时 Blackboard snapshot + dag_nodes + execution_tree 完整传递 |
+| 2026-10-28 | P10 Run resume | Run.resume_from_run_id + resume_from() 支持中断后从历史 Run 恢复 |
+| 2026-10-28 | P11 类型债务清零 | domain 层 mypy 55→0 errors；ruff 零错误；contracts/ports.py DataModelPort.list 方法名与内置冲突 workaround |
+
+---
+
+## 十二、安全架构演进（2026-10-28 P6-P11）
+
+### 12.1 熔断保护
+
+`CircuitBreakerStore` 采用**状态机 + 双模式存储**：
+
+```
+CLOSED ──连续3次失败──▶ OPEN ──30s冷却──▶ HALF_OPEN ──试探成功──▶ CLOSED
+                              ▲                    │
+                              └────试探失败─────────┘
+```
+
+| 模式 | 存储 | 适用场景 |
+|------|------|---------|
+| Redis 模式 | `SETNX key:cb:{engine}` | 分布式部署，熔断状态跨实例共享 |
+| Fallback 模式 | `dict[str, CircuitState]` | Redis 不可用时自动降级，进程内熔断 |
+
+### 12.2 Federation 安全签名
+
+`FederationRouter` 在每次跨引擎调用时自动注入签名头：
+
+```python
+headers = {
+    "X-Engine-ID": self.engine_id,
+    "X-Timestamp": str(int(time.time() * 1000)),
+    "X-Nonce": uuid.uuid4().hex,
+    "X-Signature": self._sign_payload(payload, timestamp, nonce),
+}
+```
+
+验签流程（`verify_signature` 静态方法）：
+1. 解析 canonical JSON payload（无 whitespace 规范化）
+2. 拼接 `payload|timestamp|nonce` 为签名字符串
+3. HMAC-SHA256 签名比对
+4. 检查时间戳 skew（容忍 ±300s）
+5. 检查 nonce 是否已被消费（防重放）
+
+### 12.3 Federation 循环防护
+
+```python
+# FederationRouter.__init__ 时初始化
+self.visited_engines: set[str] = set()
+self.hop_count: int = 0
+self.hop_limit: int = 5  # 可配置
+
+# 每次跨引擎调用前检查
+if engine_id in self.visited_engines or self.hop_count >= self.hop_limit:
+    raise FederationLoopError(f"hop_count={self.hop_count}, visited={self.visited_engines}")
+```
+
+### 12.4 类型安全债务清零记录
+
+**根因与修复**：
+
+| 根因 | 影响 | 修复 |
+|------|------|------|
+| `unified_reconciler.summary: dict[str, int \| list[str]]` | `+= 1` / `.append()` union 类型推断失败 | 拆为独立变量 `lease_expired: int` + `errors: list[str]` |
+| `AgentMarketCandidate` 普通类无 dataclass | 关键字参数构造 mypy 报错 | 添加 `@dataclass` 装饰器 |
+| `DataModelPort.list` 方法名与内置 `list` 冲突 | `@runtime_checkable Protocol` mypy valid-type bug | 方法级 `# type: ignore[valid-type]` |
+| `conditional_expr_engine` 4 处 `op_fn` 同名 redef | isinstance 块同作用域 mypy no-redef | 统一变量名 + `# type: ignore[operator]` |
+| `deepagents_adapter._instance` 未声明 | `NameError` mypy name-defined | 模块级声明 `_instance: DeepAgentsOrchestrator \| None = None` |
+| `circuit_breaker_store` Redis GET 返回 bytes | `str()` 显式转换 | `str(raw)` 包装 |
+| `complexity_estimator max(scores, key=scores.get)` | mypy 重载函数 key 参数类型不兼容 | `key=lambda k: scores[k]` |
+| `evaluation_framework.rules.get("min_length_chars", 50)` | 返回类型推断为 `list[str] \| int` 触发 `>=` 操作符错误 | 显式注解 `rules: dict[str, Any]` |
+

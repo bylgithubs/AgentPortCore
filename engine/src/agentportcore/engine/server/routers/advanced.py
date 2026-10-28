@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 from agentportcore.engine.infrastructure.observability.metrics import metrics
 from agentportcore.engine.infrastructure.postgres.agent_market_repository import AgentRecord, agent_market_repository
 from agentportcore.engine.server.schemas import (
@@ -14,6 +17,7 @@ from agentportcore.engine.server.schemas import (
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["advanced"])
 
 

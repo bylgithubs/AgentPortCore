@@ -80,7 +80,7 @@ class CircuitBreakerStateStore:
     def get_state(self, level: str) -> str:
         if self._redis:
             raw = self._redis.get(self._key(level, "state"))
-            return raw if raw else "CLOSED"
+            return str(raw) if raw else "CLOSED"
         return self._fallback.get(level, {}).get("state", "CLOSED")
 
     def set_state(self, level: str, state: str) -> None:
