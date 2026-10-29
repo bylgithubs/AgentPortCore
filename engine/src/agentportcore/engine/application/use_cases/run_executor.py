@@ -129,7 +129,15 @@ async def execute_run(run_id: str) -> None:
             plan_type = run.plan_type or agent_context.get("plan_type")
             final_output = ""
 
-            if plan_type and plan_type in ("plan_execute", "full_orchestration", "sequential"):
+            if plan_type and plan_type == "group_chat":
+                final_output = await _execute_group_chat_plan(
+                    run=run,
+                    run_id=run_id,
+                    plan_type=plan_type,
+                    agent_context=agent_context,
+                    ctx=ctx,
+                )
+            elif plan_type and plan_type in ("plan_execute", "full_orchestration", "sequential"):
                 final_output = await _execute_dag_plan(
                     run=run,
                     run_id=run_id,
@@ -138,15 +146,25 @@ async def execute_run(run_id: str) -> None:
                     ctx=ctx,
                 )
             else:
-                async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
-                    if event is None:
-                        continue
-                    event_type, payload, thread_id, output_snippet = event
-                    if output_snippet:
-                        final_output = output_snippet
-                    await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
-                    if ctx.is_cancelled():
-                        break
+                use_swarm = bool(agent_context.get("use_swarm", False))
+                if use_swarm:
+                    final_output = await _execute_swarm_run(
+                        run=run,
+                        run_id=run_id,
+                        messages=messages,
+                        ctx=ctx,
+                        agent_context=agent_context,
+                    )
+                else:
+                    async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
+                        if event is None:
+                            continue
+                        event_type, payload, thread_id, output_snippet = event
+                        if output_snippet:
+                            final_output = output_snippet
+                        await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
+                        if ctx.is_cancelled():
+                            break
 
             if ctx.lease_lost:
                 logger.warning(f"run {run_id} lease lost during execution")
@@ -231,6 +249,147 @@ async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:
                 "error": str(exc)[:500],
             },
         )
+
+
+async def _execute_swarm_run(
+    *,
+    run,
+    run_id: str,
+    messages: list,
+    ctx,
+    agent_context: dict,
+) -> str:
+    """Swarm handoff 执行路径.
+
+    使用 SwarmRouter.run_swarm() 支持多 Agent 去中心化 handoff:
+    1. 注册 agent_registry 中所有 is_subagent_capable 的骨架
+    2. 从 run.agent_slug 开始执行
+    3. 检测输出是否为 handoff payload - 是则切换 agent 继续
+    4. 保留完整 messages 上下文
+    """
+    from agentportcore.engine.agents.swarm.router import swarm_router
+    from agentportcore.engine.agents.registry import agent_registry
+    from agentportcore.engine.agents.base import BaseAgent
+
+    max_handoffs = int(agent_context.get("max_handoffs", 5))
+
+    if not swarm_router.list_agents():
+        try:
+            for info in agent_registry.get_all():
+                slug = info.get("id") or info.get("slug")
+                if not slug:
+                    continue
+                target = agent_registry.get_agent(slug)
+                if isinstance(target, BaseAgent):
+                    swarm_router.register_agent(target)
+        except Exception as reg_exc:
+            logger.warning(f"SwarmRouter agent registration failed: {reg_exc}")
+
+    start_agent_id = run.agent_slug
+    if start_agent_id not in swarm_router.list_agents():
+        try:
+            target = agent_registry.get_agent(start_agent_id)
+            if isinstance(target, BaseAgent):
+                swarm_router.register_agent(target)
+        except Exception:
+            pass
+
+    await event_bus.publish(
+        run_id,
+        "handoff_start",
+        {"start_agent": start_agent_id, "max_handoffs": max_handoffs},
+    )
+
+    try:
+        result = await swarm_router.run_swarm(
+            start_agent_id=start_agent_id,
+            messages=messages,
+            context=agent_context,
+            max_handoffs=max_handoffs,
+        )
+    except Exception as exc:
+        logger.error(f"Swarm run_swarm failed for run {run_id}: {exc}")
+        await event_bus.publish(run_id, "handoff_failed", {"error": str(exc)[:500]})
+        return ""
+
+    handoff_history = result.get("handoff_history", [])
+    for h in handoff_history:
+        await event_bus.publish(
+            run_id,
+            "handoff_transfer",
+            {
+                "from": h.get("from"),
+                "to": h.get("to"),
+                "reason": h.get("reason", "")[:200],
+            },
+        )
+
+    await event_bus.publish(
+        run_id,
+        "handoff_complete",
+        {
+            "final_agent": result.get("final_agent"),
+            "handoff_count": result.get("handoff_count", 0),
+            "handoff_history": handoff_history,
+        },
+    )
+
+    return str(result.get("output", ""))
+
+
+async def _execute_group_chat_plan(
+    *,
+    run,
+    run_id: str,
+    plan_type: str,
+    agent_context: dict,
+    ctx,
+) -> str:
+    """Group Chat 执行路径.
+
+    从 agent_context 读取 group_chat_participants / group_chat_rounds,
+    构造 DagPlan(plan_type="group_chat"), 交给 GroupChatExecutor 执行.
+    """
+    from agentportcore.engine.domain.entities.dag import DagPlan
+    from agentportcore.engine.domain.dynamic.services.dag_exec_v2 import GroupChatExecutor
+
+    participants: list[str] = agent_context.get("group_chat_participants", [])
+    rounds: int = int(agent_context.get("group_chat_rounds", 3))
+    orchestrator: str = agent_context.get("group_chat_orchestrator", "rule")
+
+    if not participants:
+        logger.warning(
+            f"group_chat run {run_id}: no participants in agent_context, fallback to direct run"
+        )
+        return agent_context.get("fallback_output", "")
+
+    dag_plan = DagPlan(
+        plan_type="group_chat",
+        group_chat_participants=participants,
+        group_chat_rounds=rounds,
+        group_chat_orchestrator=orchestrator,
+    )
+
+    executor = GroupChatExecutor()
+    final_output = await executor.execute(
+        run_id=run_id,
+        plan=dag_plan,
+        ctx=ctx,
+        agent_context=agent_context,
+    )
+
+    await publish_event(
+        run_id,
+        "dag_completed",
+        {
+            "plan_type": "group_chat",
+            "success": True,
+            "participants": participants,
+            "rounds": rounds,
+        },
+    )
+
+    return final_output
 
 
 async def _execute_dag_plan(

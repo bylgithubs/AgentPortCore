@@ -80,6 +80,7 @@ class AgentManifest:
 
     supported_plan_levels: tuple[str, ...] = ("direct",)
     can_orchestrate: bool = False
+    exposes_as_tool: bool = False
 
     default_middlewares: list[str] = field(default_factory=list)
 

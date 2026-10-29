@@ -380,6 +380,7 @@ class BaseAgent:
     max_subagent_depth: int = MAX_SUBAGENT_DEPTH_DEFAULT
     supported_plan_levels: tuple[str, ...] = ("direct",)
     can_orchestrate: bool = False
+    exposes_as_tool: bool = False
 
     def __init__(self, **kwargs: Any) -> None:
         self._graph_cache: CompiledStateGraph | None = None
@@ -400,6 +401,7 @@ class BaseAgent:
             "supported_plan_levels": self.supported_plan_levels,
             "can_orchestrate": self.can_orchestrate,
             "is_subagent_capable": self.is_subagent_capable,
+            "exposes_as_tool": self.exposes_as_tool,
         }
 
     def as_tool(self, *, context: dict[str, Any] | None = None) -> Any:
@@ -408,8 +410,13 @@ class BaseAgent:
         返回一个 @tool 装饰的异步函数, 内部通过 SubagentExecutor
         委派执行目标骨架的 LangGraph.
 
-        只有 is_subagent_capable=True 的骨架应该被 as_tool 调用.
+        需要 exposes_as_tool=True + is_subagent_capable=True.
         """
+        if not self.exposes_as_tool:
+            logger.warning(
+                f"as_tool() called on non-tool-exposing skeleton: {self.id} (set exposes_as_tool=True)"
+            )
+            return None
         if not self.is_subagent_capable:
             logger.warning(
                 f"as_tool() called on non-subagent-capable skeleton: {self.id}"

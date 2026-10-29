@@ -17,6 +17,7 @@ async def _execute_dag_waves(
     cancel_checker: Any | None = None,
     *,
     run_id: str | None = None,
+    complexity_level: str = "L1",
 ) -> dict[str, Any]:
     from agentportcore.engine.infrastructure import metrics
 
@@ -84,12 +85,19 @@ async def _execute_dag_waves(
             )
         metrics.incr(
             "agentportcore_dag_wave_start",
-            labels={"wave_idx": str(wave_idx)},
+            labels={"wave_idx": str(wave_idx), "complexity": complexity_level},
         )
 
+        _wave_t0 = time.perf_counter()
         wave_results = await asyncio.gather(
             *[_bounded_execute(nid) for nid in wave],
             return_exceptions=True,
+        )
+        _wave_elapsed_ms = int((time.perf_counter() - _wave_t0) * 1000)
+        metrics.observe(
+            "agentportcore_dag_wave_latency_ms",
+            _wave_elapsed_ms,
+            labels={"wave_idx": str(wave_idx), "complexity": complexity_level},
         )
         for node_id, result in zip(wave, wave_results, strict=False):
             node = node_map[node_id]
@@ -100,12 +108,33 @@ async def _execute_dag_waves(
 
     if plan.verify_node and not await check_cancelled(cancel_checker):
         plan.verify_node.status = "running"
+        if _run_id:
+            await event_bus.publish(
+                _run_id,
+                "dag_verify_start",
+                {"verify_node_id": plan.verify_node.node_id},
+            )
+        _verify_pass = True
+        _verify_error: str | None = None
         try:
             plan.verify_node.result = await run_handler(plan.verify_node, results)
             plan.verify_node.status = "completed"
         except Exception as exc:
             plan.verify_node.status = "failed"
             plan.verify_node.error = str(exc)
+            _verify_pass = False
+            _verify_error = str(exc)
+            metrics.incr("agentportcore_dag_verify_failed")
+        if _run_id:
+            await event_bus.publish(
+                _run_id,
+                "dag_verify_result",
+                {
+                    "verify_node_id": plan.verify_node.node_id,
+                    "verdict": "passed" if _verify_pass else "failed",
+                    "error": _verify_error,
+                },
+            )
 
     return results
 
@@ -178,6 +207,8 @@ async def execute_dag_with_replan(
     settings = get_settings()
     use_llm_replan = settings.llm_replan_enabled
 
+    from agentportcore.engine.infrastructure import metrics
+
     _start_time = time.perf_counter()
     completed: set[str] = set()
     failed_nodes_info: list[tuple[str, str, str]] = []
@@ -185,6 +216,17 @@ async def execute_dag_with_replan(
 
     current_plan = plan
     replan_count = 0
+
+    plan_type_label = (
+        (agent_context or {}).get("plan_type", "unknown") if agent_context else "unknown"
+    )
+    complexity_label = (
+        (agent_context or {}).get("complexity_level", "L1") if agent_context else "L1"
+    )
+    metrics.incr(
+        "agentportcore_dag_plan_executed",
+        labels={"plan_type": plan_type_label, "complexity": complexity_label},
+    )
 
     plan_nodes = current_plan.nodes if hasattr(current_plan, "nodes") else current_plan[0]
     plan_waves = current_plan.waves if hasattr(current_plan, "waves") else current_plan[1]
@@ -303,6 +345,11 @@ async def execute_dag_with_replan(
                 "new_nodes": len(replan_result.new_nodes),
                 "new_waves": len(replan_result.new_waves),
             },
+        )
+
+        metrics.incr(
+            "agentportcore_dag_replan_triggered",
+            labels={"reason": replan_result.reason or "unknown"},
         )
 
         if not replan_result.success or not replan_result.new_nodes:

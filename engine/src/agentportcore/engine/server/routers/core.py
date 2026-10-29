@@ -834,6 +834,41 @@ async def get_dag_state(run_id: str):
     return JSONResponse(content=state)
 
 
+@router.get("/runs/{run_id}/events")
+async def replay_run_events(
+    run_id: str,
+    from_seq: int = Query(default=0, ge=0),
+    event_type: str | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=5000),
+):
+    """回放 Run 的事件流（replay / debug 用）.
+
+    数据源: PgPersistentEventBus (run_events 表) 或 MemoryEventBus (内存历史)
+    """
+    from agentportcore.engine.application.deps import event_bus as _eb
+
+    raw = await _eb.replay_events(run_id, from_seq=from_seq)
+
+    if event_type:
+        raw = [e for e in raw if e.get("event_type") == event_type]
+    if limit < len(raw):
+        raw = raw[:limit]
+
+    dag_events = [e for e in raw if e.get("event_type", "").startswith("dag_")]
+    gc_events = [e for e in raw if e.get("event_type", "").startswith("group_chat_")]
+
+    return JSONResponse(
+        content={
+            "run_id": run_id,
+            "from_seq": from_seq,
+            "total_events": len(raw),
+            "dag_events_count": len(dag_events),
+            "group_chat_events_count": len(gc_events),
+            "events": raw,
+        }
+    )
+
+
 @router.get("/runs/{run_id}/execution-tree", response_model=ExecutionTreeResponse)
 async def get_execution_tree(run_id: str, depth: int = Query(default=5, ge=1, le=20)) -> ExecutionTreeResponse:
     """Run 执行树追溯 — 父 Run → 子 Run 链 + subagent 线程关联.

@@ -117,6 +117,19 @@ class MemoryEventBus:
             if event.event_type in _TERMINAL_EVENTS:
                 break
 
+    async def replay_events(self, run_id: str, from_seq: int = 0) -> list[dict]:
+        history = self._history.get(run_id, [])
+        return [
+            {
+                "seq": e.seq,
+                "event_type": e.event_type,
+                "payload": e.payload,
+                "thread_id": e.thread_id,
+            }
+            for e in history
+            if e.seq > from_seq
+        ]
+
 
 class PgPersistentEventBus:
     """PostgreSQL 持久化事件总线（分布式模式）
@@ -171,6 +184,18 @@ class PgPersistentEventBus:
     async def consume(self, run_id: str) -> AsyncIterator[StreamEvent]:
         async for event in self._local.consume(run_id):
             yield event
+
+    async def replay_events(self, run_id: str, from_seq: int = 0) -> list[dict]:
+        results: list[dict] = []
+        async for event in self._replay_from_db(run_id, from_seq):
+            results.append(event)
+        local_results = await self._local.replay_events(run_id, from_seq)
+        existing_seqs = {e["seq"] for e in results}
+        for le in local_results:
+            if le["seq"] not in existing_seqs:
+                results.append(le)
+        results.sort(key=lambda e: e.get("seq", 0))
+        return results
 
     async def _persist(self, run_id: str, event_type: str, payload: dict, thread_id: str | None) -> None:
         try:

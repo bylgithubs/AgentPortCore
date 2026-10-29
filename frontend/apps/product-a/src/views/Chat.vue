@@ -32,6 +32,34 @@ interface DagPlanProgress {
   replan_count?: number
   replan_reason?: string
 }
+
+interface GroupChatRound {
+  round: number
+  speaker: string
+  orchestrator?: string
+}
+
+interface GroupChatInfo {
+  status: 'running' | 'completed' | 'failed'
+  participants: string[]
+  rounds: number
+  orchestrator: string
+  currentRound?: number
+  currentSpeaker?: string
+  speakers: GroupChatRound[]
+}
+
+interface HandoffTransfer {
+  from: string
+  to: string
+  reason: string
+}
+
+interface HandoffInfo {
+  start_agent?: string
+  final_agent?: string
+  count: number
+  transfers: HandoffTransfer[]
 }
 
 interface ChatMessage {
@@ -41,6 +69,8 @@ interface ChatMessage {
   runId?: string
   status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed' | 'loaded'
   dagPlan?: DagPlanProgress
+  groupChat?: GroupChatInfo
+  handoff?: HandoffInfo
   error?: string
   createdAt: number
 }
@@ -262,6 +292,45 @@ function buildEmptyDagPlan(): DagPlanProgress {
   return { plan_status: 'planning', waves: [], total_nodes: 0, completed_nodes: 0 }
 }
 
+function handleGroupChatEvent(info: GroupChatInfo, eventName: string, data: any): GroupChatInfo {
+  if (eventName === 'group_chat_speaker') {
+    info.status = 'running'
+    info.currentRound = data?.round
+    info.currentSpeaker = data?.speaker
+    info.rounds = data?.total_rounds ?? info.rounds
+    if (data?.orchestrator) info.orchestrator = data.orchestrator
+    info.speakers.push({
+      round: data?.round ?? info.speakers.length,
+      speaker: data?.speaker ?? '',
+      orchestrator: data?.orchestrator,
+    })
+  } else if (eventName === 'group_chat_complete') {
+    info.status = 'completed'
+    info.participants = data?.participants ?? info.participants
+    info.rounds = data?.total_rounds ?? info.rounds
+  }
+  return info
+}
+
+function handleHandoffEvent(info: HandoffInfo, eventName: string, data: any): HandoffInfo {
+  if (eventName === 'handoff_start') {
+    info.start_agent = data?.start_agent
+  } else if (eventName === 'handoff_transfer') {
+    info.count = info.count + 1
+    info.transfers.push({
+      from: data?.from ?? '',
+      to: data?.to ?? '',
+      reason: data?.reason ?? '',
+    })
+  } else if (eventName === 'handoff_complete') {
+    info.final_agent = data?.final_agent
+    info.count = data?.handoff_count ?? info.count
+  } else if (eventName === 'handoff_failed') {
+    info.count = -1
+  }
+  return info
+}
+
 function ensureWave(plan: DagPlanProgress, waveIdx: number): DagNodeProgress[] {
   while (plan.waves.length <= waveIdx) plan.waves.push([])
   return plan.waves[waveIdx]
@@ -346,9 +415,13 @@ function startSSE(
   onDone: () => void,
   onFullReplace?: (full: string) => void,
   onDagPlan?: (plan: DagPlanProgress) => void,
+  onGroupChat?: (info: GroupChatInfo) => void,
+  onHandoff?: (info: HandoffInfo) => void,
 ) {
   let fullReceived = false
   const dagPlan = buildEmptyDagPlan()
+  const groupChatInfo: GroupChatInfo = { status: 'running', participants: [], rounds: 0, orchestrator: 'rule', speakers: [] }
+  const handoffInfo: HandoffInfo = { count: 0, transfers: [] }
   try {
     return engineApi.streamRun(
       runId,
@@ -357,10 +430,20 @@ function startSSE(
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
         if (terminalEvents.includes(eventName)) { onDone(); return }
         if (eventName.startsWith('dag_')) {
-          handleDagEvent(dagPlan, eventName, data)
-          if (onDagPlan) onDagPlan({ ...dagPlan, waves: dagPlan.waves.map(w => [...w]) })
-          return
-        }
+      handleDagEvent(dagPlan, eventName, data)
+      if (onDagPlan) onDagPlan({ ...dagPlan, waves: dagPlan.waves.map(w => [...w]) })
+      return
+    }
+    if (eventName.startsWith('group_chat_')) {
+      handleGroupChatEvent(groupChatInfo, eventName, data)
+      if (onGroupChat) onGroupChat({ ...groupChatInfo, speakers: [...groupChatInfo.speakers] })
+      return
+    }
+    if (eventName.startsWith('handoff_')) {
+      handleHandoffEvent(handoffInfo, eventName, data)
+      if (onHandoff) onHandoff({ ...handoffInfo, transfers: [...handoffInfo.transfers] })
+      return
+    }
         if (eventName === 'assistant_message') {
           const full = extractAssistantText(data)
           if (full) {
@@ -626,9 +709,15 @@ async function sendMessage() {
         scrollToBottom()
       },
       (dagPlan) => {
-        messages.value[pendingIdx].dagPlan = dagPlan
-      },
-    )
+    messages.value[pendingIdx].dagPlan = dagPlan
+  },
+  (groupChat) => {
+    messages.value[pendingIdx].groupChat = groupChat
+  },
+  (handoff) => {
+    messages.value[pendingIdx].handoff = handoff
+  },
+)
     if (streamCloser) closeStream = streamCloser
 
     let run: any = await engineApi.getRun(resp.run_id)
@@ -835,7 +924,64 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
                 </div>
               </div>
             </div>
-            <div v-if="msg.runId" class="run-ref">
+      <div
+        v-if="msg.role === 'assistant' && msg.groupChat && msg.groupChat.speakers.length > 0"
+        class="group-chat-progress"
+      >
+        <div class="gc-header">
+          <el-icon :size="14"><ChatLineRound /></el-icon>
+          <span>Group Chat</span>
+          <el-tag size="small" type="info">
+            {{ msg.groupChat.participants?.length || 0 }} 参与者
+          </el-tag>
+          <el-tag size="small" :type="msg.groupChat.status === 'completed' ? 'success' : 'warning'">
+            {{ msg.groupChat.speakers.length }}/{{ msg.groupChat.rounds || 0 }} 轮
+          </el-tag>
+          <el-tag size="small" type="info">{{ msg.groupChat.orchestrator }} orch</el-tag>
+        </div>
+        <div class="gc-speakers">
+          <div
+            v-for="(sp, idx) in msg.groupChat.speakers"
+            :key="idx"
+            class="gc-speaker-item"
+          >
+            <span class="gc-round-label">R{{ sp.round + 1 }}</span>
+            <span
+              class="gc-speaker-avatar"
+              :title="sp.speaker"
+            >{{ sp.speaker?.slice(0, 2)?.toUpperCase() }}</span>
+            <span class="gc-speaker-name">{{ sp.speaker }}</span>
+          </div>
+        </div>
+      </div>
+      <div
+        v-if="msg.role === 'assistant' && msg.handoff && msg.handoff.transfers.length > 0"
+        class="handoff-progress"
+      >
+        <div class="ho-header">
+          <el-icon :size="14"><Promotion /></el-icon>
+          <span>Swarm Handoff</span>
+          <el-tag size="small" type="info">{{ msg.handoff.count }} 次转交</el-tag>
+          <el-tag
+            v-if="msg.handoff.final_agent"
+            size="small"
+            type="success"
+          >最终: {{ msg.handoff.final_agent }}</el-tag>
+        </div>
+        <div class="ho-transfers">
+          <div
+            v-for="(t, idx) in msg.handoff.transfers"
+            :key="idx"
+            class="ho-transfer-item"
+          >
+            <span class="ho-from">{{ t.from }}</span>
+            <el-icon :size="12"><Right /></el-icon>
+            <span class="ho-to">{{ t.to }}</span>
+            <span v-if="t.reason" class="ho-reason" :title="t.reason">{{ t.reason?.slice(0, 40) }}</span>
+          </div>
+        </div>
+      </div>
+      <div v-if="msg.runId" class="run-ref">
               Run: {{ msg.runId.slice(0, 12) }}…
               <el-tag
                 v-if="msg.status"

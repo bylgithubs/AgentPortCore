@@ -59,6 +59,10 @@ class DagPlan:
     complexity_level: str = "L2"
     estimated_total_waves: int = 0
 
+    group_chat_participants: list[str] = field(default_factory=list)
+    group_chat_rounds: int = 0
+    group_chat_orchestrator: str = "rule"
+
     @property
     def node_count(self) -> int:
         return len(self.nodes)
@@ -66,6 +70,10 @@ class DagPlan:
     @property
     def is_empty(self) -> bool:
         return len(self.nodes) == 0
+
+    @property
+    def is_group_chat(self) -> bool:
+        return self.group_chat_rounds > 0 and len(self.group_chat_participants) > 0
 
     @property
     def node_map(self) -> dict[str, DagNode]:

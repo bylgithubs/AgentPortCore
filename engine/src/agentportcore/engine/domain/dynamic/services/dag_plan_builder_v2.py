@@ -71,6 +71,33 @@ class DagPlanBuilderV2:
 
         return plan
 
+    def build_group_chat(
+        self,
+        *,
+        participants: list[str],
+        rounds: int = 3,
+        primary_agent: str | None = None,
+        orchestrator: str = "rule",
+    ) -> DagPlan:
+        """构建 GroupChat 专用 DagPlan (plan_type='group_chat').
+
+        Args:
+            participants: 参与骨架 slug 列表 (round-robin speaker 顺序)
+            rounds: 最大轮次数
+            primary_agent: 主骨架 (可选, 用于元数据标记)
+            orchestrator: 编排模式 'rule' (轮次) | 'llm' (LLM 选 speaker)
+        """
+        self._logger.info(
+            f"building group_chat plan: participants={participants}, rounds={rounds}, orchestrator={orchestrator}"
+        )
+        return DagPlan(
+            plan_type="group_chat",
+            
+            group_chat_participants=list(participants),
+            group_chat_rounds=rounds,
+            group_chat_orchestrator=orchestrator,
+        )
+
     def _auto_wire_io_mappings(self, plan: DagPlan) -> None:
         node_map = plan.node_map
         for node in plan.nodes:

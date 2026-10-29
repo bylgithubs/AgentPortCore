@@ -57,6 +57,19 @@ async def agent_market_list(capability: str | None = None):
         )
     else:
         agents = agent_market_repository.list_all()
+
+    _local_meta: dict[str, dict[str, Any]] = {}
+    try:
+        from agentportcore.engine.agents.registry import agent_registry
+        for info in agent_registry.get_all():
+            _local_meta[info.get("id") or info.get("slug", "")] = {
+                "supported_plan_levels": list(info.get("supported_plan_levels", ["direct"])),
+                "can_orchestrate": info.get("can_orchestrate", False),
+                "is_subagent_capable": info.get("is_subagent_capable", True),
+            }
+    except Exception:
+        pass
+
     return JSONResponse(
         content={
             "agents": [
@@ -68,6 +81,11 @@ async def agent_market_list(capability: str | None = None):
                     "success_rate": a.success_rate,
                     "avg_latency_ms": round(a.avg_latency_ms, 1),
                     "total_calls": a.total_calls,
+                    **_local_meta.get(a.slug, {
+                        "supported_plan_levels": ["direct"],
+                        "can_orchestrate": False,
+                        "is_subagent_capable": True,
+                    }),
                 }
                 for a in agents
             ],

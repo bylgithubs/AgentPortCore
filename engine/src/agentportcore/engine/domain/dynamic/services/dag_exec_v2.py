@@ -483,3 +483,195 @@ class DagExecutorV2:
         except ConditionalExpressionError:
             return branches.get("false") or branches.get("default")
         return branches.get("true" if bool(result) else "false") or branches.get("default")
+
+class GroupChatExecutor:
+    """多骨架共享对话历史的 Group Chat 执行器.
+
+    与 DAG waves 的核心区别:
+    - 所有参与者共享同一对话历史 (chat_history)
+    - 每轮由 orchestrator (rule 或 llm) 选下一个 speaker
+    - 支持多轮 (rounds), 最终由 primary 输出合成结果
+    - 不依赖拓扑排序, 由 orchestrator 动态决定执行顺序
+    """
+
+    def __init__(self):
+        self._logger = logging.getLogger("agentportcore.group_chat")
+
+    async def execute(
+        self,
+        plan: Any,
+        run_handler: Any,
+        *,
+        run_id: str | None = None,
+        cancel_checker: Any = None,
+    ) -> dict[str, Any]:
+        from agentportcore.engine.application.deps import event_bus
+
+        participants = getattr(plan, "group_chat_participants", [])
+        rounds = getattr(plan, "group_chat_rounds", 3)
+        orchestrator = getattr(plan, "group_chat_orchestrator", "rule")
+
+        if not participants:
+            return {}
+
+        self._logger.info(
+            "GroupChat start: participants=%s, rounds=%d, orchestrator=%s",
+            participants, rounds, orchestrator,
+        )
+
+        chat_history: list[dict[str, str]] = []
+        results: dict[str, Any] = {}
+        last_speaker: str | None = None
+
+        for round_idx in range(rounds):
+            if cancel_checker and await cancel_checker():
+                self._logger.info("GroupChat cancelled at round %d", round_idx)
+                break
+
+            speaker = await self._pick_speaker(
+                run_id, participants, round_idx, last_speaker, orchestrator, chat_history,
+            )
+            if speaker is None:
+                break
+
+            if run_id:
+                await event_bus.publish(
+                    run_id,
+                    "group_chat_speaker",
+                    {
+                        "round": round_idx,
+                        "speaker": speaker,
+                        "orchestrator": orchestrator,
+                        "total_rounds": rounds,
+                    },
+                )
+
+            self._logger.info("GroupChat round[%d]: speaker=%s", round_idx, speaker)
+
+            fake_node = DagNode(
+                node_id=f"gc_{speaker}_r{round_idx}",
+                agent_slug=speaker,
+                description=f"GroupChat round {round_idx}: {speaker} speaks",
+            )
+            fake_node.status = "running"
+
+            try:
+                output = await run_handler(fake_node, {"chat_history": chat_history})
+                fake_node.status = "completed"
+                fake_node.result = output
+                chat_history.append({
+                    "speaker": speaker,
+                    "content": str(output),
+                    "round": round_idx,
+                })
+                results[f"gc_{speaker}_r{round_idx}"] = output
+                last_speaker = speaker
+            except Exception as exc:
+                fake_node.status = "failed"
+                fake_node.error = str(exc)
+                self._logger.error("GroupChat speaker %s failed: %s", speaker, exc)
+
+        if run_id:
+            await event_bus.publish(
+                run_id,
+                "group_chat_complete",
+                {
+                    "total_rounds": rounds,
+                    "participants": participants,
+                    "messages_count": len(chat_history),
+                },
+            )
+
+        results["_group_chat_history"] = chat_history
+        return results
+
+    async def _pick_speaker(
+        self,
+        run_id: str | None,
+        participants: list[str],
+        round_idx: int,
+        last_speaker: str | None,
+        orchestrator: str,
+        chat_history: list[dict[str, str]],
+    ) -> str | None:
+        """选择下一个 speaker.
+
+        orchestrator='rule': round-robin (默认, 无 LLM 依赖)
+        orchestrator='llm': LLM 动态决策 (无 LLM 时自动 fallback 到 rule)
+        orchestrator='auto': 优先 llm, 失败回 rule
+        """
+        if not participants:
+            return None
+
+        if orchestrator == "rule":
+            idx = round_idx % len(participants)
+            candidate = participants[idx]
+            if candidate == last_speaker and len(participants) > 1:
+                idx = (idx + 1) % len(participants)
+                candidate = participants[idx]
+            return candidate
+
+        if orchestrator in ("llm", "auto"):
+            llm_pick = await self._pick_speaker_via_llm(
+                participants, chat_history, round_idx, last_speaker
+            )
+            if llm_pick and llm_pick in participants and llm_pick != last_speaker:
+                return llm_pick
+            self._logger.debug(
+                f"llm orchestrator fallback at round {round_idx}: "
+                f"llm_pick={llm_pick}, last={last_speaker}"
+            )
+
+        idx = round_idx % len(participants)
+        candidate = participants[idx]
+        if candidate == last_speaker and len(participants) > 1:
+            idx = (idx + 1) % len(participants)
+            candidate = participants[idx]
+        return candidate
+
+    async def _pick_speaker_via_llm(
+        self,
+        participants: list[str],
+        chat_history: list[dict[str, str]],
+        round_idx: int,
+        last_speaker: str | None,
+    ) -> str | None:
+        """通过 LLM 选择下一个 speaker. 无 LLM 或失败时返回 None."""
+        try:
+            from agentportcore.engine.application.deps import llm_client
+        except Exception:
+            self._logger.debug("no llm_client in deps, skip llm speaker pick")
+            return None
+
+        prompt_lines = [
+            "You are the GroupChat orchestrator. Pick the NEXT agent who should speak.",
+            f"Round: {round_idx}",
+            f"Available participants: {', '.join(participants)}",
+            f"Last speaker: {last_speaker or '(none)'}",
+            "",
+            "Recent chat:",
+        ]
+        for msg in chat_history[-6:]:
+            speaker = msg.get("speaker", "?")
+            content = str(msg.get("content", ""))[:200]
+            prompt_lines.append(f"  [{speaker}] r{msg.get('round', '?')}: {content}")
+        prompt_lines.append("")
+        prompt_lines.append("Respond with ONLY the agent slug you pick, no other text.")
+
+        prompt = chr(10).join(prompt_lines)
+
+        try:
+            import asyncio
+            result = await asyncio.wait_for(
+                llm_client.ainvoke(prompt),
+                timeout=15.0,
+            )
+            if hasattr(result, "content"):
+                text = result.content.strip()
+            else:
+                text = str(result).strip()
+            text = text.split()[0].strip(".,()[]{}")
+            return text if text in participants else None
+        except Exception as exc:
+            self._logger.debug(f"llm speaker pick failed: {exc}")
+            return None
