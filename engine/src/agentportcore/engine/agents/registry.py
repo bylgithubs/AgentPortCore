@@ -79,6 +79,7 @@ class AgentRegistry(AgentRegistryPort):
             "is_subagent_capable": getattr(instance, "is_subagent_capable", True),
             "supported_plan_levels": list(getattr(instance, "supported_plan_levels", ("direct",))),
             "can_orchestrate": getattr(instance, "can_orchestrate", False),
+            "exposes_as_tool": getattr(instance, "exposes_as_tool", False),
             "enabled": enabled,
             "registered_at": time.time(),
         }
@@ -171,6 +172,7 @@ class AgentRegistry(AgentRegistryPort):
         sub_capable = getattr(instance, "is_subagent_capable", max_depth > 0)
         plan_levels = tuple(getattr(instance, "supported_plan_levels", ("direct",)))
         orchestrate = getattr(instance, "can_orchestrate", False)
+        as_tool = getattr(instance, "exposes_as_tool", False)
 
         if existing is None:
             self._manifests[aid] = AgentManifest(
@@ -184,6 +186,7 @@ class AgentRegistry(AgentRegistryPort):
                 is_subagent_capable=sub_capable,
                 supported_plan_levels=plan_levels,
                 can_orchestrate=orchestrate,
+                exposes_as_tool=as_tool,
                 is_active=self._enabled.get(aid, True),
             )
         else:
@@ -196,6 +199,7 @@ class AgentRegistry(AgentRegistryPort):
             existing.is_subagent_capable = sub_capable
             existing.supported_plan_levels = plan_levels
             existing.can_orchestrate = orchestrate
+            existing.exposes_as_tool = as_tool
             existing.is_active = self._enabled.get(aid, True)
 
     # --- async AgentRegistryPort 接口 ---

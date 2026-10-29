@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { engineApi, type RunResponse } from '@agentportcore/shared-lib'
+import { engineApi, type RunResponse, type RunSummary } from '@agentportcore/shared-lib'
 
 const agentSlug = ref('data-analyst')
 const uid = ref('product-b-user')
@@ -22,8 +22,13 @@ onMounted(async () => {
     engineOk.value = false
   }
   try {
-    const runs = await engineApi.listRuns(threadId.value, 20)
-    runHistory.value = runs
+    const initRuns = await engineApi.listRuns(threadId.value, 20)
+    runHistory.value = initRuns.runs.map((r: RunSummary) => ({
+      id: r.id,
+      agent_slug: r.agent_slug,
+      status: r.status,
+      created_at: r.created_at,
+    }))
   } catch {}
 })
 
@@ -76,8 +81,13 @@ async function analyze() {
       analysis.value = `❌ 分析失败: ${run.error_message || 'unknown error'}`
     }
 
-    const runs = await engineApi.listRuns(threadId.value, 20)
-    runHistory.value = runs
+    const listResp = await engineApi.listRuns(threadId.value, 20)
+    runHistory.value = listResp.runs.map((r: RunSummary) => ({
+      id: r.id,
+      agent_slug: r.agent_slug,
+      status: r.status,
+      created_at: r.created_at,
+    }))
   } catch (e: any) {
     analysis.value = `❌ 请求失败: ${e?.message || e}`
   } finally {

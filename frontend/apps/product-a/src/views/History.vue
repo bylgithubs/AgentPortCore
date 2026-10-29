@@ -12,7 +12,8 @@ const loading = ref(false)
 async function loadRuns() {
   loading.value = true
   try {
-    runs.value = await engineApi.listRuns(threadId.value, 50)
+    const resp = await engineApi.listRuns(threadId.value, 50)
+    runs.value = resp.runs
   } catch (e: any) {
     console.error(e?.message)
   } finally {

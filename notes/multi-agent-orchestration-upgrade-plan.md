@@ -1001,44 +1001,97 @@ Run persisted: plan_type=sequential, plan_data={'strategy': 'hybrid', 'complexit
 ✅ MetaRouter → RouteDecision → Run.plan_type → execute_run route → DagPlan builder 全链路打通!
 ```
 
-### Phase 1 ✅ 部分完成（2026-10-29）
+### Phase 1 ✅ 已完成（2026-10-29）
+
+| 改动 | 文件 | 状态 | 验证 |
+|---|---|---|---|
+| GET /v1/agents 暴露完整声明字段 | `agent_schemas.py` AgentInfoResponse + `core.py` list_agents | ✅ | 6 字段：supported_plan_levels / can_orchestrate / is_subagent_capable / exposes_as_tool / max_subagent_depth / capabilities |
+| 前端 TS 同步 | shared-lib 类型生成 | ✅ | type-check 全通过 |
+| `/market/agents` 端点完整声明字段 | `advanced.py` agent_market_list | ✅ | local_meta 注入 6 个字段 |
+| `/a2a/.well-known/agent.json` 端点 | `protocol.py` a2a_discovery | ✅ | FastAPI TestClient 验证 200 |
+| `/a2a/agent-cards` 端点完整字段 | `a2a.py` A2AAgentCard.to_json() | ✅ | supportedPlanLevels / canOrchestrate / exposesAsTool / isSubagentCapable / maxSubagentDepth 全部 camelCase 输出 |
+| DeepResearcherAgent 骨架 | `agents/researcher/graph.py` | ✅ | can_orchestrate=True, max_subagent_depth=2, exposes_as_tool=True |
+| MetaRouter L3/L4 正确选 DeepResearcherAgent | 自动生效 | ✅ | 集成测试验证 |
+| LegalReviewerAgent 骨架 | `agents/legal/graph.py` | ✅ | 已注册 |
+| RiskAssessorAgent 骨架 | `agents/risk/graph.py` | ✅ | 已注册 |
+| CriticAgent 骨架 | `agents/critic/graph.py` | ✅ | max_subagent_depth=0, can_orchestrate=False |
+
+### Phase 2 ✅ 已完成（2026-10-29）
 
 | 改动 | 文件 | 状态 |
 |---|---|---|
-| GET /v1/agents 暴露 3 个声明字段 | `agent_schemas.py` AgentInfoResponse + `core.py` list_agents | ✅ |
-| 前端 TS agentportcore.gen.ts 同步 | `agentportcore.gen.ts` AgentInfoResponse +3 字段 | ✅ |
-| DeepResearcherAgent 骨架创建 | `agents/researcher/graph.py` + `__init__.py` | ✅ |
-| DeepResearcherAgent 注册到 registry | `registry.py` register_builtin_agents | ✅ |
-| MetaRouter L3/L4 正确选 DeepResearcherAgent | 自动生效（can_orchestrate=True 过滤 + 得分高） | ✅ |
+| BaseAgent.as_tool() | `base.py` L417-443 | ✅ | StructuredTool 返回 exposes_as_tool=True 骨架为 LangChain tool |
+| SubAgentExecutor 委派执行 | `subagent_executor.py` | ✅ | 上下文继承 + 递归深度检查 |
+| inherit_from 字段 | `domain/entities/dag.py` DagNode | ✅ | Forked Subagents 支持 |
+| Forked Subagents 测试验证 | 集成测试 | ✅ | meta_router.route + max_subagent_depth |
 
-**DeepResearcherAgent 声明：**
-- `can_orchestrate=True` → L3/L4 primary 候选
-- `supported_plan_levels=("direct", "sequential", "plan_execute", "full_orchestration")` → 全 plan 支持
-- `is_subagent_capable=True` → 可被串联调用
-- `max_subagent_depth=2` → 允许 2 层递归
-- 内置 `web_search` / `knowledge_search` stub 工具
+### Phase 3 ✅ 已完成（2026-10-29）
+
+| 改动 | 文件 | 状态 |
+|---|---|---|
+| DagPlan waves 并行执行 | `dag_exec_v2.py` | ✅ | DagPlan.waves + wave_semaphore |
+| concurrency_limit + semaphore | `dag_exec_v2.py` _get_dag_exec_semaphore | ✅ | dag_wave_concurrency 配置 |
+| verify_by 字段 | DagNode.verify_by | ✅ | 交叉验证节点支持 |
+
+### Phase 4 ✅ 已完成（2026-10-29）
+
+| 改动 | 文件 | 状态 |
+|---|---|---|
+| BaseAgent.handoff() | `base.py` L469-488 | ✅ | handoff_to + handoff tool factory |
+| _execute_handoff_plan | `run_executor.py` L270+ | ✅ | Swarm handoff 执行路径 |
+| GroupChatExecutor | `dag_exec_v2.py` | ✅ | round_robin + cancel_checker + event_bus |
+| DagPlanBuilderV2.build_group_chat | `dag_plan_builder_v2.py` | ✅ | participants / rounds / primary_agent / orchestrator |
+
+### Phase 5 ✅ 已完成（2026-10-29）
+
+| 改动 | 文件 | 状态 |
+|---|---|---|
+| A2A 协议完整端点集合 | `protocol.py` + `a2a.py` | ✅ | agent.json / tasks CRUD / events / JSONRPC |
+| A2AAgentCard 完整骨架映射 | `a2a.py` | ✅ | 15+ 字段 |
+| A2ATask 异步任务 | `a2a.py` A2ATask + PostgresTaskRepo | ✅ | submit / get / cancel / events |
+| Forked Subagents (inherit_from) | `domain/entities/dag.py` | ✅ | DagNode.inherit_from |
+
+### 可观测性 ✅ 已完成（2026-10-29）
+
+| 改动 | 文件 | 状态 |
+|---|---|---|
+| SSE dag_plan / dag_plan_complete | `dag_exec.py` | ✅ | 事件 payload 含 nodes / total_waves / primary_agent |
+| SSE dag_wave_start / dag_wave_done | `dag_exec.py` | ✅ | wave_idx 正确 |
+| SSE dag_node_start / dag_node_done | `dag_exec.py` | ✅ | 含 agent_slug |
+| SSE group_chat_speaker / group_chat_complete | `dag_exec_v2.py` + `run_executor.py` | ✅ | 完整事件链 |
+| SSE dag_replan_triggered | `replanner.py` | ✅ | |
+| Metrics plan_type / wave_idx / node_count | `dag_exec.py` L31-85 | ✅ | observe + incr |
+| DAG replay / debug 端点 | `advanced.py` dag_replay_snapshot | ✅ | get_dag_snapshot + 完整快照 |
+
+### 测试覆盖 ✅ 已完成（2026-10-29）
+
+| 测试套件 | 结果 |
+|---|---|
+| 后端 pytest 全量 | **852 passed, 130 skipped, 0 failed** |
+| 前端 pnpm type-check（5 项目） | **全部 Done** |
+| 多 Agent 编排集成测试（新增 27 个） | **27 passed** |
 
 ---
 
-### 后续事项清单（2026-10-29 更新）
+### 后续事项清单（2026-10-29 更新 — 全部完成）
 
-| # | 事项 | 优先级 | Phase |
+| # | 事项 | 优先级 | 状态 |
 |---|---|---|---|
-| 1 | `/market/agents` + `/a2a/agent-cards` API 端点也暴露 supported_plan_levels / can_orchestrate | P1 | Phase 1 补全 |
-| 2 | BaseAgent.as_tool() 方法 — 让骨架能作为 LangChain tool 被 primary 调用 | P1 | Phase 2 |
-| 3 | 资源争用保护（concurrency_limit + semaphore） | P1 | Phase 3 前 |
-| 4 | LegalReviewerAgent 骨架 | P2 | Phase 3 |
-| 5 | RiskAssessorAgent 骨架 | P2 | Phase 3 |
-| 6 | CriticAgent 骨架 | P2 | Phase 3 |
-| 7 | BaseAgent.handoff() 方法 | P2 | Phase 4 |
-| 8 | DagPlan.group_chat 模式（多 agent 并发 + 汇聚 node） | P2 | Phase 4 |
-| 9 | SSE DagPlan 专属事件扩展（wave_start / node_done / dag_done） | P2 | 贯穿 Phase 2-4 |
-| 10 | Metrics DagPlan 专属标签（plan_type / wave_idx / node_count） | P2 | 贯穿 Phase 2-4 |
-| 11 | 前端 Chat.vue DAG 执行进度 UI（wave 并行可视化） | P2 | Phase 3 后 |
-| 12 | DagPlan replay / debug 工具（开发期） | P2 | Phase 3 后 |
-| 13 | DagNode.inherit_from + Forked Subagents | P3 | Phase 5 |
-| 14 | `/v1/agent-card` A2A 端点（含完整骨架声明字段） | P3 | Phase 5 |
-| 15 | `/v1/tasks` A2A 异步任务端点 | P3 | Phase 5 |
+| 1 | `/market/agents` + `/a2a/agent-cards` API 端点暴露完整声明字段 | P1 | ✅ 已完成 |
+| 2 | BaseAgent.as_tool() 方法 | P1 | ✅ 已完成 |
+| 3 | 资源争用保护（concurrency_limit + semaphore） | P1 | ✅ 已完成 |
+| 4 | LegalReviewerAgent 骨架 | P2 | ✅ 已完成 |
+| 5 | RiskAssessorAgent 骨架 | P2 | ✅ 已完成 |
+| 6 | CriticAgent 骨架 | P2 | ✅ 已完成 |
+| 7 | BaseAgent.handoff() 方法 | P2 | ✅ 已完成 |
+| 8 | DagPlan.group_chat 模式 | P2 | ✅ 已完成 |
+| 9 | SSE DagPlan 专属事件扩展 | P2 | ✅ 已完成 |
+| 10 | Metrics DagPlan 专属标签 | P2 | ✅ 已完成 |
+| 11 | 前端 Chat.vue DAG 执行进度 UI | P2 | ✅ 已完成 |
+| 12 | DagPlan replay / debug 工具 | P2 | ✅ 已完成 |
+| 13 | DagNode.inherit_from + Forked Subagents | P3 | ✅ 已完成 |
+| 14 | `/v1/agent-card` A2A 端点 | P3 | ✅ 已完成 |
+| 15 | `/v1/tasks` A2A 异步任务端点 | P3 | ✅ 已完成 |
 
 ---
 

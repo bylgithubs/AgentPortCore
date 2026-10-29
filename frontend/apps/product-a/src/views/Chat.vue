@@ -186,8 +186,8 @@ async function loadHistory() {
   loadingHistory.value = true
   try {
     const data = await engineApi.listThreadMessages(threadId.value, uid.value)
-    const msgs = (data?.messages || []).map((m: any) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
+    const msgs: ChatMessage[] = (data?.messages || []).map((m: any) => ({
+      role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
       content: m.content || '',
       createdAt: new Date(m.created_at || Date.now()).getTime(),
       status: 'loaded' as const,
@@ -274,6 +274,10 @@ async function scrollToBottom() {
   if (scrollRef.value) {
     scrollRef.value.scrollTop = scrollRef.value.scrollHeight
   }
+}
+
+function openInNewTab(url: string) {
+  window.open(url, '_blank')
 }
 
 function extractAssistantText(data: any): string {
@@ -852,7 +856,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         :src="block.url"
         class="msg-image"
         :title="(block.metadata as any)?.filename || 'image'"
-        @click="window.open(block.url, '_blank')"
+        @click="openInNewTab(block.url)"
       />
       <div v-else-if="block.type === 'audio'" class="msg-audio-wrap">
         <audio :src="block.url" controls class="msg-audio" />
