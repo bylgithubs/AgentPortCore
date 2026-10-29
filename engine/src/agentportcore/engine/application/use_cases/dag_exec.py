@@ -82,6 +82,14 @@ async def _execute_dag_waves(
                             "duration_ms": int(node_elapsed * 1000),
                         },
                     )
+                metrics.incr(
+                    "agentportcore_dag_node_completed",
+                    labels={
+                        "agent_slug": getattr(node, "agent_slug", "unknown"),
+                        "wave_index": str(_wave_of_node.get(node_id, 0)),
+                        "status": "completed",
+                    },
+                )
                 return output
             except Exception:
                 raise
@@ -395,12 +403,13 @@ async def _execute_dag_with_replan_inner(
 
         await event_bus.publish(
             run_id,
-            "dag_replan",
+            "dag_replan_triggered",
             {
                 "failed_node": last_failed_id,
                 "reason": replan_result.reason,
-                "new_nodes": len(replan_result.new_nodes),
-                "new_waves": len(replan_result.new_waves),
+                "new_nodes_count": len(replan_result.new_nodes),
+                "new_waves_count": len(replan_result.new_waves),
+                "attempt": replan_count + 1,
             },
         )
 

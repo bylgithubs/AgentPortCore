@@ -44,6 +44,7 @@ class LegalReviewerAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=LEGAL_PROMPT,
+            checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"LegalReviewerAgent graph built (tools={len(tools)})")
         return graph

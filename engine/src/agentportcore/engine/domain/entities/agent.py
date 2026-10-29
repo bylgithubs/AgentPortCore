@@ -100,6 +100,25 @@ class AgentManifest:
                 )
         if self.scope not in ("global", "tenant"):
             errors.append(f"scope must be 'global' or 'tenant', got '{self.scope}'")
+
+        if self.can_orchestrate:
+            if "plan_execute" not in self.supported_plan_levels:
+                errors.append(
+                    f"can_orchestrate=True but supported_plan_levels={self.supported_plan_levels} "
+                    f"must include 'plan_execute'"
+                )
+        if not self.can_orchestrate:
+            if "plan_execute" in self.supported_plan_levels:
+                errors.append(
+                    f"can_orchestrate=False but supported_plan_levels contains 'plan_execute' "
+                    f"— set can_orchestrate=True (plan_execute requires a planner-capable skeleton)"
+                )
+
+        if not self.is_subagent_capable and "sequential" in self.supported_plan_levels:
+            errors.append(
+                f"is_subagent_capable=False but supported_plan_levels contains 'sequential' "
+                f"— sequential plan requires subagent capability"
+            )
         return errors
 
     def validate_with_registry(self, agent_registry: Any | None = None) -> list[str]:

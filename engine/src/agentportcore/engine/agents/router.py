@@ -94,6 +94,12 @@ class MetaAgentRouterV2:
                 strategy="heuristic",
             )
 
+        if complexity in ("L3", "L4"):
+            for c in candidates:
+                if c.get("can_orchestrate") is True:
+                    c["_score"] = round(c.get("_score", 0.0) * 1.1, 4)
+            candidates.sort(key=lambda x: x.get("_score", 0.0), reverse=True)
+
         primary_candidates = self._filter_candidates_for_complexity(candidates, complexity, role="primary")
         sub_candidates = self._filter_candidates_for_complexity(candidates, complexity, role="sub")
 

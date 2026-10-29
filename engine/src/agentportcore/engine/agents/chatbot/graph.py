@@ -50,6 +50,7 @@ class ChatbotAgent(BaseAgent):
             tools=tools,
             prompt=ctx["system_prompt"],
             pre_model_hook=document_preprocess_hook,
+            checkpointer=self._get_checkpointer(),
         )
 
         logger.debug(

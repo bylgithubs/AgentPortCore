@@ -115,6 +115,20 @@ async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
         sp = getattr(i, "share_policy", None)
         scope_val = getattr(sp, "scope", None) if sp else None
         scope_str = scope_val.value if hasattr(scope_val, "value") else str(scope_val) if scope_val else "private"
+
+        manifest_meta: dict[str, Any] = {}
+        try:
+            from agentportcore.engine.agents.registry import agent_registry
+
+            manifest = getattr(agent_registry, "_manifests", {}).get(i.manifest_slug)
+            if manifest is not None:
+                manifest_meta["supported_plan_levels"] = list(getattr(manifest, "supported_plan_levels", ("direct",)))
+                manifest_meta["can_orchestrate"] = getattr(manifest, "can_orchestrate", False)
+                manifest_meta["is_subagent_capable"] = getattr(manifest, "is_subagent_capable", True)
+                manifest_meta["exposes_as_tool"] = getattr(manifest, "exposes_as_tool", False)
+        except Exception:
+            pass
+
         results.append(
             {
                 "instance_id": str(i.instance_id),
@@ -127,6 +141,7 @@ async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
                 "share_scope": scope_str,
                 "is_subagent": getattr(i, "is_subagent", False),
                 "manifest_name": i.manifest_slug,
+                **manifest_meta,
             }
         )
     return results

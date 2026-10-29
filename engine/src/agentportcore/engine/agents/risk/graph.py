@@ -44,6 +44,7 @@ class RiskAssessorAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=RISK_PROMPT,
+            checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"RiskAssessorAgent graph built (tools={len(tools)})")
         return graph

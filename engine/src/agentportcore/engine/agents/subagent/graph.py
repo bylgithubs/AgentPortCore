@@ -83,6 +83,7 @@ class SubAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=ctx.get("system_prompt", SUBAGENT_PROMPT),
+            checkpointer=self._get_checkpointer(),
         )
 
         logger.debug(

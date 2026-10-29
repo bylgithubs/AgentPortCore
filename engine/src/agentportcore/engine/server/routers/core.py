@@ -54,6 +54,8 @@ async def list_agents() -> list[AgentInfoResponse]:
                 supported_plan_levels=list(info.get("supported_plan_levels", ["direct"])),
                 can_orchestrate=info.get("can_orchestrate", False),
                 is_subagent_capable=info.get("is_subagent_capable", True),
+                exposes_as_tool=info.get("exposes_as_tool", False),
+                max_subagent_depth=int(info.get("max_subagent_depth", 0) or 0),
             )
         )
     return results

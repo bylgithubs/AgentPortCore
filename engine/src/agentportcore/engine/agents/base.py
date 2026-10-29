@@ -381,9 +381,19 @@ class BaseAgent:
     supported_plan_levels: tuple[str, ...] = ("direct",)
     can_orchestrate: bool = False
     exposes_as_tool: bool = False
+    enable_checkpoint: bool = True
 
     def __init__(self, **kwargs: Any) -> None:
         self._graph_cache: CompiledStateGraph | None = None
+
+    def _get_checkpointer(self) -> Any | None:
+        if not self.enable_checkpoint:
+            return None
+        try:
+            from langgraph.checkpoint.memory import MemorySaver
+            return MemorySaver()
+        except Exception:
+            return None
 
     @property
     def id(self) -> str:

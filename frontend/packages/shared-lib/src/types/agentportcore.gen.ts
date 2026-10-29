@@ -3583,6 +3583,16 @@ export interface components {
              * @default true
              */
             is_subagent_capable?: boolean;
+            /**
+             * Exposes As Tool
+             * @default false
+             */
+            exposes_as_tool?: boolean;
+            /**
+             * Max Subagent Depth
+             * @default 0
+             */
+            max_subagent_depth?: number;
         };
         /** AgentMatchRequest */
         AgentMatchRequest: {

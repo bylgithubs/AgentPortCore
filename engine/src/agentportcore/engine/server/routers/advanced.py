@@ -66,6 +66,8 @@ async def agent_market_list(capability: str | None = None):
                 "supported_plan_levels": list(info.get("supported_plan_levels", ["direct"])),
                 "can_orchestrate": info.get("can_orchestrate", False),
                 "is_subagent_capable": info.get("is_subagent_capable", True),
+                "exposes_as_tool": info.get("exposes_as_tool", False),
+                "max_subagent_depth": int(info.get("max_subagent_depth", 0) or 0),
             }
     except Exception:
         pass
@@ -85,6 +87,8 @@ async def agent_market_list(capability: str | None = None):
                         "supported_plan_levels": ["direct"],
                         "can_orchestrate": False,
                         "is_subagent_capable": True,
+                        "exposes_as_tool": False,
+                        "max_subagent_depth": 0,
                     }),
                 }
                 for a in agents
@@ -99,6 +103,23 @@ async def agent_market_detail(agent_id: str):
     agent = agent_market_repository.get(agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail=f"agent {agent_id} not found")
+
+    _local_meta: dict[str, Any] = {}
+    try:
+        from agentportcore.engine.agents.registry import agent_registry
+        for info in agent_registry.get_all():
+            if (info.get("id") or info.get("slug", "")) == (agent.slug or agent.agent_id):
+                _local_meta = {
+                    "supported_plan_levels": list(info.get("supported_plan_levels", ["direct"])),
+                    "can_orchestrate": info.get("can_orchestrate", False),
+                    "is_subagent_capable": info.get("is_subagent_capable", True),
+                    "exposes_as_tool": info.get("exposes_as_tool", False),
+                    "max_subagent_depth": int(info.get("max_subagent_depth", 0) or 0),
+                }
+                break
+    except Exception:
+        pass
+
     return JSONResponse(
         content={
             "agent_id": agent.agent_id,
@@ -114,6 +135,7 @@ async def agent_market_detail(agent_id: str):
             "success_rate": agent.success_rate,
             "avg_latency_ms": round(agent.avg_latency_ms, 1),
             "total_calls": agent.total_calls,
+            **_local_meta,
         }
     )
 

@@ -68,6 +68,7 @@ class DeepResearcherAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=RESEARCHER_PROMPT,
+            checkpointer=self._get_checkpointer(),
         )
 
         logger.debug(

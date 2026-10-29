@@ -44,6 +44,7 @@ class CriticAgent(BaseAgent):
             model=model,
             tools=tools,
             prompt=CRITIC_PROMPT,
+            checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"CriticAgent graph built (tools={len(tools)})")
         return graph

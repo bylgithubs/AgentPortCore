@@ -14,6 +14,8 @@ class AgentInfoResponse(BaseModel):
     supported_plan_levels: list[str] = Field(default_factory=lambda: ["direct"])
     can_orchestrate: bool = False
     is_subagent_capable: bool = True
+    exposes_as_tool: bool = False
+    max_subagent_depth: int = 0
 
 
 class AgentCapability(BaseModel):

@@ -3,6 +3,27 @@ import { ref, onMounted } from 'vue'
 import { engineApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance } from '@agentportcore/shared-lib'
 
+const planLevelLabels: Record<string, { label: string; type: string }> = {
+  direct: { label: '直跑', type: 'info' },
+  sequential: { label: '链式', type: '' },
+  plan_execute: { label: '规划执行', type: 'success' },
+  full_orchestration: { label: '全编排', type: 'warning' },
+  group_chat: { label: '群聊', type: 'danger' },
+  handoff: { label: 'handoff', type: 'primary' },
+}
+
+const planOrder = ['direct', 'sequential', 'plan_execute', 'full_orchestration', 'group_chat', 'handoff']
+
+function sortedPlanLevels(levels?: string[]): string[] {
+  if (!levels?.length) return ['direct']
+  return [...levels].sort((a, b) => planOrder.indexOf(a) - planOrder.indexOf(b))
+}
+
+function planTagStyle(level: string) {
+  const m = planLevelLabels[level] ?? { label: level, type: 'info' }
+  return { type: m.type, effect: 'plain' as const }
+}
+
 const instances = ref<AgentConfigInstance[]>([])
 const loading = ref(false)
 const tenantId = ref('default-tenant')
@@ -89,6 +110,27 @@ onMounted(loadInstances)
       <el-table :data="instances" v-loading="loading" style="width: 100%">
         <el-table-column prop="instance_id" label="实例 ID" width="220" show-overflow-tooltip />
         <el-table-column prop="manifest_slug" label="骨架 Slug" width="160" />
+        <el-table-column label="协作模式" width="280">
+          <template #default="{ row }">
+            <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <el-tag
+                v-for="level in sortedPlanLevels(row.supported_plan_levels)"
+                :key="level"
+                size="small"
+                :type="planTagStyle(level).type as any"
+                effect="plain"
+              >
+                {{ planLevelLabels[level]?.label ?? level }}
+              </el-tag>
+              <el-tag v-if="row.can_orchestrate" size="small" type="success" effect="dark" title="可作为编排骨架">
+                Orchestrator
+              </el-tag>
+              <el-tag v-if="row.exposes_as_tool" size="small" type="warning" effect="plain" title="可作为 Tool 被其他骨架调用">
+                AsTool
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="description" label="描述" show-overflow-tooltip />
         <el-table-column label="范围" width="140">
           <template #default="{ row }">
