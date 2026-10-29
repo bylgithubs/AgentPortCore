@@ -58,6 +58,8 @@ class A2AAgentCard:
     default_input_modes: list[str] = field(default_factory=lambda: ["text/plain"])
     default_output_modes: list[str] = field(default_factory=lambda: ["text/plain"])
     vendor: dict[str, Any] = field(default_factory=lambda: {"name": "AgentPortCore"})
+    supported_plan_levels: list[str] = field(default_factory=lambda: ["direct"])
+    can_orchestrate: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -81,6 +83,8 @@ class A2AAgentCard:
             "defaultInputModes": self.default_input_modes,
             "defaultOutputModes": self.default_output_modes,
             "vendor": self.vendor,
+            "supportedPlanLevels": self.supported_plan_levels,
+            "canOrchestrate": self.can_orchestrate,
         }
 
 
@@ -423,6 +427,8 @@ class A2AService:
                 name=agent_name,
                 description=info.get("description", ""),
                 endpoint=f"{base_endpoint}/a2a/agent/{agent_id}",
+                supported_plan_levels=list(info.get("supported_plan_levels", ["direct"])),
+                can_orchestrate=info.get("can_orchestrate", False),
                 skills=[
                     A2AAgentSkill(
                         id=agent_id,

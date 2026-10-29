@@ -28,6 +28,10 @@ class DagNode:
 
     verify_by: str | None = None
 
+    inherit_from: list[str] = field(default_factory=list)
+
+    fork_context: bool = False
+
     condition_expr: str | None = None
 
     priority: int = 50

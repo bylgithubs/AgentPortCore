@@ -3568,6 +3568,21 @@ export interface components {
              * @default []
              */
             capabilities: string[];
+            /**
+             * Supported Plan Levels
+             * @default ["direct"]
+             */
+            supported_plan_levels?: string[];
+            /**
+             * Can Orchestrate
+             * @default false
+             */
+            can_orchestrate?: boolean;
+            /**
+             * Is Subagent Capable
+             * @default true
+             */
+            is_subagent_capable?: boolean;
         };
         /** AgentMatchRequest */
         AgentMatchRequest: {

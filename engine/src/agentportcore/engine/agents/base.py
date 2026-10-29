@@ -378,6 +378,8 @@ class BaseAgent:
     context_schema_slug: str | None = None
     default_config: dict[str, Any] = {}
     max_subagent_depth: int = MAX_SUBAGENT_DEPTH_DEFAULT
+    supported_plan_levels: tuple[str, ...] = ("direct",)
+    can_orchestrate: bool = False
 
     def __init__(self, **kwargs: Any) -> None:
         self._graph_cache: CompiledStateGraph | None = None
@@ -395,7 +397,124 @@ class BaseAgent:
             "context_schema_slug": self.context_schema_slug,
             "default_config": self.default_config,
             "max_subagent_depth": self.max_subagent_depth,
+            "supported_plan_levels": self.supported_plan_levels,
+            "can_orchestrate": self.can_orchestrate,
+            "is_subagent_capable": self.is_subagent_capable,
         }
+
+    def as_tool(self, *, context: dict[str, Any] | None = None) -> Any:
+        """将骨架封装为 LangChain tool, 供 primary 骨架的 LangGraph 调用.
+
+        返回一个 @tool 装饰的异步函数, 内部通过 SubagentExecutor
+        委派执行目标骨架的 LangGraph.
+
+        只有 is_subagent_capable=True 的骨架应该被 as_tool 调用.
+        """
+        if not self.is_subagent_capable:
+            logger.warning(
+                f"as_tool() called on non-subagent-capable skeleton: {self.id}"
+            )
+
+        from langchain_core.tools import tool
+
+        _skel_id = self.id
+        _skel_name = self.name
+        _skel_desc = self.description
+        _ctx = context or {}
+
+        @tool
+        async def invoke_subagent(task: str) -> str:
+            """调用子智能体 {_skel_name} — {_skel_desc}
+
+            Args:
+                task: 要委派给 {_skel_name} 的具体子任务描述
+            """
+            try:
+                from agentportcore.engine.domain.dynamic.services.subagent_executor import execute_subagent_task
+
+                result = await execute_subagent_task(
+                    agent_slug=_skel_id,
+                    task=task,
+                    context=_ctx,
+                )
+                return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+            except Exception as exc:
+                logger.error(f"as_tool subagent invoke failed [{_skel_id}]: {exc}")
+                return f"[subagent {_skel_id} error] {exc}"
+
+        invoke_subagent.name = f"invoke_{self.id.lower()}"
+        invoke_subagent.description = (
+            f"调用子智能体 {self.name} — {self.description}. "
+            f"适用于: {', '.join(self.capabilities[:3])}."
+        )
+        return invoke_subagent
+
+    def handoff_to(self, target_agent_id: str, *, description: str | None = None) -> Any:
+        """为 LangGraph 骨架创建 handoff tool, 实现 node-to-node 任务转交.
+
+        区别于 as_tool()：handoff 在骨架 LangGraph 内部流转上下文和对话历史,
+        as_tool() 是 primary 骨架委派执行 subagent 骨架的 LangGraph.
+
+        Args:
+            target_agent_id: 目标骨架 id (需在 agent_registry 中注册)
+            description: handoff 触发条件描述 (给 LLM 看的 doc)
+
+        Returns:
+            LangChain StructuredTool, 可直接加入 LangGraph 的 tools 列表
+        """
+        from langchain_core.tools import tool as lc_tool
+
+        _target = target_agent_id
+        _desc = description or f"当当前 Agent 无法处理请求时, handoff 到 {target_agent_id}"
+
+        @lc_tool
+        def handoff(reason: str = "") -> str:
+            """Handoff 当前对话到另一个专业 Agent — 返回 handoff payload."""
+            try:
+                from agentportcore.engine.agents.registry import agent_registry
+
+                info = agent_registry.get(_target)
+                target_name = info.get("name", _target) if info else _target
+            except Exception:
+                target_name = _target
+
+            payload = json.dumps(
+                {"type": "handoff", "target_agent": _target, "reason": reason},
+                ensure_ascii=False,
+            )
+            logger.info(f"[handoff] {self.id} → {_target} ({target_name}): {reason[:80]}")
+            return payload
+
+        handoff.__name__ = f"handoff_to_{target_agent_id.lower()}"
+        handoff.__doc__ = _desc
+        return handoff
+
+    def build_handoff_tools(
+        self,
+        targets: list[str] | None = None,
+    ) -> list[Any]:
+        """批量构建 handoff tools. 默认 target 为 agent_registry 中所有 is_subagent_capable 骨架.
+
+        Args:
+            targets: 指定目标骨架 id 列表, None 则自动从 registry 收集
+
+        Returns:
+            handoff tool 列表
+        """
+        if targets is None:
+            try:
+                from agentportcore.engine.agents.registry import agent_registry
+
+                targets = [
+                    a["id"]
+                    for a in agent_registry.get_all()
+                    if a.get("is_subagent_capable")
+                    and a["id"] != self.id
+                ]
+            except Exception:
+                targets = []
+
+        return [self.handoff_to(t) for t in targets]
 
     async def build_middlewares(
         self,

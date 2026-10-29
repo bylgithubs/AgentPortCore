@@ -78,6 +78,9 @@ class AgentManifest:
     max_subagent_depth: int = 1
     referenced_subagents: list[str] = field(default_factory=list)
 
+    supported_plan_levels: tuple[str, ...] = ("direct",)
+    can_orchestrate: bool = False
+
     default_middlewares: list[str] = field(default_factory=list)
 
     scope: Literal["global", "tenant"] = "global"
@@ -89,11 +92,6 @@ class AgentManifest:
             errors.append("slug is required")
         if self.max_subagent_depth < 0:
             errors.append("max_subagent_depth must be >= 0")
-        if self.max_subagent_depth == 0 and self.is_subagent_capable:
-            errors.append(
-                "max_subagent_depth=0 but is_subagent_capable=True — "
-                "set is_subagent_capable=False to prevent any recursion"
-            )
         for sub in self.referenced_subagents:
             if self.max_subagent_depth < 1:
                 errors.append(

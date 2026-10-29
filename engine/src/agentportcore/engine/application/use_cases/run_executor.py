@@ -273,17 +273,6 @@ async def _execute_dag_plan(
             dag_span.set_attribute("cancelled_before_exec", True)
             return ""
 
-        await event_bus.publish(
-            run_id,
-            "dag_plan",
-            {
-                "plan_type": plan_type,
-                "nodes": [{"node_id": n.node_id, "agent_slug": n.agent_slug} for n in dag_plan.nodes],
-                "waves": dag_plan.waves,
-                "verify": dag_plan.verify_node is not None,
-            },
-        )
-
         for n in dag_plan.nodes:
             await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
 

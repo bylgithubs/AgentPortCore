@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     max_subagent_depth: int = Field(default=3)
     max_concurrent_runs_per_user: int = Field(default=8)
     max_tokens_per_run: int = Field(default=200_000)
+    dag_wave_concurrency: int = Field(default=4)
 
     # ── Tenant ─────────────────────────────────────────────────────────
     tenant_mode: Literal["single", "multi"] = Field(default="single")
@@ -177,7 +178,7 @@ class Settings(BaseSettings):
 
     # ── Observability: Metrics ─────────────────────────────────────────
     metrics_enabled: bool = Field(default=True)
-    metrics_prometheus_export: bool = Field(default=False)
+    metrics_prometheus_export: bool = Field(default=True)
 
     # ── Observability: LangSmith / Langfuse ────────────────────────────
     langsmith_enabled: bool = Field(default=False)

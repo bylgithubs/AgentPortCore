@@ -51,6 +51,9 @@ async def list_agents() -> list[AgentInfoResponse]:
                 name=info.get("name", ""),
                 description=info.get("description", ""),
                 capabilities=info.get("capabilities", []),
+                supported_plan_levels=list(info.get("supported_plan_levels", ["direct"])),
+                can_orchestrate=info.get("can_orchestrate", False),
+                is_subagent_capable=info.get("is_subagent_capable", True),
             )
         )
     return results
@@ -294,6 +297,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
     agent_slug_for_service = req.agent_slug
     via = "slug_override"
+    decision: object | None = None
 
     if req.instance_id is None and not req.agent_slug:
         agent_list = agent_registry.get_all()
@@ -314,6 +318,24 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
     elif req.instance_id is not None:
         via = "instance"
 
+    merged_plan_type = req.plan_type
+    merged_plan_data = dict(req.plan_data) if req.plan_data else {}
+
+    if decision is not None and not req.plan_type:
+        merged_plan_type = decision.plan
+        merged_plan_data = {
+            "complexity_level": decision.complexity_level,
+            "sub_agents": decision.sub_agents,
+            "need_verify": decision.need_verify,
+            "confidence": decision.confidence,
+            "strategy": decision.strategy,
+        }
+        logger.info(
+            f"[create_run] meta_router decision injected: "
+            f"plan={merged_plan_type}, complexity={decision.complexity_level}, "
+            f"sub_agents={decision.sub_agents}, need_verify={decision.need_verify}"
+        )
+
     result = await run_service.create_chat_run(
         uid=req.uid,
         agent_slug=agent_slug_for_service,
@@ -323,8 +345,8 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         thread_id=req.thread_id,
         project_id=req.project_id,
         agent_context=req.agent_context,
-        plan_type=req.plan_type,
-        plan_data=req.plan_data,
+        plan_type=merged_plan_type,
+        plan_data=merged_plan_data,
     )
     metrics.incr("runs_created", labels={"agent": agent_slug_for_service, "via": via})
     return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created)

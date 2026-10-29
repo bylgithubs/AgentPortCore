@@ -94,7 +94,19 @@ class MetaAgentRouterV2:
                 strategy="heuristic",
             )
 
-        primary = candidates[0]
+        primary_candidates = self._filter_candidates_for_complexity(candidates, complexity, role="primary")
+        sub_candidates = self._filter_candidates_for_complexity(candidates, complexity, role="sub")
+
+        if not primary_candidates:
+            logger.warning(f"no suitable primary agent for complexity={complexity}, falling back to ChatbotAgent")
+            return RouteDecision(
+                primary_agent="ChatbotAgent",
+                plan="direct",
+                complexity_level=complexity,
+                strategy=strategy,
+            )
+
+        primary = primary_candidates[0]
         primary_id = primary.get("id") or primary.get("name", "ChatbotAgent")
         confidence = primary.get("_score", 0.5)
 
@@ -107,7 +119,8 @@ class MetaAgentRouterV2:
                 strategy=strategy,
             )
         elif complexity == "L2":
-            sub = candidates[1].get("id") if len(candidates) > 1 else None
+            sub_pool = sub_candidates if sub_candidates else candidates[1:]
+            sub = (sub_pool[0].get("id") or sub_pool[0].get("name")) if sub_pool else None
             return RouteDecision(
                 primary_agent=primary_id,
                 plan="sequential",
@@ -125,14 +138,68 @@ class MetaAgentRouterV2:
                 strategy=strategy,
             )
         else:
+            sub_pool = sub_candidates if sub_candidates else candidates[1:]
+            sub_ids = []
+            for c in sub_pool[:3]:
+                sid = c.get("id") or c.get("name")
+                if sid and sid != primary_id:
+                    sub_ids.append(sid)
             return RouteDecision(
                 primary_agent=primary_id,
                 plan="full_orchestration",
                 complexity_level=complexity,
+                sub_agents=sub_ids if sub_ids else None,
                 need_verify=True,
                 confidence=confidence,
                 strategy=strategy,
             )
+
+    @staticmethod
+    def _filter_candidates_for_complexity(
+        candidates: list[dict[str, Any]],
+        complexity: str,
+        *,
+        role: str = "primary",
+    ) -> list[dict[str, Any]]:
+        if complexity == "L1":
+            return candidates
+
+        if role == "primary":
+            if complexity in ("L3", "L4"):
+                plan_required = "plan_execute"
+                filtered = [
+                    c for c in candidates
+                    if c.get("can_orchestrate") is True
+                    and plan_required in c.get("supported_plan_levels", ("direct",))
+                ]
+                if filtered:
+                    return filtered
+                logger.warning(
+                    f"[router] no can_orchestrate=True agent for complexity={complexity}, "
+                    f"falling back to top candidate with supported_plan_levels containing direct"
+                )
+                fallback = [
+                    c for c in candidates
+                    if "direct" in c.get("supported_plan_levels", ("direct",))
+                ]
+                return fallback or candidates
+            return candidates
+
+        if role == "sub":
+            if complexity in ("L2", "L4"):
+                filtered = [
+                    c for c in candidates
+                    if c.get("is_subagent_capable", True) is True
+                ]
+                if filtered:
+                    return filtered
+                logger.warning(
+                    f"[router] no is_subagent_capable=True agent for complexity={complexity}"
+                )
+                return []
+            return candidates
+
+        return candidates
 
     def _estimate_complexity_v2(self, query: str) -> str:
         keywords_l4 = [
@@ -141,14 +208,51 @@ class MetaAgentRouterV2:
             "分布式",
             "微服务",
             "多agent",
+            "多智能体",
             "编排",
             "orchestration",
             "全流程",
             "pipeline",
             "架构设计",
+            "并行",
+            "完整项目",
+            "完整方案",
+            "规划+",
+            "全链路",
         ]
-        keywords_l3 = ["分析", "调研", "方案", "框架", "优化", "重构", "review", "评估", "对比分析", "方案设计"]
-        keywords_l2 = ["写", "生成", "总结", "翻译", "对比", "推荐", "帮我做", "整理", "列出"]
+        keywords_l3 = [
+            "分析",
+            "调研",
+            "方案",
+            "框架",
+            "优化",
+            "重构",
+            "review",
+            "评估",
+            "对比分析",
+            "方案设计",
+            "项目",
+            "规划",
+            "先规划",
+            "先分析",
+            "再实现",
+            "再并行",
+            "综合",
+            "步骤",
+        ]
+        keywords_l2 = [
+            "写",
+            "生成",
+            "总结",
+            "翻译",
+            "对比",
+            "推荐",
+            "帮我做",
+            "整理",
+            "列出",
+            "先查",
+            "然后",
+        ]
 
         query_lower = query.lower()
         l4_score = sum(1 for k in keywords_l4 if k in query_lower)

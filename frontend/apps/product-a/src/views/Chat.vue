@@ -13,12 +13,34 @@ interface CreateRunResponse {
 
 type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
+interface DagNodeProgress {
+  id: string
+  agent_slug: string
+  label: string
+  wave_idx: number
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  duration_ms?: number
+  error?: string
+}
+
+interface DagPlanProgress {
+  plan_status: 'planning' | 'executing' | 'completed' | 'failed'
+  primary_agent?: string
+  waves: DagNodeProgress[][]
+  total_nodes: number
+  completed_nodes: number
+  replan_count?: number
+  replan_reason?: string
+}
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   content_blocks?: Array<{ type: string; url: string; mime_type?: string; metadata?: Record<string, unknown> }>
   runId?: string
   status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed' | 'loaded'
+  dagPlan?: DagPlanProgress
   error?: string
   createdAt: number
 }
@@ -236,8 +258,97 @@ function extractAssistantText(data: any): string {
   return ''
 }
 
-function startSSE(runId: string, onDelta: (chunk: string) => void, onDone: () => void, onFullReplace?: (full: string) => void) {
+function buildEmptyDagPlan(): DagPlanProgress {
+  return { plan_status: 'planning', waves: [], total_nodes: 0, completed_nodes: 0 }
+}
+
+function ensureWave(plan: DagPlanProgress, waveIdx: number): DagNodeProgress[] {
+  while (plan.waves.length <= waveIdx) plan.waves.push([])
+  return plan.waves[waveIdx]
+}
+
+function handleDagEvent(plan: DagPlanProgress, eventName: string, data: any): DagPlanProgress {
+  if (eventName === 'dag_plan') {
+    plan.plan_status = 'executing'
+    plan.primary_agent = data?.primary_agent
+    const rawNodes: any[] = data?.nodes || []
+    const waveGroups = new Map<number, DagNodeProgress[]>()
+    for (const n of rawNodes) {
+      const wave = n.wave ?? 0
+      if (!waveGroups.has(wave)) waveGroups.set(wave, [])
+      waveGroups.get(wave)!.push({
+        id: n.id,
+        agent_slug: n.agent_slug,
+        label: n.label || n.id,
+        wave_idx: wave,
+        status: 'pending',
+      })
+    }
+    plan.waves = Array.from(waveGroups.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, nodes]) => nodes)
+    plan.total_nodes = rawNodes.length
+    plan.completed_nodes = 0
+  } else if (eventName === 'dag_wave_start') {
+    plan.plan_status = 'executing'
+    const waveIdx = data?.wave_idx ?? 0
+    const wave = ensureWave(plan, waveIdx)
+    for (const n of wave) if (n.status === 'pending') n.status = 'running'
+  } else if (eventName === 'dag_node_start') {
+    const waveIdx = data?.wave_idx ?? 0
+    const wave = ensureWave(plan, waveIdx)
+    const node = wave.find(n => n.id === data?.node_id)
+    if (node) node.status = 'running'
+  } else if (eventName === 'dag_node_completed') {
+    const waveIdx = data?.wave_idx ?? 0
+    const wave = ensureWave(plan, waveIdx)
+    const node = wave.find(n => n.id === data?.node_id)
+    if (node) {
+      node.status = data?.error ? 'failed' : 'completed'
+      node.duration_ms = data?.duration_ms
+    }
+    plan.completed_nodes = plan.waves.flat().filter(n => n.status === 'completed' || n.status === 'failed').length
+  } else if (eventName === 'dag_node_failed') {
+    for (const wave of plan.waves) {
+      const node = wave.find(n => n.id === data?.node_id)
+      if (node) {
+        node.status = 'failed'
+        node.error = data?.error?.toString()?.slice(0, 100)
+        break
+      }
+    }
+    plan.completed_nodes = plan.waves.flat().filter(n => n.status === 'completed' || n.status === 'failed').length
+  } else if (eventName === 'dag_replan') {
+    const failedId = data?.failed_node
+    if (failedId) {
+      for (const wave of plan.waves) {
+        const idx = wave.findIndex(n => n.id === failedId)
+        if (idx >= 0) { wave.splice(idx, 1); break }
+      }
+    }
+    plan.replan_count = (plan.replan_count ?? 0) + 1
+    plan.replan_reason = data?.reason
+    const remaining = plan.waves.flat()
+    plan.waves = remaining.length ? [remaining] : []
+  } else if (eventName === 'dag_completed') {
+    plan.plan_status = data?.success === false ? 'failed' : 'completed'
+    for (const n of plan.waves.flat()) {
+      if (n.status === 'running') n.status = data?.success === false ? 'failed' : 'completed'
+    }
+    plan.completed_nodes = plan.waves.flat().filter(n => n.status === 'completed' || n.status === 'failed').length
+  }
+  return plan
+}
+
+function startSSE(
+  runId: string,
+  onDelta: (chunk: string) => void,
+  onDone: () => void,
+  onFullReplace?: (full: string) => void,
+  onDagPlan?: (plan: DagPlanProgress) => void,
+) {
   let fullReceived = false
+  const dagPlan = buildEmptyDagPlan()
   try {
     return engineApi.streamRun(
       runId,
@@ -245,6 +356,11 @@ function startSSE(runId: string, onDelta: (chunk: string) => void, onDone: () =>
         if (!eventName) return
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
         if (terminalEvents.includes(eventName)) { onDone(); return }
+        if (eventName.startsWith('dag_')) {
+          handleDagEvent(dagPlan, eventName, data)
+          if (onDagPlan) onDagPlan({ ...dagPlan, waves: dagPlan.waves.map(w => [...w]) })
+          return
+        }
         if (eventName === 'assistant_message') {
           const full = extractAssistantText(data)
           if (full) {
@@ -509,6 +625,9 @@ async function sendMessage() {
         messages.value[pendingIdx].content = full
         scrollToBottom()
       },
+      (dagPlan) => {
+        messages.value[pendingIdx].dagPlan = dagPlan
+      },
     )
     if (streamCloser) closeStream = streamCloser
 
@@ -648,6 +767,74 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
   </div>
   <div v-if="msg.content" class="msg-text">{{ msg.content }}</div>
 </div>
+            <div
+              v-if="msg.role === 'assistant' && msg.dagPlan && msg.dagPlan.total_nodes > 0"
+              class="dag-progress"
+            >
+              <div class="dag-header">
+                <el-icon :size="14"><Connection /></el-icon>
+                <span>DAG 编排进度</span>
+                <el-tag
+                  size="small"
+                  :type="msg.dagPlan.plan_status === 'failed' ? 'danger' : msg.dagPlan.plan_status === 'completed' ? 'success' : 'warning'"
+                >
+                  {{ msg.dagPlan.completed_nodes }}/{{ msg.dagPlan.total_nodes }}
+                </el-tag>
+                <el-tag
+                  v-if="msg.dagPlan.replan_count && msg.dagPlan.replan_count > 0"
+                  size="small"
+                  type="info"
+                >
+                  重规划 ×{{ msg.dagPlan.replan_count }}
+                </el-tag>
+              </div>
+              <div
+                v-if="msg.dagPlan.replan_reason"
+                class="dag-replan-note"
+              >
+                <el-icon :size="12"><Warning /></el-icon>
+                <span>{{ msg.dagPlan.replan_reason }}</span>
+              </div>
+              <div
+                v-for="(wave, wi) in msg.dagPlan.waves"
+                :key="wi"
+                class="dag-wave"
+              >
+                <div class="dag-wave-label">
+                  Wave {{ wi + 1 }}
+                  <span v-if="wave.length > 1" class="dag-parallel">并行</span>
+                </div>
+                <div class="dag-wave-nodes">
+                  <div
+                    v-for="node in wave"
+                    :key="node.id"
+                    class="dag-node"
+                    :class="node.status"
+                  >
+                    <el-tooltip
+                      v-if="node.error"
+                      :content="node.error"
+                      placement="top"
+                    >
+                      <span class="dag-node-icon">
+                        <el-icon :size="12"><CircleClose /></el-icon>
+                      </span>
+                    </el-tooltip>
+                    <template v-else>
+                      <span class="dag-node-icon">
+                        <el-icon v-if="node.status === 'running'" class="is-loading" :size="12"><Loading /></el-icon>
+                        <el-icon v-else-if="node.status === 'completed'" :size="12"><CircleCheck /></el-icon>
+                        <el-icon v-else-if="node.status === 'failed'" :size="12"><CircleClose /></el-icon>
+                        <el-icon v-else :size="12"><MoreFilled /></el-icon>
+                      </span>
+                    </template>
+                    <span class="dag-node-label">{{ node.label }}</span>
+                    <span class="dag-node-agent">{{ node.agent_slug }}</span>
+                    <span v-if="node.duration_ms" class="dag-node-dur">{{ (node.duration_ms / 1000).toFixed(1) }}s</span>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div v-if="msg.runId" class="run-ref">
               Run: {{ msg.runId.slice(0, 12) }}…
               <el-tag
@@ -849,6 +1036,64 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         .msg-text { white-space: pre-wrap; }
       }
       .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
+      .dag-progress {
+        margin-top: 10px;
+        padding: 10px 12px;
+        background: #f8f9fb;
+        border: 1px solid #e4e7ed;
+        border-radius: 8px;
+        font-size: 12px;
+        .dag-header {
+          display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
+          font-weight: 600; color: #303133;
+        }
+        .dag-replan-note {
+          display: flex; align-items: center; gap: 4px;
+          margin-bottom: 8px; padding: 4px 8px;
+          background: #fdf6ec; border: 1px solid #faecd8; border-radius: 4px;
+          font-size: 11px; color: #e6a23c;
+        }
+        .dag-wave {
+          margin-bottom: 8px;
+          &:last-child { margin-bottom: 0; }
+        }
+        .dag-wave-label {
+          display: flex; align-items: center; gap: 6px;
+          font-size: 11px; color: #909399; margin-bottom: 4px; font-weight: 500;
+          .dag-parallel {
+            padding: 1px 6px; background: #ecf5ff; color: #409eff;
+            border-radius: 3px; font-size: 10px; font-weight: normal;
+          }
+        }
+        .dag-wave-nodes {
+          display: flex; flex-wrap: wrap; gap: 6px;
+        }
+        .dag-node {
+          display: inline-flex; align-items: center; gap: 4px;
+          padding: 4px 8px; border-radius: 6px;
+          background: #fff; border: 1px solid #dcdfe6;
+          font-size: 11px; color: #606266;
+          transition: all 0.2s;
+          .dag-node-icon {
+            display: inline-flex; align-items: center;
+          }
+          .dag-node-label { font-weight: 500; }
+          .dag-node-agent { color: #909399; font-size: 10px; opacity: 0.8; }
+          .dag-node-dur { color: #909399; font-size: 10px; font-variant-numeric: tabular-nums; }
+          &.running {
+            border-color: #e6a23c; background: #fdf6ec; color: #e6a23c;
+          }
+          &.completed {
+            border-color: #67c23a; background: #f0f9eb; color: #67c23a;
+          }
+          &.failed {
+            border-color: #f56c6c; background: #fef0f0; color: #f56c6c;
+          }
+          &.pending {
+            border-color: #dcdfe6; background: #fafafa; color: #c0c4cc;
+          }
+        }
+      }
       .typing { display: flex; gap: 4px; padding: 4px 0; span { width: 8px; height: 8px; background: #c0c4cc; border-radius: 50%; animation: blink 1.4s infinite both; &:nth-child(2){animation-delay:.2s} &:nth-child(3){animation-delay:.4s} } }
       .running { display: flex; align-items: center; gap: 6px; color: #909399; font-size: 13px; }
     }

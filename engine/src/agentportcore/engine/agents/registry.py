@@ -77,6 +77,8 @@ class AgentRegistry(AgentRegistryPort):
             "default_config": getattr(instance, "default_config", {}),
             "max_subagent_depth": getattr(instance, "max_subagent_depth", MAX_SUBAGENT_DEPTH_DEFAULT),
             "is_subagent_capable": getattr(instance, "is_subagent_capable", True),
+            "supported_plan_levels": list(getattr(instance, "supported_plan_levels", ("direct",))),
+            "can_orchestrate": getattr(instance, "can_orchestrate", False),
             "enabled": enabled,
             "registered_at": time.time(),
         }
@@ -167,6 +169,8 @@ class AgentRegistry(AgentRegistryPort):
         default_cfg = dict(getattr(instance, "default_config", {}) or {})
         max_depth = getattr(instance, "max_subagent_depth", MAX_SUBAGENT_DEPTH_DEFAULT)
         sub_capable = getattr(instance, "is_subagent_capable", max_depth > 0)
+        plan_levels = tuple(getattr(instance, "supported_plan_levels", ("direct",)))
+        orchestrate = getattr(instance, "can_orchestrate", False)
 
         if existing is None:
             self._manifests[aid] = AgentManifest(
@@ -178,6 +182,8 @@ class AgentRegistry(AgentRegistryPort):
                 default_config=default_cfg,
                 max_subagent_depth=max_depth,
                 is_subagent_capable=sub_capable,
+                supported_plan_levels=plan_levels,
+                can_orchestrate=orchestrate,
                 is_active=self._enabled.get(aid, True),
             )
         else:
@@ -188,6 +194,8 @@ class AgentRegistry(AgentRegistryPort):
             existing.default_config = default_cfg
             existing.max_subagent_depth = max_depth
             existing.is_subagent_capable = sub_capable
+            existing.supported_plan_levels = plan_levels
+            existing.can_orchestrate = orchestrate
             existing.is_active = self._enabled.get(aid, True)
 
     # --- async AgentRegistryPort 接口 ---
@@ -258,12 +266,24 @@ agent_registry = AgentRegistry()
 
 def register_builtin_agents() -> None:
     from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
+    from agentportcore.engine.agents.critic.graph import CriticAgent
+    from agentportcore.engine.agents.legal.graph import LegalReviewerAgent
+    from agentportcore.engine.agents.researcher.graph import DeepResearcherAgent
+    from agentportcore.engine.agents.risk.graph import RiskAssessorAgent
     from agentportcore.engine.agents.subagent.graph import SubAgent
 
     if not agent_registry._agents:
         agent_registry.register(ChatbotAgent, agent_id="ChatbotAgent")
         agent_registry.register(SubAgent, agent_id="SubAgent")
-        logger.info("AgentRegistry: builtin agents registered (ChatbotAgent, SubAgent)")
+        agent_registry.register(DeepResearcherAgent, agent_id="DeepResearcherAgent")
+        agent_registry.register(LegalReviewerAgent, agent_id="LegalReviewerAgent")
+        agent_registry.register(RiskAssessorAgent, agent_id="RiskAssessorAgent")
+        agent_registry.register(CriticAgent, agent_id="CriticAgent")
+        logger.info(
+            "AgentRegistry: builtin agents registered "
+            "(ChatbotAgent, SubAgent, DeepResearcherAgent, "
+            "LegalReviewerAgent, RiskAssessorAgent, CriticAgent)"
+        )
 
     for aid, m in agent_registry._manifests.items():
         errors = agent_registry.validate_manifest(m)

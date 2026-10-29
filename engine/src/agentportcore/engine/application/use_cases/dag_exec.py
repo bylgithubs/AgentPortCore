@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from agentportcore.engine.application.deps import dag_state_repository, event_bus, logger
@@ -14,32 +15,88 @@ async def _execute_dag_waves(
     plan: DagPlan,
     run_handler: Any,
     cancel_checker: Any | None = None,
+    *,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
+    from agentportcore.engine.infrastructure import metrics
+
     results: dict[str, Any] = {}
     node_map = {n.node_id: n for n in plan.nodes}
+    wave_semaphore = asyncio.Semaphore(get_settings().dag_wave_concurrency)
+    _run_id = run_id or ""
+    _wave_of_node: dict[str, int] = {}
+    for _wi, _wave in enumerate(plan.waves):
+        for _nid in _wave:
+            _wave_of_node[_nid] = _wi
 
-    for wave in plan.waves:
+    async def _bounded_execute(node_id: str) -> Any:
+        async with wave_semaphore:
+            node = node_map[node_id]
+            node.status = "running"
+            node_start = asyncio.get_event_loop().time()
+            if _run_id:
+                await dag_state_repository.persist_node_state(_run_id, node_id, "running")
+                await event_bus.publish(
+                    _run_id,
+                    "dag_node_start",
+                    {
+                        "node_id": node_id,
+                        "agent_slug": getattr(node, "agent_slug", ""),
+                        "wave_idx": _wave_of_node.get(node_id, 0),
+                    },
+                )
+            try:
+                output = await _execute_single_node(node, results, run_handler)
+                node_elapsed = asyncio.get_event_loop().time() - node_start
+                node.status = "completed"
+                node.result = output
+                results[node_id] = output
+                metrics.observe(
+                    "agentportcore_dag_node_duration_seconds",
+                    node_elapsed,
+                    labels={"agent_slug": getattr(node, "agent_slug", "unknown")},
+                )
+                if _run_id:
+                    await event_bus.publish(
+                        _run_id,
+                        "dag_node_completed",
+                        {
+                            "node_id": node_id,
+                            "agent_slug": getattr(node, "agent_slug", ""),
+                            "duration_ms": int(node_elapsed * 1000),
+                        },
+                    )
+                return output
+            except Exception:
+                raise
+
+    for wave_idx, wave in enumerate(plan.waves):
         if await check_cancelled(cancel_checker):
             logger.info(f"DAG execution cancelled during wave {wave}")
             break
 
-        wave_tasks = []
-        for node_id in wave:
-            node = node_map[node_id]
-            node.status = "running"
-            wave_tasks.append(_execute_single_node(node, results, run_handler))
+        logger.info(f"DAG wave[{wave_idx}]: executing {len(wave)} nodes (semaphore={wave_semaphore._value})")
+        if _run_id:
+            await event_bus.publish(
+                _run_id,
+                "dag_wave_start",
+                {"wave_idx": wave_idx, "nodes": wave, "total_waves": len(plan.waves)},
+            )
+        metrics.incr(
+            "agentportcore_dag_wave_start",
+            labels={"wave_idx": str(wave_idx)},
+        )
 
-        wave_results = await asyncio.gather(*wave_tasks, return_exceptions=True)
+        wave_results = await asyncio.gather(
+            *[_bounded_execute(nid) for nid in wave],
+            return_exceptions=True,
+        )
         for node_id, result in zip(wave, wave_results, strict=False):
             node = node_map[node_id]
             if isinstance(result, Exception):
                 node.status = "failed"
                 node.error = str(result)
                 logger.error(f"DAG node {node_id} failed: {result}")
-            else:
-                node.status = "completed"
-                node.result = result
-                results[node_id] = result
 
     if plan.verify_node and not await check_cancelled(cancel_checker):
         plan.verify_node.status = "running"
@@ -54,10 +111,19 @@ async def _execute_dag_waves(
 
 
 async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -> Any:
-    inputs = {}
+    inputs: dict[str, Any] = {}
     for dep_id in node.depends_on:
         if dep_id in results:
             inputs[dep_id] = results[dep_id]
+
+    for inherit_id in getattr(node, "inherit_from", []) or []:
+        if inherit_id in results and inherit_id not in inputs:
+            inputs[f"inherit_{inherit_id}"] = results[inherit_id]
+
+    if getattr(node, "fork_context", False):
+        inputs["_forked"] = True
+        inputs["_fork_source"] = list(results.keys())
+
     return await run_handler(node, inputs)
 
 
@@ -112,6 +178,7 @@ async def execute_dag_with_replan(
     settings = get_settings()
     use_llm_replan = settings.llm_replan_enabled
 
+    _start_time = time.perf_counter()
     completed: set[str] = set()
     failed_nodes_info: list[tuple[str, str, str]] = []
     all_results: dict[str, str] = {}
@@ -119,7 +186,33 @@ async def execute_dag_with_replan(
     current_plan = plan
     replan_count = 0
 
+    plan_nodes = current_plan.nodes if hasattr(current_plan, "nodes") else current_plan[0]
+    plan_waves = current_plan.waves if hasattr(current_plan, "waves") else current_plan[1]
 
+    _wave_of_node: dict[str, int] = {}
+    for wi, wave in enumerate(plan_waves):
+        for nid in wave:
+            _wave_of_node[nid] = wi
+
+    _dag_plan_payload = {
+        "primary_agent": agent_context.get("primary_agent") if agent_context else None,
+        "total_waves": len(plan_waves),
+        "nodes": [
+            {
+                "id": n.node_id,
+                "agent_slug": n.agent_slug,
+                "label": getattr(n, "description", "") or n.node_id,
+                "wave": _wave_of_node.get(n.node_id, 0),
+                "execution_mode": getattr(n, "execution_mode", "collaborative"),
+                "inherit_from": getattr(n, "inherit_from", []),
+            }
+            for n in plan_nodes
+        ],
+    }
+    try:
+        await event_bus.publish(run_id, "dag_plan", _dag_plan_payload)
+    except Exception:
+        pass
 
     for replan_count in range(max_replans + 1):
         if await check_cancelled(cancel_checker):
@@ -155,6 +248,7 @@ async def execute_dag_with_replan(
                 plan=temp_plan,
                 run_handler=handler_with_tracking,
                 cancel_checker=cancel_checker,
+                run_id=run_id,
             )
         except Exception as exc:
             logger.error(f"DAG execution error: {exc}")
@@ -245,5 +339,24 @@ async def execute_dag_with_replan(
                 "verify_node": current_plan.verify_node if hasattr(current_plan, "verify_node") else None,
             },
         )()
+
+    _dag_elapsed_ms = int((time.perf_counter() - _start_time) * 1000)
+    _dag_total_nodes = len(completed) + len(failed_nodes_info)
+    _dag_success = len(failed_nodes_info) == 0
+    try:
+        await event_bus.publish(
+            run_id,
+            "dag_completed",
+            {
+                "completed_nodes": len(completed),
+                "failed_nodes": len(failed_nodes_info),
+                "replan_count": replan_count,
+                "success": _dag_success,
+                "duration_ms": _dag_elapsed_ms,
+                "total_nodes": _dag_total_nodes,
+            },
+        )
+    except Exception:
+        pass
 
     return all_results

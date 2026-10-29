@@ -16,6 +16,14 @@ def init_observability(settings: Settings) -> None:
     if settings.otel_exporter == "otlp":
         _init_otlp_metrics()
 
+    if settings.metrics_prometheus_export:
+        try:
+            from agentportcore.engine.infrastructure.observability.metrics_prometheus import metrics_adapter
+
+            metrics_adapter.enable_prometheus()
+        except Exception as exc:
+            logger.warning(f"Prometheus metrics enable failed: {exc}")
+
     if settings.langsmith_enabled:
         try:
             from agentportcore.engine.infrastructure.observability.otel_tracer import setup_langsmith

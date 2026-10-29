@@ -5,6 +5,7 @@ import inspect
 from typing import Any
 
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
+from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
 from loguru import logger
 
 # dag_service 已重命名为 dag_plan，职责: DAG 规划工具函数
@@ -67,19 +68,30 @@ def build_plan_from_query(
 
     elif complexity_level == "L2":
         sub = sub_agents[0] if sub_agents else "ChatbotAgent"
-        nodes.append(DagNode(node_id="step1", agent_slug=sub, description="First step"))
+        nodes.append(DagNode(node_id="step1", agent_slug=sub, description=f"First step ({sub})"))
         nodes.append(
-            DagNode(node_id="step2", agent_slug=primary_agent, description="Second step", depends_on=["step1"])
+            DagNode(
+                node_id="step2",
+                agent_slug=primary_agent,
+                description="Second step",
+                depends_on=["step1"],
+                inherit_from=["step1"],
+            )
         )
 
     elif complexity_level == "L3":
+        sub = sub_agents or []
         nodes.append(DagNode(node_id="analyze", agent_slug=primary_agent, description="Analyze and break down"))
+        impl_agent = sub[0] if sub else primary_agent
         nodes.append(
             DagNode(
                 node_id="implement",
-                agent_slug=primary_agent,
-                description="Execute implementation",
+                agent_slug=impl_agent,
+                description=f"Execute implementation ({impl_agent})",
                 depends_on=["analyze"],
+                execution_mode=ExecutionMode.ISOLATED if impl_agent != primary_agent else ExecutionMode.COLLABORATIVE,
+                inherit_from=["analyze"],
+                fork_context=impl_agent != primary_agent,
             )
         )
         nodes.append(
@@ -92,24 +104,33 @@ def build_plan_from_query(
         )
 
     elif complexity_level == "L4":
+        sub = sub_agents or []
         nodes.append(DagNode(node_id="plan", agent_slug=primary_agent, description="Full planning"))
         nodes.append(
             DagNode(node_id="analyze", agent_slug=primary_agent, description="Deep analysis", depends_on=["plan"])
         )
+        impl_a_agent = sub[0] if len(sub) >= 1 else primary_agent
+        impl_b_agent = sub[1] if len(sub) >= 2 else primary_agent
         nodes.append(
             DagNode(
                 node_id="implement_a",
-                agent_slug=primary_agent,
-                description="Implementation A",
+                agent_slug=impl_a_agent,
+                description=f"Implementation A ({impl_a_agent})",
                 depends_on=["analyze"],
+                execution_mode=ExecutionMode.ISOLATED if impl_a_agent != primary_agent else ExecutionMode.COLLABORATIVE,
+                inherit_from=["analyze"],
+                fork_context=impl_a_agent != primary_agent,
             )
         )
         nodes.append(
             DagNode(
                 node_id="implement_b",
-                agent_slug=primary_agent,
-                description="Implementation B",
+                agent_slug=impl_b_agent,
+                description=f"Implementation B ({impl_b_agent})",
                 depends_on=["analyze"],
+                execution_mode=ExecutionMode.ISOLATED if impl_b_agent != primary_agent else ExecutionMode.COLLABORATIVE,
+                inherit_from=["analyze"],
+                fork_context=impl_b_agent != primary_agent,
             )
         )
         nodes.append(

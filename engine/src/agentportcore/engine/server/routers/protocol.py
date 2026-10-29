@@ -71,6 +71,18 @@ async def a2a_discovery():
     from agentportcore.engine.protocol.a2a import a2a_service
 
     base = f"http://{get_settings().app_host}:{get_settings().app_port}"
+
+    if not a2a_service._agent_cards:
+        try:
+            from agentportcore.engine.agents.registry import register_builtin_agents
+            from agentportcore.engine.application.deps import logger
+
+            register_builtin_agents()
+            a2a_service.configure(logger=logger)
+            a2a_service.build_internal_agent_cards(base)
+        except Exception:
+            pass
+
     return JSONResponse(
         content={
             "name": "AgentPortCore",
@@ -134,6 +146,76 @@ async def a2a_get_task(task_id: str):
     if task is None:
         return _err("TASK_NOT_FOUND", f"task {task_id} not found", status=404)
     return JSONResponse(content=task.to_json())
+
+
+@router.get("/a2a/tasks/{task_id}/events")
+async def a2a_task_events(task_id: str):
+    from agentportcore.engine.protocol.a2a import a2a_service
+
+    async def event_stream():
+        queue = await a2a_service.subscribe_task(task_id)
+        try:
+            while True:
+                task = await queue.get()
+                import json as _json
+                yield f"event: task\ndata: {_json.dumps(task.to_json(), ensure_ascii=False)}\n\n"
+                if task.status in ("completed", "failed", "cancelled", "canceled"):
+                    break
+        finally:
+            await a2a_service.unsubscribe_task(task_id, queue)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/a2a/tasks")
+async def a2a_create_task(request: Request):
+    """REST 风格的 A2A Task 创建端点.
+
+    Body: {"agent": "骨架ID", "input": {"text": "..."}, "task_id": "可选"}
+    等价于 JSONRPC tasks/send 方法.
+
+    Returns: A2ATask JSON (包含 id, status, history)
+    """
+    from agentportcore.engine.protocol.a2a import a2a_service
+
+    try:
+        body = await request.json()
+    except Exception:
+        return _err("INVALID_JSON", "Request body must be valid JSON", status=400)
+
+    agent_id = body.get("agent", "")
+    input_data = body.get("input", {})
+
+    if not agent_id:
+        return _err("INVALID_PARAMS", "'agent' is required", status=400)
+
+    params = {
+        "id": body.get("task_id"),
+        "agent": agent_id,
+        "input": input_data,
+    }
+    result = await a2a_service._handle_task_send(params, None)
+
+    if "error" in result:
+        return JSONResponse(status_code=400, content=result["error"])
+    return JSONResponse(content=result["result"])
+
+
+@router.post("/a2a/tasks/{task_id}/cancel")
+async def a2a_cancel_task(task_id: str):
+    from agentportcore.engine.protocol.a2a import a2a_service
+
+    result = await a2a_service._handle_task_cancel({"id": task_id}, None)
+    if "error" in result:
+        return JSONResponse(status_code=404, content=result["error"])
+    return JSONResponse(content=result["result"])
 
 
 # ═══════════════════════════════════════════════════════════

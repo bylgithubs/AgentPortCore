@@ -54,26 +54,60 @@ export const engineApi = {
   setDefaultInstance: (tenantId: string, instanceId: string) =>
     engineClient.put(`/v1/agent-configs/${instanceId}/set-default`, { tenant_id: tenantId }).then(r => r.data),
 
-  streamRun: (runId: string, onEvent: (event: any, eventName?: string) => void, resumeFrom?: number) => {
-    const url = `/api/engine/v1/runs/${runId}/events`
-    const params = resumeFrom !== undefined ? `resume_from_seq=${resumeFrom}` : ''
-    const fullUrl = params ? `${url}?${params}` : url
+  streamRun: (
+    runId: string,
+    onEvent: (event: any, eventName?: string) => void,
+    resumeFrom?: number,
+    options?: { maxRetries?: number; onStatus?: (s: 'connecting' | 'open' | 'closed' | 'error') => void }
+  ) => {
+    const baseURL = engineClient.defaults.baseURL || ''
+    const url = `${baseURL}/v1/runs/${runId}/events`
+    let lastSeq = resumeFrom ?? -1
+    let es: EventSource | null = null
+    let retryCount = 0
+    let closed = false
+    const maxRetries = options?.maxRetries ?? 10
 
-    const es = new EventSource(fullUrl)
-    const handle = (eventName: string) => (e: MessageEvent) => {
-      let data: any = e.data
-      try { data = JSON.parse(e.data) } catch { /* raw string */ }
-      onEvent(data, eventName)
+    const buildUrl = () => {
+      const p = lastSeq >= 0 ? `resume_from_seq=${lastSeq}` : ''
+      return p ? `${url}?${p}` : url
     }
-    const eventNames = [
-      'message', 'agent_start', 'agent_end',
-      'run_created', 'run_started', 'run_completed', 'run_failed', 'run_cancelled', 'run_interrupted',
-      'step_created', 'step_started', 'step_completed', 'step_failed',
-      'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
-      'tool_start', 'tool_end', 'custom',
-    ]
-    eventNames.forEach(name => es.addEventListener(name, handle(name)))
-    return () => es.close()
+
+    const connect = () => {
+      if (closed) return
+      options?.onStatus?.('connecting')
+      es = new EventSource(buildUrl())
+      const handle = (eventName: string) => (e: MessageEvent) => {
+        let data: any = e.data
+        try {
+          data = JSON.parse(e.data)
+          if (data?.seq !== undefined) lastSeq = data.seq
+        } catch { /* raw string */ }
+        onEvent(data, eventName)
+      }
+      const eventNames = [
+        'message', 'agent_start', 'agent_end',
+        'run_created', 'run_started', 'run_completed', 'run_failed', 'run_cancelled', 'run_interrupted',
+        'step_created', 'step_started', 'step_completed', 'step_failed',
+        'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
+        'tool_start', 'tool_end', 'custom',
+      ]
+      eventNames.forEach(name => es!.addEventListener(name, handle(name)))
+      es.onopen = () => { retryCount = 0; options?.onStatus?.('open') }
+      es.onerror = () => {
+        if (closed) return
+        options?.onStatus?.('error')
+        if (es) es.close()
+        es = null
+        retryCount++
+        if (retryCount > maxRetries) { options?.onStatus?.('closed'); return }
+        const delay = Math.min(2000 * 2 ** (retryCount - 1), 30000)
+        setTimeout(connect, delay)
+      }
+    }
+
+    connect()
+    return () => { closed = true; if (es) es.close(); es = null; options?.onStatus?.('closed') }
   },
 
   listThreads: (uid = 'default-user', limit = 50) =>

@@ -22,6 +22,9 @@ class ChatbotAgent(BaseAgent):
         "tool_approval_mode": "default",
     }
     max_subagent_depth = 1
+    is_subagent_capable = False
+    supported_plan_levels = ("direct",)
+    can_orchestrate = False
 
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory

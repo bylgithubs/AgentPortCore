@@ -177,8 +177,16 @@ class DagExecutorV2:
     ) -> None:
         import asyncio
 
+        from agentportcore.engine.config.settings import get_settings
+
         session.active_nodes = [n.node_id for n in nodes if getattr(n, "status", "") in ("running", "pending")]
-        tasks = [self._execute_single_node(node, session, context) for node in nodes]
+        semaphore = asyncio.Semaphore(get_settings().dag_wave_concurrency)
+
+        async def _bounded(node: DagNode) -> None:
+            async with semaphore:
+                await self._execute_single_node(node, session, context)
+
+        tasks = [_bounded(node) for node in nodes]
         if tasks:
             await asyncio.gather(*tasks)
         session.active_nodes = []

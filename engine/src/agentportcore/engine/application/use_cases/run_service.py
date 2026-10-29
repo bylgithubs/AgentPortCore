@@ -299,7 +299,38 @@ async def create_subagent_run(
 
 
 async def get_run(run_id: str) -> dict | None:
-    return await run_repository.get(run_id)
+    run = await run_repository.get(run_id)
+    if run is None:
+        return None
+    return _run_to_dict(run)
+
+
+def _run_to_dict(run: Any) -> dict[str, Any]:
+    from agentportcore.engine.domain.entities.run import Run as RunEntity
+
+    if isinstance(run, dict):
+        return run
+    if not isinstance(run, RunEntity):
+        return {"id": str(getattr(run, "id", "")), "status": getattr(run, "status", "")}
+
+    def _norm(v: Any) -> Any:
+        if hasattr(v, "value"):
+            return v.value
+        if hasattr(v, "isoformat"):
+            return v.isoformat()
+        if hasattr(v, "hex"):
+            return v.hex
+        return v
+
+    from dataclasses import fields as _dc_fields
+
+    result: dict[str, Any] = {}
+    for f in _dc_fields(run):
+        result[f.name] = _norm(getattr(run, f.name))
+    result["attempt_count"] = run.attempt_count
+    result["last_attempt_no"] = run.last_attempt_no
+    result["duration_ms"] = run.duration_ms
+    return result
 
 
 async def cancel_run(run_id: str) -> bool:
