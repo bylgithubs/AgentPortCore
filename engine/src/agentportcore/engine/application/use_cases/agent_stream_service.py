@@ -6,9 +6,6 @@ import json
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from loguru import logger
-from langchain_core.messages import AIMessage, HumanMessage
-
 from agentportcore.engine.application.deps import (
     dag_state_repository,
     event_bus,
@@ -25,6 +22,8 @@ from agentportcore.engine.application.use_cases.run_support import (
 from agentportcore.engine.domain.stable import get_core_facade
 from agentportcore.engine.domain.value_objects.step import StepType
 from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
+from langchain_core.messages import AIMessage, HumanMessage
+from loguru import logger
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -215,8 +214,19 @@ class AgentStreamService:
     ) -> str:
         if agent is None:
             from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
+            from agentportcore.engine.agents.registry import agent_registry
 
-            agent = ChatbotAgent()
+            node_slug = getattr(node, "agent_slug", None) or getattr(node, "agent_id", None)
+            if node_slug:
+                try:
+                    cls = agent_registry.get_agent(node_slug)
+                    if cls is not None:
+                        agent = cls()
+                except Exception:
+                    logger.debug(f"run_dag_node: registry lookup failed for {node_slug}, fallback to ChatbotAgent")
+                    agent = ChatbotAgent()
+            else:
+                agent = ChatbotAgent()
 
         ctx: dict[str, Any] = dict(agent_context)
         ctx.setdefault("subagent_depth", 0)

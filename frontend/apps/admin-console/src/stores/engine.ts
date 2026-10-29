@@ -14,7 +14,7 @@ export const useEngineStore = defineStore('engine', () => {
     try {
       health.value = await engineApi.health()
     } catch (e: any) {
-      error.value = e?.message || '无法连接引擎'
+      error.value = e?.message || 'Failed to connect engine'
     } finally {
       loading.value = false
     }

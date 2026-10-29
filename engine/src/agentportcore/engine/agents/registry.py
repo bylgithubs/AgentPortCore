@@ -4,7 +4,7 @@ import inspect
 import time
 from typing import Any
 
-from agentportcore.engine.agents.base import BaseAgent, MAX_SUBAGENT_DEPTH_DEFAULT
+from agentportcore.engine.agents.base import MAX_SUBAGENT_DEPTH_DEFAULT, BaseAgent
 from agentportcore.engine.domain.entities.agent import AgentManifest
 from agentportcore.engine.domain.ports.agent_registry import AgentRegistryPort
 from loguru import logger

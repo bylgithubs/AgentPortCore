@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any
 from agentportcore.engine.application.use_cases.agent_stream_service import (
     AgentEventType,
     AgentStreamService,
-    _json_safe,
     agent_stream_service,
 )
 

@@ -3,7 +3,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
-
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 interface CreateRunResponse {
   run_id: string
@@ -78,6 +78,7 @@ interface ChatMessage {
   createdAt: number
 }
 
+const { t } = useAppI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -108,7 +109,7 @@ const currentInstance = computed(() =>
 )
 const selectedInstanceDisplay = computed(() => {
   const inst = currentInstance.value
-  if (!inst) return '自动路由'
+  if (!inst) return t('productA.autoRoute')
   return inst.description || inst.manifest_name || inst.manifest_slug
 })
 const availableKBs = ref<KnowledgeBase[]>([])
@@ -683,12 +684,12 @@ async function sendMessage() {
   try {
     const kbIds = selectedKbs.value
     const kbContext = kbIds.length
-      ? `[知识库上下文] 本次查询应使用知识库 kb_ids=[${kbIds.map(id => `"${id}"`).join(', ')}]（调 kb_search 工具时请传入 kb_ids 参数）。\n\n`
+      ? t('productA.kbContext', { ids: kbIds.map(id => `"${id}"`).join(', ') }) + '\n\n'
       : ''
     const req: any = {
       thread_id: threadId.value,
       uid: uid.value,
-      message: kbContext + (text || '请分析附件内容'),
+      message: kbContext + (text || t('productA.pleaseAnalyzeAttachment')),
     }
     if (selectedInstanceId.value) {
       req.instance_id = selectedInstanceId.value
@@ -744,17 +745,17 @@ async function sendMessage() {
 
     if (run.status === 'completed') {
       if (!messages.value[pendingIdx].content) {
-        messages.value[pendingIdx].content = '✅ 执行完成（无输出内容）'
+        messages.value[pendingIdx].content = t('productA.runCompletedNoOutput')
       }
       messages.value[pendingIdx].status = 'completed'
     } else if (run.status === 'failed') {
       messages.value[pendingIdx].status = 'failed'
       messages.value[pendingIdx].error = run.error_message || run.status
-      messages.value[pendingIdx].content = `❌ ${run.error_message || '执行失败'}`
+      messages.value[pendingIdx].content = t('productA.runFailed', { message: run.error_message || 'unknown error' })
     }
   } catch (e: any) {
     messages.value[pendingIdx].status = 'failed'
-    messages.value[pendingIdx].content = `❌ ${e?.message || '请求失败'}`
+    messages.value[pendingIdx].content = t('productA.requestFailed', { message: e?.message || 'unknown error' })
   } finally {
     sending.value = false
     scrollToBottom()
@@ -771,12 +772,12 @@ function onKeydown(e: KeyboardEvent) {
 
 const statusText = (s?: string) => {
   switch (s) {
-    case 'pending': return '排队中'
-    case 'running': return '执行中'
-    case 'streaming': return '接收中'
-    case 'completed': return '已完成'
+    case 'pending': return t('run.queued')
+    case 'running': return t('run.running')
+    case 'streaming': return t('run.streaming')
+    case 'completed': return t('run.completed')
     case 'loaded': return ''
-    case 'failed': return '失败'
+    case 'failed': return t('run.failed')
     default: return ''
   }
 }
@@ -820,11 +821,11 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
       <div ref="scrollRef" class="chat-body">
         <div v-if="messages.length === 0" class="empty-state">
           <div class="empty-icon">💬</div>
-          <div class="empty-title">我是 {{ selectedInstanceDisplay }} 助手</div>
-          <div class="empty-desc">输入你的问题，开始对话～</div>
+          <div class="empty-title">{{ $t('chat.agentSwitched') }}: {{ selectedInstanceDisplay }}</div>
+          <div class="empty-desc">{{ $t('chat.placeholder') }}</div>
           <div class="quick-prompts">
             <el-button
-              v-for="p in ['写一首关于春天的诗', '用 Python 写快速排序', '解释什么是 LangGraph']"
+              v-for="p in ($t('productA.promptSuggestions') as unknown as string[])"
               :key="p"
               size="small"
               round
@@ -876,7 +877,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             >
               <div class="dag-header">
                 <el-icon :size="14"><Connection /></el-icon>
-                <span>DAG 编排进度</span>
+                <span>{{ $t('chat.dagProgress') }}</span>
                 <el-tag
                   size="small"
                   :type="msg.dagPlan.plan_status === 'failed' ? 'danger' : msg.dagPlan.plan_status === 'completed' ? 'success' : 'warning'"
@@ -888,7 +889,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
                   size="small"
                   type="info"
                 >
-                  重规划 ×{{ msg.dagPlan.replan_count }}
+                  {{ $t("productA.replan") }} ×{{ msg.dagPlan.replan_count }}
                 </el-tag>
               </div>
               <div
@@ -905,7 +906,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
               >
                 <div class="dag-wave-label">
                   Wave {{ wi + 1 }}
-                  <span v-if="wave.length > 1" class="dag-parallel">并行</span>
+                  <span v-if="wave.length > 1" class="dag-parallel">{{ $t("productA.parallel") }}</span>
                 </div>
                 <div class="dag-wave-nodes">
                   <div
@@ -944,12 +945,12 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
       >
         <div class="gc-header">
           <el-icon :size="14"><ChatLineRound /></el-icon>
-          <span>Group Chat</span>
+          <span>{{ $t('chat.groupChatRounds') }}</span>
           <el-tag size="small" type="info">
-            {{ msg.groupChat.participants?.length || 0 }} 参与者
+            {{ msg.groupChat.participants?.length || 0 }} {{ $t("productA.participants") }}
           </el-tag>
           <el-tag size="small" :type="msg.groupChat.status === 'completed' ? 'success' : 'warning'">
-            {{ msg.groupChat.speakers.length }}/{{ msg.groupChat.rounds || 0 }} 轮
+            {{ msg.groupChat.speakers.length }}/{{ msg.groupChat.rounds || 0 }} {{ $t("productA.rounds") }}
           </el-tag>
           <el-tag size="small" type="info">{{ msg.groupChat.orchestrator }} orch</el-tag>
         </div>
@@ -975,12 +976,12 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         <div class="ho-header">
           <el-icon :size="14"><Promotion /></el-icon>
           <span>Swarm Handoff</span>
-          <el-tag size="small" type="info">{{ msg.handoff.count }} 次转交</el-tag>
+          <el-tag size="small" type="info">{{ msg.handoff.count }} {{ $t('chat.handoffChain') }}</el-tag>
           <el-tag
             v-if="msg.handoff.final_agent"
             size="small"
             type="success"
-          >最终: {{ msg.handoff.final_agent }}</el-tag>
+          >{{ $t('chat.targetAgent') }}: {{ msg.handoff.final_agent }}</el-tag>
         </div>
         <div class="ho-transfers">
           <div
@@ -1013,7 +1014,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             v-model="selectedInstanceId"
             size="small"
             clearable
-            placeholder="自动路由（AI匹配）"
+            :placeholder="$t("productA.autoRouteHint")"
             style="width: 200px"
           >
             <template #prefix>
@@ -1028,8 +1029,8 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
               <div style="display: flex; justify-content: space-between; width: 100%">
                 <span>{{ inst.description || inst.manifest_name }}</span>
                 <span style="color: #c0c4cc; font-size: 12px">
-                  <el-tag v-if="inst.is_default" size="small" type="primary" style="margin-right: 4px">默认</el-tag>
-                  <el-tag v-if="inst.is_owner" size="small" type="success" style="margin-right: 4px">我的</el-tag>
+                  <el-tag v-if="inst.is_default" size="small" type="primary" style="margin-right: 4px">{{ $t("productA.defaultTag") }}</el-tag>
+                  <el-tag v-if="inst.is_owner" size="small" type="success" style="margin-right: 4px">{{ $t("productA.mineTag") }}</el-tag>
                   {{ inst.share_scope }}
                 </span>
               </div>
@@ -1042,7 +1043,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             multiple
             collapse-tags
             collapse-tags-tooltip
-            placeholder="知识库(可多选)"
+            :placeholder="$t("productA.kbPlaceholder")"
             style="width: 260px"
           >
             <template #prefix>
@@ -1056,7 +1057,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             />
           </el-select>
           <el-button size="small" text @click="regenerateThread">
-            <el-icon><RefreshLeft /></el-icon> 新会话
+            <el-icon><RefreshLeft /></el-icon> {{ $t("productA.newSession") }}
           </el-button>
           <span class="thread-info">{{ threadId.slice(0, 30) }}…</span>
         </div>
@@ -1077,15 +1078,15 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
           >
             <span class="attach-icon">{{ a.type === 'image' ? '🖼' : a.type === 'audio' ? '🎵' : a.type === 'video' ? '🎬' : '📄' }}</span>
             <span class="attach-name">{{ a.name }}</span>
-            <span v-if="a.status === 'uploading'" class="attach-loading">上传中…</span>
-            <span v-else-if="a.status === 'error'" class="attach-loading">失败</span>
+            <span v-if="a.status === 'uploading'" class="attach-loading">{{ $t("productA.uploading") }}</span>
+            <span v-else-if="a.status === 'error'" class="attach-loading">{{ $t("productA.failed") }}</span>
             <el-button
               v-if="a.status === 'ready' && selectedKbs.length > 0"
               size="small"
               text
               :loading="attachmentIngesting[i]"
               @click.stop="sendAttachmentToKB(i)"
-            >入库</el-button>
+            >{{ $t("productA.ingest") }}</el-button>
             <el-icon class="attach-close" @click="pendingAttachments.splice(i, 1)"><Close /></el-icon>
           </div>
         </div>
@@ -1096,7 +1097,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             :disabled="sending || uploadingAttachment"
             @click="fileInputRef?.click()"
           >
-            <el-icon><Plus /></el-icon> 附件
+            <el-icon><Plus /></el-icon> {{ $t("productA.attach") }}
           </el-button>
           <el-input
             v-model="inputText"
@@ -1104,17 +1105,17 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             :rows="3"
             :autosize="{ minRows: 3, maxRows: 6 }"
             :disabled="sending"
-            placeholder="输入消息…（Enter 发送，Shift+Enter 换行）或直接点附件上传图片/音频/PDF"
+            :placeholder="$t('chat.placeholder')"
             @keydown="onKeydown"
             resize="none"
           />
           <el-button
             type="primary"
             :loading="sending"
-            :disabled="!inputText.trim() && !pendingAttachments.some(a => a.status === 'ready')"
+            :disabled="!inputText.trim() && !pendingAttachments.some((a: any) => a.status === 'ready')"
             @click="sendMessage"
           >
-            <el-icon><Promotion /></el-icon> 发送
+            <el-icon><Promotion /></el-icon> {{ $t('chat.send') }}
           </el-button>
         </div>
       </div>
@@ -1122,8 +1123,8 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     <div v-if="isDragging" class="drag-overlay">
       <div class="drag-hint">
         <div class="drag-icon">📎</div>
-        <div class="drag-title">释放以上传附件</div>
-        <div class="drag-sub">支持图片 · 音频 · 视频 · 文档</div>
+        <div class="drag-title">{{ $t("productA.uploadAttach") }}</div>
+        <div class="drag-sub">{{ $t("productA.dragSub") }}</div>
       </div>
     </div>
   </div>

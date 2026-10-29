@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from agentportcore.engine.domain.entities.context import BaseContext
@@ -107,17 +107,23 @@ class AgentManifest:
                     f"can_orchestrate=True but supported_plan_levels={self.supported_plan_levels} "
                     f"must include 'plan_execute'"
                 )
-        if not self.can_orchestrate:
+        else:
             if "plan_execute" in self.supported_plan_levels:
                 errors.append(
-                    f"can_orchestrate=False but supported_plan_levels contains 'plan_execute' "
-                    f"— set can_orchestrate=True (plan_execute requires a planner-capable skeleton)"
+                    "can_orchestrate=False but supported_plan_levels contains 'plan_execute' "
+                    "— set can_orchestrate=True (plan_execute requires a planner-capable skeleton)"
+                )
+            if "full_orchestration" in self.supported_plan_levels:
+                errors.append(
+                    "can_orchestrate=False but supported_plan_levels contains 'full_orchestration' "
+                    "— full_orchestration requires can_orchestrate=True, "
+                    "either set can_orchestrate=True or remove 'full_orchestration'"
                 )
 
         if not self.is_subagent_capable and "sequential" in self.supported_plan_levels:
             errors.append(
-                f"is_subagent_capable=False but supported_plan_levels contains 'sequential' "
-                f"— sequential plan requires subagent capability"
+                "is_subagent_capable=False but supported_plan_levels contains 'sequential' "
+                "— sequential plan requires subagent capability"
             )
         return errors
 

@@ -131,9 +131,8 @@ class DatabaseManager:
 
             if not is_sqlite:
                 try:
-                    from pgvector.sqlalchemy.vector import VECTOR as _PGVECTOR_TYPE
-                    from pgvector.vector import Vector as _PGVector
                     from pgvector.asyncpg import register_vector as _register_pgvector_codec
+                    from pgvector.sqlalchemy.vector import VECTOR as _PGVECTOR_TYPE
 
                     _orig_bind_proc = _PGVECTOR_TYPE.bind_processor
                     _orig_result_proc = _PGVECTOR_TYPE.result_processor

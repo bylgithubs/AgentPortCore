@@ -27,7 +27,7 @@ class ManifestComputer:
         manifest = {
             "agent_slug": agent_slug,
             "context_keys": sorted(context.keys()) if context else [],
-            "tools_count": len((context.get("tools") or [])) if context else 0,
+            "tools_count": len(context.get("tools") or []) if context else 0,
             "system_prompt_hash": hashlib.sha256(context.get("system_prompt", "").encode()).hexdigest()[:16]
             if context
             else "",

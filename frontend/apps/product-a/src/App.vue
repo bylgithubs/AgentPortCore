@@ -2,9 +2,11 @@
 import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { engineApi } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useAppI18n()
 
 interface Session {
   thread_id: string
@@ -43,7 +45,7 @@ function displayTitle(s: Session): string {
   if (s.title && s.title.startsWith('Thread-') === false) return s.title
   const preview = (s as any)._preview || ''
   if (preview) return preview.length > 20 ? preview.slice(0, 20) + '…' : preview
-  return s.thread_id.replace('thread-product-a-', '会话-').slice(0, 24)
+  return s.thread_id.replace('thread-product-a-', t('productA.session') + '-').slice(0, 24)
 }
 
 async function enrichSessionTitles() {
@@ -82,16 +84,16 @@ watch(
         <div class="brand-logo">A</div>
         <div>
           <div class="brand-name">Product A</div>
-          <div class="brand-sub">AI 助手</div>
+          <div class="brand-sub">{{ $t('productA.brandSub') }}</div>
         </div>
       </div>
       <el-button type="primary" plain class="new-btn" @click="newSession">
-        <el-icon><Plus /></el-icon> 新会话
+        <el-icon><Plus /></el-icon> {{ $t('productA.newSession') }}
       </el-button>
       <div class="session-list">
-        <div class="section-title">最近会话</div>
-        <div v-if="loadingSessions" class="session-loading">加载中…</div>
-        <div v-else-if="sessions.length === 0" class="session-empty">暂无历史会话</div>
+        <div class="section-title">{{ $t('productA.recentSessions') }}</div>
+        <div v-if="loadingSessions" class="session-loading">{{ $t('productA.loading') }}</div>
+        <div v-else-if="sessions.length === 0" class="session-empty">{{ $t('productA.noHistory') }}</div>
         <div
           v-for="s in sessions"
           :key="s.thread_id"
@@ -108,7 +110,7 @@ watch(
     <el-container>
       <el-header class="p-header">
         <span class="p-title">
-          <template v-if="route.query.thread">会话</template>
+          <template v-if="route.query.thread">{{ $t('productA.session') }}</template>
           <template v-else>Product A</template>
         </span>
       </el-header>

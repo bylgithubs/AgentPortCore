@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
+
+const { t } = useAppI18n()
 
 const metricsText = ref('')
 const loading = ref(false)
@@ -12,7 +15,8 @@ async function loadMetrics() {
     const resp = await fetch(endpoint)
     metricsText.value = await resp.text()
   } catch (e: any) {
-    metricsText.value = `无法连接到 ${endpoint} — ${e?.message || '服务未启动'}\n\n提示: 需要引擎服务暴露 /metrics 端点。`
+    metricsText.value = t('metrics.cannotConnect', { endpoint, message: e?.message || t('metrics.serviceNotStarted') })
+      + '\n\n' + t('metrics.hint')
   } finally {
     loading.value = false
   }
@@ -30,8 +34,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
     <el-card>
       <template #header>
         <div class="toolbar">
-          <span>Prometheus Metrics</span>
-          <el-button size="small" @click="loadMetrics" :loading="loading">刷新</el-button>
+          <span>{{ $t('admin.metrics') }}</span>
+          <el-button size="small" @click="loadMetrics" :loading="loading">{{ $t('common.refresh') }}</el-button>
         </div>
       </template>
       <pre class="metrics-output"><code>{{ metricsText }}</code></pre>

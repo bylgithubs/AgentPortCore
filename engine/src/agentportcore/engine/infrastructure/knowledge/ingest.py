@@ -28,6 +28,7 @@ class IngestResult:
     token_count: int = 0
     file_size: int = 0
     content_hash: str | None = None
+    thumbnail_url: str | None = None
     extra_metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -296,11 +297,11 @@ class FileIngestor:
                 return result
 
             span.set_attribute("content_type", detected_ct)
-            thumbnail_url: str | None = None
+
             try:
-                thumbnail_url = await self._maybe_generate_thumbnail(local_path, kb_id, detected_ct)
+                result.thumbnail_url = await self._maybe_generate_thumbnail(local_path, kb_id, detected_ct)
             except Exception:
-                thumbnail_url = None
+                result.thumbnail_url = None
 
             if progress_callback:
                 await progress_callback(25)

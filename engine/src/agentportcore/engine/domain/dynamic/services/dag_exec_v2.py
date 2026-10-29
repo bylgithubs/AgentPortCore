@@ -85,8 +85,6 @@ class DagExecutorV2:
         融合方案 #1: priority_queue 真实调度 —— wave 内按 DagNode.priority 排序,
         如果 session.priority_queue 有待执行节点则在 wave 前插队执行.
         """
-        import asyncio
-        import heapq
 
         if self._validator is not None and wave_nodes:
             try:
@@ -505,7 +503,7 @@ class GroupChatExecutor:
         run_id: str | None = None,
         cancel_checker: Any = None,
     ) -> dict[str, Any]:
-        from agentportcore.engine.application.deps import event_bus
+        from agentportcore.engine.application.deps import dag_state_repository, event_bus
 
         participants = getattr(plan, "group_chat_participants", [])
         rounds = getattr(plan, "group_chat_rounds", 3)
@@ -546,10 +544,14 @@ class GroupChatExecutor:
                     },
                 )
 
-            self._logger.info("GroupChat round[%d]: speaker=%s", round_idx, speaker)
+            node_id = f"gc_{speaker}_r{round_idx}"
+            self._logger.info("GroupChat round[%d]: speaker=%s (node=%s)", round_idx, speaker, node_id)
+
+            if run_id:
+                await dag_state_repository.persist_node_state(run_id, node_id, "running")
 
             fake_node = DagNode(
-                node_id=f"gc_{speaker}_r{round_idx}",
+                node_id=node_id,
                 agent_slug=speaker,
                 description=f"GroupChat round {round_idx}: {speaker} speaks",
             )
@@ -564,12 +566,22 @@ class GroupChatExecutor:
                     "content": str(output),
                     "round": round_idx,
                 })
-                results[f"gc_{speaker}_r{round_idx}"] = output
+                results[node_id] = output
                 last_speaker = speaker
+                if run_id:
+                    await dag_state_repository.persist_node_state(
+                        run_id, node_id, "completed",
+                        output_preview=str(output)[:500],
+                    )
             except Exception as exc:
                 fake_node.status = "failed"
                 fake_node.error = str(exc)
                 self._logger.error("GroupChat speaker %s failed: %s", speaker, exc)
+                if run_id:
+                    await dag_state_repository.persist_node_state(
+                        run_id, node_id, "failed",
+                        error=str(exc)[:1000],
+                    )
 
         if run_id:
             await event_bus.publish(

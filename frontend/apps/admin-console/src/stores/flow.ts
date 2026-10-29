@@ -24,7 +24,7 @@ export const useFlowStore = defineStore('flow', () => {
       const resp = await flowApi.list()
       flows.value = resp?.flows ?? []
     } catch (e: any) {
-      error.value = e?.message || '获取 Flow 列表失败'
+      error.value = e?.message || 'Failed to list flows'
     } finally {
       loading.value = false
     }
@@ -36,7 +36,7 @@ export const useFlowStore = defineStore('flow', () => {
     try {
       currentFlow.value = await flowApi.get(flowId, version)
     } catch (e: any) {
-      error.value = e?.message || `获取 Flow ${flowId} 失败`
+      error.value = e?.message || `Failed to get flow ${flowId}`
       currentFlow.value = null
     } finally {
       loading.value = false
@@ -51,7 +51,7 @@ export const useFlowStore = defineStore('flow', () => {
       await fetchAll()
       return resp
     } catch (e: any) {
-      error.value = e?.message || '创建 Flow 失败'
+      error.value = e?.message || 'Failed to create flow'
       return null
     } finally {
       creating.value = false
@@ -66,7 +66,7 @@ export const useFlowStore = defineStore('flow', () => {
         currentFlow.value = null
       }
     } catch (e: any) {
-      error.value = e?.message || `删除 Flow ${flowId} 失败`
+      error.value = e?.message || `Failed to delete flow ${flowId}`
     }
   }
 

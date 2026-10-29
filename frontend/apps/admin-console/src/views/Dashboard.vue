@@ -1,145 +1,126 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
-import { useEngineStore } from '@/stores/engine'
-import { flowApi, portApi, type PlanStateResponse } from '@agentportcore/shared-lib'
+import { ref, onMounted, computed } from 'vue'
+import { engineApi, portApi } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
-const store = useEngineStore()
-let timer: ReturnType<typeof setInterval> | null = null
+const { t } = useAppI18n()
 
-const statusColor = (s?: string) =>
-  s === 'ok' ? 'success' : s === 'degraded' ? 'warning' : 'danger'
+const stats = ref({
+  total_threads: 0,
+  total_runs: 0,
+  running_runs: 0,
+  total_instances: 0,
+  total_knowledge_bases: 0,
+  total_agents: 0,
+  total_skills: 0,
+  plans_created: 0,
+})
 
-const recentFlows = ref<any[]>([])
-const planStates = ref<Map<string, PlanStateResponse>>(new Map())
-const loadingPlans = ref(false)
+const loading = ref(false)
 
-const planStateColor = (state?: string) => ({
-  pending: 'info', executing: 'primary', paused: 'warning',
-  completed: 'success', failed: 'danger', interrupted: 'danger',
-}[state ?? 'pending'] ?? 'info')
-
-async function fetchPlanOverview() {
+async function loadStats() {
+  loading.value = true
   try {
-    const res = await flowApi.list()
-    recentFlows.value = res.flows?.slice(0, 5) ?? []
-    loadingPlans.value = true
-    const states = new Map<string, PlanStateResponse>()
-    for (const f of recentFlows.value) {
-      try {
-        const s = await portApi.getPlanState(f.flow_id ?? f.id ?? String(f))
-        states.set(String(f.flow_id ?? f.id ?? String(f)), s)
-      } catch { /* plan_id may not match */ }
+    const portData = await Promise.resolve().then(() => (portApi as any).getSystemStatus?.()).catch(() => null)
+    const engineData = await Promise.resolve().then(() => (engineApi as any).listAgents?.()).catch(() => [])
+    if (portData) {
+      const p = portData as any
+      stats.value.total_threads = p.total_threads ?? 0
+      stats.value.total_runs = p.total_runs ?? 0
+      stats.value.running_runs = p.running_runs ?? p.active_runs ?? 0
+      stats.value.total_instances = p.total_instances ?? 0
+      stats.value.plans_created = p.plans_created ?? 0
     }
-    planStates.value = states
-  } catch { /* gateway not available */ }
-  loadingPlans.value = false
+    if (engineData) {
+      const list = Array.isArray(engineData) ? engineData : (engineData as any)?.agents ?? []
+      stats.value.total_agents = list.length
+    }
+  } catch { /* ignore partial failures */ }
+  loading.value = false
 }
 
-onMounted(() => {
-  store.fetchHealth()
-  fetchPlanOverview()
-  timer = setInterval(() => { store.fetchHealth(); fetchPlanOverview() }, 15000)
+const statCards = computed(() => [
+  { key: 'total_threads', label: t('dashboard.totalThreads'), icon: '🧵', color: '#409eff' },
+  { key: 'total_runs', label: t('dashboard.totalRuns'), icon: '⚡', color: '#67c23a' },
+  { key: 'running_runs', label: t('dashboard.runningRuns'), icon: '🔥', color: '#e6a23c' },
+  { key: 'plans_created', label: t('dashboard.plansCreated'), icon: '📋', color: '#909399' },
+  { key: 'total_instances', label: t('dashboard.totalInstances'), icon: '🤖', color: '#f56c6c' },
+  { key: 'total_agents', label: t('dashboard.totalAgents'), icon: '📦', color: '#8e44ad' },
+])
+
+const recentActivities = ref<any[]>([])
+async function loadRecent() {
+  try {
+    recentActivities.value = await Promise.resolve().then(() => (portApi as any).getRecentActivities?.(10)).catch(() => []) || []
+  } catch { recentActivities.value = [] }
+}
+
+onMounted(async () => {
+  await Promise.all([loadStats(), loadRecent()])
 })
-onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
 
 <template>
-  <div class="dashboard">
-    <el-row :gutter="20">
-      <el-col :span="6">
-        <el-card class="stat-card">
-          <el-statistic title="引擎状态" :value="store.health?.status ?? 'unknown'">
-            <template #value>
-              <el-tag :type="statusColor(store.health?.status)" effect="dark">
-                {{ store.health?.status ?? 'unknown' }}
-              </el-tag>
-            </template>
-          </el-statistic>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card">
-          <el-statistic title="调度器" :value="store.health?.scheduler_running ? '运行中' : '已停止'" />
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card">
-          <el-statistic title="Worker 数" :value="store.health?.active_workers ?? 0" />
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card class="stat-card">
-          <el-statistic title="DB 连通" :value="store.health?.db_ok ? '正常' : '异常'" />
+  <div class="dashboard-page">
+    <el-row :gutter="16">
+      <el-col v-for="s in statCards" :key="s.key" :xs="24" :sm="12" :md="8" :lg="4">
+        <el-card class="stat-card" shadow="hover" v-loading="loading">
+          <div class="stat-content">
+            <div class="stat-icon" :style="{ backgroundColor: s.color + '22', color: s.color }">
+              {{ s.icon }}
+            </div>
+            <div class="stat-info">
+              <div class="stat-value">{{ stats[s.key as keyof typeof stats] }}</div>
+              <div class="stat-label">{{ s.label }}</div>
+            </div>
+          </div>
         </el-card>
       </el-col>
     </el-row>
 
-    <el-card v-if="store.error" class="error-card" type="error">
-      <template #header>连接错误</template>
-      <p>{{ store.error }}</p>
-      <p class="hint">确认引擎服务已启动: <code>docker compose up -d agentportcore-api</code></p>
-    </el-card>
-
-    <el-card class="detail-card">
-      <template #header>引擎详情</template>
-      <el-descriptions v-if="store.health" :column="2" border>
-        <el-descriptions-item label="引擎标识">{{ store.health.engine_slug }}</el-descriptions-item>
-        <el-descriptions-item label="版本">{{ store.health.version }}</el-descriptions-item>
-        <el-descriptions-item label="排队 Run">{{ store.health.queued_runs }}</el-descriptions-item>
-        <el-descriptions-item label="执行中 Run">{{ store.health.active_runs }}</el-descriptions-item>
-      </el-descriptions>
-      <el-empty v-else description="暂无数据" />
-    </el-card>
-
-    <el-card class="detail-card">
+    <el-card shadow="hover" style="margin-top: 16px">
       <template #header>
-        <span>Plan / Flow 状态概览</span>
-        <el-tag size="small" style="margin-left: 8px">{{ recentFlows.length }} 个最近</el-tag>
+        <div class="card-header">
+          <span>{{ $t('dashboard.recentActivities') }}</span>
+          <el-button size="small" link @click="loadRecent">{{ $t('common.refresh') }}</el-button>
+        </div>
       </template>
-      <el-row v-if="recentFlows.length > 0" :gutter="16">
-        <el-col v-for="f in recentFlows" :key="f.flow_id ?? f.id" :span="8" style="margin-bottom: 12px">
-          <el-card shadow="hover" class="flow-mini">
-            <div class="flow-header">
-              <span class="flow-name">{{ f.flow_id ?? f.id }}</span>
-              <el-tag :type="planStateColor(planStates.get(String(f.flow_id ?? f.id))?.state)" effect="dark" size="small">
-                {{ planStates.get(String(f.flow_id ?? f.id))?.state ?? 'unknown' }}
-              </el-tag>
-            </div>
-            <div class="flow-meta">
-              <span>v{{ f.version ?? '1.0.0' }}</span>
-              <span>{{ (f.nodes?.length ?? 0) }} nodes · {{ (f.edges?.length ?? 0) }} edges</span>
-            </div>
-            <el-progress
-              v-if="planStates.get(String(f.flow_id ?? f.id))?.state === 'executing'"
-              :percentage="60" :stroke-width="6" :show-text="false"
-              :status="'success'"
-            />
-          </el-card>
-        </el-col>
-      </el-row>
-      <el-empty v-else-if="!loadingPlans" description="暂无 Flow / Plan 数据" />
+      <el-table :data="recentActivities" v-loading="loading" stripe>
+        <el-table-column prop="type" :label="$t('dashboard.activityType')" width="140">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ row.type || row.event_type || '—' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="summary" :label="$t('dashboard.summary')" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.summary || row.message || row.content || JSON.stringify(row).slice(0, 120) }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="created_at" :label="$t('dashboard.time')" width="200" />
+      </el-table>
+      <el-empty v-if="!loading && recentActivities.length === 0" :description="$t('dashboard.noActivities')" />
     </el-card>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.dashboard {
-  padding: 24px;
+.dashboard-page {
+  padding: 16px;
   height: 100%;
   width: 100%;
   overflow: auto;
   box-sizing: border-box;
 }
-.stat-card { margin-bottom: 20px; }
-.error-card { margin-bottom: 20px; .hint { margin-top: 12px; color: #909399; code { background: #f4f4f5; padding: 2px 6px; border-radius: 4px; } } }
-.flow-mini {
-  :deep(.el-card__body) { padding: 12px; }
-  .flow-header {
-    display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
-    .flow-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  }
-  .flow-meta {
-    display: flex; justify-content: space-between; font-size: 12px; color: #909399; margin-bottom: 8px;
-  }
+.stat-card { margin-bottom: 16px; border-radius: 8px; }
+.stat-content { display: flex; align-items: center; gap: 16px; }
+.stat-icon {
+  width: 48px; height: 48px;
+  border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px;
 }
+.stat-info { flex: 1; }
+.stat-value { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.stat-label { color: #909399; font-size: 13px; margin-top: 2px; }
+.card-header { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
 </style>

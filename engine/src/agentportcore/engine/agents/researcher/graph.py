@@ -1,10 +1,20 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from langgraph.graph import END, StateGraph
 from loguru import logger
+
+
+class ResearcherState(TypedDict, total=False):
+    messages: list
+    research_plan: list[str]
+    findings: list[str]
+    missing_angles: list[str]
+    synthesis_complete: bool
+    search_iterations: int
+    max_iterations: int
 
 
 RESEARCHER_PROMPT = """你是一个深度研究智能体（DeepResearcherAgent），专注于复杂主题的系统性研究。
@@ -64,16 +74,123 @@ class DeepResearcherAgent(BaseAgent):
         if not ctx.get("disable_default_tools"):
             tools.extend(default_tools)
 
-        graph = create_react_agent(
-            model=model,
-            tools=tools,
-            prompt=RESEARCHER_PROMPT,
-            checkpointer=self._get_checkpointer(),
-        )
+        graph_builder = StateGraph(ResearcherState)
+
+        async def planner_node(state: ResearcherState) -> dict:
+            messages = state.get("messages", [])
+            try:
+                resp = await model.ainvoke(
+                    [{"type": "system", "content": f"{RESEARCHER_PROMPT}\n\n请先规划研究路线图（3-5 个步骤）。"}, *messages]
+                )
+                plan_text = getattr(resp, "content", str(resp))
+                plan = [line.strip("- ").strip() for line in plan_text.split("\n") if line.strip("- ").strip()]
+                return {"research_plan": plan[:5], "search_iterations": 0, "max_iterations": state.get("max_iterations", 3)}
+            except Exception as exc:
+                logger.debug(f"planner_node fallback: {exc}")
+                return {
+                    "research_plan": ["收集信息", "分析整理", "综合报告"],
+                    "search_iterations": 0,
+                    "max_iterations": state.get("max_iterations", 3),
+                }
+
+        async def search_node(state: ResearcherState) -> dict:
+            findings = list(state.get("findings", []))
+            state.get("messages", [])
+            angles = state.get("missing_angles", [])
+            plan = state.get("research_plan", [])
+
+            if not findings and plan:
+                search_queries = plan
+            elif angles:
+                search_queries = angles
+            else:
+                search_queries = ["继续搜集相关信息"]
+
+            findings.append(f"[search] 查询: {search_queries}")
+            iters = state.get("search_iterations", 0) + 1
+
+            return {
+                "findings": findings,
+                "search_iterations": iters,
+                "missing_angles": [],
+            }
+
+        async def reflect_node(state: ResearcherState) -> dict:
+            findings = state.get("findings", [])
+            state.get("messages", [])
+            iters = state.get("search_iterations", 0)
+            max_iters = state.get("max_iterations", 3)
+
+            if iters >= max_iters:
+                return {"synthesis_complete": True, "missing_angles": []}
+
+            try:
+                resp = await model.ainvoke(
+                    [
+                        {
+                            "type": "system",
+                            "content": "你是研究反思者。评估已收集的信息是否充足，若还有缺失角度请列出（每行一个），若充足返回 'COMPLETE'。",
+                        },
+                        {"type": "human", "content": f"已收集: {findings[-3:]}"},
+                    ]
+                )
+                text = getattr(resp, "content", str(resp)).strip()
+                if text.upper() == "COMPLETE" or "完整" in text or "充足" in text:
+                    return {"synthesis_complete": True, "missing_angles": []}
+                missing = [line.strip("- ").strip() for line in text.split("\n") if line.strip() and line.strip("- ").strip() != "COMPLETE"]
+                if not missing:
+                    return {"synthesis_complete": True, "missing_angles": []}
+                return {"synthesis_complete": False, "missing_angles": missing[:3]}
+            except Exception as exc:
+                logger.debug(f"reflect_node fallback: {exc}")
+                return {"synthesis_complete": iters >= max_iters, "missing_angles": [] if iters >= max_iters else ["补充搜索"]}
+
+        async def synthesis_node(state: ResearcherState) -> dict:
+            findings = state.get("findings", [])
+            messages = state.get("messages", [])
+            try:
+                resp = await model.ainvoke(
+                    [
+                        {
+                            "type": "system",
+                            "content": f"{RESEARCHER_PROMPT}\n\n请根据以下研究发现输出结构化报告。",
+                        },
+                        {"type": "human", "content": f"研究发现: {findings}"},
+                    ]
+                )
+                content = getattr(resp, "content", str(resp))
+                return {"messages": [*messages, {"type": "assistant", "content": content}]}
+            except Exception as exc:
+                logger.debug(f"synthesis_node fallback: {exc}")
+                summary = "\n".join(findings)
+                return {"messages": [*messages, {"type": "assistant", "content": f"研究报告摘要:\n{summary}"}]}
+
+        def reflect_gate(state: ResearcherState) -> str:
+            if state.get("synthesis_complete"):
+                return "synthesis"
+            if state.get("search_iterations", 0) >= state.get("max_iterations", 3):
+                return "synthesis"
+            return "search"
+
+        graph_builder.add_node("planner", planner_node)
+        graph_builder.add_node("search", search_node)
+        graph_builder.add_node("reflect", reflect_node)
+        graph_builder.add_node("synthesis", synthesis_node)
+
+        graph_builder.set_entry_point("planner")
+        graph_builder.add_edge("planner", "search")
+        graph_builder.add_edge("search", "reflect")
+        graph_builder.add_conditional_edges("reflect", reflect_gate, {
+            "search": "search",
+            "synthesis": "synthesis",
+        })
+        graph_builder.add_edge("synthesis", END)
+
+        graph = graph_builder.compile(checkpointer=self._get_checkpointer())
 
         logger.debug(
-            f"DeepResearcherAgent graph built "
-            f"(tools={len(tools)}, model={ctx['model']})"
+            f"DeepResearcherAgent graph built (4 nodes: planner→search↔reflect→synthesis, "
+            f"tools={len(tools)}, model={ctx['model']})"
         )
         return graph
 

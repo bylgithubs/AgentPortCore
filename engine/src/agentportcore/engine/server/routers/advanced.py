@@ -547,7 +547,6 @@ async def a2a_get_task_v1(task_id: str):
 
 # ── DagSession 查询端点（已合并入 advanced router） ──────────────────────
 
-import asyncio as _asyncio
 
 
 @router.get("/dag-sessions/{thread_id}")

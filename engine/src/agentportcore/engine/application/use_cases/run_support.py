@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit

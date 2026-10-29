@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { engineApi } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { AgentInfo } from '@agentportcore/shared-lib'
+
+const { t } = useAppI18n()
 
 const agents = ref<AgentInfo[]>([])
 const loading = ref(false)
@@ -27,16 +30,16 @@ onMounted(loadAgents)
     <el-card>
       <template #header>
         <div class="toolbar">
-          <span>Agent 列表</span>
-          <el-button size="small" @click="loadAgents" :loading="loading">刷新</el-button>
+          <span>{{ $t('agent.listTitle') }}</span>
+          <el-button size="small" @click="loadAgents" :loading="loading">{{ $t('common.refresh') }}</el-button>
         </div>
       </template>
 
       <el-table :data="agents" v-loading="loading" style="width: 100%">
         <el-table-column prop="agent_slug" label="Slug" width="160" />
-        <el-table-column prop="name" label="名称" width="160" />
-        <el-table-column prop="description" label="描述" show-overflow-tooltip />
-        <el-table-column label="能力" min-width="280">
+        <el-table-column prop="name" :label="$t('common.name')" width="160" />
+        <el-table-column prop="description" :label="$t('common.description')" show-overflow-tooltip />
+        <el-table-column :label="$t('agent.capability')" min-width="280">
           <template #default="{ row }">
             <el-tag
               v-for="cap in (row.capabilities ?? [])"
@@ -49,7 +52,7 @@ onMounted(loadAgents)
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && agents.length === 0" description="暂无 Agent" />
+      <el-empty v-if="!loading && agents.length === 0" :description="$t('agent.noAgent')" />
     </el-card>
   </div>
 </template>

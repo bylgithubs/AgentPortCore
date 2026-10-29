@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { engineApi, type RunResponse, type RunSummary } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
+
+const { t } = useAppI18n()
 
 const agentSlug = ref('data-analyst')
 const uid = ref('product-b-user')
@@ -75,10 +78,10 @@ async function analyze() {
           analysis.value = JSON.stringify(completed.payload, null, 2)
         }
       } else {
-        analysis.value = '✅ 分析完成（无输出内容）'
+        analysis.value = t('productB.analyzeComplete')
       }
     } else if (run.status === 'failed') {
-      analysis.value = `❌ 分析失败: ${run.error_message || 'unknown error'}`
+      analysis.value = t('productB.analyzeFailed', { message: run.error_message || 'unknown error' })
     }
 
     const listResp = await engineApi.listRuns(threadId.value, 20)
@@ -89,7 +92,7 @@ async function analyze() {
       created_at: r.created_at,
     }))
   } catch (e: any) {
-    analysis.value = `❌ 请求失败: ${e?.message || e}`
+    analysis.value = t('productB.requestFailed', { message: e?.message || e })
   } finally {
     sending.value = false
   }
@@ -104,10 +107,10 @@ function newSession() {
 }
 
 const statusTag = (s: string) => {
-  if (s === 'completed') return { type: 'success' as const, text: '已完成' }
-  if (s === 'failed') return { type: 'danger' as const, text: '失败' }
-  if (s === 'running') return { type: 'warning' as const, text: '执行中' }
-  if (s === 'queued') return { type: 'info' as const, text: '排队中' }
+  if (s === 'completed') return { type: 'success' as const, text: t('run.completed') }
+  if (s === 'failed') return { type: 'danger' as const, text: t('run.failed') }
+  if (s === 'running') return { type: 'warning' as const, text: t('run.running') }
+  if (s === 'queued') return { type: 'info' as const, text: t('run.queued') }
   return { type: '' as const, text: s }
 }
 </script>
@@ -117,13 +120,13 @@ const statusTag = (s: string) => {
     <header class="pb-header">
       <div class="pb-logo">
         <el-icon :size="24"><DataAnalysis /></el-icon>
-        <span>Product B · 数据分析助手</span>
+        <span>{{ $t('productB.title') }}</span>
       </div>
       <div class="pb-status">
-        <el-tag v-if="engineOk" type="success" size="small">引擎在线</el-tag>
-        <el-tag v-else type="danger" size="small">引擎离线</el-tag>
+        <el-tag v-if="engineOk" type="success" size="small">{{ $t('productB.engineOnline') }}</el-tag>
+        <el-tag v-else type="danger" size="small">{{ $t('productB.engineOffline') }}</el-tag>
         <el-button size="small" text @click="newSession">
-          <el-icon><RefreshLeft /></el-icon> 新会话
+          <el-icon><RefreshLeft /></el-icon> {{ $t('productB.newSession') }}
         </el-button>
       </div>
     </header>
@@ -131,7 +134,7 @@ const statusTag = (s: string) => {
     <main class="pb-main">
       <section class="pb-input">
         <div class="pb-toolbar">
-          <span>选择 Agent:</span>
+          <span>{{ $t('productB.selectAgent') }}</span>
           <el-select v-model="agentSlug" size="default" style="width: 180px">
             <el-option v-for="a in agentSlugs" :key="a" :label="a" :value="a" />
           </el-select>
@@ -143,7 +146,7 @@ const statusTag = (s: string) => {
             :rows="4"
             :autosize="{ minRows: 4, maxRows: 8 }"
             :disabled="sending"
-            placeholder="请输入要分析的数据描述或问题…"
+            :placeholder="$t('productB.inputPlaceholder')"
             resize="none"
           />
         </div>
@@ -155,46 +158,46 @@ const statusTag = (s: string) => {
             :disabled="!prompt.trim() || !engineOk"
             @click="analyze"
           >
-            <el-icon><Promotion /></el-icon> 开始分析
+            <el-icon><Promotion /></el-icon> {{ $t('productB.startAnalyze') }}
           </el-button>
           <span v-if="runStatus" class="pb-run-status">
-            状态: <el-tag :type="statusTag(runStatus).type" size="small">{{ statusTag(runStatus).text }}</el-tag>
+            {{ $t('productB.status') }}: <el-tag :type="statusTag(runStatus).type" size="small">{{ statusTag(runStatus).text }}</el-tag>
           </span>
         </div>
       </section>
 
       <section class="pb-output">
         <div v-if="analysis" class="pb-analysis-result">
-          <h3><el-icon><Document /></el-icon> 分析结果</h3>
+          <h3><el-icon><Document /></el-icon> {{ $t('productB.analysisResult') }}</h3>
           <pre>{{ analysis }}</pre>
         </div>
         <div v-else class="pb-empty">
           <el-icon :size="48" color="#c0c4cc"><DataLine /></el-icon>
-          <p>输入分析问题，让 AI 助手帮你处理</p>
+          <p>{{ $t('productB.analysisEmpty') }}</p>
         </div>
       </section>
 
       <section class="pb-history" v-if="runHistory.length > 0">
-        <h3><el-icon><Clock /></el-icon> 历史记录 ({{ runHistory.length }})</h3>
+        <h3><el-icon><Clock /></el-icon> {{ $t('productB.history') }} ({{ runHistory.length }})</h3>
         <el-table :data="runHistory" size="small" stripe>
-          <el-table-column prop="id" label="Run ID" width="180">
+          <el-table-column prop="id" :label="$t('productB.runId')" width="180">
             <template #default="{ row }">
               <code>{{ row.id.slice(0, 16) }}…</code>
             </template>
           </el-table-column>
           <el-table-column prop="agent_slug" label="Agent" width="140" />
-          <el-table-column prop="status" label="状态" width="100">
+          <el-table-column prop="status" :label="$t('productB.status')" width="100">
             <template #default="{ row }">
               <el-tag :type="statusTag(row.status).type" size="small">{{ statusTag(row.status).text }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="created_at" label="创建时间" />
+          <el-table-column prop="created_at" :label="$t('common.createTime')" />
         </el-table>
       </section>
     </main>
 
     <footer class="pb-footer">
-      <span>AgentPortCore · 多产品共享同一 LangGraph 引擎</span>
+      <span>{{ $t('productB.footer') }}</span>
     </footer>
   </div>
 </template>

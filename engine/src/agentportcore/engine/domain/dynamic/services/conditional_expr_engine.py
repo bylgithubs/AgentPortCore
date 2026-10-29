@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import ast
 import operator
-from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 _ALLOWED_OPS = {
     ast.And: operator.and_,

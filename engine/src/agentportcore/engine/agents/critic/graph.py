@@ -27,7 +27,7 @@ class CriticAgent(BaseAgent):
     }
     max_subagent_depth = 0
     is_subagent_capable = True
-    supported_plan_levels = ("direct", "sequential", "full_orchestration")
+    supported_plan_levels = ("direct", "sequential")
     can_orchestrate = False
     exposes_as_tool = True
 

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 const route = useRoute()
-const currentTitle = computed(() => route.meta.title || '引擎管理')
+const { t } = useAppI18n()
+const currentTitle = computed(() => t((route.meta.title as string) || 'admin.engineStatus'))
 </script>
 
 <template>
@@ -22,35 +24,35 @@ const currentTitle = computed(() => route.meta.title || '引擎管理')
         active-text-color="#409eff"
       >
         <el-menu-item index="/admin/dashboard">
-          <el-icon><Monitor /></el-icon><span>引擎状态</span>
+          <el-icon><Monitor /></el-icon><span>{{ $t('admin.engineStatus') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/runs">
-    <el-icon><Tickets /></el-icon><span>Run 监控</span>
-  </el-menu-item>
-  <el-menu-item index="/admin/plans">
-    <el-icon><Operation /></el-icon><span>Plan 监控</span>
-  </el-menu-item>
-  <el-menu-item index="/admin/agents">
-          <el-icon><Cpu /></el-icon><span>Agent 骨架</span>
+          <el-icon><Tickets /></el-icon><span>{{ $t('admin.runMonitor') }}</span>
         </el-menu-item>
-  <el-menu-item index="/admin/agent-instances">
-          <el-icon><Key /></el-icon><span>Agent 实例</span>
+        <el-menu-item index="/admin/plans">
+          <el-icon><Operation /></el-icon><span>{{ $t('admin.planMonitor') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/agents">
+          <el-icon><Cpu /></el-icon><span>{{ $t('admin.agentSkeleton') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/agent-instances">
+          <el-icon><Key /></el-icon><span>{{ $t('admin.agentInstance') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/knowledge">
-          <el-icon><Collection /></el-icon><span>知识库管理</span>
+          <el-icon><Collection /></el-icon><span>{{ $t('admin.knowledgeMgmt') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/multimodal">
-          <el-icon><Picture /></el-icon><span>多模态资源</span>
+          <el-icon><Picture /></el-icon><span>{{ $t('admin.multimodalResource') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/metrics">
-          <el-icon><DataAnalysis /></el-icon><span>Metrics</span>
+          <el-icon><DataAnalysis /></el-icon><span>{{ $t('admin.metrics') }}</span>
         </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>
       <el-header class="a-header">
         <span class="a-title">{{ currentTitle }}</span>
-        <el-tag type="info" effect="plain" size="small">运维视图</el-tag>
+        <el-tag type="info" effect="plain" size="small">{{ $t('admin.opsView') }}</el-tag>
       </el-header>
       <el-main class="a-main">
         <router-view v-slot="{ Component }">

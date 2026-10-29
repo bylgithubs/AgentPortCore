@@ -46,6 +46,9 @@ class SubAgent(BaseAgent):
 }
     max_subagent_depth = 0
     is_subagent_capable = False
+    supported_plan_levels = ("direct",)
+    can_orchestrate = False
+    exposes_as_tool = False
 
     async def build_middlewares(
         self,

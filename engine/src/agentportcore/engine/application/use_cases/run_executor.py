@@ -275,9 +275,9 @@ async def _execute_swarm_run(
     3. 检测输出是否为 handoff payload - 是则切换 agent 继续
     4. 保留完整 messages 上下文
     """
-    from agentportcore.engine.agents.swarm.router import swarm_router
-    from agentportcore.engine.agents.registry import agent_registry
     from agentportcore.engine.agents.base import BaseAgent
+    from agentportcore.engine.agents.registry import agent_registry
+    from agentportcore.engine.agents.swarm.router import swarm_router
 
     max_handoffs = int(agent_context.get("max_handoffs", 5))
 
@@ -287,18 +287,19 @@ async def _execute_swarm_run(
                 slug = info.get("id") or info.get("slug")
                 if not slug:
                     continue
-                target = agent_registry.get_agent(slug)
-                if isinstance(target, BaseAgent):
-                    swarm_router.register_agent(target)
+                cls = agent_registry.get_agent(slug)
+                if cls is not None and isinstance(cls, type) and issubclass(cls, BaseAgent):
+                    instance = cls()
+                    swarm_router.register_agent(instance)
         except Exception as reg_exc:
             logger.warning(f"SwarmRouter agent registration failed: {reg_exc}")
 
     start_agent_id = run.agent_slug
     if start_agent_id not in swarm_router.list_agents():
         try:
-            target = agent_registry.get_agent(start_agent_id)
-            if isinstance(target, BaseAgent):
-                swarm_router.register_agent(target)
+            cls = agent_registry.get_agent(start_agent_id)
+            if cls is not None and isinstance(cls, type) and issubclass(cls, BaseAgent):
+                swarm_router.register_agent(cls())
         except Exception:
             pass
 
@@ -358,8 +359,8 @@ async def _execute_group_chat_plan(
     从 agent_context 读取 group_chat_participants / group_chat_rounds,
     构造 DagPlan(plan_type="group_chat"), 交给 GroupChatExecutor 执行.
     """
-    from agentportcore.engine.domain.entities.dag import DagPlan
     from agentportcore.engine.domain.dynamic.services.dag_exec_v2 import GroupChatExecutor
+    from agentportcore.engine.domain.entities.dag import DagPlan
 
     participants: list[str] = agent_context.get("group_chat_participants", [])
     rounds: int = int(agent_context.get("group_chat_rounds", 3))
@@ -378,13 +379,69 @@ async def _execute_group_chat_plan(
         group_chat_orchestrator=orchestrator,
     )
 
+    async def _gc_run_handler(node: Any, inputs: dict) -> str:
+        from agentportcore.engine.agents.registry import agent_registry
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        chat_history: list[dict] = inputs.get("chat_history", [])
+        messages: list = []
+        for msg in chat_history:
+            role = msg.get("speaker", "")
+            content = msg.get("content", "")
+            if role == participants[0]:
+                messages.append(HumanMessage(content=f"[{role}]: {content}"))
+            else:
+                messages.append(AIMessage(content=f"[{role}]: {content}"))
+
+        target_agent = await agent_registry.get(node.agent_slug)
+        if target_agent is None:
+            return f"[ERROR] agent not registered: {node.agent_slug}"
+
+        try:
+            graph = await target_agent.get_graph(context=agent_context)
+        except Exception as exc:
+            return f"[ERROR] graph build failed for {node.agent_slug}: {exc}"
+
+        user_msg = HumanMessage(
+            content=f"[GroupChat Round] 作为 {node.agent_slug}, 你需要基于上面的讨论继续发言。"
+        )
+        config = {
+            "configurable": {
+                "thread_id": f"{run.conversation_thread_id}:gc:{node.node_id}",
+                "uid": run.uid,
+                "run_id": run_id,
+            },
+            "recursion_limit": 25,
+        }
+
+        full_content = ""
+        try:
+            result = await graph.ainvoke([*messages, user_msg], config)
+            if isinstance(result, dict):
+                full_content = result.get("output", "") or result.get("messages", [{}])[-1].get("content", "")
+            elif hasattr(result, "content"):
+                full_content = result.content
+            else:
+                full_content = str(result)
+        except Exception as exc:
+            full_content = f"[ERROR] agent invocation failed: {exc}"
+
+        return full_content
+
     executor = GroupChatExecutor()
-    final_output = await executor.execute(
+    gc_result = await executor.execute(
         run_id=run_id,
         plan=dag_plan,
-        ctx=ctx,
-        agent_context=agent_context,
+        run_handler=_gc_run_handler,
+        cancel_checker=lambda: ctx.is_cancelled(),
     )
+
+    chat_history = gc_result.pop("_group_chat_history", [])
+    lines: list[str] = ["## Group Chat 讨论记录"]
+    for entry in chat_history:
+        lines.append(f"\n### [{entry.get('speaker', 'unknown')}] Round {entry.get('round', '?')}")
+        lines.append(str(entry.get("content", "")))
+    final_output = "\n".join(lines) if lines else ""
 
     await event_bus.publish(
         run_id,

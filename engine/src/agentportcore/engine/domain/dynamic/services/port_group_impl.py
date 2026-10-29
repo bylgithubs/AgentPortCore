@@ -751,7 +751,6 @@ class PlanningPortImpl(PlanningPort):
         block: bool = True,
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any] | str:
-        from agentportcore.engine.domain.entities.dag import DagExecutorV2
 
         entity = self._load_plan(plan_id)
         step = entity.step_map.get(step_id)

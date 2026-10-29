@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { engineApi } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { AgentConfigInstance } from '@agentportcore/shared-lib'
 
+const { t } = useAppI18n()
+
 const planLevelLabels: Record<string, { label: string; type: string }> = {
-  direct: { label: '直跑', type: 'info' },
-  sequential: { label: '链式', type: '' },
-  plan_execute: { label: '规划执行', type: 'success' },
-  full_orchestration: { label: '全编排', type: 'warning' },
-  group_chat: { label: '群聊', type: 'danger' },
+  direct: { label: t('agent.planDirect'), type: 'info' },
+  sequential: { label: t('agent.planSequential'), type: '' },
+  plan_execute: { label: t('agent.planExecute'), type: 'success' },
+  full_orchestration: { label: t('agent.planFull'), type: 'warning' },
+  group_chat: { label: t('agent.planGroupChat'), type: 'danger' },
   handoff: { label: 'handoff', type: 'primary' },
 }
 
@@ -96,21 +99,21 @@ onMounted(loadInstances)
     <el-card>
       <template #header>
         <div class="toolbar">
-          <span>Agent 实例管理</span>
+          <span>{{ $t('agent.instanceMgmt') }}</span>
           <div>
             <el-input v-model="tenantId" size="small" style="width: 140px; margin-right: 8px" placeholder="tenant_id" />
             <el-input v-model="userId" size="small" style="width: 140px; margin-right: 8px" placeholder="user_id" />
             <el-input v-model="departmentId" size="small" style="width: 140px; margin-right: 8px" placeholder="dept_id" />
-            <el-button size="small" type="primary" @click="showCreateDialog = true">+ 创建实例</el-button>
-            <el-button size="small" @click="loadInstances" :loading="loading">刷新</el-button>
+            <el-button size="small" type="primary" @click="showCreateDialog = true">+ {{ $t('knowledge.createInstance') }}</el-button>
+            <el-button size="small" @click="loadInstances" :loading="loading">{{ $t('common.refresh') }}</el-button>
           </div>
         </div>
       </template>
 
       <el-table :data="instances" v-loading="loading" style="width: 100%">
-        <el-table-column prop="instance_id" label="实例 ID" width="220" show-overflow-tooltip />
-        <el-table-column prop="manifest_slug" label="骨架 Slug" width="160" />
-        <el-table-column label="协作模式" width="280">
+        <el-table-column prop="instance_id" :label="$t('agent.instance') + ' ID'" width="220" show-overflow-tooltip />
+        <el-table-column prop="manifest_slug" :label="$t('agent.skeleton') + ' Slug'" width="160" />
+        <el-table-column :label="$t('agent.planMode')" width="280">
           <template #default="{ row }">
             <div style="display: flex; flex-wrap: wrap; gap: 4px">
               <el-tag
@@ -122,55 +125,55 @@ onMounted(loadInstances)
               >
                 {{ planLevelLabels[level]?.label ?? level }}
               </el-tag>
-              <el-tag v-if="row.can_orchestrate" size="small" type="success" effect="dark" title="可作为编排骨架">
+              <el-tag v-if="row.can_orchestrate" size="small" type="success" effect="dark" :title="$t('agent.canOrchestrate')">
                 Orchestrator
               </el-tag>
-              <el-tag v-if="row.exposes_as_tool" size="small" type="warning" effect="plain" title="可作为 Tool 被其他骨架调用">
+              <el-tag v-if="row.exposes_as_tool" size="small" type="warning" effect="plain" title="Can be called as Tool">
                 AsTool
               </el-tag>
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="描述" show-overflow-tooltip />
-        <el-table-column label="范围" width="140">
+        <el-table-column prop="description" :label="$t('common.description')" show-overflow-tooltip />
+        <el-table-column :label="$t('common.scope')" width="140">
           <template #default="{ row }">
             <el-tag size="small" :type="row.is_default ? 'primary' : row.is_owner ? 'success' : 'info'">
-              {{ row.is_default ? '默认' : row.is_owner ? '我的' : row.share_scope }}
+              {{ row.is_default ? $t('agent.defaultScope') : row.is_owner ? $t('agent.myScopeLabel') : row.share_scope }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="version" label="版本" width="80" />
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column prop="version" :label="$t('common.version')" width="80" />
+        <el-table-column :label="$t('common.operation')" width="220" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click="handleSetDefault(row)" :disabled="row.is_default">
-              设为默认
+              {{ $t('agent.setDefault') }}
             </el-button>
             <el-button size="small" type="danger" link @click="handleDelete(row)" :disabled="row.is_default">
-              删除
+              {{ $t('common.delete') }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && instances.length === 0" description="暂无 Agent 实例" />
+      <el-empty v-if="!loading && instances.length === 0" :description="$t('agent.noInstances')" />
     </el-card>
 
-    <el-dialog v-model="showCreateDialog" title="创建 Agent 实例" width="520px">
+    <el-dialog v-model="showCreateDialog"  :title="$t('knowledge.createInstanceTitle')" width="520px">
       <el-form :model="createForm" label-width="110px">
-        <el-form-item label="骨架 Slug">
+        <el-form-item :label="$t('agent.skeleton') + ' Slug'">
           <el-input v-model="createForm.manifest_slug" placeholder="ChatbotAgent / ResearchAgent ..." />
         </el-form-item>
-        <el-form-item label="租户 ID">
+        <el-form-item :label="$t('common.tenant') + ' ID'">
           <el-input v-model="createForm.tenant_id" />
         </el-form-item>
-        <el-form-item label="所有者 User ID">
+        <el-form-item label="Owner User ID">
           <el-input v-model="createForm.owner_user_id" />
         </el-form-item>
-        <el-form-item label="共享范围">
+        <el-form-item :label="$t('agent.sharedScope')">
           <el-select v-model="createForm.share_scope">
-            <el-option label="PRIVATE（仅自己）" value="private" />
-            <el-option label="DEPARTMENT（部门共享）" value="department" />
-            <el-option label="TENANT（租户共享）" value="tenant" />
-            <el-option label="PUBLIC（公开）" value="public" />
+            <el-option :label="$t('agent.privateOnly')" value="private" />
+            <el-option :label="$t('agent.deptShared')" value="department" />
+            <el-option :label="$t('agent.tenantShared')" value="tenant" />
+            <el-option :label="$t('agent.publicLabel')" value="public" />
           </el-select>
         </el-form-item>
         <el-form-item label="config_overrides (JSON)">
@@ -178,8 +181,8 @@ onMounted(loadInstances)
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showCreateDialog = false">取消</el-button>
-        <el-button type="primary" @click="handleCreate">创建</el-button>
+        <el-button @click="showCreateDialog = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="handleCreate">{{ $t('common.create') }}</el-button>
       </template>
     </el-dialog>
   </div>

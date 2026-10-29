@@ -2,10 +2,11 @@
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { ElMessage, ElBadge } from 'element-plus'
 import { portApi } from '@agentportcore/shared-lib'
-import { PlanStatusBadge } from '@agentportcore/engine-ui-kit'
+import { PlanStatusBadge, useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { PlanListItem, PlanDetailResponse } from '@agentportcore/shared-lib'
 
 const loading = ref(false)
+const { t } = useAppI18n()
 const plans = ref<PlanListItem[]>([])
 const selectedStatus = ref<string>('')
 const polling = ref<ReturnType<typeof setInterval> | null>(null)
@@ -33,7 +34,7 @@ async function loadPlans() {
     plans.value = resp.plans
     total.value = resp.total
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载 Plan 列表失败')
+    ElMessage.error(e?.message || t('run.loadPlanListFailed'))
   } finally {
     loading.value = false
   }
@@ -74,11 +75,11 @@ function streamStatusOf(planId: string) {
 
 function streamStatusBadge(status: string | undefined): { text: string; type: string } {
   switch (status) {
-    case 'connecting': return { text: '连接中', type: 'info' }
-    case 'open': return { text: '已连接', type: 'success' }
-    case 'error': return { text: '重连中', type: 'warning' }
-    case 'closed': return { text: '已断开', type: 'danger' }
-    default: return { text: '未连接', type: 'info' }
+    case 'connecting': return { text: t('plan.streamConnecting'), type: 'info' }
+    case 'open': return { text: t('plan.streamOpen'), type: 'success' }
+    case 'error': return { text: t('plan.streamReconnecting'), type: 'warning' }
+    case 'closed': return { text: t('plan.streamClosed'), type: 'danger' }
+    default: return { text: t('plan.streamNone'), type: 'info' }
   }
 }
 
@@ -88,7 +89,7 @@ async function openDetail(planId: string) {
   try {
     detail.value = await portApi.getPlanDetail(planId)
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载 Plan 详情失败')
+    ElMessage.error(e?.message || t('run.loadPlanDetailFailed'))
   } finally {
     detailLoading.value = false
   }
@@ -118,16 +119,16 @@ onUnmounted(() => {
   <div class="plans-view">
     <div class="toolbar">
       <div class="filters">
-        <el-select v-model="selectedStatus" placeholder="全部状态" clearable style="width: 160px" @change="loadPlans">
-          <el-option label="待执行" value="pending" />
-          <el-option label="执行中" value="executing" />
-          <el-option label="暂停" value="paused" />
-          <el-option label="完成" value="completed" />
-          <el-option label="失败" value="failed" />
-          <el-option label="中断" value="interrupted" />
+        <el-select v-model="selectedStatus" :placeholder="$t('plan.allStatus')" clearable style="width: 160px" @change="loadPlans">
+          <el-option :label="$t('plan.pending')" value="pending" />
+          <el-option :label="$t('plan.executing')" value="executing" />
+          <el-option :label="$t('plan.paused')" value="paused" />
+          <el-option :label="$t('plan.completed')" value="completed" />
+          <el-option :label="$t('plan.failed')" value="failed" />
+          <el-option :label="$t('plan.interrupted')" value="interrupted" />
         </el-select>
       </div>
-      <el-button :loading="loading" @click="loadPlans">刷新</el-button>
+      <el-button :loading="loading" @click="loadPlans">{{ $t('common.refresh') }}</el-button>
     </div>
 
     <el-table :data="plans" v-loading="loading" stripe style="width: 100%" row-key="plan_id">
@@ -136,26 +137,26 @@ onUnmounted(() => {
           <code class="plan-id">{{ row.plan_id }}</code>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column :label="$t('common.status')" width="120">
         <template #default="{ row }">
           <PlanStatusBadge :status="row.status" variant="plan" />
         </template>
       </el-table-column>
-      <el-table-column prop="plan_type" label="类型" width="200" show-overflow-tooltip />
-      <el-table-column prop="complexity_level" label="复杂度" width="100" align="center" />
+      <el-table-column prop="plan_type" :label="$t('common.type')" width="200" show-overflow-tooltip />
+      <el-table-column prop="complexity_level" :label="$t('plan.complexity')" width="100" align="center" />
       <el-table-column label="Steps" width="100" align="center">
         <template #default="{ row }">
           <el-badge :value="row.n_steps" type="primary" />
         </template>
       </el-table-column>
-      <el-table-column prop="tenant_id" label="租户" width="120" />
-      <el-table-column label="创建时间" width="180">
+      <el-table-column prop="tenant_id" :label="$t('common.tenant')" width="120" />
+      <el-table-column :label="$t('common.createTime')" width="180">
         <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column label="更新时间" width="180">
+      <el-table-column :label="$t('common.updateTime')" width="180">
         <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
       </el-table-column>
-      <el-table-column label="实时流" width="130" align="center">
+      <el-table-column :label="$t('plan.realtimeStream')" width="130" align="center">
   <template #default="{ row }">
     <template v-if="streamStatusOf(row.plan_id)">
       <el-tag
@@ -172,7 +173,7 @@ onUnmounted(() => {
         style="margin-left: 4px;"
         @click="() => { const c = activeStreams.get(row.plan_id); c?.(); activeStreams.delete(row.plan_id); streamStatuses.delete(row.plan_id); }"
       >
-        停
+        {{ $t('plan.streamStop') }}
       </el-button>
     </template>
     <el-button
@@ -182,19 +183,19 @@ onUnmounted(() => {
       type="primary"
       @click="startStream(row.plan_id)"
     >
-      监听
+      {{ $t('plan.streamListen') }}
     </el-button>
     <span v-else class="muted">-</span>
   </template>
 </el-table-column>
-      <el-table-column label="操作" width="80" align="center">
+      <el-table-column :label="$t('common.operation')" width="80" align="center">
         <template #default="{ row }">
-          <el-button size="small" link type="primary" @click="openDetail(row.plan_id)">详情</el-button>
+          <el-button size="small" link type="primary" @click="openDetail(row.plan_id)">{{ $t('common.detail') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-empty v-if="!loading && plans.length === 0" description="暂无 Plan 数据" />
+    <el-empty v-if="!loading && plans.length === 0" :description="$t('plan.noPlanData')" />
 
         <div class="pagination-wrap" v-if="total > 0">
           <el-pagination
@@ -207,17 +208,17 @@ onUnmounted(() => {
           />
         </div>
 
-        <el-drawer v-model="drawerVisible" size="520px" :title="detail?.plan_id ? `Plan 详情 — ${detail.plan_id.slice(-12)}` : 'Plan 详情'" direction="rtl">
+        <el-drawer v-model="drawerVisible" size="520px" :title="detail?.plan_id ? `${$t('plan.planDetails')} — ${detail.plan_id.slice(-12)}` : $t('plan.planDetails')" direction="rtl">
       <div v-loading="detailLoading" class="drawer-content" v-if="detail">
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="类型">{{ detail.plan_type }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
+          <el-descriptions-item :label="$t('common.type')">{{ detail.plan_type }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('common.status')">
         <PlanStatusBadge :status="detail.status" variant="plan" />
       </el-descriptions-item>
-          <el-descriptions-item label="复杂度">{{ detail.complexity_level }}</el-descriptions-item>
-          <el-descriptions-item label="租户">{{ detail.tenant_id }}</el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ formatTime(detail.created_at) }}</el-descriptions-item>
-          <el-descriptions-item label="更新时间">{{ formatTime(detail.updated_at) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('plan.complexity')">{{ detail.complexity_level }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('common.tenant')">{{ detail.tenant_id }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('common.createTime')">{{ formatTime(detail.created_at) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('common.updateTime')">{{ formatTime(detail.updated_at) }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider content-position="left">Steps ({{ detail.steps.length }})</el-divider>
@@ -233,10 +234,10 @@ onUnmounted(() => {
               <el-tag size="small" type="info" effect="plain">Wave: {{ step.wave }}</el-tag>
             </div>
           </div>
-          <el-empty v-if="detail.steps.length === 0" description="无步骤" :image-size="60" />
+          <el-empty v-if="detail.steps.length === 0" :description="$t('plan.noSteps')" :image-size="60" />
         </div>
       </div>
-      <el-empty v-else-if="!detailLoading" description="加载失败" />
+      <el-empty v-else-if="!detailLoading" :description="$t('run.loadFailed')" />
     </el-drawer>
   </div>
 </template>

@@ -49,7 +49,6 @@ class DagSessionAdapter(DagSessionPort):
 
     def __init__(self, plan_builder=None, *, force_memory: bool = False) -> None:
         import asyncio as _asyncio
-        import threading as _threading
         import time as _t
         self._builder = plan_builder or deps.get_dag_plan_builder()
         self._sessions: dict[str, DagSession] = {}

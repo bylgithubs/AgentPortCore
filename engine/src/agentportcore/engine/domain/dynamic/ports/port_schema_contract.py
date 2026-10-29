@@ -26,18 +26,8 @@ def check_port_schema_alignment() -> list[str]:
     violations: list[str] = []
 
     try:
-        from agentportcore.engine.domain.dynamic.ports.port_groups import (
-            CollaborationPort,
-            InterventionPort,
-            PlanningPort,
-            SemanticPort,
-        )
         from agentportcore.engine.server.schemas import (
-            PlanModifierRequest,
-            PlanOrderRequest,
-            PlanStateResponse,
             RollbackRequest,
-            RollbackResponse,
             SharedContextWriteRequest,
         )
     except ImportError as e:

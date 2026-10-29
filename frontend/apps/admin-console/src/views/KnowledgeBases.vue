@@ -3,8 +3,9 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '@agentportcore/shared-lib'
 import type { KnowledgeBase, KnowledgeFile, KnowledgeIngestTask } from '@agentportcore/shared-lib'
-
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 const loading = ref(false)
+const { t } = useAppI18n()
 const kbs = ref<KnowledgeBase[]>([])
 const selectedKbId = ref<string | null>(null)
 
@@ -90,7 +91,7 @@ const expandedKeys = ref<Set<string>>(new Set())
 const showCreateFolderDialog = ref(false)
 const createFolderName = ref('')
 const createFolderParentId = ref<string | null>(null)
-const createFolderParentName = ref<string>('根目录')
+const createFolderParentName = ref<string>(t('knowledge.rootFolder'))
 const showFolderTreeDialog = ref(false)
 
 function _findNode(id: string, nodes: KnowledgeFile[]): KnowledgeFile | null {
@@ -292,7 +293,7 @@ async function loadKBs() {
   try {
     kbs.value = await knowledgeApi.listKBs()
   } catch {
-    ElMessage.error('加载知识库列表失败')
+    ElMessage.error(t('knowledge.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -335,16 +336,16 @@ async function submitCreateFolder() {
   const trimmed = createFolderName.value.trim()
   const parentId = createFolderParentId.value
   if (flatRows.value.some(r => r.is_folder && r.parent_id === parentId && r.filename === trimmed)) {
-    ElMessage.warning('该目录下已存在同名文件夹')
+    ElMessage.warning(t('knowledge.folderExists'))
     return
   }
   try {
     const resp: any = await knowledgeApi.createFolder(selectedKbId.value, { name: trimmed, parent_id: parentId })
-    ElMessage.success('文件夹已创建')
+    ElMessage.success(t('knowledge.folderCreated'))
     showCreateFolderDialog.value = false
     createFolderName.value = ''
     createFolderParentId.value = null
-    createFolderParentName.value = '根目录'
+    createFolderParentName.value = t('knowledge.rootFolder')
     const newId = resp?.id
     const idsToExpand: string[] = []
     if (parentId) {
@@ -360,13 +361,13 @@ async function submitCreateFolder() {
     }
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || e?.message || '创建失败')
+    ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.createFailed'))
   }
 }
 
 function openCreateFolderDialog(parentId: string | null = null, parentName?: string) {
   createFolderParentId.value = parentId
-  createFolderParentName.value = parentName || (parentId ? '未知' : '根目录')
+  createFolderParentName.value = parentName || (parentId ? t('knowledge.unknown') : t('knowledge.rootFolder'))
   createFolderName.value = ''
   showCreateFolderDialog.value = true
 }
@@ -393,31 +394,31 @@ async function deleteFolder(f: KnowledgeFile) {
   if (!selectedKbId.value) return
   const { files, folders } = _countDescendants(f.id)
   const total = files + folders
-  let detail = `将递归删除「${f.filename}」`
+  let detail = t('knowledge.confirmRecursiveDelete', {name: f.filename})
   if (total > 0) {
     const parts: string[] = []
-    if (folders > 0) parts.push(`${folders} 个子文件夹`)
-    if (files > 0) parts.push(`${files} 个文件`)
-    detail += `，以及其下全部 ${parts.join('、')}`
+    if (folders > 0) parts.push(`${folders} ${t('knowledge.subFolders')}`)
+    if (files > 0) parts.push(`${files} ${t('knowledge.files')}`)
+    detail += ` plus ${parts.join(', ')}`
   } else {
-    detail += '（空文件夹）'
+    detail += ''
   }
   try {
     await ElMessageBox.confirm(
-      detail + '。此操作不可恢复，是否确认删除？',
-      '危险操作 · 递归删除文件夹',
+      detail + '. ' + t('knowledge.notRecoverable') + '.',
+      t('knowledge.recursiveDeleteFolder'),
       {
         type: 'error',
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
+        confirmButtonText: t('knowledge.confirmDelete'),
+        cancelButtonText: t('knowledge.cancel'),
         confirmButtonClass: 'el-button--danger',
       }
     )
     await knowledgeApi.deleteFolder(selectedKbId.value, f.id)
-    ElMessage.success(`文件夹已删除${total > 0 ? `（含 ${total} 个后代项目）` : ''}`)
+    ElMessage.success(t('knowledge.folderDeleted') + (total > 0 ? ` (${total} ${t('knowledge.descendantsLabel')})` : ''))
     await loadTree()
     if (selectedNodeId.value === f.id) selectedNodeId.value = null
-  } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || '删除失败') }
+  } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.deleteFailed')) }
 }
 
 async function submitIngestQueue() {
@@ -430,11 +431,11 @@ async function submitIngestQueue() {
       ingestQueueForm.value.chunking_strategy || undefined,
       selectedNodeId.value ?? undefined
     )
-    ElMessage.success('已提交摄入队列')
+    ElMessage.success(t('knowledge.submitIngest'))
     showIngestQueueDialog.value = false
     ingestQueueForm.value = { file_path: '', chunking_strategy: '' }
     await loadTasks()
-  } catch (e: any) { ElMessage.error(e?.message || '提交失败') }
+  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.queueSubmitted')) }
   finally { ingestQueueSubmitting.value = false }
 }
 
@@ -447,10 +448,10 @@ async function submitGraphExtract() {
       graphExtractForm.value.source === 'text' ? graphExtractForm.value.text : undefined,
       selectedKbId.value
     )
-    ElMessage.success(`实体: ${resp?.entities?.length ?? 0}，关系: ${resp?.relations?.length ?? 0}`)
+    ElMessage.success(t('knowledge.extractSuccess', {entities: resp?.entities?.length ?? 0, relations: resp?.relations?.length ?? 0}))
     showGraphExtractDialog.value = false
     graphExtractForm.value = { source: 'text', text: '', file_path: '' }
-  } catch (e: any) { ElMessage.error(e?.message || '抽取失败') }
+  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.extractFailed')) }
   finally { graphExtractSubmitting.value = false }
 }
 
@@ -489,20 +490,20 @@ async function loadStats() {
 
 async function submitCreateChunk() {
   if (!selectedKbId.value || !createChunkContent.value.trim()) {
-    ElMessage.warning('内容不能为空')
+    ElMessage.warning(t('knowledge.contentEmpty'))
     return
   }
   try {
     let meta: Record<string, any> | undefined
     if (createChunkMetadata.value.trim()) {
       try { meta = JSON.parse(createChunkMetadata.value) }
-      catch { ElMessage.warning('metadata 不是合法 JSON，已忽略'); meta = undefined }
+      catch { ElMessage.warning(t('knowledge.metadataNotJson')); meta = undefined }
     }
     await knowledgeApi.createChunks(selectedKbId.value, [{
       content: createChunkContent.value.trim(),
       ...(meta ? { metadata: meta } : {}),
     }])
-    ElMessage.success('已创建分块')
+    ElMessage.success(t('knowledge.chunkCreated'))
     showCreateChunkDialog.value = false
     createChunkContent.value = ''
     createChunkMetadata.value = ''
@@ -510,7 +511,7 @@ async function submitCreateChunk() {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
     await loadStats()
-  } catch (e: any) { ElMessage.error(e?.message || '创建失败') }
+  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.createFailed')) }
 }
 
 async function submitWebhook() {
@@ -520,11 +521,11 @@ async function submitWebhook() {
   try {
     let payload: Record<string, any>
     try { payload = JSON.parse(webhookPayload.value) }
-    catch { ElMessage.warning('payload 不是合法 JSON'); return }
+    catch { ElMessage.warning(t('knowledge.metadataNotJson')); return }
     webhookResult.value = await knowledgeApi.webhook(payload)
-    ElMessage.success('Webhook 已触发')
+    ElMessage.success(t('knowledge.webhookTriggered'))
     await loadStats()
-  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || e?.message || '触发失败') }
+  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed')) }
   finally { webhookSubmitting.value = false }
 }
 
@@ -542,27 +543,27 @@ async function loadTasks() {
 
 async function retryTask(row: KnowledgeIngestTask) {
   try {
-    await ElMessageBox.confirm(`确认重试摄入任务 "${row.file_name || row.id}"？`, '重试确认', {
-      type: 'warning', confirmButtonText: '重试', cancelButtonText: '取消',
+    await ElMessageBox.confirm(t('knowledge.retryIngest', {name: row.file_name || row.id}), t('knowledge.retryConfirm'), {
+      type: 'warning', confirmButtonText: t('knowledge.retry'), cancelButtonText: t('knowledge.cancel'),
     })
     await knowledgeApi.retryIngestTask(row.id)
-    ElMessage.success('已提交重试')
+    ElMessage.success(t('knowledge.submitRetry'))
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || '重试失败')
+    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
 async function cancelTask(row: KnowledgeIngestTask) {
   try {
-    await ElMessageBox.confirm(`确认取消摄入任务 "${row.file_name || row.id}"？`, '取消确认', {
-      type: 'warning', confirmButtonText: '取消任务', cancelButtonText: '返回',
+    await ElMessageBox.confirm('Cancel ingest task?', 'Cancel Confirm', {
+      type: 'warning', confirmButtonText: t('knowledge.cancel'), cancelButtonText: t('knowledge.cancel'),
     })
     await knowledgeApi.cancelIngestTask(row.id)
-    ElMessage.success('任务已取消')
+    ElMessage.success(t('knowledge.submitRetry'))
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || '取消失败')
+    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -587,15 +588,15 @@ async function loadAcls() {
 async function grantAcl() {
   if (!selectedKbId.value) return
   const grantee = aclGrantForm.value.grantee_uid.trim()
-  if (!grantee) { ElMessage.warning('请输入被授权用户 ID'); return }
+  if (!grantee) { ElMessage.warning(t('knowledge.grantTargetUid')); return }
   aclGranting.value = true
   try {
     await knowledgeApi.grantACL(selectedKbId.value, grantee, aclGrantForm.value.role)
-    ElMessage.success('授权成功')
+    ElMessage.success(t('knowledge.grantAuth'))
     aclGrantForm.value = { grantee_uid: '', role: 'read' }
     await loadAcls()
   } catch (e: any) {
-    ElMessage.error(e?.message || '授权失败')
+    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   } finally {
     aclGranting.value = false
   }
@@ -604,14 +605,14 @@ async function grantAcl() {
 async function revokeAcl(granteeUid: string) {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm(`确认撤销用户 ${granteeUid} 的授权？`, '撤销确认', {
-      type: 'warning', confirmButtonText: '撤销', cancelButtonText: '取消',
+    await ElMessageBox.confirm(`Revoke permission for ${granteeUid}?`, 'Revoke Confirm', {
+      type: 'warning', confirmButtonText: t('knowledge.revoke'), cancelButtonText: t('knowledge.cancel'),
     })
     await knowledgeApi.revokeACL(selectedKbId.value, granteeUid)
-    ElMessage.success('已撤销授权')
+    ElMessage.success(t('knowledge.revoke'))
     await loadAcls()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || '撤销失败')
+    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -619,7 +620,7 @@ function showChunkDetail(chunk: { id: string; content: string }) {
   ElMessageBox.alert(
     `<pre style="max-height:60vh;overflow:auto;white-space:pre-wrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.6;margin:0;">${chunk.content.replace(/</g, '&lt;')}</pre>`,
     `Chunk ${chunk.id.slice(0, 8)}`,
-    { dangerouslyUseHTMLString: true, customClass: 'chunk-detail-msgbox', confirmButtonText: '关闭' }
+    { dangerouslyUseHTMLString: true, customClass: 'chunk-detail-msgbox', confirmButtonText: t('knowledge.close') }
   )
 }
 
@@ -634,13 +635,13 @@ async function saveChunkEdit() {
     await knowledgeApi.updateChunk(selectedKbId.value, editingChunkId.value, {
       content: editingChunkContent.value,
     })
-    ElMessage.success('分块已更新')
+    ElMessage.success(t('knowledge.chunkCreated'))
     if (chunksFileId.value) {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
     editingChunkId.value = null
   } catch (e: any) {
-    ElMessage.error(e?.message || '更新失败')
+    ElMessage.error(e?.message || t('knowledge.createFailed'))
   }
 }
 
@@ -649,14 +650,14 @@ function cancelChunkEdit() { editingChunkId.value = null }
 async function deleteChunk(chunk: { id: string }) {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm('确认删除该分块？删除后不可恢复', '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('knowledge.deleteConfirmTitle') + '?', t('knowledge.deleteConfirmTitle'), { type: 'warning' })
     await knowledgeApi.deleteChunk(selectedKbId.value, chunk.id)
-    ElMessage.success('分块已删除')
+    ElMessage.success(t('knowledge.deleteSuccess'))
     if (chunksFileId.value) {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || '删除失败')
+    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.deleteFailed'))
   }
 }
 
@@ -669,7 +670,7 @@ async function openChunkVersions(chunk: { id: string }) {
     chunkVersions.value = await knowledgeApi.listChunkVersions(selectedKbId.value, chunk.id) || []
   } catch (e: any) {
     chunkVersions.value = []
-    ElMessage.error(e?.message || '加载版本失败')
+    ElMessage.error(e?.message || t('knowledge.loadFailed'))
   } finally {
     chunkVersionsLoading.value = false
   }
@@ -678,15 +679,15 @@ async function openChunkVersions(chunk: { id: string }) {
 async function restoreChunkVersion(version: { chunk_id: string; id: string; version: number }) {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm(`确认恢复到版本 v${version.version}？当前版本将被覆盖`, '恢复确认', { type: 'warning' })
+    await ElMessageBox.confirm('Restore this version? Current will be overwritten', 'Restore Confirm', { type: 'warning' })
     await knowledgeApi.restoreChunkVersion(selectedKbId.value, version.chunk_id, version.id)
-    ElMessage.success(`已恢复到 v${version.version}`)
+    ElMessage.success('Restored v' + version.version)
     chunkVersions.value = await knowledgeApi.listChunkVersions(selectedKbId.value, version.chunk_id) || []
     if (chunksFileId.value) {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || '恢复失败')
+    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -740,7 +741,7 @@ async function openPreview(file: KnowledgeFile) {
   try {
     previewResult.value = await knowledgeApi.previewFile(selectedKbId.value, file.id)
   } catch (e: any) {
-    ElMessage.error(e?.message || '预览加载失败')
+    ElMessage.error(e?.message || t('knowledge.loadFailed'))
     previewResult.value = {
       kb_id: selectedKbId.value,
       file_id: file.id,
@@ -751,7 +752,7 @@ async function openPreview(file: KnowledgeFile) {
       source_path: '',
       supported: false,
       preview_type: 'none',
-      message: e?.message || '加载失败',
+      message: e?.message || t('knowledge.loadFailed'),
     }
   } finally {
     previewLoading.value = false
@@ -784,7 +785,7 @@ async function openGraphDialog() {
     graphNodes.value = nodes
     graphEdges.value = edges
   } catch (e: any) {
-    ElMessage.error(e?.message || '图谱加载失败')
+    ElMessage.error(e?.message || t('knowledge.loadFailed'))
     graphNodes.value = []
     graphEdges.value = []
   } finally {
@@ -805,12 +806,12 @@ async function runBenchmark() {
   try {
     benchmarkResult.value = await knowledgeApi.generateBenchmark(selectedKbId.value, benchmarkMaxQuestions.value)
     if ((benchmarkResult.value?.total_questions ?? 0) === 0) {
-      ElMessage.warning('该知识库无法生成 benchmark（可能需要更多已摄入文件）')
+      ElMessage.warning('Cannot generate benchmark for this KB (may need more ingested files)')
     } else {
-      ElMessage.success(`已生成 ${benchmarkResult.value?.total_questions} 道评测题`)
+      ElMessage.success(t('knowledge.generatedQuestions', {count: benchmarkResult.value?.total_questions || 0}))
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || 'Benchmark 生成失败')
+    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   } finally {
     benchmarkLoading.value = false
   }
@@ -818,9 +819,9 @@ async function runBenchmark() {
 
 const difficultyTag = (d?: string) => {
   const m: Record<string, { text: string; type: string }> = {
-    easy: { text: '简单', type: 'success' },
-    medium: { text: '中等', type: 'warning' },
-    hard: { text: '困难', type: 'danger' },
+    easy: { text: t('knowledge.difficulty') + ' E', type: 'success' },
+    medium: { text: t('knowledge.difficulty') + ' M', type: 'warning' },
+    hard: { text: t('knowledge.difficulty') + ' H', type: 'danger' },
   }
   return m[d?.toLowerCase() || ''] || { text: d || '-', type: 'info' }
 }
@@ -833,8 +834,8 @@ function openSearchDialog() {
 }
 
 async function runSearch() {
-  if (!searchQuery.value.trim()) { ElMessage.warning('请输入查询词'); return }
-  if (selectedKbIds.value.length === 0) { ElMessage.warning('请至少选择一个知识库'); return }
+  if (!searchQuery.value.trim()) { ElMessage.warning(t('knowledge.searchPlaceholder')); return }
+  if (selectedKbIds.value.length === 0) { ElMessage.warning(t('knowledge.targetKbLabel')); return }
   searchLoading.value = true
   try {
     searchResults.value = await knowledgeApi.multiKBSearch(
@@ -844,10 +845,10 @@ async function runSearch() {
       searchStrategy.value || undefined,
     )
     if (searchResults.value.length === 0) {
-      ElMessage.info('未检索到相关内容')
+      ElMessage.info(t('knowledge.noResultsFound'))
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || '检索失败')
+    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
     searchResults.value = []
   } finally {
     searchLoading.value = false
@@ -868,7 +869,7 @@ function kbNameById(id?: string | null) {
 async function submitEdit() {
   if (!editingKbId.value) return
   if (!editForm.value.name.trim()) {
-    ElMessage.warning('请输入知识库名称')
+    ElMessage.warning(t('knowledge.folderName'))
     return
   }
   editSubmitting.value = true
@@ -884,11 +885,11 @@ async function submitEdit() {
       reranker_enabled: editForm.value.reranker_enabled,
       reranker_model: editForm.value.reranker_model,
     } as any)
-    ElMessage.success('知识库已更新')
+    ElMessage.success(t('knowledge.folderCreated'))
     showEditDialog.value = false
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '更新失败')
+    ElMessage.error(e?.response?.data?.detail || t('knowledge.createFailed'))
   } finally {
     editSubmitting.value = false
   }
@@ -896,7 +897,7 @@ async function submitEdit() {
 
 async function submitCreate() {
   if (!createForm.value.name.trim()) {
-    ElMessage.warning('请输入知识库名称')
+    ElMessage.warning(t('knowledge.folderName'))
     return
   }
   createSubmitting.value = true
@@ -912,11 +913,11 @@ async function submitCreate() {
       reranker_enabled: createForm.value.reranker_enabled,
       reranker_model: createForm.value.reranker_model,
     } as any)
-    ElMessage.success('知识库创建成功')
+    ElMessage.success(t('knowledge.folderCreated'))
     showCreateDialog.value = false
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '创建失败')
+    ElMessage.error(e?.response?.data?.detail || t('knowledge.createFailed'))
   } finally {
     createSubmitting.value = false
   }
@@ -944,25 +945,25 @@ async function handleExportKB(kb: KnowledgeBase, format: 'mindmap' | 'markdown')
     a.download = filename
     a.click()
     URL.revokeObjectURL(url)
-    ElMessage.success(`已导出 ${filename}`)
+    ElMessage.success(`Exported ${filename}`)
   } catch (e: any) {
-    ElMessage.error(`导出失败: ${e?.message || ''}`)
+    ElMessage.error(`Export failed: ${e?.message || ''}`)
   }
 }
 
 async function handleDeleteKB(kb: KnowledgeBase) {
   try {
     await ElMessageBox.confirm(
-      `确认删除知识库「${kb.name}」？该操作将移除所有关联文件和向量分块。`,
-      '删除确认',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      t('knowledge.deleteConfirm', {name: kb.name}) + ' ' + t('knowledge.willRemoveAll'),
+      t('knowledge.deleteConfirmTitle'),
+      { type: 'warning', confirmButtonText: t('knowledge.confirmDelete'), cancelButtonText: t('knowledge.cancel') },
     )
   } catch {
     return
   }
   try {
     await knowledgeApi.deleteKB(kb.id)
-    ElMessage.success('知识库已删除')
+    ElMessage.success(t('knowledge.deleteSuccess'))
     if (selectedKbId.value === kb.id) {
       selectedKbId.value = null
       treeData.value = []
@@ -970,7 +971,7 @@ async function handleDeleteKB(kb: KnowledgeBase) {
     }
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '删除失败')
+    ElMessage.error(e?.response?.data?.detail || t('knowledge.deleteFailed'))
   }
 }
 
@@ -982,21 +983,21 @@ async function uploadToFolder(files: File[], folderId: string | null) {
       parentId: folderId,
     })
     if (resp?.duplicate === files.length) {
-      ElMessage.info(`所有 ${files.length} 个文件已存在，全部跳过`)
+      ElMessage.info(`All ${files.length} files already exist, skipped`)
     } else {
       const parts: string[] = []
-      if (resp?.success) parts.push(`${resp.success} 个已提交入库`)
-      if (resp?.duplicate) parts.push(`${resp.duplicate} 个已跳过(重复)`)
+      if (resp?.success) parts.push(`${resp.success} submitted`)
+      if (resp?.duplicate) parts.push(`${resp.duplicate} skipped (dup)`)
       if (resp?.failed) {
-        parts.push(`${resp.failed} 个失败`)
-        for (const err of resp.errors || []) ElMessage.warning(`失败：${err.filename} - ${err.error}`)
+        parts.push(`${resp.failed} failed`)
+        for (const err of resp.errors || []) ElMessage.warning(`Failed: ${err.filename} - ${err.error}`)
       }
-      ElMessage.success(parts.join('，') || `已处理 ${files.length} 个文件`)
+      ElMessage.success(parts.join(', ') || `Processed ${files.length} files`)
     }
     await loadTasks()
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '上传失败')
+    ElMessage.error(e?.response?.data?.detail || t('knowledge.uploadFailed'))
   } finally {
     uploadingFolderId.value = null
   }
@@ -1051,18 +1052,18 @@ function onTableDrop(e: DragEvent) {
 
 async function handleDeleteFile(file: KnowledgeFile) {
   try {
-    await ElMessageBox.confirm(`确认删除文件「${file.filename}」？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('knowledge.deleteConfirm', {name: file.filename}), t('knowledge.deleteConfirmTitle'), { type: 'warning' })
   } catch {
     return
   }
   if (!selectedKbId.value) return
   try {
     await knowledgeApi.deleteFile(selectedKbId.value, file.id)
-    ElMessage.success('文件已删除')
+    ElMessage.success(t('knowledge.deleteSuccess'))
     await loadTree()
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '删除失败')
+    ElMessage.error(e?.response?.data?.detail || t('knowledge.deleteFailed'))
   }
 }
 
@@ -1085,18 +1086,18 @@ function handleDownload(file: KnowledgeFile) {
 async function handleReindex() {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm('重索引将重新嵌入所有分块（可切换 embedding_model），运行期间知识库只读。是否继续？', '重索引确认', { type: 'warning' })
+    await ElMessageBox.confirm('Reindex will re-embed all chunks. KB is read-only during reindex. Continue?', 'Reindex Confirm', { type: 'warning' })
     const resp: any = await knowledgeApi.reindexKB(selectedKbId.value)
     const taskId: string | undefined = resp?.task_id || resp?.id
     if (taskId) {
-      ElMessage.success(`重索引任务已提交 (${taskId.slice(0, 8)})`)
+      ElMessage.success(`Reindex submitted (${taskId.slice(0, 8)})`)
       openReindexProgress(taskId)
     } else {
-      ElMessage.success('重索引任务已提交')
+      ElMessage.success('Reindex task submitted')
     }
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || '重索引失败')
+    if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -1114,14 +1115,14 @@ async function submitUrlIngest() {
 
     if (url.trim()) {
       await knowledgeApi.ingestUrl(selectedKbId.value, url.trim(), chunks)
-      ElMessage.success('URL 摄入任务已提交')
+      ElMessage.success(t('knowledge.urlIngest') + ' submitted')
     } else if (urlsText.trim()) {
       const urlList = urlsText.split('\n').map(u => u.trim()).filter(Boolean)
-      if (urlList.length === 0) throw new Error('请至少输入一个 URL')
+      if (urlList.length === 0) throw new Error(t('knowledge.batchUrl'))
       await knowledgeApi.ingestUrlBatch(selectedKbId.value, urlList, chunks)
-      ElMessage.success(`批量摄入任务已提交 (${urlList.length} 个 URL)`)
+      ElMessage.success(`Batch ingest submitted (${urlList.length} URLs)`)
     } else {
-      ElMessage.warning('请输入 URL')
+      ElMessage.warning(t('knowledge.singleUrl'))
       return
     }
 
@@ -1129,7 +1130,7 @@ async function submitUrlIngest() {
     await loadTasks()
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || e?.message || 'URL 摄入失败')
+    ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed'))
   } finally {
     urlSubmitting.value = false
   }
@@ -1145,9 +1146,9 @@ async function handleExportMindmap() {
     a.download = `${selectedKB.value?.name || 'kb'}_mindmap.json`
     a.click()
     URL.revokeObjectURL(a.href)
-    ElMessage.success('MindMap 已导出')
+    ElMessage.success('MindMap exported')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '导出失败')
+    ElMessage.error(e?.response?.data?.detail || 'Export failed')
   }
 }
 
@@ -1161,16 +1162,16 @@ async function handleExportMarkdown() {
     a.download = `${selectedKB.value?.name || 'kb'}_export.md`
     a.click()
     URL.revokeObjectURL(a.href)
-    ElMessage.success('Markdown 已导出')
+    ElMessage.success('Markdown exported')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '导出失败')
+    ElMessage.error(e?.response?.data?.detail || 'Export failed')
   }
 }
 
 async function handleGenerateBenchmark() {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm('将从当前知识库的 chunk 自动生成评估 QA 集，用于检索策略对比评估。是否继续？', '生成 Benchmark', { type: 'info' })
+    await ElMessageBox.confirm('Generate benchmark QA set from chunks for retrieval evaluation. Continue?', t('knowledge.ragBenchmark'), { type: 'info' })
   } catch {
     return
   }
@@ -1182,9 +1183,9 @@ async function handleGenerateBenchmark() {
     a.download = `${selectedKB.value?.name || 'kb'}_benchmark.json`
     a.click()
     URL.revokeObjectURL(a.href)
-    ElMessage.success(`Benchmark 已生成 (${data.total_questions} 题)`)
+    ElMessage.success(t('knowledge.generatedQuestions', {count: data.total_questions}))
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '生成失败')
+    ElMessage.error(e?.response?.data?.detail || 'Generation failed')
   }
 }
 
@@ -1205,15 +1206,15 @@ function stopPolling() {
 
 function statusTag(status: string) {
   const map: Record<string, { type: string; text: string }> = {
-    pending: { type: 'info', text: '等待中' },
-    running: { type: 'warning', text: '运行中' },
-    parsing: { type: 'warning', text: '解析中' },
-    indexing: { type: 'warning', text: '索引中' },
-    indexed: { type: 'success', text: '已索引' },
-    completed: { type: 'success', text: '完成' },
-    failed: { type: 'danger', text: '失败' },
-    error: { type: 'danger', text: '错误' },
-    deleted: { type: 'info', text: '已删除' },
+    pending: { type: 'info', text: t('run.queued') },
+    running: { type: 'warning', text: t('run.running') },
+    parsing: { type: 'warning', text: t('run.running') },
+    indexing: { type: 'warning', text: t('run.running') },
+    indexed: { type: 'success', text: t('run.completed') },
+    completed: { type: 'success', text: t('run.completed') },
+    failed: { type: 'danger', text: t('run.failed') },
+    error: { type: 'danger', text: t('run.failed') },
+    deleted: { type: 'info', text: 'Deleted' },
   }
   return map[status] || { type: 'info', text: status }
 }
@@ -1259,21 +1260,21 @@ onUnmounted(() => stopPolling())
   <el-row :gutter="12" class="stats-row">
     <el-col :span="8">
       <el-card v-loading="statsLoading" shadow="hover" class="stat-card">
-        <el-statistic title="知识库总数" :value="stats.kb_count ?? 0">
+        <el-statistic :title="$t('knowledge.title') + ' Count'" :value="stats.kb_count ?? 0">
           <template #prefix><el-icon style="color:#409eff"><Collection /></el-icon></template>
         </el-statistic>
       </el-card>
     </el-col>
     <el-col :span="8">
       <el-card v-loading="statsLoading" shadow="hover" class="stat-card">
-        <el-statistic title="文件总数" :value="stats.total_files ?? 0">
+        <el-statistic :title="$t('knowledge.fileName') + ' Count'" :value="stats.total_files ?? 0">
           <template #prefix><el-icon style="color:#67c23a"><Document /></el-icon></template>
         </el-statistic>
       </el-card>
     </el-col>
     <el-col :span="8">
       <el-card v-loading="statsLoading" shadow="hover" class="stat-card">
-        <el-statistic title="分块总数" :value="stats.total_chunks ?? 0">
+        <el-statistic :title="$t('knowledge.chunks') + ' Count'" :value="stats.total_chunks ?? 0">
           <template #prefix><el-icon style="color:#e6a23c"><Grid /></el-icon></template>
         </el-statistic>
       </el-card>
@@ -1285,10 +1286,10 @@ onUnmounted(() => stopPolling())
         <el-card class="kb-list-card">
           <template #header>
             <div class="toolbar">
-              <span>知识库列表</span>
+              <span>{{ $t("knowledge.title") }} List</span>
               <div class="actions">
-                <el-button size="small" @click="loadKBs" :loading="loading">刷新</el-button>
-                <el-button type="primary" size="small" @click="openCreate">新建</el-button>
+                <el-button size="small" @click="loadKBs" :loading="loading">{{ $t('common.refresh') }}</el-button>
+                <el-button type="primary" size="small" @click="openCreate">{{ $t("knowledge.newFolder") }}</el-button>
               </div>
             </div>
           </template>
@@ -1305,8 +1306,8 @@ onUnmounted(() => stopPolling())
               <div class="kb-meta">
                 <el-tag size="small" effect="plain">{{ kb.embedding_model }}</el-tag>
                 <span class="kb-stats">
-                  <span>{{ kb.file_count }} 文件</span>
-                  <span>{{ kb.chunk_count }} 分块</span>
+                  <span>{{ kb.file_count }} {{ $t("knowledge.files") }}</span>
+                  <span>{{ kb.chunk_count }} {{ $t("knowledge.chunks") }}</span>
                 </span>
               </div>
               <div class="kb-desc" v-if="kb.description">{{ kb.description }}</div>
@@ -1317,13 +1318,13 @@ onUnmounted(() => stopPolling())
                 link
                 type="primary"
                 @click.stop="selectKB(kb); openAclDialog()"
-              >权限</el-button>
+              >{{ $t("knowledge.permissionMgmt") }}</el-button>
               <el-dropdown trigger="click" @command="(c: any) => handleExportKB(kb, c as 'mindmap' | 'markdown')">
-                <el-button class="kb-export" size="small" link type="success">导出</el-button>
+                <el-button class="kb-export" size="small" link type="success">{{ $t("knowledge.download") }}</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="markdown">Markdown</el-dropdown-item>
-                    <el-dropdown-item command="mindmap">思维导图 JSON</el-dropdown-item>
+                    <el-dropdown-item command="mindmap">MindMap JSON</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -1333,9 +1334,9 @@ onUnmounted(() => stopPolling())
                 link
                 type="danger"
                 @click.stop="handleDeleteKB(kb)"
-              >删除</el-button>
+              >{{ $t('common.delete') }}</el-button>
             </div>
-            <el-empty v-if="!loading && kbs.length === 0" description="暂无知识库，点击右上角「新建」创建" />
+            <el-empty v-if="!loading && kbs.length === 0" :description="$t('knowledge.noAuthRecords')" />
           </div>
         </el-card>
       </el-col>
@@ -1345,17 +1346,17 @@ onUnmounted(() => stopPolling())
           <el-card class="kb-detail-card">
             <template #header>
               <div class="toolbar kb-detail-toolbar">
-                <div class="kb-detail-title">「{{ selectedKB.name }}」文件管理</div>
+                <div class="kb-detail-title">{{ $t("knowledge.fileName") }}: {{ selectedKB.name }}</div>
                 <div class="actions">
-      <el-button size="small" @click="loadTree" :loading="treeLoading">刷新</el-button>
-      <el-button v-if="canWrite" size="small" @click="openEdit(selectedKB!)">编辑</el-button>
-      <el-button v-if="canWrite" size="small" type="warning" @click="handleReindex">重索引</el-button>
-      <el-button size="small" type="success" plain @click="openGraphDialog" :loading="graphLoading">知识图谱</el-button>
+      <el-button size="small" @click="loadTree" :loading="treeLoading">{{ $t('common.refresh') }}</el-button>
+      <el-button v-if="canWrite" size="small" @click="openEdit(selectedKB!)">{{ $t("knowledge.edit") }}</el-button>
+      <el-button v-if="canWrite" size="small" type="warning" @click="handleReindex">{{ $t("knowledge.reindexProgress") }}</el-button>
+      <el-button size="small" type="success" plain @click="openGraphDialog" :loading="graphLoading">{{ $t("knowledge.knowledgeGraph") }}</el-button>
       <el-button size="small" type="primary" @click="runBenchmark" :loading="benchmarkLoading">Benchmark</el-button>
-      <el-button size="small" @click="openSearchDialog">检索测试</el-button>
-      <el-button v-if="canWrite" size="small" type="primary" plain @click="openUrlDialog">URL摄入</el-button>
+      <el-button size="small" @click="openSearchDialog">{{ $t("knowledge.multiKbSearch") }}</el-button>
+      <el-button v-if="canWrite" size="small" type="primary" plain @click="openUrlDialog">{{ $t("knowledge.urlIngest") }}</el-button>
                   <el-dropdown trigger="click">
-                    <el-button size="small" type="info" plain>导出</el-button>
+                    <el-button size="small" type="info" plain>{{ $t("knowledge.download") }}</el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item @click="handleExportMarkdown">Markdown (.md)</el-dropdown-item>
@@ -1364,10 +1365,10 @@ onUnmounted(() => stopPolling())
                     </template>
                   </el-dropdown>
       <el-button v-if="canWrite" size="small" type="success" plain @click="handleGenerateBenchmark">Benchmark</el-button>
-      <el-button v-if="canWrite" size="small" type="info" plain @click="showIngestQueueDialog = true">本地摄入队列</el-button>
-      <el-button size="small" type="primary" plain @click="showGraphExtractDialog = true">抽取图谱</el-button>
-  <el-button size="small" @click="showReindexProgressDialog = true">重索引进度</el-button>
-  <el-button v-if="canWrite" size="small" type="warning" plain @click="showWebhookDialog = true">Webhook 测试</el-button>
+      <el-button v-if="canWrite" size="small" type="info" plain @click="showIngestQueueDialog = true">{{ $t("knowledge.triggerLocalIngest") }}</el-button>
+      <el-button size="small" type="primary" plain @click="showGraphExtractDialog = true">{{ $t("knowledge.triggerEntityExtract") }}</el-button>
+  <el-button size="small" @click="showReindexProgressDialog = true">{{ $t("knowledge.reindexProgress") }}</el-button>
+  <el-button v-if="canWrite" size="small" type="warning" plain @click="showWebhookDialog = true">{{ $t("knowledge.webhookPushTest") }}</el-button>
 </div>
               </div>
             </template>
@@ -1382,10 +1383,10 @@ onUnmounted(() => stopPolling())
   style="margin-bottom: 12px"
 >
   <div style="display:flex; align-items:center; gap:8px; overflow-x:auto; white-space:nowrap; padding-bottom:4px">
-    <span style="color:#606266; font-size:13px; flex-shrink:0">位置：</span>
+    <span style="color:#606266; font-size:13px; flex-shrink:0">{{ $t("knowledge.filePath") }}:</span>
     <el-breadcrumb separator="/" style="flex-shrink:0">
       <el-breadcrumb-item :to="{ path: '' }" @click.prevent="enterFolder(null as any)">
-        <a style="cursor:pointer" :style="{ color: !selectedNodeId ? '#409eff' : '' }">📂 根目录</a>
+        <a style="cursor:pointer" :style="{ color: !selectedNodeId ? '#409eff' : '' }">📂 {{ $t("knowledge.rootFolder") }}</a>
       </el-breadcrumb-item>
       <el-breadcrumb-item v-for="node in currentBreadcrumb" :key="node.id">
         <a style="cursor:pointer" :style="{ color: selectedNodeId === node.id ? '#409eff' : '' }" @click.prevent="enterFolder(node)">{{ node.filename }}</a>
@@ -1393,14 +1394,14 @@ onUnmounted(() => stopPolling())
     </el-breadcrumb>
   </div>
   <div style="display:flex; align-items:center; gap:8px; margin-top:8px">
-    <el-button size="small" plain @click="loadTree" :loading="treeLoading" title="刷新文件结构">
-      <el-icon style="margin-right:4px"><Refresh /></el-icon>刷新
+    <el-button size="small" plain @click="loadTree" :loading="treeLoading" title="Refresh">
+      <el-icon style="margin-right:4px"><Refresh /></el-icon>{{ $t("common.refresh") }}
     </el-button>
     <span style="flex:1" />
     <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
-      <el-icon style="margin-right:4px"><UploadFilled /></el-icon>上传文件到{{ selectedNodeId ? '当前目录' : '根目录' }}
+      <el-icon style="margin-right:4px"><UploadFilled /></el-icon>{{ $t("knowledge.uploadFile") }} {{ selectedNodeId ? "Current" : t("knowledge.rootFolder") }}
     </el-button>
-    <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ 新建文件夹</el-button>
+    <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ {{ $t("knowledge.newFolder") }}</el-button>
   </div>
 </div>
 
@@ -1419,9 +1420,9 @@ onUnmounted(() => stopPolling())
   highlight-current-row
   @row-click="(row: KnowledgeFile) => { if (row.is_folder) selectedNodeId = row.id }"
   @row-dblclick="(row: KnowledgeFile) => { if (row.is_folder) enterFolder(row) }"
-  :empty-text="'暂无文件，请先上传或新建文件夹'"
+  :empty-text="$t('knowledge.noChunksInFile')"
 >
-  <el-table-column label="名称" min-width="280" show-overflow-tooltip>
+  <el-table-column label="Name" min-width="280" show-overflow-tooltip>
   <template #default="{ row }">
     <div
       class="kb-name-cell"
@@ -1454,30 +1455,30 @@ onUnmounted(() => stopPolling())
     </div>
   </template>
 </el-table-column>
-  <el-table-column label="类型" width="110">
+  <el-table-column label="Type" width="110">
     <template #default="{ row }">
-      <el-tag v-if="row.is_folder" size="small" type="warning" effect="plain">文件夹</el-tag>
+      <el-tag v-if="row.is_folder" size="small" type="warning" effect="plain">Folder</el-tag>
       <el-tag v-else size="small" effect="plain">{{ row.content_type }}</el-tag>
     </template>
   </el-table-column>
-  <el-table-column label="状态" width="100">
+  <el-table-column label="Status" width="100">
     <template #default="{ row }">
       <el-tag v-if="!row.is_folder" :type="statusTag(row.status).type as any" size="small">{{ statusTag(row.status).text }}</el-tag>
       <span v-else style="color:#909399;font-size:12px">—</span>
     </template>
   </el-table-column>
-  <el-table-column label="大小" width="110" align="right">
+  <el-table-column label="Size" width="110" align="right">
     <template #default="{ row }">{{ row.is_folder ? '—' : formatSize(row.file_size) }}</template>
   </el-table-column>
-  <el-table-column prop="chunk_count" label="分块" width="75" align="right" />
+  <el-table-column prop="chunk_count" label="{{ $t('knowledge.chunks') }}" width="75" align="right" />
   <el-table-column prop="token_count" label="Token" width="90" align="right" />
-  <el-table-column prop="version" label="版本" width="65" align="center" />
-  <el-table-column label="操作" width="340" fixed="right">
+  <el-table-column prop="version" label="{{ $t('knowledge.version') }}" width="65" align="center" />
+  <el-table-column label="{{ $t('common.operation') }}" width="340" fixed="right">
     <template #default="{ row }">
       <template v-if="row.is_folder">
-        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ 子目录</el-button>
+        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ Subfolder</el-button>
         <el-button v-if="canWrite" size="small" link type="success" @click="triggerRowUpload(row.id)" :loading="uploadingFolderId === row.id">
-          <el-icon style="vertical-align:-3px;margin-right:2px"><UploadFilled /></el-icon>上传
+          <el-icon style="vertical-align:-3px;margin-right:2px"><UploadFilled /></el-icon>{{ $t("knowledge.upload") }}
         </el-button>
         <input
           :ref="(el: any) => { if (el) rowInputRefs[row.id] = el }"
@@ -1487,14 +1488,14 @@ onUnmounted(() => stopPolling())
           style="display:none"
           @change="(e: any) => onRowFileInput(e, row.id)"
         />
-        <el-button size="small" link type="primary" @click="enterFolder(row)">进入</el-button>
-        <el-button v-if="canWrite" size="small" link type="danger" @click="deleteFolder(row)">删除</el-button>
+        <el-button size="small" link type="primary" @click="enterFolder(row)">Open</el-button>
+        <el-button v-if="canWrite" size="small" link type="danger" @click="deleteFolder(row)">{{ $t('common.delete') }}</el-button>
       </template>
       <template v-else>
-        <el-button size="small" link type="success" @click="openPreview(row)">预览</el-button>
-        <el-button size="small" link type="primary" @click="handleDownload(row)">下载</el-button>
-        <el-button size="small" link type="info" @click="openChunks(row)">分块</el-button>
-        <el-button v-if="canWrite" size="small" link type="danger" @click="handleDeleteFile(row)">删除</el-button>
+        <el-button size="small" link type="success" @click="openPreview(row)">{{ $t("knowledge.preview") }}</el-button>
+        <el-button size="small" link type="primary" @click="handleDownload(row)">{{ $t('common.download') }}</el-button>
+        <el-button size="small" link type="info" @click="openChunks(row)">{{ $t("knowledge.chunks") }}</el-button>
+        <el-button v-if="canWrite" size="small" link type="danger" @click="handleDeleteFile(row)">{{ $t('common.delete') }}</el-button>
       </template>
     </template>
   </el-table-column>
@@ -1504,25 +1505,25 @@ onUnmounted(() => stopPolling())
           <el-card class="tasks-card" style="margin-top: 16px">
             <template #header>
               <div class="toolbar">
-                <span>摄入任务（实时轮询）</span>
-                <el-tag size="small" type="info" effect="plain">3s 轮询</el-tag>
+                <span>Ingest Tasks (live poll)</span>
+                <el-tag size="small" type="info" effect="plain">3s poll</el-tag>
               </div>
             </template>
             <el-table :data="tasks" v-loading="tasksLoading" stripe size="default">
-              <el-table-column label="文件名" min-width="180" show-overflow-tooltip>
+              <el-table-column label="{{ $t('knowledge.fileName') }}" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span style="margin-right:6px;font-size:14px" :style="{ color: fileIconByExt(row.file_name).color }">{{ fileIconByExt(row.file_name).icon }}</span>
                   <span>{{ row.file_name }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="状态" width="110">
+              <el-table-column label="Status" width="110">
                 <template #default="{ row }">
                   <el-tag :type="statusTag(row.status).type as any" size="small">
                     {{ statusTag(row.status).text }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="进度" width="180">
+              <el-table-column label="Progress" width="180">
                 <template #default="{ row }">
                   <el-progress
                     :percentage="row.progress_percent"
@@ -1531,10 +1532,10 @@ onUnmounted(() => stopPolling())
                   />
                 </template>
               </el-table-column>
-              <el-table-column prop="chunks_written" label="分块" width="80" align="right" />
-              <el-table-column prop="retry_count" label="重试" width="80" align="center" />
-              <el-table-column prop="error_message" label="错误" min-width="200" show-overflow-tooltip />
-              <el-table-column label="操作" width="160" fixed="right">
+              <el-table-column prop="chunks_written" label="{{ $t('knowledge.chunks') }}" width="80" align="right" />
+              <el-table-column prop="retry_count" label="Retry" width="80" align="center" />
+              <el-table-column prop="error_message" label="Error" min-width="200" show-overflow-tooltip />
+              <el-table-column label="{{ $t('common.operation') }}" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button
                     link
@@ -1542,39 +1543,39 @@ onUnmounted(() => stopPolling())
                     type="primary"
                     :disabled="!['failed', 'cancelled'].includes(row.status)"
                     @click="retryTask(row)"
-                  >重试</el-button>
+                  >{{ $t("knowledge.retry") }}</el-button>
                   <el-button
                     link
                     size="small"
                     type="danger"
                     :disabled="!['pending', 'running'].includes(row.status)"
                     @click="cancelTask(row)"
-                  >取消</el-button>
+                  >{{ $t("knowledge.cancel") }}</el-button>
                 </template>
               </el-table-column>
             </el-table>
-            <el-empty v-if="!tasksLoading && tasks.length === 0" description="暂无摄入任务" />
+            <el-empty v-if="!tasksLoading && tasks.length === 0" description="No ingest tasks" />
           </el-card>
         </template>
 
         <el-card v-else class="kb-empty-card">
-          <el-empty description="请在左侧选择或创建一个知识库" />
+          <el-empty description="$t('knowledge.pleaseSelectFile')" />
         </el-card>
       </el-col>
     </el-row>
 
-    <el-dialog v-model="showCreateDialog" title="新建知识库" width="640px" :close-on-click-modal="false">
+    <el-dialog v-model="showCreateDialog" :title="$t('knowledge.newFolder') + ' ' + $t('knowledge.title')" width="640px" :close-on-click-modal="false">
       <el-form :model="createForm" label-width="120px" label-position="right">
-        <el-divider content-position="left">基础信息</el-divider>
-        <el-form-item label="名称" required>
-          <el-input v-model="createForm.name" placeholder="例如：产品文档库" maxlength="64" show-word-limit />
+        <el-divider content-position="left">Basic Info</el-divider>
+        <el-form-item label="Name" required>
+          <el-input v-model="createForm.name" :placeholder="$t('knowledge.exampleProductDoc')" maxlength="64" show-word-limit />
         </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="createForm.description" type="textarea" rows="2" placeholder="可选，简要描述知识库用途" />
+        <el-form-item label="Description">
+          <el-input v-model="createForm.description" type="textarea" rows="2" placeholder="Optional: brief description" />
         </el-form-item>
 
-        <el-divider content-position="left">分块策略</el-divider>
-        <el-form-item label="分块策略">
+        <el-divider content-position="left">{{ $t("knowledge.chunkingStrategy") }}</el-divider>
+        <el-form-item :label="$t('knowledge.chunkingStrategy')">
           <el-select v-model="createForm.chunking_strategy" style="width: 100%">
             <el-option v-for="opt in chunkingStrategyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -1592,42 +1593,42 @@ onUnmounted(() => stopPolling())
           </el-col>
         </el-row>
 
-        <el-divider content-position="left">Embedding 模型</el-divider>
-        <el-form-item label="Embedding 模型">
+        <el-divider content-position="left">Embedding Model</el-divider>
+        <el-form-item label="Embedding Model">
           <el-select v-model="createForm.embedding_model" style="width: 100%">
             <el-option v-for="opt in embeddingModelOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
 
-        <el-divider content-position="left">检索策略</el-divider>
-        <el-form-item label="检索策略">
+        <el-divider content-position="left">Retrieval Strategy</el-divider>
+        <el-form-item label="Retrieval Strategy">
           <el-select v-model="createForm.retrieval_strategy" style="width: 100%">
             <el-option v-for="opt in retrievalStrategyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="启用 Reranker">
+        <el-form-item label="Enable Reranker">
           <el-switch v-model="createForm.reranker_enabled" />
-          <span class="hint-text">重排序器可提升混合检索精度，需本地加载 bge-reranker-v2-m3</span>
+          <span class="hint-text">Reranker improves hybrid retrieval accuracy.</span>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showCreateDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitCreate" :loading="createSubmitting">创建</el-button>
+        <el-button @click="showCreateDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+        <el-button type="primary" @click="submitCreate" :loading="createSubmitting">{{ $t('common.create') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showEditDialog" title="编辑知识库" width="640px" :close-on-click-modal="false">
+    <el-dialog v-model="showEditDialog" :title="$t('knowledge.edit') + ' ' + $t('knowledge.title')" width="640px" :close-on-click-modal="false">
       <el-form :model="editForm" label-width="120px" label-position="right">
-        <el-divider content-position="left">基础信息</el-divider>
-        <el-form-item label="名称" required>
-          <el-input v-model="editForm.name" placeholder="知识库名称" maxlength="64" show-word-limit />
+        <el-divider content-position="left">Basic Info</el-divider>
+        <el-form-item label="Name" required>
+          <el-input v-model="editForm.name" placeholder="KB name" maxlength="64" show-word-limit />
         </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="editForm.description" type="textarea" rows="2" placeholder="可选" />
+        <el-form-item label="Description">
+          <el-input v-model="editForm.description" type="textarea" rows="2" :placeholder="$t('knowledge.defaultVal')" />
         </el-form-item>
 
-        <el-divider content-position="left">分块策略</el-divider>
-        <el-form-item label="分块策略">
+        <el-divider content-position="left">{{ $t("knowledge.chunkingStrategy") }}</el-divider>
+        <el-form-item :label="$t('knowledge.chunkingStrategy')">
           <el-select v-model="editForm.chunking_strategy" style="width: 100%">
             <el-option v-for="opt in chunkingStrategyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -1645,37 +1646,37 @@ onUnmounted(() => stopPolling())
           </el-col>
         </el-row>
 
-        <el-divider content-position="left">Embedding 模型</el-divider>
-        <el-form-item label="Embedding 模型">
+        <el-divider content-position="left">Embedding Model</el-divider>
+        <el-form-item label="Embedding Model">
           <el-select v-model="editForm.embedding_model" style="width: 100%">
             <el-option v-for="opt in embeddingModelOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
 
-        <el-divider content-position="left">检索策略</el-divider>
-        <el-form-item label="检索策略">
+        <el-divider content-position="left">Retrieval Strategy</el-divider>
+        <el-form-item label="Retrieval Strategy">
           <el-select v-model="editForm.retrieval_strategy" style="width: 100%">
             <el-option v-for="opt in retrievalStrategyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="启用 Reranker">
+        <el-form-item label="Enable Reranker">
           <el-switch v-model="editForm.reranker_enabled" />
-          <span class="hint-text">重排序器可提升混合检索精度，需本地加载 bge-reranker-v2-m3</span>
+          <span class="hint-text">Reranker improves hybrid retrieval accuracy.</span>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showEditDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitEdit" :loading="editSubmitting">保存</el-button>
+        <el-button @click="showEditDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+        <el-button type="primary" @click="submitEdit" :loading="editSubmitting">{{ $t("knowledge.save") }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showChunksDialog" title="文件分块" width="860px" top="5vh" :close-on-click-modal="true">
+    <el-dialog v-model="showChunksDialog" :title="$t('knowledge.fileChunks')" width="860px" top="5vh" :close-on-click-modal="true">
   <el-alert
     v-if="chunksFileId"
     type="info"
     :closable="false"
     show-icon
-    :title="`共 ${chunks.length} 个分块`"
+    :title="$t('knowledge.totalChunksCount', {count: chunks.length})"
     style="margin-bottom: 12px"
   />
   <el-table :data="chunks" v-loading="chunksDialogLoading" stripe size="small" max-height="520">
@@ -1683,7 +1684,7 @@ onUnmounted(() => stopPolling())
       <template #default="{ $index }">{{ $index + 1 }}</template>
     </el-table-column>
     <el-table-column prop="chunk_index" label="idx" width="80" align="center" />
-    <el-table-column label="内容" min-width="400" show-overflow-tooltip>
+    <el-table-column :label="$t('knowledge.content')" min-width="400" show-overflow-tooltip>
       <template #default="{ row }">
         <template v-if="editingChunkId === row.id">
           <el-input
@@ -1694,8 +1695,8 @@ onUnmounted(() => stopPolling())
             resize="vertical"
           />
           <div style="margin-top:6px">
-            <el-button type="primary" size="small" @click="saveChunkEdit">保存</el-button>
-            <el-button size="small" @click="cancelChunkEdit">取消</el-button>
+            <el-button type="primary" size="small" @click="saveChunkEdit">{{ $t("knowledge.save") }}</el-button>
+            <el-button size="small" @click="cancelChunkEdit">{{ $t("knowledge.cancel") }}</el-button>
           </div>
         </template>
         <template v-else>{{ row.content }}</template>
@@ -1705,26 +1706,26 @@ onUnmounted(() => stopPolling())
     <el-table-column label="token" width="80" align="right">
       <template #default="{ row }">{{ row.metadata?.token_count ?? '-' }}</template>
     </el-table-column>
-    <el-table-column label="操作" width="160" fixed="right">
+    <el-table-column label="{{ $t('common.operation') }}" width="160" fixed="right">
       <template #default="{ row }">
-        <el-button size="small" link type="primary" @click="showChunkDetail(row)">详情</el-button>
-        <el-button size="small" link type="warning" @click="startEditChunk(row)">编辑</el-button>
-        <el-button size="small" link type="info" @click="openChunkVersions(row)">版本</el-button>
-        <el-button size="small" link type="danger" @click="deleteChunk(row)">删除</el-button>
+        <el-button size="small" link type="primary" @click="showChunkDetail(row)">{{ $t("knowledge.detail") }}</el-button>
+        <el-button size="small" link type="warning" @click="startEditChunk(row)">{{ $t("knowledge.edit") }}</el-button>
+        <el-button size="small" link type="info" @click="openChunkVersions(row)">{{ $t("knowledge.version") }}</el-button>
+        <el-button size="small" link type="danger" @click="deleteChunk(row)">{{ $t('common.delete') }}</el-button>
       </template>
     </el-table-column>
   </el-table>
-  <el-empty v-if="!chunksDialogLoading && chunks.length === 0" description="该文件暂无分块" />
+  <el-empty v-if="!chunksDialogLoading && chunks.length === 0" :description="$t('knowledge.noChunksInFile')" />
   <template #footer>
-    <el-button v-if="canWrite" type="primary" @click="showCreateChunkDialog = true">+ 手动新建分块</el-button>
-    <el-button @click="showChunksDialog = false">关闭</el-button>
+    <el-button v-if="canWrite" type="primary" @click="showCreateChunkDialog = true">+ {{ $t("knowledge.manualNewChunk") }}</el-button>
+    <el-button @click="showChunksDialog = false">{{ $t("knowledge.close") }}</el-button>
   </template>
 </el-dialog>
 
-<el-dialog v-model="showCreateChunkDialog" title="手动新建分块" width="560px" :close-on-click-modal="false">
+<el-dialog v-model="showCreateChunkDialog" :title="$t('knowledge.manualNewChunk')" width="560px" :close-on-click-modal="false">
   <el-form label-width="90px">
-    <el-form-item label="内容" required>
-      <el-input v-model="createChunkContent" type="textarea" :rows="8" placeholder="直接粘贴或键入分块内容..." />
+    <el-form-item :label="$t('knowledge.content')" required>
+      <el-input v-model="createChunkContent" type="textarea" :rows="8" :placeholder="$t('knowledge.pasteOrTypeChunk')" />
     </el-form-item>
     <el-form-item label="metadata (JSON)">
       <el-input
@@ -1736,14 +1737,14 @@ onUnmounted(() => stopPolling())
     </el-form-item>
   </el-form>
   <template #footer>
-    <el-button @click="showCreateChunkDialog = false">取消</el-button>
-    <el-button type="primary" @click="submitCreateChunk">创建并嵌入</el-button>
+    <el-button @click="showCreateChunkDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+    <el-button type="primary" @click="submitCreateChunk">{{ $t("knowledge.createAndEmbed") }}</el-button>
   </template>
 </el-dialog>
 
 <el-dialog
   v-model="showChunkVersionsDialog"
-  title="分块版本历史"
+  :title="$t('knowledge.chunkVersionHistory')"
   width="680px"
   :close-on-click-modal="true"
 >
@@ -1771,38 +1772,38 @@ onUnmounted(() => stopPolling())
           type="primary"
           @click="restoreChunkVersion(v)"
           :disabled="v.version === Math.max(...chunkVersions.map(cv => cv.version))"
-        >恢复此版本</el-button>
+        >{{ $t("knowledge.restoreVersion") }}</el-button>
       </div>
       <div class="cv-content-preview">{{ v.content && v.content.length > 200 ? v.content.slice(0, 200) + '…' : v.content }}</div>
     </el-timeline-item>
   </el-timeline>
-  <el-empty v-if="!chunkVersionsLoading && chunkVersions.length === 0" description="暂无版本历史" />
+  <el-empty v-if="!chunkVersionsLoading && chunkVersions.length === 0" :description="$t('knowledge.noVersionHistory')" />
 </el-dialog>
 
-<el-dialog v-model="showCreateFolderDialog" :title="createFolderParentId ? `在「${createFolderParentName}」下新建文件夹` : '新建文件夹'" width="400px" :close-on-click-modal="false">
+<el-dialog v-model="showCreateFolderDialog" :title="createFolderParentId ? $t('knowledge.newFolderIn', {name: createFolderParentName}) : $t('knowledge.newFolder')" width="400px" :close-on-click-modal="false">
   <el-form label-width="80px">
-    <el-form-item label="文件夹名">
-      <el-input v-model="createFolderName" placeholder="例如：产品文档" maxlength="100" clearable />
+    <el-form-item :label="$t('knowledge.folderName')">
+      <el-input v-model="createFolderName" :placeholder="$t('knowledge.exampleProductDoc')" maxlength="100" clearable />
     </el-form-item>
-    <el-form-item label="父目录">
-      <el-tag v-if="!createFolderParentId" type="info" effect="plain">根目录</el-tag>
+    <el-form-item :label="$t('knowledge.parentDir')">
+      <el-tag v-if="!createFolderParentId" type="info" effect="plain">{{ $t("knowledge.rootFolder") }}</el-tag>
       <el-tag v-else type="warning" effect="plain">📂 {{ createFolderParentName }}</el-tag>
     </el-form-item>
   </el-form>
   <template #footer>
-    <el-button @click="showCreateFolderDialog = false">取消</el-button>
-    <el-button type="primary" @click="submitCreateFolder">创建</el-button>
+    <el-button @click="showCreateFolderDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+    <el-button type="primary" @click="submitCreateFolder">{{ $t('common.create') }}</el-button>
   </template>
 </el-dialog>
 
 <el-dialog
   v-model="showWebhookDialog"
-  title="Webhook 推送测试"
+  :title="$t('knowledge.webhookPushTest')"
   width="580px"
   :close-on-click-modal="false"
 >
   <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px">
-    向后端 <code>/v1/knowledge/sources/webhook</code> 端点推送任意 JSON payload，用于模拟外部系统触发摄入。
+    {{ $t("knowledge.webhookDesc") }}
   </el-alert>
   <el-input
     v-model="webhookPayload"
@@ -1811,80 +1812,80 @@ onUnmounted(() => stopPolling())
     placeholder='{ "kb_id": "...", "event": "file_uploaded", "file_path": "/path/to/file.pdf" }'
   />
   <div v-if="webhookResult" style="margin-top:12px">
-    <div style="color:#606266; font-size:13px">响应：</div>
+    <div style="color:#606266; font-size:13px">{{ $t("knowledge.responseColon") }}</div>
     <pre class="webhook-response">{{ JSON.stringify(webhookResult, null, 2) }}</pre>
   </div>
   <template #footer>
-    <el-button @click="showWebhookDialog = false">取消</el-button>
-    <el-button type="primary" :loading="webhookSubmitting" @click="submitWebhook">发送</el-button>
+    <el-button @click="showWebhookDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+    <el-button type="primary" :loading="webhookSubmitting" @click="submitWebhook">{{ $t("knowledge.send") }}</el-button>
   </template>
 </el-dialog>
 
 <el-dialog
   v-model="showIngestQueueDialog"
-  title="触发本地文件摄入队列"
+  :title="$t('knowledge.triggerLocalIngest')"
   width="480px"
   :close-on-click-modal="false"
 >
   <el-form :model="ingestQueueForm" label-width="90px">
-    <el-form-item label="文件路径" required>
+    <el-form-item :label="$t('knowledge.filePath')" required>
       <el-input v-model="ingestQueueForm.file_path" placeholder="/path/to/local/file.pdf" />
       <div style="color:#909399; font-size:12px; margin-top:4px">
-        此路径需在后端服务所在机器上可访问（服务器本地路径）
+        {{ $t("knowledge.serverLocalPathHint") }}
       </div>
     </el-form-item>
-    <el-form-item label="分块策略">
-      <el-select v-model="ingestQueueForm.chunking_strategy" placeholder="默认" clearable style="width:100%">
-        <el-option label="递归分块" value="recursive" />
-        <el-option label="语义分块" value="semantic" />
-        <el-option label="分隔符分块" value="separator" />
+    <el-form-item :label="$t('knowledge.chunkingStrategy')">
+      <el-select v-model="ingestQueueForm.chunking_strategy" :placeholder="$t('knowledge.default')" clearable style="width:100%">
+        <el-option :label="$t('knowledge.recursiveChunking')" value="recursive" />
+        <el-option :label="$t('knowledge.semanticChunking')" value="semantic" />
+        <el-option :label="$t('knowledge.separatorChunking')" value="separator" />
       </el-select>
     </el-form-item>
   </el-form>
   <template #footer>
-    <el-button @click="showIngestQueueDialog = false">取消</el-button>
-    <el-button type="primary" :loading="ingestQueueSubmitting" @click="submitIngestQueue">提交队列</el-button>
+    <el-button @click="showIngestQueueDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+    <el-button type="primary" :loading="ingestQueueSubmitting" @click="submitIngestQueue">{{ $t("knowledge.submitQueue") }}</el-button>
   </template>
 </el-dialog>
 
 <el-dialog
   v-model="showGraphExtractDialog"
-  title="主动抽取实体关系"
+  :title="$t('knowledge.triggerEntityExtract')"
   width="520px"
   :close-on-click-modal="false"
 >
   <el-form :model="graphExtractForm" label-width="110px">
-    <el-form-item label="来源">
+    <el-form-item :label="$t('knowledge.source')">
       <el-radio-group v-model="graphExtractForm.source">
-        <el-radio value="text">直接文本</el-radio>
-        <el-radio value="file">服务器文件</el-radio>
+        <el-radio value="text">{{ $t("knowledge.directText") }}</el-radio>
+        <el-radio value="file">{{ $t("knowledge.serverFile") }}</el-radio>
       </el-radio-group>
     </el-form-item>
-    <el-form-item v-if="graphExtractForm.source === 'text'" label="文本内容">
-      <el-input v-model="graphExtractForm.text" type="textarea" :rows="6" placeholder="粘贴要抽取的文本..." />
+    <el-form-item v-if="graphExtractForm.source === 'text'" :label="$t('knowledge.textContent')">
+      <el-input v-model="graphExtractForm.text" type="textarea" :rows="6" :placeholder="$t('knowledge.pasteTextToExtract')" />
     </el-form-item>
-    <el-form-item v-else label="文件路径">
+    <el-form-item v-else :label="$t('knowledge.filePath')">
       <el-input v-model="graphExtractForm.file_path" placeholder="/path/to/file.txt" />
     </el-form-item>
   </el-form>
   <template #footer>
-    <el-button @click="showGraphExtractDialog = false">取消</el-button>
-    <el-button type="primary" :loading="graphExtractSubmitting" @click="submitGraphExtract">开始抽取</el-button>
+    <el-button @click="showGraphExtractDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+    <el-button type="primary" :loading="graphExtractSubmitting" @click="submitGraphExtract">{{ $t("knowledge.startExtract") }}</el-button>
   </template>
 </el-dialog>
 
 <el-dialog
   v-model="showReindexProgressDialog"
-  title="重索引进度"
+  :title="$t('knowledge.reindexProgress')"
   width="520px"
   :close-on-click-modal="true"
 >
   <div v-if="reindexPollingTaskId" style="margin-bottom:12px">
     <div style="display:flex; justify-content:space-between; margin-bottom:6px">
-      <span>任务 ID: {{ reindexPollingTaskId.slice(0, 12) }}</span>
-      <el-tag v-if="reindexPollingState.status === 'completed'" type="success" size="small">已完成</el-tag>
-      <el-tag v-else-if="reindexPollingState.status === 'failed'" type="danger" size="small">失败</el-tag>
-      <el-tag v-else type="warning" size="small">运行中</el-tag>
+      <span>{{ $t("knowledge.taskID", {id: reindexPollingTaskId.slice(0, 12)}) }}</span>
+      <el-tag v-if="reindexPollingState.status === 'completed'" type="success" size="small">{{ $t('run.completed') }}</el-tag>
+      <el-tag v-else-if="reindexPollingState.status === 'failed'" type="danger" size="small">{{ $t('run.failed') }}</el-tag>
+      <el-tag v-else type="warning" size="small">{{ $t('run.running') }}</el-tag>
     </div>
     <el-progress
       :percentage="reindexPollingState.progress ?? 0"
@@ -1892,20 +1893,20 @@ onUnmounted(() => stopPolling())
       :status="reindexPollingState.status === 'completed' ? 'success' : (reindexPollingState.status === 'failed' ? 'exception' : '')"
     />
     <div style="color:#606266; font-size:13px; margin-top:6px">
-      模型：{{ reindexPollingState.new_embedding_model || '-' }}
-      ｜ 更新分块：{{ reindexPollingState.updated_chunks ?? 0 }}
-      ｜ 更新边：{{ reindexPollingState.updated_edges ?? 0 }}
+      {{ $t("knowledge.modelColon") }}{{ reindexPollingState.new_embedding_model || '-' }}
+      {{ $t("knowledge.updatedChunks") }}{{ reindexPollingState.updated_chunks ?? 0 }}
+      {{ $t("knowledge.updatedEdges") }}{{ reindexPollingState.updated_edges ?? 0 }}
     </div>
   </div>
-  <div v-else style="color:#909399">请先触发重索引</div>
+  <div v-else style="color:#909399">{{ $t("knowledge.triggerReindexFirst") }}</div>
 </el-dialog>
 
-    <el-dialog v-model="showUrlDialog" title="URL 摄入" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="showUrlDialog" :title="$t('knowledge.urlIngest')" width="520px" :close-on-click-modal="false">
       <el-form :model="urlForm" label-width="80px">
-        <el-form-item label="单个URL">
+        <el-form-item :label="$t('knowledge.singleUrl')">
           <el-input v-model="urlForm.url" placeholder="https://example.com/page" clearable maxlength="2048" />
         </el-form-item>
-        <el-form-item label="批量URL">
+        <el-form-item :label="$t('knowledge.batchUrl')">
           <el-input
             v-model="urlForm.urls"
             type="textarea"
@@ -1913,65 +1914,65 @@ onUnmounted(() => stopPolling())
             placeholder="每行一个 URL，最多 50 个&#10;https://example.com/a&#10;https://example.com/b"
           />
         </el-form-item>
-        <el-form-item label="分块策略">
-          <el-select v-model="urlForm.chunking_strategy" placeholder="默认（递归分块）" clearable style="width: 100%">
-            <el-option label="递归分块" value="recursive" />
-            <el-option label="语义分块" value="semantic" />
-            <el-option label="分隔符分块" value="separator" />
-            <el-option label="父子块" value="parent_child" />
-            <el-option label="RAGFlow 语义" value="ragflow_semantic" />
+        <el-form-item :label="$t('knowledge.chunkingStrategy')">
+          <el-select v-model="urlForm.chunking_strategy" :placeholder="$t('knowledge.defaultRecursive')" clearable style="width: 100%">
+            <el-option :label="$t('knowledge.recursiveChunking')" value="recursive" />
+            <el-option :label="$t('knowledge.semanticChunking')" value="semantic" />
+            <el-option :label="$t('knowledge.separatorChunking')" value="separator" />
+            <el-option :label="$t('knowledge.parentChildChunking')" value="parent_child" />
+            <el-option :label="$t('knowledge.ragflowSemantic')" value="ragflow_semantic" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showUrlDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitUrlIngest" :loading="urlSubmitting">提交摄入</el-button>
+        <el-button @click="showUrlDialog = false">{{ $t("knowledge.cancel") }}</el-button>
+        <el-button type="primary" @click="submitUrlIngest" :loading="urlSubmitting">{{ $t("knowledge.submitIngestBtn") }}</el-button>
       </template>
     </el-dialog>
 
     <el-dialog
       v-model="showAclDialog"
-      :title="`权限管理 - ${selectedKB?.name || ''}`"
+      :title="$t('knowledge.permissionMgmt') + ' - ' + (selectedKB?.name || '')"
       width="600px"
       top="8vh"
     >
-      <el-divider content-position="left">已授权列表</el-divider>
-      <el-table :data="acls" v-loading="aclsLoading" stripe size="small" empty-text="暂无授权记录">
-        <el-table-column prop="grantee_uid" label="用户 ID" min-width="180" show-overflow-tooltip />
-        <el-table-column label="角色" width="140">
+      <el-divider content-position="left">{{ $t("knowledge.grantedList") }}</el-divider>
+      <el-table :data="acls" v-loading="aclsLoading" stripe size="small" :empty-text="$t('knowledge.noAuthRecords')">
+        <el-table-column prop="grantee_uid" :label="$t('knowledge.userID')" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="$t('knowledge.role')" width="140">
           <template #default="{ row }">
             <el-tag size="small" :type="row.role === 'admin' ? 'danger' : row.role === 'write' ? 'warning' : 'info'">
               {{ row.role }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="granted_at" label="授权时间" width="180" />
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column prop="granted_at" :label="$t('knowledge.authTime')" width="180" />
+        <el-table-column :label="$t('common.operation')" width="100" fixed="right">
           <template #default="{ row }">
-            <el-button link size="small" type="danger" @click="revokeAcl(row.grantee_uid)">撤销</el-button>
+            <el-button link size="small" type="danger" @click="revokeAcl(row.grantee_uid)">{{ $t("knowledge.revoke") }}</el-button>
           </template>
         </el-table-column>
       </el-table>
 
-      <el-divider content-position="left">新增授权</el-divider>
+      <el-divider content-position="left">{{ $t("knowledge.addAuth") }}</el-divider>
       <el-form :inline="true" :model="aclGrantForm">
-        <el-form-item label="用户 ID">
-          <el-input v-model="aclGrantForm.grantee_uid" placeholder="输入目标用户 uid" style="width: 220px" />
+        <el-form-item :label="$t('knowledge.userID')">
+          <el-input v-model="aclGrantForm.grantee_uid" :placeholder="$t('knowledge.grantTargetUid')" style="width: 220px" />
         </el-form-item>
-        <el-form-item label="角色">
+        <el-form-item :label="$t('knowledge.role')">
           <el-select v-model="aclGrantForm.role" style="width: 140px">
             <el-option v-for="opt in aclRoleOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="grantAcl" :loading="aclGranting">授权</el-button>
+          <el-button type="primary" @click="grantAcl" :loading="aclGranting">{{ $t("knowledge.grantAuth") }}</el-button>
         </el-form-item>
       </el-form>
     </el-dialog>
 
     <el-dialog
       v-model="showPreviewDialog"
-      :title="`文件预览 - ${previewResult?.filename || ''}`"
+      :title="$t('knowledge.filePreview') + ' - ' + (previewResult?.filename || '')"
       width="820px"
       top="5vh"
       :close-on-click-modal="true"
@@ -1983,16 +1984,16 @@ onUnmounted(() => stopPolling())
             {{ (previewResult?.file_size / 1024).toFixed(1) }} KB
           </span>
           <span v-if="previewResult?.chunk_count != null" class="meta-item">
-            {{ previewResult?.chunk_count }} 分块
+            {{ previewResult?.chunk_count }} {{ $t("knowledge.chunkCount") }}
           </span>
           <el-tag v-if="previewResult?.truncated" size="small" type="warning" effect="plain">
-            已截断 (前 200KB)
+            {{ $t("knowledge.truncated") }}
           </el-tag>
         </div>
 
         <el-alert
           v-if="previewResult && !previewResult.supported && !previewLoading"
-          :title="previewResult?.message || '暂不支持预览'"
+          :title="previewResult?.message || $t('knowledge.notSupportPreview')"
           type="warning"
           show-icon
           :closable="false"
@@ -2016,9 +2017,9 @@ onUnmounted(() => stopPolling())
           />
           <div v-else class="preview-binary-fallback">
             <div class="binary-icon">📄</div>
-            <p>二进制文件 ({{ previewResult?.media_type || 'unknown' }})</p>
+            <p>{{ $t("knowledge.binaryFile", {type: previewResult?.media_type || "unknown"}) }}</p>
             <el-button size="small" @click="handleDownload({ id: previewResult?.file_id, filename: previewResult?.filename } as KnowledgeFile)">
-              下载文件
+              {{ $t("knowledge.downloadFile") }}
             </el-button>
           </div>
         </div>
@@ -2027,18 +2028,18 @@ onUnmounted(() => stopPolling())
 
     <el-dialog
       v-model="showGraphDialog"
-      title="知识图谱"
+      :title="$t('knowledge.knowledgeGraph')"
       width="820px"
       top="4vh"
     >
       <div v-loading="graphLoading" class="graph-container">
         <div class="graph-meta">
-          <el-tag size="small">节点 {{ graphNodes.length }}</el-tag>
-          <el-tag size="small" type="info">关系 {{ graphEdges.length }}</el-tag>
+          <el-tag size="small">{{ $t("knowledge.node") }} {{ graphNodes.length }}</el-tag>
+          <el-tag size="small" type="info">{{ $t("knowledge.relation") }} {{ graphEdges.length }}</el-tag>
           <el-tag
             v-if="graphNodes.length > 0 && graphEdges.length === 0"
             size="small" type="warning" effect="plain"
-          >仅有节点，暂无关系</el-tag>
+          >{{ $t("knowledge.onlyNodes") }}</el-tag>
         </div>
         <svg
           v-if="graphNodes.length > 0"
@@ -2074,50 +2075,50 @@ onUnmounted(() => stopPolling())
             </g>
           </g>
         </svg>
-        <el-empty v-else-if="!graphLoading" description="暂无可视化图谱数据" />
+        <el-empty v-else-if="!graphLoading" :description="$t('knowledge.noGraphData')" />
       </div>
     </el-dialog>
 
     <el-dialog
       v-model="showBenchmarkDialog"
-      title="RAG Benchmark 评测集"
+      :title="$t('knowledge.ragBenchmark')"
       width="860px"
       top="4vh"
     >
       <div class="benchmark-toolbar">
-        <span>目标 KB：{{ selectedKB?.name }}</span>
+        <span>{{ $t("knowledge.targetKb", {name: selectedKB?.name || ""}) }}</span>
         <div class="benchmark-params">
-          <span>题目数：</span>
+          <span>{{ $t("knowledge.questionCount") }}</span>
           <el-input-number v-model="benchmarkMaxQuestions" :min="5" :max="100" :step="5" size="small" style="width:100px" />
           <el-button type="primary" size="small" @click="runBenchmark" :loading="benchmarkLoading" style="margin-left:8px">
-            重新生成
+            {{ $t("knowledge.regenerate") }}
           </el-button>
         </div>
       </div>
 
       <div v-if="benchmarkLoading" style="min-height:200px;display:flex;align-items:center;justify-content:center">
         <el-icon class="is-loading" :size="24"><Loading /></el-icon>
-        <span style="margin-left:8px">正在生成 benchmark 评测集，请稍候…</span>
+        <span style="margin-left:8px">{{ $t("knowledge.generatingWait") }}</span>
       </div>
 
       <div v-else-if="benchmarkResult && benchmarkResult.total_questions > 0">
         <el-alert
-          :title="`共生成 ${benchmarkResult.total_questions} 道评测题`"
+          :title="$t('knowledge.generatedQuestions', {count: benchmarkResult.total_questions})"
           type="success" show-icon :closable="false" style="margin-bottom:12px"
         />
         <el-table :data="benchmarkResult.questions" stripe size="default" max-height="55vh">
           <el-table-column type="index" label="#" width="50" align="center" />
-          <el-table-column label="题目" min-width="260" show-overflow-tooltip>
+          <el-table-column label="Question" min-width="260" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="bq-query">{{ row.query }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="参考答案" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="$t('knowledge.referenceAnswer')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="bq-answer">{{ row.answer }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="难度" width="80" align="center">
+          <el-table-column :label="$t('knowledge.difficulty')" width="80" align="center">
             <template #default="{ row }">
               <el-tag
                 :type="difficultyTag(row.difficulty).type as any"
@@ -2129,48 +2130,48 @@ onUnmounted(() => stopPolling())
         </el-table>
       </div>
 
-      <el-empty v-else-if="benchmarkResult?.total_questions === 0" description="未能生成评测题" />
+      <el-empty v-else-if="benchmarkResult?.total_questions === 0" :description="$t('knowledge.noQuestionsGenerated')" />
     </el-dialog>
 
     <el-dialog
       v-model="showSearchDialog"
-      title="多知识库并行检索"
+      :title="$t('knowledge.multiKbSearch')"
       width="920px"
       top="3vh"
     >
       <div class="search-toolbar">
         <el-input
           v-model="searchQuery"
-          placeholder="输入查询词，支持跨知识库联合检索"
+          :placeholder="$t('knowledge.searchPlaceholder')"
           clearable
           @keyup.enter="runSearch"
           class="search-input"
         >
           <template #append>
-            <el-button :loading="searchLoading" type="primary" @click="runSearch">检索</el-button>
+            <el-button :loading="searchLoading" type="primary" @click="runSearch">{{ $t("knowledge.search") }}</el-button>
           </template>
         </el-input>
         <div class="search-config">
-          <el-select v-model="searchStrategy" placeholder="策略" size="small" style="width:130px">
-            <el-option label="混合 (默认)" value="hybrid" />
-            <el-option label="向量" value="vector" />
+          <el-select v-model="searchStrategy" :placeholder="$t('knowledge.strategy')" size="small" style="width:130px">
+            <el-option :label="$t('knowledge.hybridDefault')" value="hybrid" />
+            <el-option label="Vector" value="vector" />
             <el-option label="BM25" value="bm25" />
-            <el-option label="混合 + Rerank" value="hybrid_rerank" />
-            <el-option label="图谱" value="graph" />
-            <el-option label="混合 + 图谱" value="hybrid_graph" />
+            <el-option :label="$t('knowledge.hybridRerank')" value="hybrid_rerank" />
+            <el-option label="Graph" value="graph" />
+            <el-option :label="$t('knowledge.hybridGraph')" value="hybrid_graph" />
           </el-select>
           <el-input-number v-model="searchTopK" :min="3" :max="50" :step="5" size="small" style="width:100px" />
         </div>
       </div>
 
       <el-form label-width="70px" size="small" style="margin-top:10px">
-        <el-form-item label="目标 KB">
+        <el-form-item :label="$t('knowledge.targetKbLabel')">
           <el-select
             v-model="selectedKbIds"
             multiple
             collapse-tags
             collapse-tags-tooltip
-            placeholder="选择要检索的知识库"
+            :placeholder="$t('knowledge.selectKb')"
             style="width:100%"
           >
             <el-option v-for="kb in kbs" :key="kb.id" :label="kb.name" :value="kb.id" />
@@ -2180,22 +2181,22 @@ onUnmounted(() => stopPolling())
 
       <div v-if="searchLoading" style="min-height:180px;display:flex;align-items:center;justify-content:center">
         <el-icon class="is-loading" :size="24"><Loading /></el-icon>
-        <span style="margin-left:8px">正在检索…</span>
+        <span style="margin-left:8px">{{ $t("knowledge.searching") }}</span>
       </div>
 
       <div v-else-if="searchResults.length > 0">
         <el-alert
-          :title="`共检索到 ${searchResults.length} 条结果`"
+          :title="$t('knowledge.foundResults', {count: searchResults.length})"
           type="info" show-icon :closable="false" style="margin-bottom:12px"
         />
         <el-table :data="searchResults" stripe size="default" max-height="55vh">
           <el-table-column type="index" label="#" width="50" align="center" />
-          <el-table-column label="来源 KB" width="140">
+          <el-table-column :label="$t('knowledge.sourceKb')" width="140">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ kbNameById(row.kb_id) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="内容" min-width="300" show-overflow-tooltip>
+          <el-table-column :label="$t('knowledge.content')" min-width="300" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="bq-answer">{{ row.content }}</div>
             </template>
@@ -2215,8 +2216,8 @@ onUnmounted(() => stopPolling())
         </el-table>
       </div>
 
-      <el-empty v-else-if="searchQuery && !searchLoading" description="未检索到相关内容" />
-      <el-empty v-else description="输入查询词后开始检索" />
+      <el-empty v-else-if="searchQuery && !searchLoading" :description="$t('knowledge.noResultsFound')" />
+      <el-empty v-else :description="$t('knowledge.enterQueryFirst')" />
     </el-dialog>
   </div>
 </template>

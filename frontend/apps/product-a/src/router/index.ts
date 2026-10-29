@@ -10,13 +10,13 @@ const router = createRouter({
       path: '/',
       name: 'Chat',
       component: Chat,
-      meta: { title: 'Product A · AI 对话' },
+      meta: { title: 'productA.title' },
     },
     {
       path: '/history',
       name: 'History',
       component: History,
-      meta: { title: '会话历史' },
+      meta: { title: 'productA.historyTitle' },
     },
     {
       path: '/:pathMatch(.*)*',

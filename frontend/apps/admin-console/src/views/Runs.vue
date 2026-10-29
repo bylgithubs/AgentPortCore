@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { engineApi, portApi } from '@agentportcore/shared-lib'
-import { RunBadge } from '@agentportcore/engine-ui-kit'
+import { RunBadge, useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { RunSummary, RunEventItem } from '@agentportcore/shared-lib'
 
 const threadId = ref('')
@@ -11,6 +11,7 @@ const runs = ref<RunSummary[]>([])
 const eventsModal = ref<RunEventItem[]>([])
 const eventsLoading = ref(false)
 const showEventsDialog = ref(false)
+const { t } = useAppI18n()
 const inspectRunId = ref('')
 
 async function loadRuns() {
@@ -21,23 +22,23 @@ async function loadRuns() {
       runs.value = (resp as any).runs ?? resp
     } else {
       runs.value = []
-      ElMessage.info('请输入 thread_id 查询')
+      ElMessage.info(t('run.pleaseInputThreadId'))
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载失败')
+    ElMessage.error(e?.message || t('run.loadFailed'))
   } finally {
     loading.value = false
   }
 }
 
 async function handleCancel(run: RunSummary) {
-  await ElMessageBox.confirm(`确定取消 Run ${run.id}？`, '确认', { type: 'warning' })
+  await ElMessageBox.confirm(`${t('run.confirmCancelRun', { id: run.id })}`, t('run.confirmTitle'), { type: 'warning' })
   try {
     await engineApi.cancelRun(run.id, 'manual')
-    ElMessage.success('已请求取消')
+    ElMessage.success(t('run.cancelRequested'))
     loadRuns()
   } catch (e: any) {
-    ElMessage.error(e?.message || '取消失败')
+    ElMessage.error(e?.message || t('run.cancelFailed'))
   }
 }
 
@@ -48,7 +49,7 @@ async function inspectEvents(runId: string) {
   try {
     eventsModal.value = await engineApi.listRunEvents(runId, 50)
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载事件失败')
+    ElMessage.error(e?.message || t('run.loadEventsFailed'))
   } finally {
     eventsLoading.value = false
   }
@@ -66,19 +67,19 @@ async function inspectTrace(runId: string) {
   try {
     traceModal.value = await portApi.getExecutionTrace(runId)
   } catch (e: any) {
-    traceModal.value = { error: e?.message || 'Trace 不可用' }
+    traceModal.value = { error: e?.message || t('run.traceUnavailable') }
   } finally {
     traceLoading.value = false
   }
 }
 
 async function handleRollback(runId: string) {
-  await ElMessageBox.confirm(`确定对 Run ${runId.slice(0, 16)}… 执行回滚？`, 'Rollback', { type: 'warning' })
+  await ElMessageBox.confirm(`${t('run.confirmRollbackRun', { id: runId.slice(0, 16) })}…`, t('run.confirmTitle'), { type: 'warning' })
   try {
     await portApi.rollback({ plan_id: runId, checkpoint: 'manual-rollback' })
-    ElMessage.success('Rollback 已提交')
+    ElMessage.success(t('run.rollbackSubmitted'))
   } catch (e: any) {
-    ElMessage.error(e?.message || 'Rollback 失败')
+    ElMessage.error(e?.message || t('run.rollbackFailed'))
   }
 }
 
@@ -95,26 +96,26 @@ onMounted(() => {
       <template #header>
         <div class="toolbar">
           <el-input v-model="threadId" placeholder="thread_id" style="width: 320px" clearable />
-          <el-button type="primary" @click="loadRuns" :loading="loading">查询</el-button>
+          <el-button type="primary" @click="loadRuns" :loading="loading">{{ $t('common.query') }}</el-button>
         </div>
       </template>
 
       <el-table :data="runs" v-loading="loading" style="width: 100%">
         <el-table-column prop="id" label="Run ID" width="220" show-overflow-tooltip />
         <el-table-column prop="agent_slug" label="Agent" width="150" />
-        <el-table-column label="状态" width="180">
+        <el-table-column :label="$t('common.status')" width="180">
           <template #default="{ row }">
             <RunBadge :status="row.status" :attempt-count="row.attempt_count ?? 0" />
           </template>
         </el-table-column>
-        <el-table-column prop="attempt_count" label="重试次数" width="90">
+        <el-table-column prop="attempt_count" :label="$t('run.retryCount')" width="90">
           <template #default="{ row }">{{ row.attempt_count ?? 0 }}</template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="220" />
-        <el-table-column label="操作" width="160">
+        <el-table-column prop="created_at" :label="$t('common.createTime')" width="220" />
+        <el-table-column :label="$t('common.operation')" width="160">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
-              事件
+              {{ $t('common.event') }}
             </el-button>
             <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
             <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
@@ -122,30 +123,30 @@ onMounted(() => {
               size="small" link type="danger"
               :disabled="['completed', 'failed', 'cancelled'].includes(row.status)"
               @click="handleCancel(row)"
-            >取消</el-button>
+            >{{ $t('common.cancel') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && runs.length === 0" description="暂无 Run 记录，请先创建 Run" />
+      <el-empty v-if="!loading && runs.length === 0" :description="$t('run.noRunRecords')" />
     </el-card>
 
-    <el-dialog v-model="showEventsDialog" :title="`Run 事件 — ${inspectRunId.slice(0, 16)}…`" width="700px">
+    <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="700px">
       <el-table :data="eventsModal" v-loading="eventsLoading" style="width: 100%" max-height="400">
         <el-table-column prop="seq" label="Seq" width="60" />
-        <el-table-column prop="event_type" label="事件类型" width="140" />
+        <el-table-column prop="event_type" :label="$t('run.eventType')" width="140" />
         <el-table-column label="Payload" show-overflow-tooltip>
           <template #default="{ row }">
             <code class="payload">{{ JSON.stringify(row.payload) }}</code>
           </template>
         </el-table-column>
-        <el-table-column prop="created_at" label="时间" width="180" />
-      </el-table>
+        <el-table-column prop="created_at" :label="$t('run.time')" width="180" />
+      </el-table-column>
     </el-dialog>
 
     <el-dialog v-model="showTraceDialog" :title="`Execution Trace — ${traceSessionId.slice(0, 16)}…`" width="700px">
       <div v-loading="traceLoading" style="min-height: 200px">
         <pre v-if="traceModal && Object.keys(traceModal).length > 0" style="font-size: 12px; background: #f5f7fa; padding: 12px; border-radius: 4px; overflow: auto; max-height: 400px;">{{ JSON.stringify(traceModal, null, 2) }}</pre>
-        <el-empty v-else description="暂无 Trace 数据" />
+        <el-empty v-else :description="$t('run.noTraceData')" />
       </div>
     </el-dialog>
   </div>

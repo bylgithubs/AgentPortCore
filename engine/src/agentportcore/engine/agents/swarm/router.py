@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 class HandoffPolicy:
     allow: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)
+    _explicit_deny_all: bool = False
 
     @classmethod
     def allow_all(cls) -> HandoffPolicy:
@@ -21,10 +22,12 @@ class HandoffPolicy:
 
     @classmethod
     def deny_all(cls) -> HandoffPolicy:
-        return cls(allow=[])
+        return cls(_explicit_deny_all=True)
 
     def is_allowed(self, source: str, target: str) -> bool:
         if target == source:
+            return False
+        if self._explicit_deny_all:
             return False
         if target in self.deny:
             return False
@@ -183,7 +186,13 @@ class SwarmRouter:
             graph = await agent.get_graph(context=context)
 
             result = await graph.ainvoke({"messages": messages}, config=config)
-            last_msg = result.get("messages", [])[-1] if result.get("messages") else None
+
+            result_messages = result.get("messages", [])
+            if result_messages and len(result_messages) > len(messages):
+                new_msgs = result_messages[len(messages):]
+                messages.extend(new_msgs)
+
+            last_msg = result_messages[-1] if result_messages else None
 
             if last_msg is None:
                 break

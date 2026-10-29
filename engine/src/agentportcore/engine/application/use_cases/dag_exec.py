@@ -10,7 +10,6 @@ from agentportcore.engine.application.use_cases.llm_replan import handle_node_fa
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.entities.dag import DagPlan
 
-
 _DAG_EXEC_SEMAPHORE: asyncio.Semaphore | None = None
 
 
@@ -240,7 +239,6 @@ async def execute_dag_with_replan(
     settings = get_settings()
     use_llm_replan = settings.llm_replan_enabled
 
-    from agentportcore.engine.infrastructure import metrics
 
     plan_type_label = (
         (agent_context or {}).get("plan_type", "unknown") if agent_context else "unknown"

@@ -26,7 +26,7 @@ export const usePortStore = defineStore('port', () => {
       planStates[planId] = resp.state
       return resp
     } catch (e: any) {
-      error.value = e?.message || `获取 Plan ${planId} 状态失败`
+      error.value = e?.message || `Failed to get plan ${planId} state`
     } finally {
       planLoading[planId] = false
     }
@@ -37,7 +37,7 @@ export const usePortStore = defineStore('port', () => {
       await portApi.setPlanState(planId, state)
       planStates[planId] = state
     } catch (e: any) {
-      error.value = e?.message || `设置 Plan ${planId} 状态失败`
+      error.value = e?.message || `Failed to set plan ${planId} state`
     }
   }
 
@@ -50,7 +50,7 @@ export const usePortStore = defineStore('port', () => {
       })
       return resp
     } catch (e: any) {
-      error.value = e?.message || '插入步骤失败'
+      error.value = e?.message || 'Failed to insert step'
       return null
     }
   }
@@ -60,7 +60,7 @@ export const usePortStore = defineStore('port', () => {
       const resp: PlanModifierResponse = await portApi.deletePlanStep(planId, stepId)
       return resp
     } catch (e: any) {
-      error.value = e?.message || `删除步骤 ${stepId} 失败`
+      error.value = e?.message || `Failed to delete step ${stepId}`
       return null
     }
   }
@@ -69,7 +69,7 @@ export const usePortStore = defineStore('port', () => {
     try {
       await portApi.reorderPlanSteps(planId, newOrder)
     } catch (e: any) {
-      error.value = e?.message || '重排序失败'
+      error.value = e?.message || 'Failed to reorder steps'
     }
   }
 
@@ -81,7 +81,7 @@ export const usePortStore = defineStore('port', () => {
       })
       return resp
     } catch (e: any) {
-      error.value = e?.message || `替换步骤 ${stepId} 失败`
+      error.value = e?.message || `Failed to replace step ${stepId}`
       return null
     }
   }
@@ -92,7 +92,7 @@ export const usePortStore = defineStore('port', () => {
       sharedContexts[runId] = resp
       return resp
     } catch (e: any) {
-      error.value = e?.message || `读取 Shared Context ${runId} 失败`
+      error.value = e?.message || `Failed to read shared context ${runId}`
     }
   }
 
@@ -100,7 +100,7 @@ export const usePortStore = defineStore('port', () => {
     try {
       await portApi.writeSharedContext(runId, { key, value, writer })
     } catch (e: any) {
-      error.value = e?.message || `写入 Shared Context 失败`
+      error.value = e?.message || 'Failed to write shared context'
     }
   }
 
@@ -110,7 +110,7 @@ export const usePortStore = defineStore('port', () => {
       traces[sessionId] = resp
       return resp
     } catch (e: any) {
-      error.value = e?.message || `获取 Execution Trace ${sessionId} 失败`
+      error.value = e?.message || `Failed to fetch execution trace ${sessionId}`
     }
   }
 
@@ -119,7 +119,7 @@ export const usePortStore = defineStore('port', () => {
       rollbackResult.value = await portApi.rollback({ plan_id: planId, checkpoint })
       return rollbackResult.value
     } catch (e: any) {
-      error.value = e?.message || `Rollback ${planId} 失败`
+      error.value = e?.message || `Failed to rollback plan ${planId}`
       return null
     }
   }

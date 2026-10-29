@@ -2,9 +2,11 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { engineApi } from '@agentportcore/shared-lib'
+import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { RunSummary } from '@agentportcore/shared-lib'
 
 const router = useRouter()
+const { t } = useAppI18n()
 const threadId = ref('thread-product-a-demo')
 const runs = ref<RunSummary[]>([])
 const loading = ref(false)
@@ -22,11 +24,11 @@ async function loadRuns() {
 }
 
 const statusMap: Record<string, { type: string; label: string }> = {
-  queued: { type: 'info', label: '排队中' },
-  running: { type: 'primary', label: '执行中' },
-  completed: { type: 'success', label: '已完成' },
-  failed: { type: 'danger', label: '失败' },
-  cancelled: { type: 'info', label: '已取消' },
+  queued: { type: 'info', label: t('run.queued') },
+  running: { type: 'primary', label: t('run.running') },
+  completed: { type: 'success', label: t('run.completed') },
+  failed: { type: 'danger', label: t('run.failed') },
+  cancelled: { type: 'info', label: t('run.cancelled') },
 }
 
 onMounted(loadRuns)
@@ -37,31 +39,31 @@ onMounted(loadRuns)
     <el-card>
       <template #header>
         <div class="toolbar">
-          <el-input v-model="threadId" placeholder="输入 thread_id 查询" style="width: 320px" />
-          <el-button type="primary" @click="loadRuns" :loading="loading">查询</el-button>
+          <el-input v-model="threadId" :placeholder="$t('run.pleaseInputThreadId')" style="width: 320px" />
+          <el-button type="primary" @click="loadRuns" :loading="loading">{{ $t('common.query') }}</el-button>
         </div>
       </template>
       <el-table :data="runs" v-loading="loading" style="width: 100%">
         <el-table-column prop="id" label="Run ID" width="220" show-overflow-tooltip />
         <el-table-column prop="agent_slug" label="Agent" width="140" />
-        <el-table-column label="状态" width="110">
+        <el-table-column :label="$t('common.status')" width="110">
           <template #default="{ row }">
             <el-tag :type="(statusMap[row.status]?.type as any)" size="small">
               {{ statusMap[row.status]?.label || row.status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="attempt_count" label="重试次数" width="90" />
-        <el-table-column prop="created_at" label="创建时间" width="200" />
-        <el-table-column label="操作" width="100">
+        <el-table-column prop="attempt_count" :label="$t('run.retryCount')" width="90" />
+        <el-table-column prop="created_at" :label="$t('common.createTime')" width="200" />
+        <el-table-column :label="$t('common.operation')" width="100">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="router.push({ name: 'Chat', query: { thread: row.conversation_thread_id } })">
-              打开
+              {{ $t('common.open') }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && runs.length === 0" description="该会话暂无 Run 记录" />
+      <el-empty v-if="!loading && runs.length === 0" :description="$t('run.noRunRecords')" />
     </el-card>
   </div>
 </template>

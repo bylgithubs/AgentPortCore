@@ -92,7 +92,7 @@ class DagPlanBuilderV2:
         )
         return DagPlan(
             plan_type="group_chat",
-            
+
             group_chat_participants=list(participants),
             group_chat_rounds=rounds,
             group_chat_orchestrator=orchestrator,

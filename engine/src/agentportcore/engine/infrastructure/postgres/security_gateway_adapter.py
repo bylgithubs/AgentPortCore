@@ -111,7 +111,7 @@ async def verify_four_layer_gate(
             return result
 
     logger.info(
-        f"security gate PASSED uid={uid} layers={[l[0] for l in layers]} "
+        f"security gate PASSED uid={uid} layers={[layer[0] for layer in layers]} "
         f"project_id={project_id} thread_id={thread_id} run_id={run_id}"
     )
     return SecurityResult(passed=True, level="all")
