@@ -60,6 +60,9 @@ class A2AAgentCard:
     vendor: dict[str, Any] = field(default_factory=lambda: {"name": "AgentPortCore"})
     supported_plan_levels: list[str] = field(default_factory=lambda: ["direct"])
     can_orchestrate: bool = False
+    exposes_as_tool: bool = False
+    is_subagent_capable: bool = True
+    max_subagent_depth: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -85,6 +88,9 @@ class A2AAgentCard:
             "vendor": self.vendor,
             "supportedPlanLevels": self.supported_plan_levels,
             "canOrchestrate": self.can_orchestrate,
+            "exposesAsTool": self.exposes_as_tool,
+            "isSubagentCapable": self.is_subagent_capable,
+            "maxSubagentDepth": self.max_subagent_depth,
         }
 
 
@@ -429,6 +435,9 @@ class A2AService:
                 endpoint=f"{base_endpoint}/a2a/agent/{agent_id}",
                 supported_plan_levels=list(info.get("supported_plan_levels", ["direct"])),
                 can_orchestrate=info.get("can_orchestrate", False),
+                exposes_as_tool=info.get("exposes_as_tool", False),
+                is_subagent_capable=info.get("is_subagent_capable", True),
+                max_subagent_depth=int(info.get("max_subagent_depth", 0) or 0),
                 skills=[
                     A2AAgentSkill(
                         id=agent_id,

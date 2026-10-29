@@ -26,6 +26,9 @@ interface DagNodeProgress {
 interface DagPlanProgress {
   plan_status: 'planning' | 'executing' | 'completed' | 'failed'
   primary_agent?: string
+  plan_type?: string
+  complexity_level?: string
+  wave_count?: number
   waves: DagNodeProgress[][]
   total_nodes: number
   completed_nodes: number
@@ -337,7 +340,14 @@ function ensureWave(plan: DagPlanProgress, waveIdx: number): DagNodeProgress[] {
 }
 
 function handleDagEvent(plan: DagPlanProgress, eventName: string, data: any): DagPlanProgress {
-  if (eventName === 'dag_plan') {
+  if (eventName === 'dag_plan_built') {
+    plan.plan_status = 'planning'
+    plan.primary_agent = data?.primary_agent
+    plan.plan_type = data?.plan_type
+    plan.complexity_level = data?.complexity_level
+    plan.total_nodes = data?.nodes ?? 0
+    plan.wave_count = data?.waves ?? 0
+  } else if (eventName === 'dag_plan') {
     plan.plan_status = 'executing'
     plan.primary_agent = data?.primary_agent
     const rawNodes: any[] = data?.nodes || []
@@ -399,7 +409,7 @@ function handleDagEvent(plan: DagPlanProgress, eventName: string, data: any): Da
     plan.replan_reason = data?.reason
     const remaining = plan.waves.flat()
     plan.waves = remaining.length ? [remaining] : []
-  } else if (eventName === 'dag_completed') {
+  } else if (eventName === 'dag_completed' || eventName === 'dag_plan_complete') {
     plan.plan_status = data?.success === false ? 'failed' : 'completed'
     for (const n of plan.waves.flat()) {
       if (n.status === 'running') n.status = data?.success === false ? 'failed' : 'completed'

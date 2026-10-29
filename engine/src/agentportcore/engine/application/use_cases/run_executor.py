@@ -145,6 +145,14 @@ async def execute_run(run_id: str) -> None:
                     agent_context=agent_context,
                     ctx=ctx,
                 )
+            elif plan_type and plan_type == "handoff":
+                final_output = await _execute_handoff_plan(
+                    run=run,
+                    run_id=run_id,
+                    messages=messages,
+                    ctx=ctx,
+                    agent_context=agent_context,
+                )
             else:
                 use_swarm = bool(agent_context.get("use_swarm", False))
                 if use_swarm:
@@ -378,9 +386,9 @@ async def _execute_group_chat_plan(
         agent_context=agent_context,
     )
 
-    await publish_event(
+    await event_bus.publish(
         run_id,
-        "dag_completed",
+        "dag_plan_complete",
         {
             "plan_type": "group_chat",
             "success": True,
@@ -390,6 +398,28 @@ async def _execute_group_chat_plan(
     )
 
     return final_output
+
+
+async def _execute_handoff_plan(
+    *,
+    run,
+    run_id: str,
+    messages: list,
+    ctx: RunContext,
+    agent_context: dict,
+) -> str:
+    """Handoff 执行路径 (plan_type='handoff').
+
+    委托给 SwarmRouter.run_swarm(), 支持多 Agent 去中心化 handoff.
+    语义上与 use_swarm=True 等价, 但由 MetaRouter 显式决策触发.
+    """
+    return await _execute_swarm_run(
+        run=run,
+        run_id=run_id,
+        messages=messages,
+        ctx=ctx,
+        agent_context=agent_context,
+    )
 
 
 async def _execute_dag_plan(

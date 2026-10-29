@@ -11,6 +11,16 @@ from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.entities.dag import DagPlan
 
 
+_DAG_EXEC_SEMAPHORE: asyncio.Semaphore | None = None
+
+
+def _get_dag_exec_semaphore() -> asyncio.Semaphore:
+    global _DAG_EXEC_SEMAPHORE
+    if _DAG_EXEC_SEMAPHORE is None:
+        _DAG_EXEC_SEMAPHORE = asyncio.Semaphore(get_settings().max_parallel_runs)
+    return _DAG_EXEC_SEMAPHORE
+
+
 async def _execute_dag_waves(
     plan: DagPlan,
     run_handler: Any,
@@ -18,6 +28,7 @@ async def _execute_dag_waves(
     *,
     run_id: str | None = None,
     complexity_level: str = "L1",
+    plan_type: str = "unknown",
 ) -> dict[str, Any]:
     from agentportcore.engine.infrastructure import metrics
 
@@ -55,7 +66,11 @@ async def _execute_dag_waves(
                 metrics.observe(
                     "agentportcore_dag_node_duration_seconds",
                     node_elapsed,
-                    labels={"agent_slug": getattr(node, "agent_slug", "unknown")},
+                    labels={
+                        "agent_slug": getattr(node, "agent_slug", "unknown"),
+                        "plan_type": plan_type,
+                        "complexity": complexity_level,
+                    },
                 )
                 if _run_id:
                     await event_bus.publish(
@@ -105,6 +120,16 @@ async def _execute_dag_waves(
                 node.status = "failed"
                 node.error = str(result)
                 logger.error(f"DAG node {node_id} failed: {result}")
+                if _run_id:
+                    await event_bus.publish(
+                        _run_id,
+                        "dag_node_failed",
+                        {
+                            "node_id": node_id,
+                            "agent_slug": getattr(node, "agent_slug", ""),
+                            "error": str(result)[:300],
+                        },
+                    )
 
     if plan.verify_node and not await check_cancelled(cancel_checker):
         plan.verify_node.status = "running"
@@ -209,6 +234,42 @@ async def execute_dag_with_replan(
 
     from agentportcore.engine.infrastructure import metrics
 
+    plan_type_label = (
+        (agent_context or {}).get("plan_type", "unknown") if agent_context else "unknown"
+    )
+    complexity_label = (
+        (agent_context or {}).get("complexity_level", "L1") if agent_context else "L1"
+    )
+
+    sem = _get_dag_exec_semaphore()
+    async with sem:
+        return await _execute_dag_with_replan_inner(
+            run_id=run_id,
+            plan=plan,
+            run_handler=run_handler,
+            cancel_checker=cancel_checker,
+            agent_context=agent_context,
+            max_replans=max_replans,
+            plan_type_label=plan_type_label,
+            complexity_label=complexity_label,
+            use_llm_replan=use_llm_replan,
+        )
+
+
+async def _execute_dag_with_replan_inner(
+    *,
+    run_id: str,
+    plan: Any,
+    run_handler: Any,
+    cancel_checker: Any,
+    agent_context: dict | None,
+    max_replans: int,
+    plan_type_label: str,
+    complexity_label: str,
+    use_llm_replan: bool,
+) -> dict[str, str]:
+    from agentportcore.engine.infrastructure import metrics
+
     _start_time = time.perf_counter()
     completed: set[str] = set()
     failed_nodes_info: list[tuple[str, str, str]] = []
@@ -217,12 +278,6 @@ async def execute_dag_with_replan(
     current_plan = plan
     replan_count = 0
 
-    plan_type_label = (
-        (agent_context or {}).get("plan_type", "unknown") if agent_context else "unknown"
-    )
-    complexity_label = (
-        (agent_context or {}).get("complexity_level", "L1") if agent_context else "L1"
-    )
     metrics.incr(
         "agentportcore_dag_plan_executed",
         labels={"plan_type": plan_type_label, "complexity": complexity_label},
@@ -291,6 +346,8 @@ async def execute_dag_with_replan(
                 run_handler=handler_with_tracking,
                 cancel_checker=cancel_checker,
                 run_id=run_id,
+                complexity_level=complexity_label,
+                plan_type=plan_type_label,
             )
         except Exception as exc:
             logger.error(f"DAG execution error: {exc}")

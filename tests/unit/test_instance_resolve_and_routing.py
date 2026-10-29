@@ -135,7 +135,15 @@ class _FakeMetaRouter:
         self._primary = primary
 
     async def route(self, query, agents):
-        return SimpleNamespace(primary_agent=self._primary, strategy="intent")
+        return SimpleNamespace(
+            primary_agent=self._primary,
+            plan="sequential",
+            complexity_level="L2",
+            sub_agents=None,
+            need_verify=False,
+            confidence=0.9,
+            strategy="intent",
+        )
 
 
 @pytest.mark.asyncio

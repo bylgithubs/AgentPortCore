@@ -664,3 +664,74 @@ async def federated_execute(req: dict) -> dict:
         ).model_dump()
     except Exception as exc:
         return {"status": "failed", "error": str(exc)[:200], "executed_by": "error"}
+
+
+# ═══════════════════════════════════════════════════════════
+# DAG Replay / Debug 工具端点（开发期）
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/dag-sessions/{dag_thread_id}/snapshot")
+async def dag_replay_snapshot(dag_thread_id: str) -> dict[str, Any]:
+    """获取 DAG 执行完整快照（debug 视图）
+
+    返回 plan 拓扑、每个节点状态、wave 时间线、结果预览.
+    开发期工具，生产环境可关闭 via DAG_DEBUG_ENABLED.
+    """
+    from agentportcore.engine.application.use_cases.dag_replay import get_dag_snapshot
+
+    return await get_dag_snapshot(dag_thread_id)
+
+
+@router.post("/dag-sessions/{dag_thread_id}/debug/{node_id}")
+async def dag_debug_step(dag_thread_id: str, node_id: str) -> dict[str, Any]:
+    """单步 debug：执行指定 node，返回中间结果和上下文快照.
+
+    开发期逐节点调试工具.
+    """
+    from agentportcore.engine.application.use_cases.dag_replay import debug_dag_step
+
+    return await debug_dag_step(dag_thread_id, node_id)
+
+
+@router.post("/dag-sessions/{dag_thread_id}/replay")
+async def dag_replay_execute(
+    dag_thread_id: str,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """DAG Plan Replay — 从持久化 session 重新执行
+
+    Body (可选):
+      {
+        "from_node": "node_id_xxx",       # 从哪个节点开始 (默认第一个未完成)
+        "skip_completed": true,           # 跳过已完成节点 (默认 true)
+      }
+
+    开发期核心工具，用于复现和修复失败的 DAG 执行.
+    """
+    from agentportcore.engine.application.use_cases.dag_replay import replay_dag_session
+
+    cfg = body or {}
+    return await replay_dag_session(
+        dag_thread_id,
+        from_node=cfg.get("from_node"),
+        skip_completed=cfg.get("skip_completed", True),
+    )
+
+
+@router.get("/dag-sessions/{dag_thread_id}/timeline")
+async def dag_execution_timeline(dag_thread_id: str) -> dict[str, Any]:
+    """获取 DAG 执行时间线（wave 级别）
+
+    返回每个 wave 的执行状态、耗时、成功/失败节点数.
+    用于前端 wave 进度可视化和性能分析.
+    """
+    from agentportcore.engine.application.use_cases.dag_replay import get_dag_snapshot
+
+    snap = await get_dag_snapshot(dag_thread_id)
+    return {
+        "dag_thread_id": dag_thread_id,
+        "status": snap.get("status"),
+        "waves": snap.get("wave_timeline", []),
+        "captured_at": snap.get("captured_at"),
+    }
