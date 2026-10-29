@@ -47,6 +47,7 @@ class DeepResearcherAgent(BaseAgent):
     is_subagent_capable = True
     supported_plan_levels = ("direct", "sequential", "plan_execute", "full_orchestration")
     can_orchestrate = True
+    exposes_as_tool = True
 
     async def _build_graph(self, context: dict) -> Any:
         from agentportcore.engine.application.deps import llm_factory

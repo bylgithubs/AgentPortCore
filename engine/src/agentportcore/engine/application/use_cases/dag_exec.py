@@ -390,10 +390,25 @@ async def execute_dag_with_replan(
     _dag_elapsed_ms = int((time.perf_counter() - _start_time) * 1000)
     _dag_total_nodes = len(completed) + len(failed_nodes_info)
     _dag_success = len(failed_nodes_info) == 0
+    _dag_failed_count = len(failed_nodes_info)
+    metrics.observe(
+        "agentportcore_dag_plan_duration_ms",
+        _dag_elapsed_ms,
+        labels={"plan_type": plan_type_label, "complexity": complexity_label},
+    )
+    metrics.incr(
+        "agentportcore_dag_plan_complete",
+        labels={
+            "plan_type": plan_type_label,
+            "complexity": complexity_label,
+            "success": str(_dag_success).lower(),
+            "nodes_failed": str(_dag_failed_count > 0).lower(),
+        },
+    )
     try:
         await event_bus.publish(
             run_id,
-            "dag_completed",
+            "dag_plan_complete",
             {
                 "completed_nodes": len(completed),
                 "failed_nodes": len(failed_nodes_info),
@@ -401,6 +416,8 @@ async def execute_dag_with_replan(
                 "success": _dag_success,
                 "duration_ms": _dag_elapsed_ms,
                 "total_nodes": _dag_total_nodes,
+                "plan_type": plan_type_label,
+                "complexity_level": complexity_label,
             },
         )
     except Exception:

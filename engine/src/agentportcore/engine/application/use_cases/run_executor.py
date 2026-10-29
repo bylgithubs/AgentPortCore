@@ -428,6 +428,22 @@ async def _execute_dag_plan(
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
         dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves)})
 
+        try:
+            await event_bus.publish(
+                run_id,
+                "dag_plan_built",
+                {
+                    "plan_type": plan_type,
+                    "complexity_level": complexity_level,
+                    "total_waves": len(dag_plan.waves),
+                    "total_nodes": len(dag_plan.nodes),
+                    "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
+                    "primary_agent": primary_agent,
+                },
+            )
+        except Exception:
+            pass
+
         if ctx.is_cancelled():
             dag_span.set_attribute("cancelled_before_exec", True)
             return ""
