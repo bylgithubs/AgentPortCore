@@ -1014,7 +1014,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             v-model="selectedInstanceId"
             size="small"
             clearable
-            :placeholder="$t("productA.autoRouteHint")"
+            :placeholder="$t('productA.autoRouteHint')"
             style="width: 200px"
           >
             <template #prefix>
@@ -1043,7 +1043,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             multiple
             collapse-tags
             collapse-tags-tooltip
-            :placeholder="$t("productA.kbPlaceholder")"
+            :placeholder="$t('productA.kbPlaceholder')"
             style="width: 260px"
           >
             <template #prefix>
