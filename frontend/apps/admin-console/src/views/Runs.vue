@@ -140,7 +140,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="created_at" :label="$t('run.time')" width="180" />
-      </el-table-column>
+      </el-table>
     </el-dialog>
 
     <el-dialog v-model="showTraceDialog" :title="`Execution Trace — ${traceSessionId.slice(0, 16)}…`" width="700px">

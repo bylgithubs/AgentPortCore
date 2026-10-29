@@ -362,18 +362,18 @@ async def get_run(run_id: str) -> RunDetailResponse:
             status_code=404, detail=StandardError(code="RUN_NOT_FOUND", message=f"run {run_id} not found").model_dump()
         )
     return RunDetailResponse(
-        id=str(run.id),
-        status=run.status,
-        run_type=run.run_type,
-        agent_slug=run.agent_slug,
-        thread_id=str(run.conversation_thread_id) if run.conversation_thread_id else None,
-        created_by_run_id=getattr(run, "created_by_run_id", None),
-        started_at=run.started_at.isoformat() if run.started_at else None,
-        finished_at=run.completed_at.isoformat() if run.completed_at else None,
-        execution_history=run.execution_history or [],
-        token_usage=getattr(run, "token_usage", None) or {},
-        error_type=run.error_type,
-        error_message=run.error_message,
+        id=str(run["id"]),
+        status=run["status"],
+        run_type=run["run_type"],
+        agent_slug=run["agent_slug"],
+        thread_id=str(run["conversation_thread_id"]) if run.get("conversation_thread_id") else None,
+        created_by_run_id=run.get("created_by_run_id"),
+        started_at=run.get("started_at"),
+        finished_at=run.get("completed_at"),
+        execution_history=run.get("execution_history") or [],
+        token_usage=run.get("token_usage") or {},
+        error_type=run.get("error_type"),
+        error_message=run.get("error_message"),
     )
 
 
@@ -395,8 +395,8 @@ async def resume_run(run_id: str, req: RunResumeRequest) -> RunResumeResponse:
 
     from agentportcore.engine.infrastructure.postgres.models import TERMINAL_RUN_STATUSES
 
-    if run.status not in ("interrupted", "failed") or run.status in TERMINAL_RUN_STATUSES:
-        return RunResumeResponse(resumed=False, from_checkpoint=False, checkpoint_id=run.checkpoint_thread_id)
+    if run.get("status") not in ("interrupted", "failed") or run.get("status") in TERMINAL_RUN_STATUSES:
+        return RunResumeResponse(resumed=False, from_checkpoint=False, checkpoint_id=run.get("checkpoint_thread_id"))
 
     async with db_manager.session() as db:
         from agentportcore.engine.infrastructure.postgres.models import AgentRun
