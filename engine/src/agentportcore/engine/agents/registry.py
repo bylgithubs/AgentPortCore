@@ -159,6 +159,36 @@ class AgentRegistry(AgentRegistryPort):
             "agents": {aid: meta.get("enabled", False) for aid, meta in self._metadata.items()},
         }
 
+    async def start_heartbeat_loop(self, interval_seconds: int = 30) -> None:
+        """Phase 4: 启动自动心跳循环 — 每隔 interval_seconds 向 CapabilityGraph 上报所有已注册 Agent。"""
+        import asyncio
+        try:
+            from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+        except Exception:
+            logger.warning("AgentRegistry: CapabilityGraph not available, heartbeat loop skipped")
+            return
+        cg = get_capability_graph()
+        if cg is None:
+            logger.info("AgentRegistry: CapabilityGraph disabled, heartbeat loop not started")
+            return
+        logger.info(f"AgentRegistry: starting auto-heartbeat loop (interval={interval_seconds}s)")
+        while True:
+            try:
+                for aid, meta in self._metadata.items():
+                    if not self._enabled.get(aid, False):
+                        continue
+                    caps = meta.get("capabilities", [])
+                    inst_id = f"{aid}-{__import__('uuid').uuid4().hex[:6]}"
+                    cg.register_heartbeat(
+                        slug=aid,
+                        instance_id=inst_id,
+                        capabilities=caps,
+                        runtime_load=0.0,
+                    )
+            except Exception as exc:
+                logger.debug(f"AgentRegistry: heartbeat loop error: {exc}")
+            await asyncio.sleep(max(5, interval_seconds))
+
     # --- sync → manifest 同步 ---
 
     def _sync_manifest_from_metadata(self, aid: str, instance: BaseAgent) -> None:

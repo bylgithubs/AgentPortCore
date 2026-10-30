@@ -138,6 +138,11 @@ async def execute_run(run_id: str) -> None:
                     ctx=ctx,
                 )
             elif plan_type and plan_type in ("plan_execute", "full_orchestration", "sequential"):
+                _pd = run.plan_data or {}
+                if _pd.get("complexity_source") is not None:
+                    agent_context.setdefault("complexity_source", _pd["complexity_source"])
+                if _pd.get("complexity_confidence") is not None:
+                    agent_context.setdefault("complexity_confidence", _pd["complexity_confidence"])
                 final_output = await _execute_dag_plan(
                     run=run,
                     run_id=run_id,
@@ -669,7 +674,12 @@ async def _record_dag_outcome_post_hooks(
                     latency_ms=latency,
                 )
         except Exception as _cg_exc:
-            logger.debug(f"[capability_graph] record failed: {_cg_exc}")
+            logger.warning(f"[capability_graph] record failed: {_cg_exc}")
+            try:
+                from agentportcore.engine.infrastructure import metrics as _m
+                _m.incr("agentportcore_capability_graph_store_failed", labels={})
+            except Exception:
+                pass
 
     plan_mem = get_plan_memory()
     if plan_mem is not None:
@@ -686,4 +696,9 @@ async def _record_dag_outcome_post_hooks(
                     latency_ms=latency,
                 )
         except Exception as _pm_exc:
-            logger.debug(f"[plan_memory] store failed: {_pm_exc}")
+            logger.warning(f"[plan_memory] store failed: {_pm_exc}")
+            try:
+                from agentportcore.engine.infrastructure import metrics as _m
+                _m.incr("agentportcore_plan_memory_store_failed", labels={})
+            except Exception:
+                pass

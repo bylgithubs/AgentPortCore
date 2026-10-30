@@ -322,6 +322,8 @@ async def _execute_dag_with_replan_inner(
     _dag_plan_payload = {
         "primary_agent": agent_context.get("primary_agent") if agent_context else None,
         "complexity_level": (agent_context or {}).get("complexity_level", "L2") if agent_context else "L2",
+        "complexity_source": (agent_context or {}).get("complexity_source", "heuristic") if agent_context else "heuristic",
+        "complexity_confidence": (agent_context or {}).get("complexity_confidence", 0.5) if agent_context else 0.5,
         "plan_memory_hit": bool((agent_context or {}).get("plan_memory_hit")) if agent_context else False,
         "total_waves": len(plan_waves),
         "nodes": [

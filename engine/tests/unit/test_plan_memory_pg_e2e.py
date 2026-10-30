@@ -57,7 +57,7 @@ def _reset_db_singletons():
         pass
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="function")
 def db():
     if not _pg_available():
         pytest.skip("PostgreSQL not available")
@@ -75,7 +75,8 @@ def db():
 @pytest.fixture
 def repo(db):
     from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
-    return PlanMemoryRepository(db)
+    tid = f"e2e-{uuid.uuid4().hex[:8]}"
+    return PlanMemoryRepository(db, tenant_id=tid)
 
 
 @pytest.fixture

@@ -133,14 +133,14 @@ class TestPlanMemoryBackendFallback:
         assert len(results) >= 1
         assert results[0].user_query == "memory only after pg fail"
 
-    def test_entry_has_embedding_dim_384(self):
+    @pytest.mark.asyncio
+    async def test_entry_has_embedding_dim_384(self):
         pm = PlanMemory(pg_repository=None)
         plan = _make_plan()
-        import asyncio
-        asyncio.run(pm.store("embedding test", plan))
+        await pm.store("embedding test", plan)
         stats = pm.stats()
         assert stats["total"] == 1
 
-        results = asyncio.run(pm.find_similar("embedding", top_k=1))
+        results = await pm.find_similar("embedding", top_k=1)
         assert len(results) == 1
         assert len(results[0].query_embedding) == 384

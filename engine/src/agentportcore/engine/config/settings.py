@@ -201,6 +201,7 @@ class Settings(BaseSettings):
     enable_llm_node_assign: bool = Field(default=False, description="Phase 2 Layer C: 启用 LLM 逐节点 Agent 分配")
     enable_llm_replan: bool = Field(default=False, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
     enable_runtime_registry: bool = Field(default=False, description="Phase 4: 启用运行时 Agent 能力图谱")
+    agent_heartbeat_interval_seconds: int = Field(default=30, ge=5, le=300, description="Phase 4: Agent 心跳上报间隔（秒）")
     enable_plan_memory: bool = Field(default=False, description="Phase 5: 启用 Plan 历史记忆检索")
     plan_memory_retrieval_threshold: float = Field(
         default=0.3, ge=0.0, le=1.0,

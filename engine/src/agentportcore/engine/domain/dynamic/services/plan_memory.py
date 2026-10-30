@@ -190,16 +190,23 @@ class PlanMemory:
 
     async def _embed(self, text: str) -> list[float]:
         try:
-            from agentportcore.engine.application.deps import _embeddings
-            if _embeddings is not None:
-                result = await _embeddings.embed([text])
-                if result and len(result) > 0:
-                    vec = list(result[0])
-                    if len(vec) >= 384:
-                        return vec[:384]
-                    return vec
+            from agentportcore.engine.application.deps import embeddings as _emb_getter
+
+            adapter = _emb_getter() if callable(_emb_getter) else _emb_getter
+            if adapter is None:
+                raise RuntimeError("embeddings adapter not initialized")
+            result = await adapter.embed([text])
+            if result and len(result) > 0:
+                vec = list(result[0])
+                if len(vec) >= 384:
+                    return vec[:384]
+                return vec
         except Exception:
-            pass
+            try:
+                from loguru import logger
+                logger.debug(f"PlanMemory._embed fallback to hash for text={text!r}")
+            except Exception:
+                pass
         return self._hash_embedding(text)
 
     @staticmethod

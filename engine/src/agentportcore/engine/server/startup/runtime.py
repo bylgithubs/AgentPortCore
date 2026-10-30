@@ -59,6 +59,20 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
         except Exception as exc:
             logger.warning(f"Checkpoint janitor start failed: {exc}")
 
+    if settings.enable_runtime_registry:
+        try:
+            import asyncio
+            from agentportcore.engine.agents.registry import agent_registry
+            hb_task = asyncio.create_task(
+                agent_registry.start_heartbeat_loop(
+                    interval_seconds=settings.agent_heartbeat_interval_seconds
+                )
+            )
+            _JANITOR_TASKS.append(hb_task)
+            logger.info(f"Phase 4: Agent auto-heartbeat loop started (interval={settings.agent_heartbeat_interval_seconds}s)")
+        except Exception as exc:
+            logger.warning(f"Agent heartbeat loop start failed: {exc}")
+
     if not is_worker:
         logger.info("process_role=api: skipping scheduler, DAG recovery, federation")
         return
