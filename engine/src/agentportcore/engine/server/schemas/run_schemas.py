@@ -31,6 +31,10 @@ class CreateRunRequest(BaseModel):
     )
     plan_type: Literal["direct", "sequential", "plan_execute", "full_orchestration"] | None = None
     plan_data: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = Field(
+        default=None,
+        description="前端透传的会话级元数据，如 kb_ids、preferences 等",
+    )
 
 
 class CreateRunResponse(BaseModel):

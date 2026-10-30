@@ -385,6 +385,14 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             f"sub_agents={decision.sub_agents}, need_verify={decision.need_verify}"
         )
 
+    merged_agent_context = dict(req.agent_context) if req.agent_context else {}
+    if req.metadata:
+        if "kb_ids" in req.metadata:
+            merged_agent_context.setdefault("kb_ids", req.metadata["kb_ids"])
+        for mk, mv in req.metadata.items():
+            if mk != "kb_ids" and mk not in merged_agent_context:
+                merged_agent_context[mk] = mv
+
     result = await run_service.create_chat_run(
         uid=req.uid,
         agent_slug=agent_slug_for_service,
@@ -393,7 +401,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         content_blocks=req.content_blocks,
         thread_id=req.thread_id,
         project_id=req.project_id,
-        agent_context=req.agent_context,
+        agent_context=merged_agent_context or None,
         plan_type=merged_plan_type,
         plan_data=merged_plan_data,
     )

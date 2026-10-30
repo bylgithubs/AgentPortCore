@@ -683,13 +683,10 @@ async function sendMessage() {
 
   try {
     const kbIds = selectedKbs.value
-    const kbContext = kbIds.length
-      ? t('productA.kbContext', { ids: kbIds.map(id => `"${id}"`).join(', ') }) + '\n\n'
-      : ''
     const req: any = {
       thread_id: threadId.value,
       uid: uid.value,
-      message: kbContext + (text || t('productA.pleaseAnalyzeAttachment')),
+      message: text || t('productA.pleaseAnalyzeAttachment'),
     }
     if (selectedInstanceId.value) {
       req.instance_id = selectedInstanceId.value

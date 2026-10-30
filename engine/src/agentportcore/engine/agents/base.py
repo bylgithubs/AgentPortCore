@@ -307,6 +307,12 @@ async def prepare_runtime_context(
     ctx.setdefault("subagent_depth", 0)
     ctx.setdefault("sandbox_workdir", None)
 
+    if ctx.get("kb_ids"):
+        _kb_ids = ctx["kb_ids"] if isinstance(ctx["kb_ids"], list) else [str(ctx["kb_ids"])]
+        _kb_hint = f"\n\n[系统提示] 用户本次对话指定了以下知识库: {', '.join(str(x) for x in _kb_ids)}。当你使用 kb_search 工具时，请优先使用这些知识库。"
+        if _kb_hint not in ctx["system_prompt"]:
+            ctx["system_prompt"] = ctx["system_prompt"] + _kb_hint
+
     ctx["is_subagent"] = is_subagent
 
     if is_subagent:
