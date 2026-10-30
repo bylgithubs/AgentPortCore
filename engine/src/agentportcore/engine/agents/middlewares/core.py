@@ -241,3 +241,156 @@ class ToolFilterMiddleware(AgentMiddleware):
 
     def is_blocked(self, tool_name: str) -> bool:
         return tool_name in self.disabled
+
+
+_BAD_RESULT_PREFIXES = ("error", "exception", "traceback", "failed", "timeout", "404", "500")
+_MIN_RESULT_LENGTH = 10
+
+
+def _is_bad_result(content: str) -> bool:
+    if not content or not isinstance(content, str):
+        return True
+    stripped = content.strip()
+    if len(stripped) < _MIN_RESULT_LENGTH:
+        return True
+    lower = stripped.lower()
+    if any(lower.startswith(p) for p in _BAD_RESULT_PREFIXES):
+        return True
+    return False
+
+
+def _args_fingerprint(args: dict | None) -> int:
+    if not args:
+        return 0
+    try:
+        items = sorted((str(k), str(v)[:100]) for k, v in args.items())
+        return hash(tuple(items))
+    except Exception:
+        return id(args)
+
+
+class LoopDetectorMiddleware(AgentMiddleware):
+    """Layer 4: 工具调用循环 & 死胡同检测器.
+
+    拦截 awrap_tool_call，维护调用历史，检测三类异常模式:
+    ┌─────────────────────────────────────┬────────────────────────────────────────────┐
+    │ 检测规则                             │ 触发动作                                    │
+    ├─────────────────────────────────────┼────────────────────────────────────────────┤
+    │ 同一工具 + 相同参数连续 >= 3 次      │ 返回带 [LoopDetector] 提示的 ToolMessage    │
+    │ 同一工具连续 >= 2 次空/错误结果      │ 返回带 [LoopDetector] 提示的 ToolMessage    │
+    │ 总工具调用数超过硬上限 (default 10)  │ 返回终止提示 ToolMessage                    │
+    └─────────────────────────────────────┴────────────────────────────────────────────┘
+
+    与 LangGraph recursion_limit 的关系:
+    - recursion_limit 是 LangGraph 外层兜底（50 轮）
+    - LoopDetector 在**工具调用层面**提前干预（3-10 次就停）
+    - 两者互补，LoopDetector 能大幅减少 token 浪费和用户等待
+
+    线程安全: 每个 Graph 实例有独立的 middleware 实例，
+    checkpointer 恢复时 middleware 实例会被重建，状态自动清零。
+    """
+
+    MAX_SAME_TOOL_RETRY = 3
+    MAX_BAD_RESULT_STREAK = 2
+    MAX_TOTAL_TOOL_CALLS = 10
+
+    def __init__(
+        self,
+        *,
+        max_same_tool: int = 3,
+        max_bad_result: int = 2,
+        max_total: int = 10,
+    ) -> None:
+        super().__init__()
+        self.MAX_SAME_TOOL_RETRY = max_same_tool
+        self.MAX_BAD_RESULT_STREAK = max_bad_result
+        self.MAX_TOTAL_TOOL_CALLS = max_total
+        self._history: list[tuple[str, int, str, bool]] = []
+        self._total_calls = 0
+
+    async def awrap_tool_call(self, request, handler):
+        from langchain_core.messages import ToolMessage
+
+        self._total_calls += 1
+        tool_call = request.tool_call
+        if isinstance(tool_call, dict):
+            tool_name = tool_call.get("name", "")
+            tool_args = tool_call.get("args", {})
+            call_id = tool_call.get("id") or f"loopdet_{self._total_calls}"
+        else:
+            tool_name = getattr(tool_call, "name", "")
+            tool_args = getattr(tool_call, "args", {})
+            call_id = getattr(tool_call, "id", None) or f"loopdet_{self._total_calls}"
+        args_fp = _args_fingerprint(tool_args)
+
+        if self._total_calls > self.MAX_TOTAL_TOOL_CALLS:
+            return ToolMessage(
+                content=self._termination_hint(tool_name, "total_limit"),
+                tool_call_id=call_id,
+                name=tool_name,
+            )
+
+        same_tool_window = self._history[-(self.MAX_SAME_TOOL_RETRY - 1) :]
+        if (
+            len(same_tool_window) == self.MAX_SAME_TOOL_RETRY - 1
+            and all(h[0] == tool_name and h[1] == args_fp for h in same_tool_window)
+        ):
+            return ToolMessage(
+                content=self._termination_hint(tool_name, "retry_loop"),
+                tool_call_id=call_id,
+                name=tool_name,
+            )
+
+        result = await handler(request)
+
+        raw_content = getattr(result, "content", str(result)) or ""
+        is_bad = _is_bad_result(str(raw_content))
+        self._history.append((tool_name, args_fp, str(raw_content)[:200], is_bad))
+
+        if is_bad:
+            recent_bad = [
+                h for h in self._history[-(self.MAX_BAD_RESULT_STREAK) :] if h[3]
+            ]
+            if len(recent_bad) >= self.MAX_BAD_RESULT_STREAK:
+                return ToolMessage(
+                    content=self._termination_hint(tool_name, "bad_result_streak"),
+                    tool_call_id=call_id,
+                    name=tool_name,
+                )
+
+        return result
+
+    def wrap_tool_call(self, request, handler):
+        raise NotImplementedError(
+            "LoopDetectorMiddleware only supports async. Use awrap_tool_call."
+        )
+
+    def _termination_hint(self, tool_name: str, reason: str) -> str:
+        hints = {
+            "retry_loop": (
+                f"[LoopDetector] 你已经连续 {self.MAX_SAME_TOOL_RETRY} 次调用同一工具 "
+                f"{tool_name} 并传入相同参数，这是无效重试。\n"
+                f"请不要继续调用此工具。直接根据已有信息回答用户，或换用其他方法。"
+            ),
+            "bad_result_streak": (
+                f"[LoopDetector] 你连续 {self.MAX_BAD_RESULT_STREAK} 次调用 {tool_name} "
+                f"但返回了空/错误结果。\n"
+                f"此工具此刻无法提供有效数据，请停止重试，直接回答或换策略。"
+            ),
+            "total_limit": (
+                f"[LoopDetector] 本轮已达到最大工具调用次数上限 ({self.MAX_TOTAL_TOOL_CALLS})。\n"
+                f"请基于已有工具结果直接回答，不要再调用新工具。"
+            ),
+        }
+        return hints.get(reason, hints["total_limit"])
+
+    def reset(self) -> None:
+        self._history.clear()
+        self._total_calls = 0
+
+    def get_stats(self) -> dict:
+        return {
+            "total_calls": self._total_calls,
+            "unique_tools": list({h[0] for h in self._history}),
+            "history_length": len(self._history),
+        }

@@ -393,6 +393,20 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             if mk != "kb_ids" and mk not in merged_agent_context:
                 merged_agent_context[mk] = mv
 
+    try:
+        from agentportcore.engine.domain.stable.services.query_router import route as _qr_route
+        _qr = _qr_route(text_for_router or "")
+        if _qr.intent != "default" and _qr.disabled_tools:
+            merged_agent_context.setdefault("query_intent", _qr.intent)
+            merged_agent_context.setdefault("disabled_tools", _qr.disabled_tools)
+            merged_agent_context.setdefault("query_scene_hint", _qr.scene_hint)
+            logger.info(
+                f"[QueryRouter] intent={_qr.intent} conf={_qr.confidence:.2f} "
+                f"→ disabled {len(_qr.disabled_tools)} tools: {_qr.disabled_tools}"
+            )
+    except Exception as _qr_exc:
+        logger.debug(f"[QueryRouter] skipped: {_qr_exc}")
+
     result = await run_service.create_chat_run(
         uid=req.uid,
         agent_slug=agent_slug_for_service,

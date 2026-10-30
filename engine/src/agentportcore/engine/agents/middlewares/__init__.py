@@ -4,6 +4,7 @@ from agentportcore.engine.agents.middlewares.base_chain import BaseMiddleware, M
 from agentportcore.engine.agents.middlewares.core import (
     ContextWindowMiddleware,
     GovernanceMiddleware,
+    LoopDetectorMiddleware,
     MetricsMiddleware,
 )
 from agentportcore.engine.agents.middlewares.enhanced import (
@@ -24,6 +25,7 @@ __all__ = [
     "DynamicToolMiddleware",
     "GovernanceMiddleware",
     "ImageInputCompatibilityMiddleware",
+    "LoopDetectorMiddleware",
     "MemoryMiddleware",
     "MetricsMiddleware",
     "MiddlewareChain",

@@ -304,8 +304,13 @@ async def prepare_runtime_context(
     ctx.setdefault("disable_default_tools", False)
     ctx.setdefault("skip_default_domain_tools", False)
     ctx.setdefault("disabled_tools", [])
+    ctx.setdefault("query_intent", "default")
+    ctx.setdefault("query_scene_hint", "")
     ctx.setdefault("subagent_depth", 0)
     ctx.setdefault("sandbox_workdir", None)
+
+    if ctx.get("query_scene_hint") and ctx["query_scene_hint"] not in ctx["system_prompt"]:
+        ctx["system_prompt"] = ctx["system_prompt"] + "\n\n" + ctx["query_scene_hint"]
 
     if ctx.get("kb_ids"):
         _kb_ids = ctx["kb_ids"] if isinstance(ctx["kb_ids"], list) else [str(ctx["kb_ids"])]
@@ -593,6 +598,13 @@ class BaseAgent:
                 middlewares.append(OTelModelMiddleware())
             except Exception as exc:
                 logger.debug(f"OTelMiddleware skipped: {exc}")
+
+            try:
+                from agentportcore.engine.agents.middlewares.core import LoopDetectorMiddleware
+
+                middlewares.append(LoopDetectorMiddleware())
+            except Exception as exc:
+                logger.debug(f"LoopDetectorMiddleware skipped: {exc}")
         else:
             try:
                 from agentportcore.engine.agents.middlewares.core import ToolFilterMiddleware

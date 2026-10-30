@@ -59,6 +59,18 @@ class ChatbotAgent(BaseAgent):
         if not ctx.get("disable_default_tools"):
             tools.extend(default_tools)
 
+        disabled_tools = set(ctx.get("disabled_tools") or [])
+        if disabled_tools:
+            before_count = len(tools)
+            tools = [t for t in tools if getattr(t, "name", None) not in disabled_tools]
+            removed = before_count - len(tools)
+            if removed > 0:
+                intent = ctx.get("query_intent", "default")
+                logger.info(
+                    f"[QueryRouter] intent={intent}: {before_count} tools → "
+                    f"{len(tools)} tools (disabled={removed}, names={disabled_tools})"
+                )
+
         middlewares = await self.build_middlewares(ctx, is_subagent=False)
 
         from agentportcore.engine.agents.middlewares.document_preprocess import document_preprocess_hook
