@@ -202,6 +202,10 @@ class Settings(BaseSettings):
     enable_llm_replan: bool = Field(default=False, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
     enable_runtime_registry: bool = Field(default=False, description="Phase 4: 启用运行时 Agent 能力图谱")
     enable_plan_memory: bool = Field(default=False, description="Phase 5: 启用 Plan 历史记忆检索")
+    plan_memory_retrieval_threshold: float = Field(
+        default=0.3, ge=0.0, le=1.0,
+        description="Phase 5: PlanMemory 向量相似度召回阈值 (min_similarity)，生产调优范围建议 0.25-0.45",
+    )
     pgvector_enabled: bool = Field(default=True, description="Phase 5: 启用 pgvector 后端 (PlanMemory 自动降级)")
     pgvector_connection_url: str | None = Field(default=None, description="pgvector 连接 URL (为空则复用 database_url)")
 

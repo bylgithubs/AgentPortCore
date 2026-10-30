@@ -45,14 +45,27 @@ async def _execute_dag_waves(
             node = node_map[node_id]
             node.status = "running"
             node_start = asyncio.get_event_loop().time()
+            _inst_id = getattr(node, "config_instance_id", None)
+            _agent_slug = getattr(node, "agent_slug", "")
             if _run_id:
                 await dag_state_repository.persist_node_state(_run_id, node_id, "running")
+                try:
+                    if get_settings().enable_runtime_registry:
+                        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+                        _cg = get_capability_graph()
+                        if _cg is not None:
+                            _cg.register_heartbeat(slug=_agent_slug, instance_id=_inst_id, runtime_load=0.5)
+                except Exception:
+                    pass
                 await event_bus.publish(
                     _run_id,
                     "dag_node_start",
                     {
                         "node_id": node_id,
-                        "agent_slug": getattr(node, "agent_slug", ""),
+                        "agent_slug": _agent_slug,
+                        "instance_id": _inst_id,
+                        "assigned_by": getattr(node, "assigned_by", "default"),
+                        "execution_mode": getattr(node, "execution_mode", None),
                         "wave_idx": _wave_of_node.get(node_id, 0),
                     },
                 )
@@ -79,16 +92,25 @@ async def _execute_dag_waves(
                             "node_id": node_id,
                             "agent_slug": getattr(node, "agent_slug", ""),
                             "duration_ms": int(node_elapsed * 1000),
+                            "success": True,
                         },
                     )
                 metrics.incr(
                     "agentportcore_dag_node_completed",
                     labels={
-                        "agent_slug": getattr(node, "agent_slug", "unknown"),
+                        "agent_slug": _agent_slug,
                         "wave_index": str(_wave_of_node.get(node_id, 0)),
                         "status": "completed",
                     },
                 )
+                try:
+                    if get_settings().enable_runtime_registry:
+                        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+                        _cg = get_capability_graph()
+                        if _cg is not None:
+                            _cg.update_runtime_load(slug=_agent_slug, instance_id=_inst_id, runtime_load=0.1)
+                except Exception:
+                    pass
                 return output
             except Exception:
                 raise
@@ -623,6 +645,7 @@ async def _publish_replan_event(
                 "new_nodes_count": len(new_plan.nodes),
                 "new_waves_count": len(new_plan.waves),
                 "attempt": replan_count,
+                "replan_round": replan_count,
             },
         )
     else:

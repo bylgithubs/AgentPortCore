@@ -21,6 +21,9 @@ interface DagNodeProgress {
   status: 'pending' | 'running' | 'completed' | 'failed'
   duration_ms?: number
   error?: string
+  instance_id?: string | null
+  assigned_by?: string
+  execution_mode?: string | null
 }
 
 interface DagPlanProgress {
@@ -28,6 +31,7 @@ interface DagPlanProgress {
   primary_agent?: string
   plan_type?: string
   complexity_level?: string
+  plan_debug?: string
   wave_count?: number
   waves: DagNodeProgress[][]
   total_nodes: number
@@ -350,6 +354,9 @@ function handleDagEvent(plan: DagPlanProgress, eventName: string, data: any): Da
     plan.primary_agent = data?.primary_agent
     plan.plan_type = data?.plan_type
     plan.complexity_level = data?.complexity_level
+    const src = data?.complexity_source ?? 'heuristic'
+    const conf = data?.complexity_confidence
+    plan.plan_debug = `${src}${conf != null ? ` conf=${(conf * 100).toFixed(0)}%` : ''}`
     plan.total_nodes = data?.nodes ?? 0
     plan.wave_count = data?.waves ?? 0
   } else if (eventName === 'dag_plan') {
@@ -382,7 +389,12 @@ function handleDagEvent(plan: DagPlanProgress, eventName: string, data: any): Da
     const waveIdx = data?.wave_idx ?? 0
     const wave = ensureWave(plan, waveIdx)
     const node = wave.find(n => n.id === data?.node_id)
-    if (node) node.status = 'running'
+    if (node) {
+      node.status = 'running'
+      node.instance_id = data?.instance_id
+      node.assigned_by = data?.assigned_by
+      node.execution_mode = data?.execution_mode
+    }
   } else if (eventName === 'dag_node_completed') {
     const waveIdx = data?.wave_idx ?? 0
     const wave = ensureWave(plan, waveIdx)

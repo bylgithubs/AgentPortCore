@@ -548,7 +548,7 @@ async def _execute_dag_plan(
                     enable_node_assign=_s.enable_llm_node_assign,
                 )
         except Exception as _ex:
-            logger.debug(f"[Layer C] skipped: {_ex}")
+            logger.warning(f"[Layer C] LLM node desc/assign failed, degraded to defaults: {_ex}")
 
         dag_span.set_attribute("node_count", len(dag_plan.nodes))
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
@@ -561,6 +561,8 @@ async def _execute_dag_plan(
                 {
                     "plan_type": plan_type,
                     "complexity_level": complexity_level,
+                    "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
+                    "complexity_source": plan_data.get("complexity_source", "heuristic"),
                     "total_waves": len(dag_plan.waves),
                     "total_nodes": len(dag_plan.nodes),
                     "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,

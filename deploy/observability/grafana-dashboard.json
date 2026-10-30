@@ -235,6 +235,175 @@
           "unit": "s"
         }
       }
+    },
+    {
+      "title": "Phase 1-5 Dynamic Orchestration Metrics",
+      "type": "row",
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      }
+    },
+    {
+      "id": 9,
+      "title": "Router Complexity Judgments (heuristic vs LLM)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_router_complexity_judged_total[5m])) by (level, source)",
+          "legendFormat": "{{level}} {{source}}"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      }
+    },
+    {
+      "id": 10,
+      "title": "Replanner Strategy Distribution",
+      "type": "piechart",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_replan_strategy_selected[1h])) by (strategy)",
+          "legendFormat": "{{strategy}}"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 16
+      }
+    },
+    {
+      "id": 11,
+      "title": "DAG Node Assign Source (Layer A/B/C)",
+      "type": "barchart",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_dag_node_completed[5m])) by (agent_slug, wave_index, status)",
+          "legendFormat": "{{agent_slug}} w{{wave_index}} {{status}}"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 16
+      }
+    },
+    {
+      "id": 12,
+      "title": "Agent Run Success Rate (7d window)",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "100 * sum(increase(agentportcore_runs_completed_total[7d])) / sum(increase(agentportcore_runs_created_total[7d]))",
+          "legendFormat": "7d Success Rate %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 70
+              },
+              {
+                "color": "green",
+                "value": 90
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 25
+      }
+    },
+    {
+      "id": 13,
+      "title": "Agent Runtime Load (Capability Graph)",
+      "type": "gauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "avg(agentportcore_agent_runtime_load)",
+          "legendFormat": "avg load"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 25
+      }
+    },
+    {
+      "id": 14,
+      "title": "Layer C LLM Token Cost",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(agentportcore_llm_token_usage_total{source=\"layer_c\"}[5m]))",
+          "legendFormat": "Layer C tokens/s"
+        },
+        {
+          "expr": "sum(rate(agentportcore_router_llm_calls_total[5m]))",
+          "legendFormat": "Router LLM calls/s"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      }
     }
   ],
   "schemaVersion": 39,
@@ -251,5 +420,5 @@
   },
   "title": "AgentPortCore Multi-Engine Dashboard",
   "uid": "agentportcore-overview",
-  "version": 1
+  "version": 2
 }

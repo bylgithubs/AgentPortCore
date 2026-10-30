@@ -122,7 +122,7 @@ class DagPlanBuilderV2:
         manifest_map: dict[str, AgentManifest] | None = None,
         *,
         user_query: str = "",
-        min_similarity: float = 0.65,
+        min_similarity: float | None = None,
     ) -> DagPlan:
         """Phase 5: 带 PlanMemory 历史学习的构建入口.
 
@@ -131,7 +131,14 @@ class DagPlanBuilderV2:
         3. 否则 → fallback build_with_modes (或直接返回 DagPlan 输入)
 
         input_data 可以是 BuildPlanInput 也可以是已构建的 DagPlan.
+        min_similarity 默认从 settings.plan_memory_retrieval_threshold 读取.
         """
+        if min_similarity is None:
+            try:
+                from agentportcore.engine.config.settings import get_settings
+                min_similarity = get_settings().plan_memory_retrieval_threshold
+            except Exception:
+                min_similarity = 0.3
         plan_mem = None
         try:
             from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory

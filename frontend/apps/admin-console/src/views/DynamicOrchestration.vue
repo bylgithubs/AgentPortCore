@@ -67,12 +67,21 @@ function eventTagType(type: string): string {
 function eventSummary(evt: SSEEvent): string {
   const p = evt.payload || {}
   if (evt.event_type === 'dag_plan') {
-    return `complexity=${p.complexity_level ?? '-'} pm_hit=${p.plan_memory_hit ? 'Y' : 'N'} nodes=${p.nodes?.length ?? '-'}`
+    const src = p.complexity_source ?? 'heuristic'
+    const conf = p.complexity_confidence != null ? ` conf=${(p.complexity_confidence * 100).toFixed(0)}%` : ''
+    return `complexity=${p.complexity_level ?? '-'}(${src}${conf}) pm_hit=${p.plan_memory_hit ? 'Y' : 'N'} nodes=${p.nodes?.length ?? '-'}`
   }
-  if (evt.event_type === 'dag_node_start') return `node=${p.node_id}`
-  if (evt.event_type === 'dag_node_completed') return `node=${p.node_id}`
+  if (evt.event_type === 'dag_node_start') {
+    const inst = p.instance_id ? ` inst=${p.instance_id}` : ''
+    const ab = p.assigned_by && p.assigned_by !== 'default' ? ` by=${p.assigned_by}` : ''
+    return `node=${p.node_id}${inst}${ab}`
+  }
+  if (evt.event_type === 'dag_node_completed') {
+    const inst = p.instance_id ? ` inst=${p.instance_id}` : ''
+    return `node=${p.node_id}${inst}`
+  }
   if (evt.event_type === 'dag_node_failed') return `node=${p.node_id} err=${p.error?.slice?.(0, 40) ?? '-'}`
-  if (evt.event_type === 'dag_replan_triggered') return `node=${p.failed_node} strategy=${p.replan_strategy ?? '-'} attempt=${p.attempt ?? '-'}`
+  if (evt.event_type === 'dag_replan_triggered') return `node=${p.failed_node} strategy=${p.replan_strategy ?? '-'} attempt=${p.attempt ?? '-'} round=${p.replan_round ?? '-'}`
   if (evt.event_type === 'dag_plan_complete') return `success=${p.success} nodes=${p.total_nodes} duration=${p.duration_ms}ms complexity=${p.complexity_level ?? '-'}`
   if (evt.event_type === 'dag_wave_start') return `wave=${p.wave_idx}/${p.total_waves}`
   return JSON.stringify(p).slice(0, 80)

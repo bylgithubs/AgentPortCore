@@ -45,8 +45,11 @@ function formatDagPlanSummary(payload: any): string {
   const totalWaves = payload.total_waves ?? payload.waves ?? '?'
   const primaryAgent = payload.primary_agent ?? '?'
   const complexity = payload.complexity_level ?? '?'
+  const src = payload.complexity_source ?? 'heuristic'
+  const conf = payload.complexity_confidence
   const planMemHit = payload.plan_memory_hit ? '⚡记忆命中' : ''
-  return `primary=${primaryAgent} complexity=${complexity} nodes=${totalNodes} waves=${totalWaves} ${planMemHit}`.trim()
+  const confStr = conf != null ? `(${src} conf=${(conf * 100).toFixed(0)}%)` : `(${src})`
+  return `primary=${primaryAgent} complexity=${complexity}${confStr} nodes=${totalNodes} waves=${totalWaves} ${planMemHit}`.trim()
 }
 
 function formatReplanSummary(payload: any): string {
@@ -65,8 +68,11 @@ function eventSummary(ev: RunEventItem): string {
     case 'dag_replan_triggered': return formatReplanSummary(payload)
     case 'dag_node_start':
     case 'dag_node_completed':
-    case 'dag_node_failed':
-      return `${payload?.node_id ?? '?'} agent=${payload?.agent_slug ?? '?'}`
+    case 'dag_node_failed': {
+      const inst = payload?.instance_id ? ` inst=${payload.instance_id}` : ''
+      const ab = payload?.assigned_by && payload.assigned_by !== 'default' ? ` by=${payload.assigned_by}` : ''
+      return `${payload?.node_id ?? '?'} agent=${payload?.agent_slug ?? '?'}${inst}${ab}`
+    }
     case 'dag_plan_complete':
       return `total_nodes=${payload?.total_nodes ?? '?'} completed=${payload?.completed ?? '?'} failed=${payload?.failed ?? '?'}`
     default:
