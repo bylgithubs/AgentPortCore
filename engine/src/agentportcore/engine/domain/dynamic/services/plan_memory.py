@@ -4,7 +4,10 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
 
 
 @dataclass
@@ -25,11 +28,21 @@ class PlanMemoryEntry:
 
 
 class PlanMemory:
-    """Phase 5: Plan 历史记忆 — in-memory 向量检索 + 时间衰减."""
+    """Phase 5: Plan 历史记忆 — 双后端 (in-memory + pgvector) 向量检索.
 
-    def __init__(self, max_entries: int = 500) -> None:
+    - pgvector 后端可用时优先用 pgvector.cosine_distance 检索
+    - 任何时候 pgvector 不可用 → 自动降级到 in-memory 模式
+    - 时间衰减统一在应用层处理 (720h 半衰期)
+    """
+
+    def __init__(
+        self,
+        max_entries: int = 500,
+        pg_repository: PlanMemoryRepository | None = None,
+    ) -> None:
         self._entries: list[PlanMemoryEntry] = []
         self._max = max_entries
+        self._pg = pg_repository
 
     async def store(
         self,
@@ -70,6 +83,24 @@ class PlanMemory:
         if len(self._entries) > self._max:
             self._entries = self._entries[-self._max:]
 
+        if self._pg is not None:
+            try:
+                await self._pg.store(
+                    user_query=entry.user_query,
+                    query_embedding=entry.query_embedding,
+                    dag_plan_json=entry.dag_plan_json,
+                    complexity_level=entry.complexity_level,
+                    plan_type=entry.plan_type,
+                    primary_agent=entry.primary_agent,
+                    sub_agents=entry.sub_agents,
+                    success=entry.success,
+                    total_latency_ms=entry.total_latency_ms,
+                    wave_count=entry.wave_count,
+                    node_count=entry.node_count,
+                )
+            except Exception:
+                pass
+
     async def find_similar(
         self,
         query: str,
@@ -78,9 +109,50 @@ class PlanMemory:
         min_similarity: float = 0.3,
         require_success: bool = True,
     ) -> list[PlanMemoryEntry]:
-        if not self._entries:
-            return []
         query_emb = await self._embed(query)
+
+        if self._pg is not None:
+            try:
+                rows = await self._pg.find_similar(
+                    query_embedding=query_emb,
+                    top_k=top_k,
+                    min_similarity=min_similarity,
+                    require_success=require_success,
+                )
+                results: list[PlanMemoryEntry] = []
+                for row in rows:
+                    try:
+                        import datetime
+                        created = datetime.datetime.fromisoformat(row.get("created_at", "")) if row.get("created_at") else None
+                        created_ts = created.timestamp() if created else time.time()
+                    except Exception:
+                        created_ts = time.time()
+                    results.append(PlanMemoryEntry(
+                        plan_id=row.get("plan_id", ""),
+                        user_query=row.get("user_query", ""),
+                        query_embedding=query_emb,
+                        dag_plan_json=row.get("dag_plan_json", "{}"),
+                        complexity_level=row.get("complexity_level", "L2"),
+                        plan_type=row.get("plan_type", ""),
+                        primary_agent=row.get("primary_agent", ""),
+                        sub_agents=row.get("sub_agents", []) or [],
+                        success=row.get("success", True),
+                        total_latency_ms=row.get("total_latency_ms", 0.0),
+                        wave_count=row.get("wave_count", 0),
+                        node_count=row.get("node_count", 0),
+                        created_at=created_ts,
+                    ))
+                if results:
+                    self._emit_plan_memory_metrics("hit_pg", count=str(len(results)))
+                else:
+                    self._emit_plan_memory_metrics("miss_pg_threshold")
+                return results
+            except Exception:
+                pass
+
+        if not self._entries:
+            self._emit_plan_memory_metrics("miss_empty")
+            return []
         now = time.time()
         scored: list[tuple[float, PlanMemoryEntry]] = []
         for e in self._entries:
@@ -93,7 +165,23 @@ class PlanMemory:
             if final_score >= min_similarity:
                 scored.append((final_score, e))
         scored.sort(key=lambda x: x[0], reverse=True)
-        return [e for _, e in scored[:top_k]]
+        results = [e for _, e in scored[:top_k]]
+        if results:
+            self._emit_plan_memory_metrics("hit", count=str(len(results)))
+        else:
+            self._emit_plan_memory_metrics("miss_threshold")
+        return results
+
+    @staticmethod
+    def _emit_plan_memory_metrics(reason: str, count: str = "0") -> None:
+        try:
+            from agentportcore.engine.infrastructure import metrics
+            metrics.incr(
+                "agentportcore_plan_memory_hit",
+                labels={"reason": reason, "count": count},
+            )
+        except Exception:
+            pass
 
     async def _embed(self, text: str) -> list[float]:
         try:
@@ -101,13 +189,16 @@ class PlanMemory:
             if _embeddings is not None:
                 result = await _embeddings.embed([text])
                 if result and len(result) > 0:
-                    return list(result[0])
+                    vec = list(result[0])
+                    if len(vec) >= 384:
+                        return vec[:384]
+                    return vec
         except Exception:
             pass
         return self._hash_embedding(text)
 
     @staticmethod
-    def _hash_embedding(text: str, dim: int = 64) -> list[float]:
+    def _hash_embedding(text: str, dim: int = 384) -> list[float]:
         import hashlib
         h = hashlib.md5(text.encode()).digest()
         vec: list[float] = []
@@ -130,7 +221,7 @@ class PlanMemory:
 
     def stats(self) -> dict[str, Any]:
         if not self._entries:
-            return {"total": 0}
+            return {"total": 0, "backend": "memory"}
         successes = [e for e in self._entries if e.success]
         return {
             "total": len(self._entries),
@@ -138,6 +229,7 @@ class PlanMemory:
             "avg_nodes": sum(e.node_count for e in self._entries) / len(self._entries),
             "avg_waves": sum(e.wave_count for e in self._entries) / len(self._entries),
             "avg_latency_ms": sum(e.total_latency_ms for e in self._entries) / len(self._entries),
+            "backend": "pg+memory" if self._pg is not None else "memory",
         }
 
 
@@ -152,7 +244,16 @@ def get_plan_memory() -> PlanMemory | None:
         from agentportcore.engine.config.settings import get_settings
         if not get_settings().enable_plan_memory:
             return None
-        _plan_memory = PlanMemory()
-        return _plan_memory
     except Exception:
         return None
+
+    pg_repo = None
+    try:
+        from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        pg_repo = PlanMemoryRepository(db_manager)
+    except Exception:
+        pass
+
+    _plan_memory = PlanMemory(pg_repository=pg_repo)
+    return _plan_memory

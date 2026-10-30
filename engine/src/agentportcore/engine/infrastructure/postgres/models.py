@@ -756,3 +756,33 @@ class AgentConfigInstance(Base):
         Index("ix_agent_config_tenant_owner", "tenant_id", "owner_user_id"),
         Index("ix_agent_config_manifest", "manifest_slug"),
     )
+
+
+
+class PlanMemoryEntryORM(Base):
+    """Phase 5: PlanMemory 持久化 ORM 模型."""
+
+    __tablename__ = "plan_memory_entries"
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String(64), nullable=False, index=True)
+
+    user_query = Column(Text, nullable=False)
+    query_embedding = Column(Vector(384), nullable=True)
+    dag_plan_json = Column(Text, nullable=False)
+
+    complexity_level = Column(String(16), nullable=False, default="L2")
+    plan_type = Column(String(64), nullable=False, default="")
+    primary_agent = Column(String(128), nullable=False, default="")
+    sub_agents = Column(Text, nullable=False, default="[]")
+
+    success = Column(Boolean, nullable=False, default=True)
+    total_latency_ms = Column(Float, nullable=False, default=0.0)
+    wave_count = Column(Integer, nullable=False, default=0)
+    node_count = Column(Integer, nullable=False, default=0)
+
+    created_at = Column(DateTime(timezone=True), default=utc_now, index=True)
+
+    __table_args__ = (
+        Index("ix_plan_memory_tenant_created", "tenant_id", "created_at"),
+    )

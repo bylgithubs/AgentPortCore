@@ -259,8 +259,9 @@ class AgentStreamService:
         if store is not None:
             dag_config["store"] = store
 
+        _task_desc = getattr(node, "task_description", None) or getattr(node, "description", "")
         node_input = HumanMessage(
-            content=f"任务: {node.description}\n上下文: {json.dumps({k: str(v)[:500] for k, v in inputs.items()}, ensure_ascii=False)}"
+            content=f"任务: {_task_desc}\n上下文: {json.dumps({k: str(v)[:500] for k, v in inputs.items()}, ensure_ascii=False)}"
         )
 
         full_content = ""

@@ -202,6 +202,8 @@ class Settings(BaseSettings):
     enable_llm_replan: bool = Field(default=False, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
     enable_runtime_registry: bool = Field(default=False, description="Phase 4: 启用运行时 Agent 能力图谱")
     enable_plan_memory: bool = Field(default=False, description="Phase 5: 启用 Plan 历史记忆检索")
+    pgvector_enabled: bool = Field(default=True, description="Phase 5: 启用 pgvector 后端 (PlanMemory 自动降级)")
+    pgvector_connection_url: str | None = Field(default=None, description="pgvector 连接 URL (为空则复用 database_url)")
 
     # ── Object Storage ────────────────────────────────────────────────
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
@@ -407,7 +409,6 @@ class Settings(BaseSettings):
     # ── DAG Persistence / Recovery ────────────────────────────────────
     dag_persistence_enabled: bool = Field(default=True)
     dag_recovery_on_startup: bool = Field(default=True)
-    llm_replan_enabled: bool = Field(default=True)
     llm_replan_max_nodes: int = Field(default=20)
 
     # ── Event Bus ─────────────────────────────────────────────────────

@@ -4,6 +4,58 @@
 
 ---
 
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
+
 ### 🐛 Bug Fix & 架构加固 (本轮)
 
 - **23 个 F821 Undefined name 真实 bug 修复**:
@@ -120,6 +172,43 @@
 | ruff | **6 errors (风格)** |
 | frontend type-check | **0 error** |
 | OpenAPI | **db_version + db_heads_match** |
+
+### 🔧 本轮收尾（2026-10-30）
+
+#### 后端 Bug Fixes
+
+- **SSE 帧格式修复** (`routers/_shared.py:_sse_frame`):
+  - 旧版发送非标准 `seq:` 字段 + `event:` 字段，导致 EventSource `onmessage` 不触发
+  - 新版改为：标准 `id: {seq}`（EventSource 自动填充 `lastEventId`）+ data 内 JSON 包装 `{"event_type","payload","seq"}`
+  - 前端 EventSource 直接通过 `onmessage` + `JSON.parse(data)` 解析，无需自定义 `addEventListener`
+- **pgvector 迁移字段类型修复** (`w1x2y3z4a5b6_add_plan_memory_entries.py`):
+  - `query_embedding` 从 `sa.Text()` 改为 `pgvector.sqlalchemy.Vector(384)`，与 IVFFlat + vector_cosine_ops 索引匹配
+- **三层流水线集成测试修复** (`test_three_layer_pipeline.py`):
+  - `rank_candidates` 参数从 `required_caps=` 改为位置参数 `slugs=`
+  - `BuildPlanInput` 导入路径修正
+  - 快照 key 构造与实际实现对齐
+
+#### 后端新增
+
+- **`POST /v1/dynamic/switches`**: 返回 Phase1–Phase5 全部 8 个增量开关状态
+- **dag_exec SSE 集成测试** (`test_dag_exec_sse_e2e.py`): 4 用例覆盖 complexity_level / plan_memory_hit 注入 / 节点失败事件
+- **PlanMemory pgvector e2e 测试** (`test_plan_memory_pg_e2e.py`): 5 用例，真实 PostgreSQL + pgvector 环境下 store/find_similar 全流程验证 + graceful degrade 验证
+
+#### 前端新增
+
+- **`shared-lib/src/utils/sse.ts`**: EventSource 客户端 + DAG 事件过滤器，后端帧格式对齐 (`id:` + JSON data 包装)
+- **DynamicOrchestration.vue 重构**:
+  - 4 列 Phase 开关状态网格
+  - ⚡ Run Event Stream (SSE) 实时面板（connect/disconnect/Latest Run/DAG-only 过滤/终端风格事件流）
+  - PlanMemory + Capability Graph 状态卡片
+  - 运行时 Agent 实例表格（success_rate + runtime_load 双 progress bar）
+
+#### 基础设施
+
+- Alembic 22 次迁移空库 `upgrade head` 验证通过，45 张表创建，HEAD = `w1x2y3z4a5b6`
+- openapi.json 重新生成：212 端点（+4 dynamic 新端点）
+- 全量测试：74 passed（含 5 pgvector e2e），0 failed
+- 前端 TS 编译：shared-lib + admin-console 零错误
 
 ## v0.4.1
 
@@ -272,6 +361,58 @@
 
 ---
 
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
+
 ## v0.4.0 — 2026-10-27
 
 > **多 Agent 融合执行模型 (ExecutionMode Fusion)**
@@ -335,6 +476,58 @@
 
 ---
 
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
+
 ## v0.3.1 — 2026-10-21
 
 > **Observability 三支柱闭环 + metrics 全链路埋点 + ProductB Facade**
@@ -378,6 +571,58 @@
 - **prometheus-client==0.26.0**: 生产级轻量 metrics 库
 
 ---
+
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
 
 ## v0.2.0 — 2026-10-20
 
@@ -433,6 +678,58 @@
 
 ---
 
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
+
 ## v0.1.0 — 2026-10-10
 
 > **初始原型**
@@ -448,6 +745,58 @@
 - Docker Compose 一键启动
 
 ---
+
+
+
+## [Unreleased] — 多Agent动态编排与自主规划融合升级
+
+### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
+
+- **复杂度判定双轨分层判定器** ():
+  - LLM 置信度 ≥0.85 且与启发式分歧 ≥1 level 差时直接返回 llm 源
+  - 新增 `agentportcore_complexity_fallback` metrics 埋点
+- **三层 Agent 选择流水线**:
+  - Layer A: Capability 粗筛 (router.py)
+  - Layer B: Instance 规则过滤 (instance_selector.py, 接入 capability_graph 24h success_rate + runtime_load)
+  - Layer C: LLM 逐节点分配 (dag_plan_builder_v2.py)
+- **Replanner S1-S4 四策略框架** (, ):
+  - 主路径优先 Replanner，原有 llm_replan 保留作 fallback
+  - `execute_switch_agent` 修复：切换 Agent 时从 dag_session.instance_candidates 查找新默认实例
+  - 新增 `_try_replanner_v2` / `_try_llm_replan_fallback` / `_publish_replan_event` 辅助函数
+  - 埋点 `agentportcore_replan_strategy_selected` metrics
+- **运行时 Agent 能力图谱** ():
+  - 新增 `register_heartbeat` / `unregister` / `update_runtime_load` / `sweep_offline` / `list_instances`
+  - 埋点 `agentportcore_runtime_registry_heartbeat` metrics
+- **PlanMemory 双后端架构** ():
+  - pgvector 优先 + 内存自动降级
+  - 新增 `_hash_embedding` 确定性向量 (384 维, 与 pgvector 表结构对齐)
+  - 埋点 `hit_pg` / `miss_pg_threshold` metrics
+- **pgvector 持久化层**:
+  - `PlanMemoryEntryORM` 模型 (postgres/models.py)
+  - `PlanMemoryRepository` 仓库，原生 SQL `<=>` cosine 操作符 (plan_memory_repository.py)
+  - Alembic migration: `w1x2y3z4a5b6_add_plan_memory_entries.py`
+- **DagPlan 历史检索入口** ():
+  - PlanMemory 检索 + 拓扑结构 refinement
+  - 埋点 `agentportcore_dag_node_assignment_latency_ms` metrics
+- **运行时 DagSession 扩展** ():
+  - 新增 instance_candidates / user_query / last_error 三个字段供 Replanner 透传
+- **后端状态 API**:
+  - `GET /v1/dynamic/plan-memory/stats`
+  - `GET /v1/dynamic/capability-graph/dump`
+- **pytest 单元测试骨架**:
+  - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
+  - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)
+  - pyproject.toml pytest 配置: testpaths/asyncio_mode/pythonpath
+
+### 🐛 Bug Fix
+
+- `run_executor.py::_execute_dag_plan`: `return final_output` 移到 post-hooks 之后，修复 `_record_dag_outcome_post_hooks` 永远不可达
+- `instance_selector.py`: 打分公式接入 capability_graph 的 24h success_rate，替换原硬编码 success_rate_7d=0.0
+- `replanner.py::execute_switch_agent`: 切换 Agent 时不再沿用旧的 config_instance_id
+- **前端 admin-console**:
+  - 新增 `DynamicOrchestration.vue` 动态编排状态面板 (PlanMemory stats + CapabilityGraph 实例表)
+  - 新增 `/admin/dynamic` 路由
+  - shared-lib portApi 新增 `getPlanMemoryStats` / `getCapabilityGraphDump`
 
 ## v0.3.0 — 2026-10-21
 

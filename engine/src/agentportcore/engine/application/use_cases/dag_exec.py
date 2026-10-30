@@ -237,7 +237,7 @@ async def execute_dag_with_replan(
     4. 如果 LLM 重规划也失败，降级为简单跳过继续执行
     """
     settings = get_settings()
-    use_llm_replan = settings.llm_replan_enabled
+    use_llm_replan = settings.enable_llm_replan
 
 
     plan_type_label = (
@@ -299,6 +299,8 @@ async def _execute_dag_with_replan_inner(
 
     _dag_plan_payload = {
         "primary_agent": agent_context.get("primary_agent") if agent_context else None,
+        "complexity_level": (agent_context or {}).get("complexity_level", "L2") if agent_context else "L2",
+        "plan_memory_hit": bool((agent_context or {}).get("plan_memory_hit")) if agent_context else False,
         "total_waves": len(plan_waves),
         "nodes": [
             {
@@ -383,73 +385,48 @@ async def _execute_dag_with_replan_inner(
         ]
 
         logger.warning(
-            f"node {last_failed_id} failed, triggering LLM replan (attempt {replan_count + 1}/{max_replans})"
+            f"node {last_failed_id} failed, triggering replan (attempt {replan_count + 1}/{max_replans})"
         )
 
-        from agentportcore.engine.agents.registry import agent_registry
-
-        available_agents = [a.get("id", "") for a in agent_registry.get_all()]
-
-        replan_result = await handle_node_failure_with_replan(
+        _new_plan, _strategy_used = await _try_replanner_v2(
+            run_id=run_id,
+            plan=current_plan,
             failed_node_id=last_failed_id,
             failed_error=last_failed_error,
-            original_dag_nodes=original_nodes_for_replan,
-            completed_results={nid: all_results.get(nid, "") for nid in completed},
-            available_agents=available_agents,
-            use_llm=use_llm_replan and replan_count < max_replans,
+            replan_count=replan_count,
+            max_replans=max_replans,
+            agent_context=agent_context,
         )
 
-        await event_bus.publish(
-            run_id,
-            "dag_replan_triggered",
-            {
-                "failed_node": last_failed_id,
-                "reason": replan_result.reason,
-                "new_nodes_count": len(replan_result.new_nodes),
-                "new_waves_count": len(replan_result.new_waves),
-                "attempt": replan_count + 1,
-            },
+        if _new_plan is None:
+            logger.debug("[Replanner v2] returned None, falling back to llm_replan")
+            _new_plan = await _try_llm_replan_fallback(
+                run_id=run_id,
+                plan=current_plan,
+                failed_node_id=last_failed_id,
+                failed_error=last_failed_error,
+                original_nodes_for_replan=original_nodes_for_replan,
+                completed=completed,
+                all_results=all_results,
+                replan_count=replan_count,
+                max_replans=max_replans,
+                use_llm_replan=use_llm_replan,
+            )
+
+        _publish_replan_event(
+            run_id=run_id,
+            failed_node=last_failed_id,
+            new_plan=_new_plan,
+            replan_count=replan_count + 1,
+            strategy=_strategy_used,
+            reason=last_failed_error,
         )
 
-        metrics.incr(
-            "agentportcore_dag_replan_triggered",
-            labels={"reason": replan_result.reason or "unknown"},
-        )
-
-        if not replan_result.success or not replan_result.new_nodes:
+        if _new_plan is None:
             logger.warning("replan returned empty, stopping")
             break
 
-        new_plan_nodes = []
-        for nn in replan_result.new_nodes:
-            new_plan_nodes.append(
-                DagNode(
-                    node_id=nn["node_id"],
-                    agent_slug=nn["agent_slug"],
-                    description=nn.get("description", ""),
-                    depends_on=nn.get("depends_on", []),
-                )
-            )
-
-        for n in new_plan_nodes:
-            await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
-
-        replanned_waves = topological_sort(new_plan_nodes)
-        if replanned_waves != replan_result.new_waves:
-            logger.warning(
-                f"LLM replan waves corrected: LLM gave {replan_result.new_waves}, "
-                f"topological_sort produced {replanned_waves}"
-            )
-
-        current_plan = type(
-            "ReplannedPlan",
-            (),
-            {
-                "nodes": new_plan_nodes,
-                "waves": replanned_waves,
-                "verify_node": current_plan.verify_node if hasattr(current_plan, "verify_node") else None,
-            },
-        )()
+        current_plan = _new_plan
 
     _dag_elapsed_ms = int((time.perf_counter() - _start_time) * 1000)
     _dag_total_nodes = len(completed) + len(failed_nodes_info)
@@ -488,3 +465,165 @@ async def _execute_dag_with_replan_inner(
         pass
 
     return all_results
+
+
+async def _try_replanner_v2(
+    *,
+    run_id: str,
+    plan: Any,
+    failed_node_id: str,
+    failed_error: str,
+    replan_count: int,
+    max_replans: int,
+    agent_context: dict | None,
+) -> DagPlan | None:
+    """Phase 3 主路径：使用 Replanner (S1-S4) 做重规划."""
+    try:
+        from agentportcore.engine.domain.dynamic.services.replanner import Replanner
+        from agentportcore.engine.domain.entities.dag import DagSession
+    except Exception as exc:
+        logger.debug(f"[Replanner v2] import failed: {exc}")
+        return None, "import_failed"
+
+    instance_candidates = None
+    user_query = ""
+    complexity_level = "L2"
+    if agent_context:
+        instance_candidates = agent_context.get("instance_candidates")
+        user_query = agent_context.get("user_query", "")
+        complexity_level = agent_context.get("complexity_level", "L2")
+
+    dag_thread_id = f"session-{run_id}-{replan_count}"
+    session = DagSession(
+        dag_thread_id=dag_thread_id,
+        dag_plan=plan,
+        parent_run_id=run_id,
+        instance_candidates=instance_candidates,
+        user_query=user_query,
+        last_error=failed_error,
+    )
+
+    try:
+        def _provider():
+            try:
+                from agentportcore.engine.agents.registry import agent_registry
+                return [a.get("id", "") for a in agent_registry.get_all()]
+            except Exception:
+                return []
+
+        replanner = Replanner(
+            max_replans=max_replans,
+            available_agents_provider=_provider,
+        )
+        new_plan = await replanner.replan_on_failure(
+            dag_session=session,
+            failed_node_id=failed_node_id,
+            reason=failed_error,
+        )
+        _strategy_used = replanner._last_strategy_used
+        if new_plan is not None:
+            for n in new_plan.nodes:
+                await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
+            logger.info(f"[Replanner v2] strategy={_strategy_used}, new_nodes={len(new_plan.nodes)}, waves={len(new_plan.waves)}")
+        return new_plan, _strategy_used
+    except Exception as exc:
+        logger.warning(f"[Replanner v2] replan_on_failure failed: {exc}")
+        return None, "error"
+
+
+async def _try_llm_replan_fallback(
+    *,
+    run_id: str,
+    plan: Any,
+    failed_node_id: str,
+    failed_error: str,
+    original_nodes_for_replan: list[dict],
+    completed: set[str],
+    all_results: dict,
+    replan_count: int,
+    max_replans: int,
+    use_llm_replan: bool,
+) -> DagPlan | None:
+    """Fallback: 原有 llm_replan 路径 (非 Replanner S1-S4)."""
+    try:
+        from agentportcore.engine.agents.registry import agent_registry
+        from agentportcore.engine.application.use_cases.llm_replan import handle_node_failure_with_replan
+
+        available_agents = [a.get("id", "") for a in agent_registry.get_all()]
+
+        replan_result = await handle_node_failure_with_replan(
+            failed_node_id=failed_node_id,
+            failed_error=failed_error,
+            original_dag_nodes=original_nodes_for_replan,
+            completed_results={nid: all_results.get(nid, "") for nid in completed},
+            available_agents=available_agents,
+            use_llm=use_llm_replan and replan_count < max_replans,
+        )
+
+        if not replan_result.success or not replan_result.new_nodes:
+            return None
+
+        new_plan_nodes = []
+        for nn in replan_result.new_nodes:
+            new_plan_nodes.append(
+                DagNode(
+                    node_id=nn["node_id"],
+                    agent_slug=nn["agent_slug"],
+                    description=nn.get("description", ""),
+                    depends_on=nn.get("depends_on", []),
+                )
+            )
+
+        for n in new_plan_nodes:
+            await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
+
+        replanned_waves = topological_sort(new_plan_nodes)
+        if replanned_waves != replan_result.new_waves:
+            logger.warning(
+                f"LLM replan waves corrected: LLM gave {replan_result.new_waves}, "
+                f"topological_sort produced {replanned_waves}"
+            )
+
+        return DagPlan(
+            nodes=new_plan_nodes,
+            waves=replanned_waves,
+            verify_node=getattr(plan, "verify_node", None),
+        )
+    except Exception as exc:
+        logger.warning(f"[llm_replan fallback] failed: {exc}")
+        return None
+
+
+async def _publish_replan_event(
+    *,
+    run_id: str,
+    failed_node: str,
+    new_plan: DagPlan | None,
+    replan_count: int,
+    strategy: str = "v2_replanner",
+    reason: str = "",
+) -> None:
+    from agentportcore.engine.infrastructure import metrics
+
+    if new_plan is not None:
+        metrics.incr(
+            "agentportcore_replan_strategy_selected",
+            labels={"strategy": strategy},
+        )
+        await event_bus.publish(
+            run_id,
+            "dag_replan_triggered",
+            {
+                "failed_node": failed_node,
+                "failed_reason": reason,
+                "replan_strategy": strategy,
+                "new_nodes_count": len(new_plan.nodes),
+                "new_waves_count": len(new_plan.waves),
+                "attempt": replan_count,
+            },
+        )
+    else:
+        metrics.incr(
+            "agentportcore_replan_strategy_selected",
+            labels={"strategy": "noop"},
+        )

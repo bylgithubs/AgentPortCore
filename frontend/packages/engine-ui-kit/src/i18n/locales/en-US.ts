@@ -398,6 +398,7 @@ export default {
     knowledgeMgmt: 'Knowledge Base',
     multimodalResource: 'Multimodal',
     metrics: 'Prometheus Metrics',
+    dynamicOrchestration: 'Dynamic Orchestration',
     opsView: 'Ops View',
   },
   productB: {

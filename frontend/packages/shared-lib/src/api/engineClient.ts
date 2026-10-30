@@ -258,7 +258,14 @@ export const portApi = {
       '/v1/multimodal/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } }
     ).then(r => r.data)
   },
-}
+
+  getPlanMemoryStats: () =>
+    engineClient.get<any>('/v1/dynamic/plan-memory/stats').then(r => r.data),
+
+  getCapabilityGraphDump: () =>
+    engineClient.get<any>('/v1/dynamic/capability-graph/dump').then(r => r.data),
+  getDynamicSwitches: () =>
+    engineClient.get<any>("/v1/dynamic/switches").then(r => r.data),}
 
 export const knowledgeApi = {
   listKBs: (uid = 'default-user') =>

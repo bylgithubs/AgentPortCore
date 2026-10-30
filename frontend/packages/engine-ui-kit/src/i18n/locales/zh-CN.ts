@@ -398,6 +398,7 @@ export default {
     knowledgeMgmt: '知识库管理',
     multimodalResource: '多模态资源',
     metrics: 'Prometheus Metrics',
+    dynamicOrchestration: '动态编排',
     opsView: '运维视图',
   },
   productB: {

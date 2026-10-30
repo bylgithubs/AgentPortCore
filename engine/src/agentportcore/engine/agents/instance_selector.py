@@ -42,13 +42,21 @@ async def select_best_instances_for_agents(
 ) -> dict[str, InstanceCandidate]:
     """对每个骨架 slug 选择最优的 AgentConfigInstance (Layer B).
 
-    打分公式:
+    打分公式 (升级后):
         score = is_default * 2.0
               + owner_match * 1.5
               - scope_priority * 0.3
-              + success_rate_7d * 0.3  (暂不可用 → 0)
+              + success_rate * 0.3      (24h 成功率, from capability_graph)
+              - runtime_load * 0.2      (运行时负载, from capability_graph, 负载高则扣分)
     """
     from agentportcore.engine.application.deps import get_agent_config_instance_repo
+
+    _cap_graph = None
+    try:
+        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+        _cap_graph = get_capability_graph()
+    except Exception:
+        pass
 
     try:
         instance_port = get_agent_config_instance_repo()
@@ -73,24 +81,36 @@ async def select_best_instances_for_agents(
                 instance_score=0.5,
                 is_default=False,
                 share_scope="public",
-                success_rate_7d=0.0,
+                success_rate_7d=0.5,
                 runtime_available=True,
             )
             continue
 
-        scored: list[tuple[Any, float, float]] = []
+        scored: list[tuple[Any, float, float, float]] = []
         for inst in same_manifest:
             base_score = 0.0
             base_score += 2.0 if inst.is_default else 0.0
             base_score += 1.5 if str(inst.owner_user_id) == uid else 0.0
             scope_val = inst.share_policy.scope.value
             base_score -= _scope_priority(scope_val) * 0.3
-            sr = 0.0
+
+            inst_id_str = str(inst.instance_id) if inst.instance_id else None
+            sr = 0.5
+            runtime_load = 0.0
+            if _cap_graph is not None and inst_id_str:
+                try:
+                    snap = _cap_graph.get_snapshot(slug, inst_id_str)
+                    sr = snap.success_rate
+                    runtime_load = snap.runtime_load
+                except Exception:
+                    pass
+
             base_score += sr * 0.3
-            scored.append((inst, round(base_score, 4), sr))
+            base_score -= min(runtime_load, 1.0) * 0.2
+            scored.append((inst, round(base_score, 4), sr, runtime_load))
 
         scored.sort(key=lambda x: x[1], reverse=True)
-        best, best_score, best_sr = scored[0]
+        best, best_score, best_sr, best_load = scored[0]
 
         result[slug] = InstanceCandidate(
             manifest_slug=slug,
@@ -99,11 +119,12 @@ async def select_best_instances_for_agents(
             is_default=best.is_default,
             share_scope=best.share_policy.scope.value,
             success_rate_7d=best_sr,
-            runtime_available=True,
+            runtime_available=best_load < 0.9,
         )
         logger.debug(
             f"[Layer B] {slug} → instance={result[slug].instance_id} "
-            f"(score={best_score}, default={best.is_default}, scope={best.share_policy.scope.value})"
+            f"(score={best_score}, default={best.is_default}, "
+            f"scope={best.share_policy.scope.value}, sr={best_sr:.2f}, load={best_load:.2f})"
         )
 
     return result

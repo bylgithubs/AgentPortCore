@@ -108,7 +108,7 @@ async def get_config():
         "mcp_enabled": settings.mcp_enabled,
         "a2a_enabled": settings.a2a_enabled,
         "agui_enabled": settings.agui_enabled,
-        "llm_replan_enabled": settings.llm_replan_enabled,
+        "llm_replan_enabled": settings.enable_llm_replan,
         "dag_persistence_enabled": settings.dag_persistence_enabled,
         "agent_market_enabled": settings.agent_market_enabled,
         "max_parallel_runs": settings.max_parallel_runs,

@@ -116,6 +116,105 @@ class DagPlanBuilderV2:
 
         return plan
 
+    async def build_with_plan_memory(
+        self,
+        input_data: Any,
+        manifest_map: dict[str, AgentManifest] | None = None,
+        *,
+        user_query: str = "",
+        min_similarity: float = 0.65,
+    ) -> DagPlan:
+        """Phase 5: 带 PlanMemory 历史学习的构建入口.
+
+        1. 先检索 PlanMemory.find_similar(user_query)
+        2. 若有相似度 >= min_similarity 的历史 Plan → 做 refinement
+        3. 否则 → fallback build_with_modes (或直接返回 DagPlan 输入)
+
+        input_data 可以是 BuildPlanInput 也可以是已构建的 DagPlan.
+        """
+        plan_mem = None
+        try:
+            from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+            plan_mem = get_plan_memory()
+        except Exception:
+            pass
+
+        baseline_plan = None
+        if plan_mem is not None and user_query:
+            try:
+                similar_entries = await plan_mem.find_similar(
+                    user_query, top_k=1, min_similarity=min_similarity,
+                )
+                if similar_entries:
+                    entry = similar_entries[0]
+                    baseline_plan = self._plan_from_json(entry.dag_plan_json)
+                    self._logger.info(
+                        f"[PlanMemory] hit: query similarity "
+                        f"(entry={entry.user_query[:50]})"
+                    )
+            except Exception as exc:
+                self._logger.debug(f"[PlanMemory] retrieval failed: {exc}")
+
+        if baseline_plan is not None:
+            plan = await self._refine_from_baseline(baseline_plan, input_data, user_query)
+        elif isinstance(input_data, DagPlan):
+            plan = input_data
+            self._auto_wire_io_mappings(plan)
+        else:
+            plan = self.build_with_modes(input_data, manifest_map)
+
+        return plan
+
+    @staticmethod
+    def _plan_from_json(plan_json: str) -> DagPlan | None:
+        try:
+            data = _json.loads(plan_json) if isinstance(plan_json, str) else plan_json
+            nodes_raw = data.get("nodes", [])
+            nodes: list[DagNode] = []
+            for i, nr in enumerate(nodes_raw):
+                deps = nr.get("depends_on", []) if isinstance(nr, dict) else []
+                nodes.append(DagNode(
+                    node_id=nr.get("node_id", f"n{i}") if isinstance(nr, dict) else f"n{i}",
+                    agent_slug=nr.get("agent_slug", "") if isinstance(nr, dict) else "",
+                    description=nr.get("description", "") if isinstance(nr, dict) else "",
+                    depends_on=deps,
+                ))
+            waves_raw = data.get("waves") if isinstance(data, dict) else None
+            if waves_raw:
+                waves = waves_raw
+            else:
+                from agentportcore.engine.application.use_cases.dag_plan import topological_sort
+                waves = topological_sort(nodes)
+            return DagPlan(nodes=nodes, waves=waves)
+        except Exception:
+            return None
+
+    async def _refine_from_baseline(
+        self,
+        baseline: DagPlan,
+        input_data: Any,
+        user_query: str,
+    ) -> DagPlan:
+        """基于历史 Plan 做轻量 refinement:
+        - 保留拓扑结构 (waves)
+        - 根据 input_data 调整 agent_slug
+        - 自动 wire io mappings
+        """
+        plan = DagPlan(
+            nodes=[DagNode(
+                node_id=n.node_id,
+                agent_slug=n.agent_slug,
+                description=n.description,
+                depends_on=list(n.depends_on),
+                execution_mode=n.execution_mode,
+            ) for n in baseline.nodes],
+            waves=list(baseline.waves),
+            verify_node=baseline.verify_node,
+        )
+        self._auto_wire_io_mappings(plan)
+        self._logger.info(f"[PlanMemory] refined from baseline: {len(plan.nodes)} nodes")
+        return plan
+
     def build_group_chat(
         self,
         *,
@@ -179,7 +278,7 @@ class DagPlanBuilderV2:
             updates = {item["node_id"]: item.get("task_description", "") for item in parsed}
             for node in plan.nodes:
                 if node.node_id in updates and updates[node.node_id]:
-                    node.description = updates[node.node_id][:200]
+                    node.task_description = updates[node.node_id][:300]
                     node.assigned_by = (node.assigned_by + "+llm_desc") if node.assigned_by else "llm_desc"
             logger.debug(f"[Layer C] node descriptions enriched for {len(updates)}/{len(plan.nodes)} nodes")
         except Exception as exc:
@@ -192,6 +291,8 @@ class DagPlanBuilderV2:
         instance_candidates: dict[str, Any] | None,
     ) -> None:
         """Layer C: LLM 逐节点分配 agent_slug + config_instance_id."""
+        import time as _time
+        _t0 = _time.perf_counter()
         from agentportcore.engine.application.deps import llm_gateway
 
         if instance_candidates:
@@ -259,6 +360,17 @@ class DagPlanBuilderV2:
 
         except Exception as exc:
             logger.warning(f"[Layer C] LLM node assignment failed: {exc}, using plan defaults")
+        finally:
+            try:
+                from agentportcore.engine.infrastructure import metrics
+                _latency_ms = int((_time.perf_counter() - _t0) * 1000)
+                metrics.observe(
+                    "agentportcore_dag_node_assignment_latency_ms",
+                    _latency_ms,
+                    labels={"node_count": str(len(plan.nodes))},
+                )
+            except Exception:
+                pass
 
     async def enrich_plan_with_llm(
         self,

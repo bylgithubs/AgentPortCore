@@ -137,6 +137,20 @@ class DatabaseManager:
                     _orig_bind_proc = _PGVECTOR_TYPE.bind_processor
                     _orig_result_proc = _PGVECTOR_TYPE.result_processor
 
+                    def _to_vector_str(value):
+                        if isinstance(value, (list, tuple)):
+                            return f"[{','.join(str(x) for x in value)}]"
+                        return value
+
+                    def _from_vector_str(value):
+                        if isinstance(value, str) and value.startswith("["):
+                            import ast as _ast
+                            try:
+                                return _ast.literal_eval(value)
+                            except Exception:
+                                return value
+                        return value
+
                     def _patched_bind_proc(self, dialect):
                         driver = (dialect.name or "") + str(getattr(dialect, "driver", ""))
 
@@ -144,7 +158,7 @@ class DatabaseManager:
                             if value is None:
                                 return None
                             if "asyncpg" in driver:
-                                return value
+                                return _to_vector_str(value)
                             return _orig_bind_proc(self, dialect)(value)
 
                         return process
@@ -156,14 +170,13 @@ class DatabaseManager:
                             if value is None:
                                 return None
                             if "asyncpg" in driver:
-                                return value
+                                return _from_vector_str(value)
                             return _orig_result_proc(self, dialect, coltype)(value)
 
                         return process
 
                     _PGVECTOR_TYPE.bind_processor = _patched_bind_proc
                     _PGVECTOR_TYPE.result_processor = _patched_result_proc
-
                     @event.listens_for(self._engine, "async_connect")
                     async def _on_asyncpg_connect(dbapi_connection, connection_record):
                         try:

@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./types": "./src/types/index.ts",
     "./client": "./src/api/engineClient.ts",
-    "./request": "./src/utils/request.ts"
+    "./request": "./src/utils/request.ts",
+    "./sse": "./src/utils/sse.ts"
   },
   "scripts": {
     "test": "vitest run",

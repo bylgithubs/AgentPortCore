@@ -107,6 +107,10 @@
 │  │  ├── SemanticPort (复杂度驱动分解 L1-L4)              │    │
 │  │  └── InterventionPort (L1规则→L2 LLM→L3人工 三层评估 │    │
 │  │            + CircuitBreaker 半开状态机熔断)          │    │
+│  │  ├── FusedComplexityJudge (启发式+LLM双轨分层)        │    │
+│  │  ├── Replanner S1-S4 (switch/subgraph/rewrite/replan)│    │
+│  │  ├── CapabilityGraph (运行时Agent能力图谱+心跳注册)   │    │
+│  │  └── PlanMemory (pgvector+内存双后端向量检索)         │    │
 │  └───────────────────────────────────────────────────────┘    │
 └────────────────────────────────┬─────────────────────────────┘
                                  │ Domain 定义 Port Protocol
@@ -147,6 +151,10 @@ engine/src/agentportcore/engine/
 │   ├── dynamic/              # ★ 动态域 (周/日/运行时级变化)
 │   │   ├── ports/port_groups.py     #   4 Port Group Protocol
 │   │   ├── services/port_group_impl.py  #   4 端口实现 + CircuitBreaker 半开状态机 (progressive_recovery)
+│   │   ├── services/replanner.py   #   Replanner S1-S4 四策略重规划
+│   │   ├── services/capability_graph.py  #   运行时Agent能力图谱 + 心跳注册 + 实例排名
+│   │   ├── services/plan_memory.py  #   双后端 Plan 向量记忆 (pgvector 优先 / 内存降级)
+│   │   ├── services/dag_plan_builder_v2.py  #   DagPlan 构建器 + PlanMemory 历史检索 refinement
 │   │   └── services/deepagents_adapter.py  #   DeepAgents SDK v0.7.29 真集成: create_deep_agent + SubAgent + AsyncSubAgentMiddleware
 │   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
 │   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...

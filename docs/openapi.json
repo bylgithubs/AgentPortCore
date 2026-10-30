@@ -692,8 +692,9 @@
         "tags": [
           "core"
         ],
-        "summary": "Stream Run Events",
-        "operationId": "stream_run_events_v1_runs__run_id__events_get",
+        "summary": "Replay Run Events",
+        "description": "回放 Run 的事件流（replay / debug 用）.\n\n数据源: PgPersistentEventBus (run_events 表) 或 MemoryEventBus (内存历史)",
+        "operationId": "replay_run_events_v1_runs__run_id__events_get",
         "parameters": [
           {
             "name": "run_id",
@@ -705,23 +706,43 @@
             }
           },
           {
-            "name": "resume_from_seq",
+            "name": "from_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "From Seq"
+            }
+          },
+          {
+            "name": "event_type",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer",
-                  "minimum": 0
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
-              "title": "Resume From Seq"
-            },
-            "description": "断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）"
+              "title": "Event Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
+            }
           }
         ],
         "responses": {
@@ -1754,6 +1775,104 @@
         }
       }
     },
+    "/v1/runs/{run_id}/execution-tree": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Get Execution Tree",
+        "description": "Run 执行树追溯 — 父 Run → 子 Run 链 + subagent 线程关联.\n\n查询优先级:\n1. agent_runs 表 execution_tree JSONB （Postgres 有数据时）\n2. DagSessionAdapter 内存态 fallback （开发模式无 Postgres）",
+        "operationId": "get_execution_tree_v1_runs__run_id__execution_tree_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 5,
+              "title": "Depth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionTreeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/wave-progress": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Get Wave Progress",
+        "description": "DAG 当前 wave 进度 — 已完成/进行中/待执行节点.\n\n数据源: agent_runs.execution_tree.dag_nodes + plan_data.waves",
+        "operationId": "get_wave_progress_v1_runs__run_id__wave_progress_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaveProgressResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runs/{run_id}/steps": {
       "get": {
         "tags": [
@@ -1788,6 +1907,66 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dynamic/plan-memory/stats": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Plan Memory Stats",
+        "description": "Phase 5: PlanMemory 状态查询.",
+        "operationId": "plan_memory_stats_v1_dynamic_plan_memory_stats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dynamic/capability-graph/dump": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Capability Graph Dump",
+        "description": "Phase 4: 运行时 Agent 能力图谱快照.",
+        "operationId": "capability_graph_dump_v1_dynamic_capability_graph_dump_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dynamic/switches": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Dynamic Switches",
+        "description": "Phase 1-5: 动态编排增量开关一览.",
+        "operationId": "dynamic_switches_v1_dynamic_switches_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }
@@ -6493,6 +6672,25 @@
         }
       }
     },
+    "/v1/checkpoints/snapshot": {
+      "get": {
+        "tags": [
+          "flows"
+        ],
+        "summary": "Checkpoint Backend Snapshot",
+        "operationId": "checkpoint_backend_snapshot_v1_checkpoints_snapshot_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/checkpoints/save": {
       "post": {
         "tags": [
@@ -6537,8 +6735,8 @@
         "tags": [
           "flows"
         ],
-        "summary": "List Checkpoints",
-        "operationId": "list_checkpoints_v1_checkpoints__thread_id__get",
+        "summary": "Checkpoint List",
+        "operationId": "checkpoint_list_v1_checkpoints__thread_id__get",
         "parameters": [
           {
             "name": "thread_id",
@@ -6582,13 +6780,13 @@
         }
       }
     },
-    "/v1/checkpoints/{thread_id}/list": {
+    "/v1/checkpoints/{thread_id}/snapshot/{checkpoint_id}": {
       "get": {
         "tags": [
           "flows"
         ],
-        "summary": "Checkpoint List",
-        "operationId": "checkpoint_list_v1_checkpoints__thread_id__list_get",
+        "summary": "Load Checkpoint",
+        "operationId": "load_checkpoint_v1_checkpoints__thread_id__snapshot__checkpoint_id__get",
         "parameters": [
           {
             "name": "thread_id",
@@ -6600,13 +6798,61 @@
             }
           },
           {
-            "name": "limit",
-            "in": "query",
-            "required": false,
+            "name": "checkpoint_id",
+            "in": "path",
+            "required": true,
             "schema": {
-              "type": "integer",
-              "default": 10,
-              "title": "Limit"
+              "type": "string",
+              "title": "Checkpoint Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/checkpoints/{thread_id}/{checkpoint_id}/restore": {
+      "post": {
+        "tags": [
+          "flows"
+        ],
+        "summary": "Restore Checkpoint",
+        "operationId": "restore_checkpoint_v1_checkpoints__thread_id___checkpoint_id__restore_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "checkpoint_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Checkpoint Id"
             }
           }
         ],
@@ -6773,98 +7019,23 @@
         }
       }
     },
-    "/v1/checkpoints/{thread_id}/snapshot/{checkpoint_id}": {
-      "get": {
-        "tags": [
-          "flows"
-        ],
-        "summary": "Load Checkpoint",
-        "operationId": "load_checkpoint_v1_checkpoints__thread_id__snapshot__checkpoint_id__get",
-        "parameters": [
-          {
-            "name": "thread_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Thread Id"
-            }
-          },
-          {
-            "name": "checkpoint_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Checkpoint Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/checkpoints/snapshot": {
-      "get": {
-        "tags": [
-          "flows"
-        ],
-        "summary": "Checkpoint Backend Snapshot",
-        "operationId": "checkpoint_backend_snapshot_v1_checkpoints_snapshot_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/checkpoints/{thread_id}/{checkpoint_id}/restore": {
+    "/v1/checkpoints/admin/evict": {
       "post": {
         "tags": [
           "flows"
         ],
-        "summary": "Restore Checkpoint",
-        "operationId": "restore_checkpoint_v1_checkpoints__thread_id___checkpoint_id__restore_post",
+        "summary": "Checkpoint Admin Evict",
+        "operationId": "checkpoint_admin_evict_v1_checkpoints_admin_evict_post",
         "parameters": [
           {
-            "name": "thread_id",
-            "in": "path",
-            "required": true,
+            "name": "ttl_days",
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": "string",
-              "title": "Thread Id"
-            }
-          },
-          {
-            "name": "checkpoint_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Checkpoint Id"
+              "type": "integer",
+              "minimum": 1,
+              "default": 7,
+              "title": "Ttl Days"
             }
           }
         ],
@@ -9313,12 +9484,40 @@
         ],
         "summary": "Agent Market List",
         "operationId": "agent_market_list_v1_market_agents_get",
+        "parameters": [
+          {
+            "name": "capability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Capability"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -10087,6 +10286,526 @@
         }
       }
     },
+    "/v1/dag-sessions/{thread_id}": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Dag Session",
+        "operationId": "get_dag_session_v1_dag_sessions__thread_id__get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dag Session V1 Dag Sessions  Thread Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{thread_id}/nodes": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Dag Session Nodes",
+        "operationId": "get_dag_session_nodes_v1_dag_sessions__thread_id__nodes_get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dag Session Nodes V1 Dag Sessions  Thread Id  Nodes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{thread_id}/intervene": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Intervene Dag Session",
+        "operationId": "intervene_dag_session_v1_dag_sessions__thread_id__intervene_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Intervene Dag Session V1 Dag Sessions  Thread Id  Intervene Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/federated/execute": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Federated Execute",
+        "description": "Federated cross-engine execute endpoint.\n\nReceives requests from other Federation engines, ranks via FederationRouter,\nforwards with httpx, falls back to local AgentExecutor.\nmax_hop_count=3 prevents infinite Federation recursion.",
+        "operationId": "federated_execute_v1_federated_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Req"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Federated Execute V1 Federated Execute Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{dag_thread_id}/snapshot": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Dag Replay Snapshot",
+        "description": "获取 DAG 执行完整快照（debug 视图）\n\n返回 plan 拓扑、每个节点状态、wave 时间线、结果预览.\n开发期工具，生产环境可关闭 via DAG_DEBUG_ENABLED.",
+        "operationId": "dag_replay_snapshot_v1_dag_sessions__dag_thread_id__snapshot_get",
+        "parameters": [
+          {
+            "name": "dag_thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dag Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Dag Replay Snapshot V1 Dag Sessions  Dag Thread Id  Snapshot Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{dag_thread_id}/debug/{node_id}": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Dag Debug Step",
+        "description": "单步 debug：执行指定 node，返回中间结果和上下文快照.\n\n开发期逐节点调试工具.",
+        "operationId": "dag_debug_step_v1_dag_sessions__dag_thread_id__debug__node_id__post",
+        "parameters": [
+          {
+            "name": "dag_thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dag Thread Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Dag Debug Step V1 Dag Sessions  Dag Thread Id  Debug  Node Id  Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{dag_thread_id}/replay": {
+      "post": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Dag Replay Execute",
+        "description": "DAG Plan Replay — 从持久化 session 重新执行\n\nBody (可选):\n  {\n    \"from_node\": \"node_id_xxx\",       # 从哪个节点开始 (默认第一个未完成)\n    \"skip_completed\": true,           # 跳过已完成节点 (默认 true)\n  }\n\n开发期核心工具，用于复现和修复失败的 DAG 执行.",
+        "operationId": "dag_replay_execute_v1_dag_sessions__dag_thread_id__replay_post",
+        "parameters": [
+          {
+            "name": "dag_thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dag Thread Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Dag Replay Execute V1 Dag Sessions  Dag Thread Id  Replay Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dag-sessions/{dag_thread_id}/timeline": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Dag Execution Timeline",
+        "description": "获取 DAG 执行时间线（wave 级别）\n\n返回每个 wave 的执行状态、耗时、成功/失败节点数.\n用于前端 wave 进度可视化和性能分析.",
+        "operationId": "dag_execution_timeline_v1_dag_sessions__dag_thread_id__timeline_get",
+        "parameters": [
+          {
+            "name": "dag_thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dag Thread Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Dag Execution Timeline V1 Dag Sessions  Dag Thread Id  Timeline Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/capability-graph": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Capability Graph Snapshot",
+        "description": "Phase 4: 查看运行时 Agent 能力图谱快照.\n\n当 enable_runtime_registry=False 时返回 {\"enabled\": false}.",
+        "operationId": "get_capability_graph_snapshot_v1_capability_graph_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Capability Graph Snapshot V1 Capability Graph Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plan-memory/stats": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Get Plan Memory Stats",
+        "description": "Phase 5: 查看 Plan 历史记忆统计.\n\n当 enable_plan_memory=False 时返回 {\"enabled\": false}.",
+        "operationId": "get_plan_memory_stats_v1_plan_memory_stats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Plan Memory Stats V1 Plan Memory Stats Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plan-memory/search": {
+      "get": {
+        "tags": [
+          "advanced"
+        ],
+        "summary": "Search Plan Memory",
+        "description": "Phase 5: 语义检索相似 Plan 历史.",
+        "operationId": "search_plan_memory_v1_plan_memory_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "top_k",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 3,
+              "title": "Top K"
+            }
+          },
+          {
+            "name": "min_similarity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 0.3,
+              "title": "Min Similarity"
+            }
+          },
+          {
+            "name": "require_success",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Require Success"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Plan Memory V1 Plan Memory Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/mcp": {
       "post": {
         "tags": [
@@ -10230,6 +10949,106 @@
         ],
         "summary": "A2A Get Task",
         "operationId": "a2a_get_task_a2a_tasks__task_id__get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/a2a/tasks/{task_id}/events": {
+      "get": {
+        "tags": [
+          "protocol"
+        ],
+        "summary": "A2A Task Events",
+        "operationId": "a2a_task_events_a2a_tasks__task_id__events_get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/a2a/tasks": {
+      "post": {
+        "tags": [
+          "protocol"
+        ],
+        "summary": "A2A Create Task",
+        "description": "REST 风格的 A2A Task 创建端点.\n\nBody: {\"agent\": \"骨架ID\", \"input\": {\"text\": \"...\"}, \"task_id\": \"可选\"}\n等价于 JSONRPC tasks/send 方法.\n\nReturns: A2ATask JSON (包含 id, status, history)",
+        "operationId": "a2a_create_task_a2a_tasks_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/a2a/tasks/{task_id}/cancel": {
+      "post": {
+        "tags": [
+          "protocol"
+        ],
+        "summary": "A2A Cancel Task",
+        "operationId": "a2a_cancel_task_a2a_tasks__task_id__cancel_post",
         "parameters": [
           {
             "name": "task_id",
@@ -10427,6 +11246,33 @@
             "type": "array",
             "title": "Capabilities",
             "default": []
+          },
+          "supported_plan_levels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Plan Levels"
+          },
+          "can_orchestrate": {
+            "type": "boolean",
+            "title": "Can Orchestrate",
+            "default": false
+          },
+          "is_subagent_capable": {
+            "type": "boolean",
+            "title": "Is Subagent Capable",
+            "default": true
+          },
+          "exposes_as_tool": {
+            "type": "boolean",
+            "title": "Exposes As Tool",
+            "default": false
+          },
+          "max_subagent_depth": {
+            "type": "integer",
+            "title": "Max Subagent Depth",
+            "default": 0
           }
         },
         "type": "object",
@@ -11002,11 +11848,29 @@
             "description": "用户ID",
             "default": "default-user"
           },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id",
+            "description": "AgentConfigInstance ID（优先）。指定后 resolve 出 manifest_slug + 合并 config"
+          },
           "agent_slug": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Agent Slug",
-            "description": "Agent标识",
-            "default": "ChatbotAgent"
+            "description": "骨架 Manifest slug（instance_id 未指定或自动路由 fallback 时使用）"
           },
           "message": {
             "anyOf": [
@@ -11072,7 +11936,8 @@
                 "type": "null"
               }
             ],
-            "title": "Agent Context"
+            "title": "Agent Context",
+            "description": "可选的额外 context override，会在实例合并后再叠加一层"
           },
           "plan_type": {
             "anyOf": [
@@ -11308,6 +12173,156 @@
           "session_id"
         ],
         "title": "ExecutionTraceResponse"
+      },
+      "ExecutionTreeNode": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTreeNode"
+            },
+            "type": "array",
+            "title": "Children"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "ExecutionTreeNode"
+      },
+      "ExecutionTreeResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionTreeNode"
+            },
+            "type": "array",
+            "title": "Children"
+          },
+          "subagent_threads": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subagent Threads"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replan_round": {
+            "type": "integer",
+            "title": "Replan Round",
+            "default": 0
+          },
+          "dag_nodes": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Dag Nodes"
+          },
+          "depth_limit": {
+            "type": "integer",
+            "title": "Depth Limit",
+            "default": 5
+          },
+          "pg_fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pg Fallback"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "ExecutionTreeResponse"
       },
       "FlowCreateRequest": {
         "properties": {
@@ -13742,6 +14757,28 @@
             "type": "boolean",
             "title": "Need Verify",
             "default": false
+          },
+          "complexity_confidence": {
+            "type": "number",
+            "title": "Complexity Confidence",
+            "default": 0.5
+          },
+          "complexity_source": {
+            "type": "string",
+            "title": "Complexity Source",
+            "default": "heuristic"
+          },
+          "instance_candidates": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Candidates"
           }
         },
         "type": "object",
@@ -14651,6 +15688,87 @@
           "user_id"
         ],
         "title": "VisibleListRequest"
+      },
+      "WaveProgressResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "title": "Total Nodes",
+            "default": 0
+          },
+          "completed_count": {
+            "type": "integer",
+            "title": "Completed Count",
+            "default": 0
+          },
+          "failed_count": {
+            "type": "integer",
+            "title": "Failed Count",
+            "default": 0
+          },
+          "running_count": {
+            "type": "integer",
+            "title": "Running Count",
+            "default": 0
+          },
+          "pending_count": {
+            "type": "integer",
+            "title": "Pending Count",
+            "default": 0
+          },
+          "total_waves": {
+            "type": "integer",
+            "title": "Total Waves",
+            "default": 0
+          },
+          "current_wave": {
+            "type": "integer",
+            "title": "Current Wave",
+            "default": 0
+          },
+          "progress_pct": {
+            "type": "number",
+            "title": "Progress Pct",
+            "default": 0.0
+          },
+          "completed_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Completed Nodes"
+          },
+          "failed_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Nodes"
+          },
+          "running_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Running Nodes"
+          },
+          "pending_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pending Nodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "WaveProgressResponse"
       }
     }
   }

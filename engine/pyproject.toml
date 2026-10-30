@@ -95,3 +95,10 @@ include = [
     "/README.md",
     "/LICENSE",
 ]
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "asyncio: mark test as async",
+]

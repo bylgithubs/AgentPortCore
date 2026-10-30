@@ -521,6 +521,22 @@ async def _execute_dag_plan(
             _ic = plan_data.get("instance_candidates")
             _cc = plan_data.get("complexity_confidence", 0.5)
             _cs = plan_data.get("complexity_source", "heuristic")
+
+            if _s.enable_plan_memory and _uq:
+                try:
+                    _mem_plan = await DagPlanBuilderV2().build_with_plan_memory(
+                        dag_plan,
+                        user_query=_uq,
+                    )
+                    if _mem_plan is not None and len(_mem_plan.nodes) > 0:
+                        dag_plan = _mem_plan
+                        logger.info(
+                            f"[PlanMemory] using baseline-plan: "
+                            f"{len(dag_plan.nodes)} nodes, waves={len(dag_plan.waves)}"
+                        )
+                except Exception as _pm_exc:
+                    logger.debug(f"[PlanMemory] refinement skipped: {_pm_exc}")
+
             if (_s.enable_llm_node_desc or _s.enable_llm_node_assign) and _uq:
                 await DagPlanBuilderV2().enrich_plan_with_llm(
                     dag_plan, _uq,
@@ -579,7 +595,13 @@ async def _execute_dag_plan(
             plan=dag_plan,
             run_handler=_dag_run_handler,
             cancel_checker=lambda: ctx.is_cancelled(),
-            agent_context=agent_context,
+            agent_context={
+                **agent_context,
+                "user_query": plan_data.get("user_query", ""),
+                "instance_candidates": plan_data.get("instance_candidates"),
+                "complexity_level": complexity_level,
+                "primary_agent": primary_agent,
+            },
         )
 
         final_output = ""
@@ -591,7 +613,6 @@ async def _execute_dag_plan(
             await event_bus.publish(run_id, "verify_result", verify_result)
 
         dag_span.set_attribute("completed_node_count", len(dag_results or {}))
-        return final_output
 
         try:
             await _record_dag_outcome_post_hooks(
@@ -604,6 +625,8 @@ async def _execute_dag_plan(
             )
         except Exception as _hook_exc:
             logger.debug(f"[post-hooks] skipped: {_hook_exc}")
+
+        return final_output
     except Exception as exc:
         dag_span.record_exception(exc)
         raise

@@ -430,3 +430,43 @@ ALTER TABLE agent_runs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON agent_runs
     USING (tenant_id = current_setting('app.tenant_id', true));
 ```
+## 十三、pgvector 向量持久化 (PlanMemory)
+
+PlanMemory 采用 **pgvector 优先 + 内存自动降级** 双后端架构，无需 pgvector 即可运行，启用后提供生产级向量检索。
+
+### 启用步骤
+
+```bash
+# 1. 安装 pgvector 扩展 (PostgreSQL 实例内)
+CREATE EXTENSION IF NOT EXISTS vector;
+
+# 2. 配置环境变量
+export APP_PLAN_MEMORY_ENABLED=true
+export DATABASE_URL=postgresql://user:pass@host:5432/agentportcore
+
+# 3. 运行 alembic migration
+cd engine && alembic upgrade head
+# 自动创建 plan_memory_entries 表 + ivfflat 向量索引
+```
+
+### ivfflat 索引配置
+
+```sql
+CREATE INDEX plan_memory_entries_query_vec_idx
+ON plan_memory_entries
+USING ivfflat (query_vector vector_cosine_ops)
+WITH (lists = 100);
+
+CREATE INDEX plan_memory_entries_plan_vec_idx
+ON plan_memory_entries
+USING ivfflat (plan_vector vector_cosine_ops)
+WITH (lists = 100);
+```
+
+- `lists = sqrt(rows)` 是经验值，首次建索引建议 100-200
+- 数据量 > 10 万条时重建索引 `REINDEX INDEX plan_memory_entries_query_vec_idx`
+
+### 降级行为
+
+- 连接 pgvector 失败 → 自动切换到内存模式，日志 `[PlanMemory] pgvector unavailable, falling back to memory backend`
+- 内存模式功能相同，仅进程重启后数据丢失

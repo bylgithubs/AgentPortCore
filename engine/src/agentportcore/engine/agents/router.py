@@ -344,16 +344,19 @@ class MetaAgentRouterV2:
     async def _fused_complexity_judge(self, query: str) -> tuple[str, float, str]:
         """融合启发式 + 可选 LLM 判定。
 
-        返回 (level, confidence, source), source ∈ {"heuristic", "hybrid"}.
+        返回 (level, confidence, source), source ∈ {"heuristic", "hybrid", "llm"}.
         触发 LLM 条件: enable_llm_complexity=True AND (h_conf < HIGH_THRESHOLD OR h_level ∈ L3/L4).
+        纯 "llm" 源触发: LLM 置信度 ≥ 0.85 且与启发式分歧较大 (≥1 level 差).
         """
         settings = get_settings()
         h_level, h_conf = await self._estimate_complexity_v2(query)
 
         if not settings.enable_llm_complexity:
+            self._emit_complexity_metrics("heuristic_disabled")
             return h_level, round(h_conf, 4), "heuristic"
 
         if h_conf >= HEURISTIC_HIGH_THRESHOLD:
+            self._emit_complexity_metrics("heuristic_high_confidence")
             return h_level, h_conf, "heuristic"
 
         if h_conf < HEURISTIC_LOW_THRESHOLD or h_level in ("L3", "L4"):
@@ -361,14 +364,39 @@ class MetaAgentRouterV2:
             fused_conf = round(h_conf * 0.4 + llm_conf * 0.6, 4)
             if h_level == llm_level:
                 fused_conf = round(min(fused_conf + 0.15, 0.98), 4)
+                self._emit_complexity_metrics("hybrid_agree")
                 return llm_level, fused_conf, "hybrid"
+
+            _level_rank = {"L1": 1, "L2": 2, "L3": 3, "L4": 4}
+            _gap = abs(_level_rank.get(h_level, 0) - _level_rank.get(llm_level, 0))
+            if llm_conf >= 0.85 and _gap >= 1:
+                logger.debug(
+                    f"[complexity] level disagreement: heuristic={h_level}, llm={llm_level}, "
+                    f"conf={h_conf}/{llm_conf}, gap={_gap} → pure llm"
+                )
+                self._emit_complexity_metrics("llm_override")
+                return llm_level, round(llm_conf, 4), "llm"
+
             logger.debug(
                 f"[complexity] level disagreement: heuristic={h_level}, llm={llm_level}, "
-                f"conf={h_conf}/{llm_conf} → using llm"
+                f"conf={h_conf}/{llm_conf} → using llm (hybrid)"
             )
+            self._emit_complexity_metrics("hybrid_disagree")
             return llm_level, fused_conf, "hybrid"
 
+        self._emit_complexity_metrics("heuristic_default")
         return h_level, round(h_conf, 4), "heuristic"
+
+    @staticmethod
+    def _emit_complexity_metrics(reason: str) -> None:
+        try:
+            from agentportcore.engine.infrastructure import metrics
+            metrics.incr(
+                "agentportcore_complexity_fallback",
+                labels={"reason": reason},
+            )
+        except Exception:
+            pass
 
     async def _rank_by_embedding(self, query: str, agents: list[dict[str, Any]]) -> list[dict[str, Any]]:
 

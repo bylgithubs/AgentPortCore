@@ -16,6 +16,9 @@ class DagNode:
     node_id: str
     agent_slug: str
     description: str = ""
+
+    task_description: str | None = None
+
     depends_on: list[str] = field(default_factory=list)
 
     config_instance_id: str | None = None
@@ -95,6 +98,10 @@ class DagSession:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
     final_output: str | None = None
+
+    instance_candidates: dict | None = None
+    user_query: str = ""
+    last_error: str = ""
 
     def is_complete(self) -> bool:
         return self.status == "dag_completed"

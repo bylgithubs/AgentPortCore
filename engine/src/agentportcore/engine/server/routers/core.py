@@ -1022,3 +1022,45 @@ async def list_run_steps(run_id: str):
             "count": len(steps),
         }
     )
+
+@router.get("/dynamic/plan-memory/stats")
+async def plan_memory_stats():
+    """Phase 5: PlanMemory 状态查询."""
+    try:
+        from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+        pm = get_plan_memory()
+        if pm is None:
+            return {"enabled": False, "stats": {}}
+        return {"enabled": True, "stats": pm.stats()}
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+
+
+@router.get("/dynamic/capability-graph/dump")
+async def capability_graph_dump():
+    """Phase 4: 运行时 Agent 能力图谱快照."""
+    try:
+        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+        cg = get_capability_graph()
+        if cg is None:
+            return {"enabled": False, "instances": {}}
+        return {"enabled": True, "instances": cg.dump()}
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+
+
+@router.get("/dynamic/switches")
+async def dynamic_switches():
+    """Phase 1-5: 动态编排增量开关一览."""
+    from agentportcore.engine.config.settings import get_settings
+    s = get_settings()
+    return {
+        "phase1_llm_complexity": s.enable_llm_complexity,
+        "phase2_instance_selector": s.enable_instance_selector,
+        "phase2_llm_node_desc": s.enable_llm_node_desc,
+        "phase2_llm_node_assign": s.enable_llm_node_assign,
+        "phase3_llm_replan": s.enable_llm_replan,
+        "phase4_runtime_registry": s.enable_runtime_registry,
+        "phase5_plan_memory": s.enable_plan_memory,
+        "phase5_pgvector": getattr(s, "pgvector_enabled", True),
+    }

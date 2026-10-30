@@ -68,6 +68,14 @@ _REASON_SKIP_KEYWORDS = {"skip", "optional", "non-critical", "best-effort"}
 _REASON_TOPOLOGY_KEYWORDS = {"graph", "topology", "cycle", "invalid_plan", "subgraph"}
 
 
+
+def _best_desc(node) -> str:
+    """优先 LLM 生成的 task_description, 回退骨架级 description."""
+    td = getattr(node, "task_description", None)
+    if td:
+        return td
+    return getattr(node, "description", "")
+
 class Replanner:
     """融合 AAP SubagentRunService + PortCore 原生 DAG 的真逻辑 Replanner.
 
@@ -95,6 +103,8 @@ class Replanner:
         self._max_replans = max_replans
         self._attempts: dict[str, int] = {}
         self._last_strategy: dict[str, ReplanningStrategy] = {}
+        self._last_strategy_used: str = "unknown"
+        self._last_failed_node: str = ""
         self._logger = logger or logging.getLogger(__name__)
         self._semantic_port = semantic_port
         self._builder = dag_plan_builder
@@ -170,7 +180,7 @@ class Replanner:
         prompt = _LLM_STRATEGY_PROMPT.format(
             node_id=failed_node_id,
             agent_slug=node.agent_slug if node else "?",
-            desc=(node.description if node else "?")[:100],
+            desc=(_best_desc(node) if node else "?")[:100],
             reason=(reason or "?")[:200],
             attempt=attempt + 1,
             complexity=complexity,
@@ -240,7 +250,7 @@ class Replanner:
         new_node = DagNode(
             node_id=new_id,
             agent_slug=node.agent_slug,
-            description=node.description,
+            description=_best_desc(node),
             depends_on=list(node.depends_on),
             config_instance_id=node.config_instance_id,
             execution_mode=node.execution_mode,
@@ -287,6 +297,12 @@ class Replanner:
         if node is None:
             return None
 
+        # Layer B: instance_candidates 优先作为备选 slug 池
+        _layer_b_slugs: list[str] | None = None
+        _ic = getattr(dag_session, "instance_candidates", None)
+        if _ic and isinstance(_ic, dict):
+            _layer_b_slugs = list(_ic.keys())
+
         available = None
         if self._available_agents_provider:
             try:
@@ -297,13 +313,21 @@ class Replanner:
                 ]
             except Exception:
                 pass
+        if _layer_b_slugs:
+            # 合并 Layer B 和全量，Layer B 优先
+            _merged = list(dict.fromkeys(
+                ([s for s in _layer_b_slugs if s != node.agent_slug]) +
+                ([a for a in (available or []) if a != node.agent_slug])
+            ))
+            available = _merged
+
         new_slug: str | None = None
         fallback_candidates = self._get_fallback_candidates(dag_session, failed_node_id, available_candidates=available)
 
         if self._semantic_port is not None and self._available_agents_provider is not None:
             try:
                 agents = self._available_agents_provider()
-                subtask = {"role": node.agent_slug, "description": node.description}
+                subtask = {"role": node.agent_slug, "description": _best_desc(node)}
                 matched = await self._semantic_port.match_agents(subtask, agents)
                 if matched:
                     for candidate in matched:
@@ -318,13 +342,24 @@ class Replanner:
             new_slug = fallback_candidates[0] if fallback_candidates else node.agent_slug
             self._logger.info("Replanner S2: using fallback candidate slug=%s", new_slug)
 
+        _new_instance_id = None
+        _instance_cand = getattr(dag_session, "instance_candidates", None)
+        if _instance_cand and isinstance(_instance_cand, dict):
+            _cand = _instance_cand.get(new_slug)
+            if _cand is not None:
+                _new_instance_id = (
+                    getattr(_cand, "instance_id", None)
+                    if not isinstance(_cand, str)
+                    else _cand
+                )
+
         new_id = f"{node.node_id}_switch_{self._attempts.get(dag_session.dag_thread_id, 1)}"
         new_node = DagNode(
             node_id=new_id,
             agent_slug=new_slug,
-            description=node.description,
+            description=_best_desc(node),
             depends_on=list(node.depends_on),
-            config_instance_id=node.config_instance_id,
+            config_instance_id=_new_instance_id,
             execution_mode=node.execution_mode,
             execution_mode_config=node.execution_mode_config,
             input_mapping=dict(node.input_mapping),
@@ -333,6 +368,7 @@ class Replanner:
             condition_expr=node.condition_expr,
             status="pending",
             thread_id=None,
+            assigned_by="replanner_s2",
         )
 
         new_nodes: list[DagNode] = []
@@ -354,7 +390,10 @@ class Replanner:
         )
         dag_session.dag_plan = new_plan
         dag_session.status = "dag_running"
-        self._logger.info("Replanner S2: switch agent failed=%s new_slug=%s new_id=%s", failed_node_id, new_slug, new_id)
+        self._logger.info(
+            "Replanner S2: switch agent failed=%s new_slug=%s new_id=%s new_instance=%s",
+            failed_node_id, new_slug, new_id, _new_instance_id,
+        )
         return new_plan
 
     def _get_fallback_candidates(
@@ -454,7 +493,7 @@ class Replanner:
             return self.execute_skip_node(dag_session, failed_node_id)
 
         new_subgraph_nodes: list[DagNode] = []
-        intent_summary = f"Rewrite after failure: {failed_node.description or failed_node_id}"
+        intent_summary = f"Rewrite after failure: {_best_desc(failed_node) or failed_node_id}"
 
         instance_cand = None
         if self._available_agents_provider:
@@ -575,7 +614,7 @@ class Replanner:
                 nodes_raw=nodes_raw,
                 failed_id=failed_node.node_id,
                 failed_agent=failed_node.agent_slug,
-                failed_desc=(failed_node.description or "")[:100],
+                failed_desc=(_best_desc(failed_node) or "")[:100],
                 reason=(dag_session.last_error or "unknown")[:200],
                 complexity=complexity,
                 round=dag_session.replan_round,
@@ -598,7 +637,7 @@ class Replanner:
         prompt_lines = [
             "You are a DAG replanner. The following node FAILED in execution:",
             f"  node_id: {failed_node.node_id}",
-            f"  description: {failed_node.description}",
+            f"  description: {_best_desc(failed_node)}",
             f"  agent_slug: {failed_node.agent_slug}",
             f"  reason: {dag_session.last_error or 'unknown'}",
             "",

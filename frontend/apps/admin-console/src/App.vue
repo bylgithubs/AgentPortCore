@@ -47,6 +47,9 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
         <el-menu-item index="/admin/metrics">
           <el-icon><DataAnalysis /></el-icon><span>{{ $t('admin.metrics') }}</span>
         </el-menu-item>
+        <el-menu-item index="/admin/dynamic">
+          <el-icon><Share /></el-icon><span>{{ $t('admin.dynamicOrchestration') }}</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

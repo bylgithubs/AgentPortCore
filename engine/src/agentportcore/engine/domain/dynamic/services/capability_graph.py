@@ -71,6 +71,15 @@ class AgentCapabilityGraph:
                 snap.success_count_24h = sum(1 for h in recent if h[1])
                 snap.fail_count_24h = sum(1 for h in recent if not h[1])
 
+        try:
+            from agentportcore.engine.infrastructure import metrics
+            metrics.incr(
+                "agentportcore_capability_graph_update",
+                labels={"slug": slug, "success": str(success).lower()},
+            )
+        except Exception:
+            pass
+
     def get_snapshot(self, slug: str, instance_id: str | None = None) -> AgentCapabilitySnapshot:
         key = f"{slug}:{instance_id}" if instance_id else slug
         with self._lock:
@@ -104,6 +113,70 @@ class AgentCapabilityGraph:
         with self._lock:
             snap = self._snapshots.setdefault(slug, AgentCapabilitySnapshot(slug=slug))
             snap.capabilities = list(capabilities)
+
+    def register_heartbeat(
+        self,
+        *,
+        slug: str,
+        instance_id: str | None = None,
+        capabilities: list[str] | None = None,
+        runtime_load: float = 0.0,
+    ) -> None:
+        """Agent 实例心跳注册 — Phase 2 运行时注册发现."""
+        key = f"{slug}:{instance_id}" if instance_id else slug
+        now = time.time()
+        with self._lock:
+            snap = self._snapshots.setdefault(key, AgentCapabilitySnapshot(slug=slug, instance_id=instance_id))
+            snap.last_seen_ts = now
+            snap.runtime_load = max(0.0, min(1.0, runtime_load))
+            if capabilities:
+                snap.capabilities = list(capabilities)
+        try:
+            from agentportcore.engine.infrastructure import metrics
+            metrics.incr(
+                "agentportcore_runtime_registry_heartbeat",
+                labels={"slug": slug, "instance_id": instance_id or "default"},
+            )
+        except Exception:
+            pass
+
+    def unregister(self, *, slug: str, instance_id: str | None = None) -> None:
+        """Agent 实例下线注销."""
+        key = f"{slug}:{instance_id}" if instance_id else slug
+        with self._lock:
+            self._snapshots.pop(key, None)
+
+    def update_runtime_load(
+        self,
+        *,
+        slug: str,
+        instance_id: str | None = None,
+        runtime_load: float,
+    ) -> None:
+        key = f"{slug}:{instance_id}" if instance_id else slug
+        with self._lock:
+            snap = self._snapshots.get(key)
+            if snap is not None:
+                snap.runtime_load = max(0.0, min(1.0, runtime_load))
+
+    def sweep_offline(self, ttl_seconds: float = 120.0) -> list[str]:
+        """清理 last_seen_ts 超过 ttl 的离线实例，返回被清理的 key 列表."""
+        now = time.time()
+        removed: list[str] = []
+        with self._lock:
+            for key, snap in list(self._snapshots.items()):
+                if snap.last_seen_ts > 0 and (now - snap.last_seen_ts) > ttl_seconds:
+                    removed.append(key)
+            for key in removed:
+                del self._snapshots[key]
+        return removed
+
+    def list_instances(self, slug: str | None = None) -> list[AgentCapabilitySnapshot]:
+        """列出所有实例或指定 slug 的实例."""
+        with self._lock:
+            if slug is None:
+                return list(self._snapshots.values())
+            return [v for k, v in self._snapshots.items() if k.startswith(slug)]
 
     def dump(self) -> dict[str, Any]:
         with self._lock:
