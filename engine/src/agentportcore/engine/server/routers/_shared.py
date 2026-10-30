@@ -31,6 +31,7 @@ def _sse_frame(event_type: str, payload: Any, seq: int | None = None) -> str:
     lines: list[str] = []
     if seq is not None:
         lines.append(f"id: {seq}")
+    lines.append(f"event: {event_type}")
     lines.append(f"data: {body}")
     return "\n".join(lines) + "\n\n"
 

@@ -77,6 +77,31 @@ class AgentStreamService:
                 ...
     """
 
+    @staticmethod
+    def _extract_content_text(content: Any) -> str:
+        """安全地从 AIMessage/AIMessageChunk.content 提取纯文本。
+
+        content 可能是 str / list[dict] / list[str] / None。
+        LangChain 的 AIMessage.content 在多模态场景下是 list[dict] (content blocks)，
+        普通文本场景下是 str。
+        """
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if isinstance(block, dict):
+                    if block.get("type") == "text":
+                        parts.append(block.get("text", ""))
+                    elif "text" in block:
+                        parts.append(str(block["text"]))
+                elif isinstance(block, str):
+                    parts.append(block)
+            return "".join(parts)
+        if content is None:
+            return ""
+        return str(content)
+
     async def build_langchain_messages(self, run: Any) -> list:
         from agentportcore.engine.domain.entities.message import message_content_to_langchain
 
@@ -314,64 +339,79 @@ class AgentStreamService:
     ) -> AsyncIterator[tuple[str | None, dict | None, str | None]]:
         last_thread_id: str | None = None
         full_content = ""
+        _ev_count = 0
+        _stream_count = 0
 
-        async for event in graph.astream_events(
-            {"messages": messages},
-            config=config,
-            version="v2",
-        ):
-            method = event.get("event")
-            event_name = event.get("name", "")
-            data = event.get("data") if isinstance(event.get("data"), dict) else {}
-            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+        try:
+            async for event in graph.astream_events(
+                {"messages": messages},
+                config=config,
+                version="v2",
+            ):
+                _ev_count += 1
+                method = event.get("event")
+                event_name = event.get("name", "")
+                data = event.get("data") if isinstance(event.get("data"), dict) else {}
+                metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
 
-            thread_id = last_thread_id
-            if metadata:
-                tid = metadata.get("thread_id")
-                if tid:
-                    thread_id = tid
-            last_thread_id = thread_id
+                thread_id = last_thread_id
+                if metadata:
+                    tid = metadata.get("thread_id")
+                    if tid:
+                        thread_id = tid
+                last_thread_id = thread_id
 
-            if method == "on_chat_model_stream":
-                chunk = data.get("chunk") if isinstance(data, dict) else None
-                if chunk and hasattr(chunk, "content"):
-                    _c = chunk.content
-                    if _c and _c.strip():
-                        yield "chat_model_stream", {"content": _c}, thread_id
+                if method == "on_chat_model_stream":
+                    chunk = data.get("chunk") if isinstance(data, dict) else None
+                    if chunk is not None and hasattr(chunk, "content"):
+                        _c_raw = chunk.content
+                        _c = AgentStreamService._extract_content_text(_c_raw)
+                        if _c and _c.strip():
+                            _stream_count += 1
+                            yield "chat_model_stream", {"content": _c}, thread_id
 
-            elif emit_tool_events and method == "on_tool_start":
-                yield "tool_start", {"tool_name": event_name, "args": data.get("args", {})}, thread_id
+                elif emit_tool_events and method == "on_tool_start":
+                    yield "tool_start", {"tool_name": event_name, "args": data.get("args", {})}, thread_id
 
-            elif emit_tool_events and method == "on_tool_end":
-                raw_out = data.get("output")
-                tool_out = (
-                    str(raw_out)[:500]
-                    if not isinstance(raw_out, (str, int, float, bool, list, dict, type(None)))
-                    else raw_out
-                )
-                yield "tool_end", {"tool_name": event_name, "output": tool_out}, thread_id
+                elif emit_tool_events and method == "on_tool_end":
+                    raw_out = data.get("output")
+                    tool_out = (
+                        str(raw_out)[:500]
+                        if not isinstance(raw_out, (str, int, float, bool, list, dict, type(None)))
+                        else raw_out
+                    )
+                    yield "tool_end", {"tool_name": event_name, "output": tool_out}, thread_id
 
-            elif emit_custom_events and method == "on_custom_event":
-                yield "custom", _json_safe(data), thread_id
+                elif emit_custom_events and method == "on_custom_event":
+                    yield "custom", _json_safe(data), thread_id
 
-            elif method == "on_chat_model_end":
-                output = data.get("output") if isinstance(data, dict) else None
-                if isinstance(output, AIMessage) and output.content:
-                    full_content = output.content
+                elif method == "on_chat_model_end":
+                    output = data.get("output") if isinstance(data, dict) else None
+                    if isinstance(output, AIMessage):
+                        _text = AgentStreamService._extract_content_text(output.content)
+                        if _text:
+                            full_content = _text
 
-            elif emit_chain_end and method == "on_chain_end" and event_name == "LangGraph":
-                output = data.get("output") if isinstance(data, dict) else None
-                if isinstance(output, dict):
-                    msgs = output.get("messages", [])
-                    if msgs:
-                        last_msg = msgs[-1]
-                        if isinstance(last_msg, AIMessage) and last_msg.content:
-                            full_content = last_msg.content
-                        elif not full_content and isinstance(last_msg, AIMessage):
-                            full_content = str(last_msg.content) if last_msg.content else ""
-                if full_content:
-                    yield "chat_model_end", {"message": full_content, "content": full_content}, thread_id
+                elif emit_chain_end and method == "on_chain_end" and event_name == "LangGraph":
+                    output = data.get("output") if isinstance(data, dict) else None
+                    if isinstance(output, dict):
+                        msgs = output.get("messages", [])
+                        if msgs:
+                            last_msg = msgs[-1]
+                            if isinstance(last_msg, AIMessage):
+                                _text = AgentStreamService._extract_content_text(last_msg.content)
+                                if _text:
+                                    full_content = _text
+                    if full_content:
+                        yield "chat_model_end", {"message": full_content, "content": full_content}, thread_id
 
+        except Exception as exc:
+            logger.error(f"[_iter ERROR] exception: {exc}", exc_info=True)
+
+        logger.debug(
+            f"[_iter SUMMARY] events={_ev_count}, stream_chunks={_stream_count}, "
+            f"full_content_len={len(full_content)}, full_content_preview={full_content[:100]!r}"
+        )
         yield None, {"full_content": full_content}, None
 
     async def _handle_tool_start(self, run: Any, payload: dict, active_spans: dict[str, Any]) -> None:

@@ -679,7 +679,16 @@ class GroupChatExecutor:
                 timeout=15.0,
             )
             if hasattr(result, "content"):
-                text = result.content.strip()
+                _c = result.content
+                if isinstance(_c, str):
+                    text = _c.strip()
+                elif isinstance(_c, list):
+                    text = "".join(
+                        b.get("text", "") if isinstance(b, dict) else str(b)
+                        for b in _c
+                    ).strip()
+                else:
+                    text = str(_c).strip()
             else:
                 text = str(result).strip()
             text = text.split()[0].strip(".,()[]{}")

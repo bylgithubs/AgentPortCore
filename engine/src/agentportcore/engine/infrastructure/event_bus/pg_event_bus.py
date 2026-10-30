@@ -56,6 +56,11 @@ class MemoryEventBus:
         for sub_queue in list(self._subscribers.get(run_id, [])):
             with contextlib.suppress(Exception):
                 sub_queue.put_nowait(event)
+        if event_type in ("assistant_message", "run_completed", "run_started", "run_failed") or seq == 1:
+            logger.debug(
+                f"[EB.publish] run={run_id} seq={seq} type={event_type} "
+                f"subs={len(self._subscribers.get(run_id, []))} hist={len(hist)}"
+            )
         for hook in self._post_publish_hooks:
             try:
                 result = hook(run_id, event_type, payload)
@@ -86,12 +91,17 @@ class MemoryEventBus:
         self._subscribers.setdefault(run_id, set()).add(q)
         if run_id not in self._queues:
             self._queues[run_id] = asyncio.Queue()
-        if resume_from_seq is not None:
-            for event in self._history.get(run_id, []):
-                if event.seq > resume_from_seq:
-                    q.put_nowait(event)
-        elif resume_from_seq is None:
-            pass
+        from_seq = resume_from_seq if resume_from_seq is not None else 0
+        replayed = 0
+        for event in self._history.get(run_id, []):
+            if event.seq > from_seq:
+                q.put_nowait(event)
+                replayed += 1
+        logger.debug(
+            f"[EB.subscribe] run={run_id} resume_from_seq={resume_from_seq} "
+            f"replayed={replayed} total_hist={len(self._history.get(run_id, []))} "
+            f"subscribers={len(self._subscribers.get(run_id, []))}"
+        )
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
@@ -163,19 +173,20 @@ class PgPersistentEventBus:
 
     async def subscribe_queue(self, run_id: str, resume_from_seq: int | None = None) -> asyncio.Queue[StreamEvent]:
         q = await self._local.subscribe_queue(run_id, resume_from_seq)
-        if resume_from_seq is not None and resume_from_seq > 0:
-            try:
-                async for row_dict in self._replay_from_db(run_id, resume_from_seq):
-                    await q.put(
-                        StreamEvent(
-                            event_type=row_dict["event_type"],
-                            payload=row_dict["payload"],
-                            seq=row_dict["seq"],
-                            thread_id=row_dict["thread_id"],
-                        )
+        from_seq = resume_from_seq if resume_from_seq is not None else 0
+        try:
+            local_seq_max = max((e.seq for e in self._local._history.get(run_id, [])), default=0)
+            async for row_dict in self._replay_from_db(run_id, max(from_seq, local_seq_max)):
+                await q.put(
+                    StreamEvent(
+                        event_type=row_dict["event_type"],
+                        payload=row_dict["payload"],
+                        seq=row_dict["seq"],
+                        thread_id=row_dict["thread_id"],
                     )
-            except Exception as exc:
-                logger.debug(f"pg replay into queue failed (non-critical): {exc}")
+                )
+        except Exception as exc:
+            logger.debug(f"pg replay into queue failed (non-critical): {exc}")
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
