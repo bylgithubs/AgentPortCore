@@ -194,6 +194,15 @@ class Settings(BaseSettings):
     router_keyword_weight: float = Field(default=0.4)
     router_rerank_enabled: bool = Field(default=True)
 
+    # ── Phase 1-5 Incremental Switches ───────────────────────────
+    enable_llm_complexity: bool = Field(default=False, description="Phase 1: 启用 LLM 复杂度判定补充（默认 False = 纯启发式）")
+    enable_instance_selector: bool = Field(default=True, description="Phase 2 Layer B: 启用实例级最佳候选选择")
+    enable_llm_node_desc: bool = Field(default=False, description="Phase 2: 启用 LLM 节点 task_description 生成")
+    enable_llm_node_assign: bool = Field(default=False, description="Phase 2 Layer C: 启用 LLM 逐节点 Agent 分配")
+    enable_llm_replan: bool = Field(default=False, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
+    enable_runtime_registry: bool = Field(default=False, description="Phase 4: 启用运行时 Agent 能力图谱")
+    enable_plan_memory: bool = Field(default=False, description="Phase 5: 启用 Plan 历史记忆检索")
+
     # ── Object Storage ────────────────────────────────────────────────
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
     object_store_endpoint: str = Field(default="localhost:9000")

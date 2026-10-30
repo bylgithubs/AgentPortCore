@@ -1,13 +1,58 @@
 from __future__ import annotations
 
+import json as _json
 import logging
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 from agentportcore.engine.domain.entities.execution_mode import ExecutionMode, get_default_config
+from loguru import logger
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentManifest
+
+
+NODE_DESC_ENRICH_PROMPT = """You are a DAG planner. Rewrite each node's description as a precise, actionable task.
+
+User query: {user_query}
+
+Current DAG nodes (id → current description):
+{nodes_raw}
+
+For each node, respond ONLY with valid JSON:
+{{"node_id": "n1", "task_description": "具体可执行的任务描述, 含输入/产出预期"}}
+
+Rules:
+- task_description MUST be specific about what the agent should produce
+- Consider the node's dependencies (inputs come from which previous nodes)
+- Keep it under 80 characters
+- Respond as a JSON array for all nodes
+"""
+
+
+NODE_ASSIGN_PROMPT = """You are a multi-agent task allocator.
+For each node in the DAG plan, assign the best agent_slug and optional instance_id.
+
+User query: {user_query}
+
+DAG Plan nodes:
+{nodes_raw}
+
+Available Agents (with best instances):
+{agents_raw}
+
+Respond ONLY with a JSON array:
+[
+  {{"node_id": "n1", "agent_slug": "...", "instance_id": "...|null", "reason": "<5 words>"}},
+  ...
+]
+
+Rules:
+- agent_slug MUST be one from Available Agents list
+- instance_id is optional (use null if no specific instance preferred)
+- Ensure every node_id is covered exactly once
+- Consider capability fit over name match
+"""
 
 
 class ExecutionModeAssigner:
@@ -111,3 +156,135 @@ class DagPlanBuilderV2:
                     if dep_node and dep_node.output_key:
                         mapping[dep_node.output_key] = dep_node.output_key
                 node.input_mapping = mapping
+
+    async def _enrich_node_descriptions_llm(
+        self,
+        plan: DagPlan,
+        user_query: str,
+    ) -> None:
+        """用 LLM 把节点简单 description 重写成精准 task_description."""
+        from agentportcore.engine.application.deps import llm_gateway
+
+        nodes_raw = "\n".join(
+            f'  {n.node_id}: "{n.description}" (depends_on={n.depends_on})' for n in plan.nodes
+        )
+        prompt = NODE_DESC_ENRICH_PROMPT.format(
+            user_query=user_query[:600],
+            nodes_raw=nodes_raw,
+        )
+        try:
+            text = await llm_gateway.invoke_text(prompt, temperature=0.2)
+            json_str = text.strip().strip("```json").strip("```").strip()
+            parsed = _json.loads(json_str)
+            updates = {item["node_id"]: item.get("task_description", "") for item in parsed}
+            for node in plan.nodes:
+                if node.node_id in updates and updates[node.node_id]:
+                    node.description = updates[node.node_id][:200]
+                    node.assigned_by = (node.assigned_by + "+llm_desc") if node.assigned_by else "llm_desc"
+            logger.debug(f"[Layer C] node descriptions enriched for {len(updates)}/{len(plan.nodes)} nodes")
+        except Exception as exc:
+            logger.warning(f"[Layer C] node description enrichment failed: {exc}, keeping originals")
+
+    async def _assign_nodes_with_llm(
+        self,
+        plan: DagPlan,
+        user_query: str,
+        instance_candidates: dict[str, Any] | None,
+    ) -> None:
+        """Layer C: LLM 逐节点分配 agent_slug + config_instance_id."""
+        from agentportcore.engine.application.deps import llm_gateway
+
+        if instance_candidates:
+            agent_list = []
+            for slug, cand in instance_candidates.items():
+                if isinstance(cand, dict):
+                    agent_list.append(
+                        f"  {slug} (instance={cand.get('instance_id')}, "
+                        f"score={cand.get('instance_score', 0):.2f}, "
+                        f"scope={cand.get('share_scope', '?')})"
+                    )
+                else:
+                    agent_list.append(f"  {slug}")
+            agents_raw = "\n".join(agent_list)
+        else:
+            all_slugs = sorted({n.agent_slug for n in plan.nodes})
+            agents_raw = "\n".join(f"  {s}" for s in all_slugs)
+
+        nodes_raw = "\n".join(
+            f'  {n.node_id}: agent="{n.agent_slug}", desc="{n.description[:60]}", depends_on={n.depends_on}'
+            for n in plan.nodes
+        )
+        prompt = NODE_ASSIGN_PROMPT.format(
+            user_query=user_query[:600],
+            nodes_raw=nodes_raw,
+            agents_raw=agents_raw,
+        )
+        try:
+            text = await llm_gateway.invoke_text(prompt, temperature=0.1)
+            json_str = text.strip().strip("```json").strip("```").strip()
+            parsed = _json.loads(json_str)
+
+            valid_slugs = (
+                set(instance_candidates.keys())
+                if instance_candidates
+                else {n.agent_slug for n in plan.nodes}
+            )
+
+            for item in parsed:
+                nid = item.get("node_id")
+                if not nid:
+                    continue
+                node = plan.node_map.get(nid)
+                if node is None:
+                    continue
+
+                new_slug = item.get("agent_slug")
+                if new_slug and new_slug in valid_slugs and new_slug != node.agent_slug:
+                    logger.debug(
+                        f"[Layer C] {nid}: {node.agent_slug} → {new_slug} "
+                        f"(reason={item.get('reason', '?')})"
+                    )
+                    node.agent_slug = new_slug
+
+                new_inst = item.get("instance_id")
+                if new_inst and isinstance(new_inst, str):
+                    node.config_instance_id = new_inst
+                elif instance_candidates and isinstance(instance_candidates.get(node.agent_slug), dict):
+                    cand = instance_candidates[node.agent_slug]
+                    default_inst = cand.get("instance_id")
+                    if default_inst:
+                        node.config_instance_id = default_inst
+
+                node.assigned_by = (node.assigned_by + "+llm_assign") if node.assigned_by else "llm_assign"
+
+        except Exception as exc:
+            logger.warning(f"[Layer C] LLM node assignment failed: {exc}, using plan defaults")
+
+    async def enrich_plan_with_llm(
+        self,
+        plan: DagPlan,
+        user_query: str,
+        *,
+        complexity_level: str = "L2",
+        complexity_source: str = "heuristic",
+        complexity_confidence: float = 0.5,
+        instance_candidates: dict[str, Any] | None = None,
+        enable_node_desc: bool = False,
+        enable_node_assign: bool = False,
+    ) -> DagPlan:
+        """Layer C 主入口：在基础 plan 上做 LLM 增强."""
+        if not enable_node_desc and not enable_node_assign:
+            return plan
+
+        if enable_node_desc:
+            await self._enrich_node_descriptions_llm(plan, user_query)
+
+        if enable_node_assign and complexity_level in ("L3", "L4"):
+            await self._assign_nodes_with_llm(plan, user_query, instance_candidates)
+        else:
+            self._logger.info(
+                f"[Layer C] node assignment skipped: complexity={complexity_level}, "
+                f"enable={enable_node_assign}"
+            )
+
+        return plan

@@ -511,6 +511,29 @@ async def _execute_dag_plan(
             need_verify=need_verify,
         )
 
+
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
+
+            _s = _gs()
+            _uq = plan_data.get("user_query", "")
+            _ic = plan_data.get("instance_candidates")
+            _cc = plan_data.get("complexity_confidence", 0.5)
+            _cs = plan_data.get("complexity_source", "heuristic")
+            if (_s.enable_llm_node_desc or _s.enable_llm_node_assign) and _uq:
+                await DagPlanBuilderV2().enrich_plan_with_llm(
+                    dag_plan, _uq,
+                    complexity_level=complexity_level,
+                    complexity_source=_cs,
+                    complexity_confidence=_cc,
+                    instance_candidates=_ic,
+                    enable_node_desc=_s.enable_llm_node_desc,
+                    enable_node_assign=_s.enable_llm_node_assign,
+                )
+        except Exception as _ex:
+            logger.debug(f"[Layer C] skipped: {_ex}")
+
         dag_span.set_attribute("node_count", len(dag_plan.nodes))
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
         dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves)})
@@ -569,9 +592,73 @@ async def _execute_dag_plan(
 
         dag_span.set_attribute("completed_node_count", len(dag_results or {}))
         return final_output
+
+        try:
+            await _record_dag_outcome_post_hooks(
+                dag_plan=dag_plan,
+                dag_results=dag_results,
+                run=run,
+                plan_data=plan_data,
+                run_id=run_id,
+                dag_span=dag_span,
+            )
+        except Exception as _hook_exc:
+            logger.debug(f"[post-hooks] skipped: {_hook_exc}")
     except Exception as exc:
         dag_span.record_exception(exc)
         raise
     finally:
         dag_span.end()
         tracer.end_span(dag_span)
+
+
+async def _record_dag_outcome_post_hooks(
+    *,
+    dag_plan: Any,
+    dag_results: dict | None,
+    run: Any,
+    plan_data: dict,
+    run_id: str,
+    dag_span: Any,
+) -> None:
+    """Phase 4+5: DAG 执行后写入 CapabilityGraph + PlanMemory (默认关闭)."""
+    try:
+        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+        from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+    except Exception:
+        return
+
+    cap_graph = get_capability_graph()
+    if cap_graph is not None and dag_results:
+        try:
+            failed_nodes = dag_results.get("__failed__", [])
+            failed_set = set(failed_nodes) if isinstance(failed_nodes, list) else set()
+            for node in dag_plan.nodes:
+                nid = node.node_id
+                success = nid in dag_results and nid not in failed_set
+                latency = float(dag_span.attributes.get("node_" + nid + "_latency_ms", 0) or 0)
+                cap_graph.record_execution(
+                    slug=node.agent_slug,
+                    instance_id=getattr(node, "config_instance_id", None),
+                    success=success,
+                    latency_ms=latency,
+                )
+        except Exception as _cg_exc:
+            logger.debug(f"[capability_graph] record failed: {_cg_exc}")
+
+    plan_mem = get_plan_memory()
+    if plan_mem is not None:
+        try:
+            user_query = plan_data.get("user_query", "") or getattr(run, "input_payload", {}).get("message", "")
+            if user_query:
+                completed = sum(1 for n in dag_plan.nodes if n.node_id in dag_results) if dag_results else 0
+                success_rate = completed / len(dag_plan.nodes) if dag_plan.nodes else 0.0
+                latency = float(dag_span.attributes.get("total_latency_ms", 0) or 0)
+                await plan_mem.store(
+                    query=user_query[:2000],
+                    dag_plan=dag_plan,
+                    success=success_rate >= 0.5,
+                    latency_ms=latency,
+                )
+        except Exception as _pm_exc:
+            logger.debug(f"[plan_memory] store failed: {_pm_exc}")

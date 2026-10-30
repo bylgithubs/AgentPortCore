@@ -99,6 +99,9 @@ class RouteDecisionResponse(BaseModel):
     complexity_level: str
     sub_agents: list[str] | None = None
     need_verify: bool = False
+    complexity_confidence: float = 0.5
+    complexity_source: str = "heuristic"
+    instance_candidates: dict | None = None
 
 
 class FederatedExecuteRequest(BaseModel):

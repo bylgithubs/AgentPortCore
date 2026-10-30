@@ -143,6 +143,9 @@ class _FakeMetaRouter:
             need_verify=False,
             confidence=0.9,
             strategy="intent",
+            complexity_confidence=0.85,
+            complexity_source="heuristic",
+            instance_candidates=None,
         )
 
 

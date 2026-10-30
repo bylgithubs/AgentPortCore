@@ -1,10 +1,29 @@
 from __future__ import annotations
 
+import json as _json
 from dataclasses import dataclass
 from typing import Any
 
 from agentportcore.engine.config.settings import get_settings
 from loguru import logger
+
+HEURISTIC_HIGH_THRESHOLD = 0.82
+HEURISTIC_LOW_THRESHOLD = 0.55
+
+COMPLEXITY_PROMPT_TEMPLATE = """You are a task complexity classifier.
+Classify the user's intent into exactly one level:
+
+L1: Single-step query that can be answered directly by one agent without planning
+L2: Sequential multi-step that benefits from a brief planning → execution flow
+L3: Clear planner → executor pattern with >1 specialized agent
+L4: Full orchestration with parallel branches, verification, and synthesis
+
+Respond ONLY with valid JSON:
+{{"level": "L1|L2|L3|L4", "reason": "<5 words>", "confidence": 0.0-1.0}}
+
+User query:
+{query}
+"""
 
 
 @dataclass
@@ -16,6 +35,9 @@ class RouteDecision:
     need_verify: bool = False
     confidence: float = 0.5
     strategy: str = "heuristic"
+    complexity_confidence: float = 0.5
+    complexity_source: str = "heuristic"
+    instance_candidates: dict[str, Any] | None = None
 
 
 class MetaAgentRouterV2:
@@ -26,13 +48,29 @@ class MetaAgentRouterV2:
     - embedding: 纯向量相似度匹配
     - hybrid: 混合权重融合（default）
 
-    复杂度估算从纯关键词 → 特征向量（len + 关键词密度 + 语义密度）。
+    复杂度估算从纯关键词 → 启发式+LLM双轨分层判定器。
     """
 
     def __init__(self) -> None:
         self._agent_index: dict[str, dict[str, Any]] = {}
         self._agent_embeddings: dict[str, list[float]] = {}
         self._initialized = False
+
+        self._complexity_keywords_l4 = [
+            "架构", "系统设计", "分布式", "微服务", "多agent", "多智能体",
+            "编排", "orchestration", "全流程", "pipeline", "架构设计",
+            "并行", "完整项目", "完整方案", "规划+", "全链路",
+        ]
+        self._complexity_keywords_l3 = [
+            "分析", "调研", "方案", "框架", "优化", "重构",
+            "review", "评估", "对比分析", "方案设计", "项目",
+            "规划", "先规划", "先分析", "再实现", "再并行",
+            "综合", "步骤",
+        ]
+        self._complexity_keywords_l2 = [
+            "写", "生成", "总结", "翻译", "对比", "推荐",
+            "帮我做", "整理", "列出", "先查", "然后",
+        ]
 
     async def initialize(self, agents: list[dict[str, Any]]) -> None:
         for agent in agents:
@@ -75,7 +113,7 @@ class MetaAgentRouterV2:
         strategy = settings.router_strategy
 
         query_lower = user_query.lower().strip()
-        complexity = self._estimate_complexity_v2(user_query)
+        complexity, complexity_conf, complexity_src = await self._fused_complexity_judge(user_query)
 
         if strategy == "embedding" and self._agent_embeddings:
             candidates = await self._rank_by_embedding(user_query, available_agents or list(self._agent_index.values()))
@@ -86,12 +124,18 @@ class MetaAgentRouterV2:
         else:
             candidates = self._rank_by_keyword(query_lower, available_agents or list(self._agent_index.values()))
 
+        common_kwargs = dict(
+            complexity_confidence=complexity_conf,
+            complexity_source=complexity_src,
+        )
+
         if not candidates:
             return RouteDecision(
                 primary_agent="ChatbotAgent",
                 plan="direct",
                 complexity_level=complexity,
                 strategy="heuristic",
+                **common_kwargs,
             )
 
         if complexity in ("L3", "L4"):
@@ -110,6 +154,7 @@ class MetaAgentRouterV2:
                 plan="direct",
                 complexity_level=complexity,
                 strategy=strategy,
+                **common_kwargs,
             )
 
         primary = primary_candidates[0]
@@ -123,6 +168,7 @@ class MetaAgentRouterV2:
                 complexity_level=complexity,
                 confidence=confidence,
                 strategy=strategy,
+                **common_kwargs,
             )
         elif complexity == "L2":
             sub_pool = sub_candidates if sub_candidates else candidates[1:]
@@ -134,6 +180,7 @@ class MetaAgentRouterV2:
                 sub_agents=[sub] if sub else None,
                 confidence=confidence,
                 strategy=strategy,
+                **common_kwargs,
             )
         elif complexity == "L3":
             return RouteDecision(
@@ -142,6 +189,7 @@ class MetaAgentRouterV2:
                 complexity_level=complexity,
                 confidence=confidence,
                 strategy=strategy,
+                **common_kwargs,
             )
         else:
             sub_pool = sub_candidates if sub_candidates else candidates[1:]
@@ -158,6 +206,7 @@ class MetaAgentRouterV2:
                 need_verify=True,
                 confidence=confidence,
                 strategy=strategy,
+                **common_kwargs,
             )
 
     @staticmethod
@@ -207,74 +256,119 @@ class MetaAgentRouterV2:
 
         return candidates
 
-    def _estimate_complexity_v2(self, query: str) -> str:
-        keywords_l4 = [
-            "架构",
-            "系统设计",
-            "分布式",
-            "微服务",
-            "多agent",
-            "多智能体",
-            "编排",
-            "orchestration",
-            "全流程",
-            "pipeline",
-            "架构设计",
-            "并行",
-            "完整项目",
-            "完整方案",
-            "规划+",
-            "全链路",
-        ]
-        keywords_l3 = [
-            "分析",
-            "调研",
-            "方案",
-            "框架",
-            "优化",
-            "重构",
-            "review",
-            "评估",
-            "对比分析",
-            "方案设计",
-            "项目",
-            "规划",
-            "先规划",
-            "先分析",
-            "再实现",
-            "再并行",
-            "综合",
-            "步骤",
-        ]
-        keywords_l2 = [
-            "写",
-            "生成",
-            "总结",
-            "翻译",
-            "对比",
-            "推荐",
-            "帮我做",
-            "整理",
-            "列出",
-            "先查",
-            "然后",
-        ]
+    async def _estimate_complexity_v2(self, query: str) -> tuple[str, float]:
+        """启发式复杂度判定 → (level, confidence).
 
+        多特征: 关键词密度 + 长度信号 + embedding 语义扩散度
+        """
         query_lower = query.lower()
-        l4_score = sum(1 for k in keywords_l4 if k in query_lower)
-        l3_score = sum(1 for k in keywords_l3 if k in query_lower)
-        l2_score = sum(1 for k in keywords_l2 if k in query_lower)
-
+        l4_score = sum(1 for k in self._complexity_keywords_l4 if k in query_lower)
+        l3_score = sum(1 for k in self._complexity_keywords_l3 if k in query_lower)
+        l2_score = sum(1 for k in self._complexity_keywords_l2 if k in query_lower)
         length = len(query)
-        feature_density = (l4_score + l3_score * 0.7 + l2_score * 0.3) / max(length / 50, 1)
 
-        if length > 300 or l4_score >= 2 or (l4_score >= 1 and feature_density > 0.5):
-            return "L4"
-        elif length > 150 or l3_score >= 2 or (l3_score >= 1 and l4_score >= 1):
-            return "L3"
-        elif l2_score >= 1 or length > 80:
-            return "L2"
-        return "L1"
+        embedding_spread = await self._compute_embedding_spread(query)
+
+        weighted_raw = (
+            l4_score * 3.0 + l3_score * 1.5 + l2_score * 0.5
+        ) / max(length / 50, 1)
+        length_signal = min(length / 300, 1.0)
+        combined_score = weighted_raw * 0.6 + length_signal * 0.2 + embedding_spread * 0.2
+
+        if combined_score >= 2.5 or (l4_score >= 2 and embedding_spread >= 0.4):
+            level = "L4"
+            confidence = self._level_confidence(combined_score, threshold=2.5, ceiling=4.0)
+        elif combined_score >= 1.2 or l3_score >= 2:
+            level = "L3"
+            confidence = self._level_confidence(combined_score, threshold=1.2, ceiling=2.5)
+        elif combined_score >= 0.5 or l2_score >= 1:
+            level = "L2"
+            confidence = self._level_confidence(combined_score, threshold=0.5, ceiling=1.2)
+        else:
+            level = "L1"
+            confidence = self._level_confidence(combined_score, threshold=0.0, ceiling=0.5)
+
+        return level, confidence
+
+    @staticmethod
+    def _level_confidence(score: float, threshold: float, ceiling: float) -> float:
+        span = ceiling - threshold
+        if span <= 0:
+            return 0.95
+        normalized = (score - threshold) / span
+        return round(min(0.5 + normalized * 0.45, 0.95), 4)
+
+    async def _compute_embedding_spread(self, query: str) -> float:
+        """query 与所有已注册 agent embedding 的余弦分布标准差 × 2。
+
+        分布越分散 → 可能涉及多领域 → 复杂度越高。
+        """
+        if not self._agent_embeddings:
+            return 0.3
+        try:
+            from agentportcore.engine.application.deps import embeddings
+
+            query_emb = (await embeddings.embed([query]))[0]
+            sims = []
+            for agent_emb in self._agent_embeddings.values():
+                if len(agent_emb) == len(query_emb):
+                    sim = self._cosine_similarity(query_emb, agent_emb)
+                    sims.append(sim)
+            if not sims:
+                return 0.3
+            mean = sum(sims) / len(sims)
+            variance = sum((s - mean) ** 2 for s in sims) / len(sims)
+            spread = min(variance**0.5 * 2.0, 1.0)
+            return round(spread, 4)
+        except Exception:
+            return 0.3
+
+    async def _llm_complexity_judge(self, query: str) -> tuple[str, float]:
+        """轻量 LLM call 获取 (level, confidence). Token ≈ 200."""
+        from agentportcore.engine.application.deps import llm_gateway
+
+        prompt = COMPLEXITY_PROMPT_TEMPLATE.format(query=query[:800])
+        try:
+            text = await llm_gateway.invoke_text(prompt, temperature=0.1)
+            json_str = text.strip().strip("```json").strip("```").strip()
+            parsed = _json.loads(json_str)
+            level = parsed.get("level", "L1")
+            conf = float(parsed.get("confidence", 0.6))
+            reason = parsed.get("reason", "")
+            logger.debug(f"[complexity] llm judge: {level} (conf={conf}, reason={reason})")
+            return level, conf
+        except Exception as exc:
+            logger.warning(f"[complexity] llm judge failed: {exc}, falling back to heuristic")
+            return "L1", 0.5
+
+    async def _fused_complexity_judge(self, query: str) -> tuple[str, float, str]:
+        """融合启发式 + 可选 LLM 判定。
+
+        返回 (level, confidence, source), source ∈ {"heuristic", "hybrid"}.
+        触发 LLM 条件: enable_llm_complexity=True AND (h_conf < HIGH_THRESHOLD OR h_level ∈ L3/L4).
+        """
+        settings = get_settings()
+        h_level, h_conf = await self._estimate_complexity_v2(query)
+
+        if not settings.enable_llm_complexity:
+            return h_level, round(h_conf, 4), "heuristic"
+
+        if h_conf >= HEURISTIC_HIGH_THRESHOLD:
+            return h_level, h_conf, "heuristic"
+
+        if h_conf < HEURISTIC_LOW_THRESHOLD or h_level in ("L3", "L4"):
+            llm_level, llm_conf = await self._llm_complexity_judge(query)
+            fused_conf = round(h_conf * 0.4 + llm_conf * 0.6, 4)
+            if h_level == llm_level:
+                fused_conf = round(min(fused_conf + 0.15, 0.98), 4)
+                return llm_level, fused_conf, "hybrid"
+            logger.debug(
+                f"[complexity] level disagreement: heuristic={h_level}, llm={llm_level}, "
+                f"conf={h_conf}/{llm_conf} → using llm"
+            )
+            return llm_level, fused_conf, "hybrid"
+
+        return h_level, round(h_conf, 4), "heuristic"
 
     async def _rank_by_embedding(self, query: str, agents: list[dict[str, Any]]) -> list[dict[str, Any]]:
 

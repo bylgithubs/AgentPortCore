@@ -5019,6 +5019,12 @@ export interface components {
              * @default false
              */
             need_verify: boolean;
+            /** Complexity Confidence (Phase 1) */
+            complexity_confidence?: number | null;
+            /** Complexity Source (heuristic|llm|fused) (Phase 1) */
+            complexity_source?: string | null;
+            /** Instance candidates per agent slug (Phase 2 Layer B) */
+            instance_candidates?: { [key: string]: unknown } | null;
         };
         /** RouteIntentRequest */
         RouteIntentRequest: {

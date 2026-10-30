@@ -7,6 +7,52 @@ from enum import StrEnum
 from typing import Any
 
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan, DagSession
+from loguru import logger
+
+
+_LLM_STRATEGY_PROMPT = """You are a DAG replanner. A node failed.
+
+node_id: {node_id}
+agent_slug: {agent_slug}
+description: {desc}
+failure_reason: {reason}
+attempt: {attempt}
+complexity_level: {complexity}
+
+Choose ONE strategy (reply ONLY the letter S1/S2/S3/S4):
+  S1 = Retry same agent (transient error like timeout)
+  S2 = Switch to a different agent (capability mismatch)
+  S3 = Skip this node (optional, non-critical)
+  S4 = Rewrite surrounding subgraph (structural/topology failure)
+
+Decision:"""
+
+_REWRITE_PROMPT = """You are a DAG subgraph replanner.
+A node FAILED in this DAG and needs replacement.
+
+Original DAG (node_id → agent_slug, desc, deps):
+{nodes_raw}
+
+Failed node: id={failed_id}, agent={failed_agent}, desc="{failed_desc}"
+Failure reason: {reason}
+Complexity: {complexity}
+Round: {round}
+
+Available agents: {agents_raw}
+
+Respond ONLY with valid JSON:
+{{
+  "new_nodes": [
+    {{"node_id": "...", "agent_slug": "...", "description": "...", "depends_on": ["..."]}},
+    ...
+  ]
+}}
+
+Rules:
+- Replace the failed node with 1-3 new nodes
+- Keep ids of all pre-existing nodes unchanged
+- Must produce valid topological ordering
+- Keep it lightweight (total new nodes ≤ 3)"""
 
 
 class ReplanningStrategy(StrEnum):
@@ -64,6 +110,7 @@ class Replanner:
     ) -> ReplanningStrategy:
         node = dag_session.dag_plan.node_map.get(failed_node_id)
         reason_lower = (reason or "").lower()
+        complexity_level = getattr(dag_session.dag_plan, "complexity_level", "L2") or "L2"
 
         current_attempt = self._attempts.get(dag_session.dag_thread_id, 0)
         node_is_optional = False
@@ -92,11 +139,59 @@ class Replanner:
             strategy = ReplanningStrategy.S3_SKIP_NODE if node_is_optional else ReplanningStrategy.S2_SWITCH_AGENT
 
         self._logger.info(
-            "Replanner: select_strategy=%s session=%s failed=%s reason=%s attempt=%d",
+            "Replanner heuristic: select_strategy=%s session=%s failed=%s reason=%s attempt=%d",
             strategy.value, dag_session.dag_thread_id, failed_node_id, reason[:80], current_attempt + 1,
         )
         self._last_strategy[dag_session.dag_thread_id] = strategy
         return strategy
+
+    async def llm_select_strategy(
+        self,
+        dag_session: DagSession,
+        failed_node_id: str,
+        reason: str,
+        heuristic_fallback: ReplanningStrategy | None = None,
+    ) -> ReplanningStrategy:
+        """Phase 3 LLM 辅助策略选择 — 双轨融合，LLM 胜出则覆盖启发式."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            settings = get_settings()
+            if not settings.enable_llm_replan:
+                return heuristic_fallback or self.select_strategy(dag_session, failed_node_id, reason)
+
+            from agentportcore.engine.application.deps import llm_gateway
+        except Exception:
+            return heuristic_fallback or self.select_strategy(dag_session, failed_node_id, reason)
+
+        node = dag_session.dag_plan.node_map.get(failed_node_id)
+        complexity = getattr(dag_session.dag_plan, "complexity_level", "L2") or "L2"
+        attempt = self._attempts.get(dag_session.dag_thread_id, 0)
+
+        prompt = _LLM_STRATEGY_PROMPT.format(
+            node_id=failed_node_id,
+            agent_slug=node.agent_slug if node else "?",
+            desc=(node.description if node else "?")[:100],
+            reason=(reason or "?")[:200],
+            attempt=attempt + 1,
+            complexity=complexity,
+        )
+        try:
+            text = await llm_gateway.invoke_text(prompt, temperature=0.1)
+            letter = text.strip().upper().lstrip("S").split()[0][:1] if text.strip() else ""
+            mapping = {
+                "1": ReplanningStrategy.S1_RETRY_SAME,
+                "2": ReplanningStrategy.S2_SWITCH_AGENT,
+                "3": ReplanningStrategy.S3_SKIP_NODE,
+                "4": ReplanningStrategy.S4_REWRITE_SUBGRAPH,
+            }
+            llm_strategy = mapping.get(letter)
+            if llm_strategy and heuristic_fallback is None:
+                self._logger.info("Replanner LLM: picked %s (override heuristic)", llm_strategy.value)
+                return llm_strategy
+            return heuristic_fallback or self.select_strategy(dag_session, failed_node_id, reason)
+        except Exception as exc:
+            logger.warning(f"Replanner LLM strategy select failed: {exc}, using heuristic")
+            return heuristic_fallback or self.select_strategy(dag_session, failed_node_id, reason)
 
     # ── 统一入口 ────────────────────────────────────────────────────
 
@@ -192,8 +287,18 @@ class Replanner:
         if node is None:
             return None
 
+        available = None
+        if self._available_agents_provider:
+            try:
+                available = [
+                    a if isinstance(a, str)
+                    else (a.get("slug") if isinstance(a, dict) else str(a))
+                    for a in self._available_agents_provider()
+                ]
+            except Exception:
+                pass
         new_slug: str | None = None
-        fallback_candidates = self._get_fallback_candidates(dag_session, failed_node_id)
+        fallback_candidates = self._get_fallback_candidates(dag_session, failed_node_id, available_candidates=available)
 
         if self._semantic_port is not None and self._available_agents_provider is not None:
             try:
@@ -256,10 +361,24 @@ class Replanner:
         self,
         dag_session: DagSession,
         failed_node_id: str,
+        available_candidates: list[str] | None = None,
     ) -> list[str]:
         existing_slugs = {n.agent_slug for n in dag_session.dag_plan.nodes}
-        fallback_pool = ["researcher_agent", "analyst_agent", "writer_agent", "coder_agent", "reviewer_agent", "primary"]
-        return [s for s in fallback_pool if s not in existing_slugs]
+        if available_candidates:
+            return [s for s in available_candidates if s not in existing_slugs]
+        if self._available_agents_provider is not None:
+            try:
+                agents = self._available_agents_provider()
+                all_slugs = [
+                    a if isinstance(a, str)
+                    else (a.get("slug") if isinstance(a, dict) else str(a))
+                    for a in agents
+                ]
+                return [s for s in all_slugs if s and s not in existing_slugs]
+            except Exception:
+                pass
+        generic_pool = ["researcher_agent", "analyst_agent", "writer_agent", "coder_agent", "reviewer_agent"]
+        return [s for s in generic_pool if s not in existing_slugs]
 
     # ── S3: Skip Node + Verify ──────────────────────────────────────
 
@@ -337,7 +456,15 @@ class Replanner:
         new_subgraph_nodes: list[DagNode] = []
         intent_summary = f"Rewrite after failure: {failed_node.description or failed_node_id}"
 
-        llm_describe = await self._call_llm_for_rewrite(failed_node, dag_session)
+        instance_cand = None
+        if self._available_agents_provider:
+            try:
+                prov = self._available_agents_provider()
+                if isinstance(prov, dict):
+                    instance_cand = prov
+            except Exception:
+                pass
+        llm_describe = await self._call_llm_for_rewrite(failed_node, dag_session, instance_candidates=instance_cand)
         llm_input: dict | None = None
         if llm_describe:
             try:
@@ -412,12 +539,54 @@ class Replanner:
         self,
         failed_node: DagNode,
         dag_session: DagSession,
+        instance_candidates: dict | None = None,
     ) -> str | None:
-        '''调用真实 LLM 根据失败节点 generate 新 DagPlan describe.
+        """Phase 3: 通用 LLM rewrite — 优先用 llm_gateway, fallback planner_agent."""
+        try:
+            from agentportcore.engine.application.deps import llm_gateway
+        except Exception:
+            llm_gateway = None
 
-        通过 agent_registry.get("planner_agent") 获取 LLM planner,
-        如果 agent_registry 不可用则返回 None, S4 自动 fallback 到 dag_plan_builder.
-        '''
+        if llm_gateway is not None:
+            complexity = getattr(dag_session.dag_plan, "complexity_level", "L2") or "L2"
+            failed_descendants = self._collect_descendants(
+                dag_session.dag_plan.nodes, failed_node.node_id
+            )
+            surviving = [n for n in dag_session.dag_plan.nodes if n.node_id not in failed_descendants]
+            surviving_ids = {n.node_id for n in surviving}
+
+            nodes_raw = "\n".join(
+                f"  {n.node_id}: {n.agent_slug}, '{(n.description or '')[:60]}', deps={[d for d in n.depends_on if d in surviving_ids]}"
+                for n in surviving
+            ) or "  (no surviving nodes)"
+
+            if instance_candidates:
+                agents_raw = "\n".join(f"  {s}" for s in instance_candidates.keys())
+            elif self._available_agents_provider:
+                try:
+                    agents = self._available_agents_provider()
+                    agents_raw = "\n".join(f"  {a}" for a in agents)
+                except Exception:
+                    agents_raw = "  (unknown)"
+            else:
+                agents_raw = "  (unknown)"
+
+            prompt = _REWRITE_PROMPT.format(
+                nodes_raw=nodes_raw,
+                failed_id=failed_node.node_id,
+                failed_agent=failed_node.agent_slug,
+                failed_desc=(failed_node.description or "")[:100],
+                reason=(dag_session.last_error or "unknown")[:200],
+                complexity=complexity,
+                round=dag_session.replan_round,
+                agents_raw=agents_raw,
+            )
+            try:
+                text = await llm_gateway.invoke_text(prompt, temperature=0.2)
+                return text.strip()
+            except Exception as exc:
+                logger.warning(f"Replanner S4 llm_gateway call failed: {exc}, trying planner_agent")
+
         try:
             from agentportcore.engine.infrastructure.container import agent_registry
             planner = agent_registry.get("planner_agent") or agent_registry.get("replan_agent")
@@ -443,8 +612,9 @@ class Replanner:
             if result:
                 return result.strip()
         except Exception as exc:
-            self._logger.warning("Replanner S4 LLM call failed: %s", exc)
+            logger.warning(f"Replanner S4 planner_agent call failed: {exc}")
         return None
+
 
     @staticmethod
     def _collect_descendants(nodes: list[DagNode], root_id: str) -> set[str]:

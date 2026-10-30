@@ -756,3 +756,100 @@ async def dag_execution_timeline(dag_thread_id: str) -> dict[str, Any]:
         "waves": snap.get("wave_timeline", []),
         "captured_at": snap.get("captured_at"),
     }
+
+
+@router.get("/capability-graph")
+async def get_capability_graph_snapshot() -> dict[str, Any]:
+    """Phase 4: 查看运行时 Agent 能力图谱快照.
+
+    当 enable_runtime_registry=False 时返回 {"enabled": false}.
+    """
+    try:
+        from agentportcore.engine.domain.dynamic.services.capability_graph import get_capability_graph
+        from agentportcore.engine.config.settings import get_settings
+        settings = get_settings()
+        cg = get_capability_graph()
+        if cg is None:
+            return {
+                "enabled": False,
+                "message": "enable_runtime_registry=False (默认关闭)",
+                "settings": {
+                    "enable_runtime_registry": settings.enable_runtime_registry,
+                },
+            }
+        dump = cg.dump()
+        ranked = cg.rank_candidates(list(dump.keys()), exclude_failed=False)
+        return {
+            "enabled": True,
+            "entries": dump,
+            "ranked_candidates": [{"slug": s, "score": round(sc, 3)} for s, sc in ranked],
+            "entry_count": len(dump),
+        }
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+
+
+@router.get("/plan-memory/stats")
+async def get_plan_memory_stats() -> dict[str, Any]:
+    """Phase 5: 查看 Plan 历史记忆统计.
+
+    当 enable_plan_memory=False 时返回 {"enabled": false}.
+    """
+    try:
+        from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+        from agentportcore.engine.config.settings import get_settings
+        settings = get_settings()
+        pm = get_plan_memory()
+        if pm is None:
+            return {
+                "enabled": False,
+                "message": "enable_plan_memory=False (默认关闭)",
+                "settings": {
+                    "enable_plan_memory": settings.enable_plan_memory,
+                },
+            }
+        return {"enabled": True, "stats": pm.stats()}
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+
+
+@router.get("/plan-memory/search")
+async def search_plan_memory(
+    q: str,
+    top_k: int = 3,
+    min_similarity: float = 0.3,
+    require_success: bool = True,
+) -> dict[str, Any]:
+    """Phase 5: 语义检索相似 Plan 历史."""
+    try:
+        from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+        pm = get_plan_memory()
+        if pm is None:
+            return {"enabled": False, "message": "enable_plan_memory=False"}
+        entries = await pm.find_similar(
+            q, top_k=top_k, min_similarity=min_similarity, require_success=require_success,
+        )
+        return {
+            "enabled": True,
+            "query": q,
+            "top_k": top_k,
+            "results": [
+                {
+                    "plan_id": e.plan_id,
+                    "user_query": e.user_query[:200],
+                    "complexity_level": e.complexity_level,
+                    "plan_type": e.plan_type,
+                    "primary_agent": e.primary_agent,
+                    "sub_agents": e.sub_agents,
+                    "success": e.success,
+                    "node_count": e.node_count,
+                    "wave_count": e.wave_count,
+                    "created_at": e.created_at,
+                }
+                for e in entries
+            ],
+            "result_count": len(entries),
+        }
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+

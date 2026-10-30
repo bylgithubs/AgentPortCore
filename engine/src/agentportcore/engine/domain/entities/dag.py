@@ -20,6 +20,8 @@ class DagNode:
 
     config_instance_id: str | None = None
 
+    assigned_by: str | None = None
+
     execution_mode: ExecutionMode = ExecutionMode.COLLABORATIVE
     execution_mode_config: ExecutionModeConfig | None = None
 

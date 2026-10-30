@@ -5,8 +5,10 @@ from typing import Any
 
 from agentportcore.engine.agents.registry import agent_registry
 from agentportcore.engine.agents.router import router as meta_router
+from agentportcore.engine.agents.instance_selector import select_best_instances_for_agents
 from agentportcore.engine.application.deps import db_manager, event_bus, metrics, scheduler
 from agentportcore.engine.application.use_cases import run_service
+from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.server.routers._shared import _err, make_sse_response, sse_stream
 from agentportcore.engine.server.schemas import (
     AgentInfoResponse,
@@ -99,13 +101,23 @@ async def agent_registry_stats():
 async def route_intent(req: RouteIntentRequest, request: Request) -> RouteDecisionResponse:
     agents = req.agents or agent_registry.get_all()
     decision = await meta_router.route(req.query, agents)
-    metrics.incr("route_calls", labels={"strategy": decision.strategy, "complexity": decision.complexity_level})
+    metrics.incr(
+        "route_calls",
+        labels={
+            "strategy": decision.strategy,
+            "complexity": decision.complexity_level,
+            "complexity_source": decision.complexity_source,
+        },
+    )
     return RouteDecisionResponse(
         primary_agent=decision.primary_agent,
         plan=decision.plan,
         complexity_level=decision.complexity_level,
         sub_agents=decision.sub_agents,
         need_verify=decision.need_verify,
+        complexity_confidence=decision.complexity_confidence,
+        complexity_source=decision.complexity_source,
+        instance_candidates=decision.instance_candidates,
     )
 
 
@@ -320,6 +332,26 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
     elif req.instance_id is not None:
         via = "instance"
 
+    settings = get_settings()
+
+    if decision is not None and settings.enable_instance_selector:
+        try:
+            slugs = [decision.primary_agent] + (decision.sub_agents or [])
+            slugs = list(dict.fromkeys(s for s in slugs if s))
+            if slugs:
+                instance_candidates_map = await select_best_instances_for_agents(
+                    slugs,
+                    uid=req.uid or "default-user",
+                )
+                decision.instance_candidates = {
+                    k: v.to_dict() for k, v in instance_candidates_map.items()
+                }
+                logger.debug(
+                    f"[create_run] Layer B instance_candidates: {list(instance_candidates_map.keys())}"
+                )
+        except Exception as exc:
+            logger.warning(f"[create_run] Layer B failed, continuing without: {exc}")
+
     merged_plan_type = req.plan_type
     merged_plan_data = dict(req.plan_data) if req.plan_data else {}
 
@@ -331,10 +363,15 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             "need_verify": decision.need_verify,
             "confidence": decision.confidence,
             "strategy": decision.strategy,
+            "complexity_confidence": decision.complexity_confidence,
+            "complexity_source": decision.complexity_source,
+            "instance_candidates": decision.instance_candidates,
+            "user_query": text_for_router[:2000],
         }
         logger.info(
             f"[create_run] meta_router decision injected: "
             f"plan={merged_plan_type}, complexity={decision.complexity_level}, "
+            f"source={decision.complexity_source}, conf={decision.complexity_confidence}, "
             f"sub_agents={decision.sub_agents}, need_verify={decision.need_verify}"
         )
 

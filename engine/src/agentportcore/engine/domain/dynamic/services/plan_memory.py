@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class PlanMemoryEntry:
+    plan_id: str
+    user_query: str
+    query_embedding: list[float]
+    dag_plan_json: str
+    complexity_level: str
+    plan_type: str
+    primary_agent: str
+    sub_agents: list[str] = field(default_factory=list)
+    success: bool = True
+    total_latency_ms: float = 0.0
+    wave_count: int = 0
+    node_count: int = 0
+    created_at: float = field(default_factory=time.time)
+
+
+class PlanMemory:
+    """Phase 5: Plan 历史记忆 — in-memory 向量检索 + 时间衰减."""
+
+    def __init__(self, max_entries: int = 500) -> None:
+        self._entries: list[PlanMemoryEntry] = []
+        self._max = max_entries
+
+    async def store(
+        self,
+        query: str,
+        dag_plan: Any,
+        *,
+        success: bool = True,
+        latency_ms: float = 0.0,
+    ) -> None:
+        query_emb = await self._embed(query)
+
+        try:
+            plan_json = dag_plan.to_json() if hasattr(dag_plan, "to_json") else json.dumps(
+                {"plan_type": getattr(dag_plan, "plan_type", ""), "nodes": [{"node_id": n.node_id, "agent_slug": n.agent_slug} for n in getattr(dag_plan, "nodes", [])]},
+                default=str,
+            )
+        except Exception:
+            plan_json = "{}"
+
+        primary = getattr(dag_plan, "primary_agent", None) or (
+            dag_plan.nodes[0].agent_slug if getattr(dag_plan, "nodes", None) else ""
+        )
+        entry = PlanMemoryEntry(
+            plan_id=uuid.uuid4().hex[:16],
+            user_query=query,
+            query_embedding=query_emb,
+            dag_plan_json=plan_json,
+            complexity_level=getattr(dag_plan, "complexity_level", "L2") or "L2",
+            plan_type=getattr(dag_plan, "plan_type", "") or "",
+            primary_agent=primary,
+            sub_agents=list({n.agent_slug for n in getattr(dag_plan, "nodes", []) if n.agent_slug != primary})[:5],
+            success=success,
+            total_latency_ms=latency_ms,
+            wave_count=len(getattr(dag_plan, "waves", [])),
+            node_count=len(getattr(dag_plan, "nodes", [])),
+        )
+        self._entries.append(entry)
+        if len(self._entries) > self._max:
+            self._entries = self._entries[-self._max:]
+
+    async def find_similar(
+        self,
+        query: str,
+        *,
+        top_k: int = 3,
+        min_similarity: float = 0.3,
+        require_success: bool = True,
+    ) -> list[PlanMemoryEntry]:
+        if not self._entries:
+            return []
+        query_emb = await self._embed(query)
+        now = time.time()
+        scored: list[tuple[float, PlanMemoryEntry]] = []
+        for e in self._entries:
+            if require_success and not e.success:
+                continue
+            sim = self._cosine_sim(query_emb, e.query_embedding)
+            age_hours = (now - e.created_at) / 3600
+            decay = max(0.3, 1.0 - age_hours / 720.0)
+            final_score = sim * decay
+            if final_score >= min_similarity:
+                scored.append((final_score, e))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [e for _, e in scored[:top_k]]
+
+    async def _embed(self, text: str) -> list[float]:
+        try:
+            from agentportcore.engine.application.deps import _embeddings
+            if _embeddings is not None:
+                result = await _embeddings.embed([text])
+                if result and len(result) > 0:
+                    return list(result[0])
+        except Exception:
+            pass
+        return self._hash_embedding(text)
+
+    @staticmethod
+    def _hash_embedding(text: str, dim: int = 64) -> list[float]:
+        import hashlib
+        h = hashlib.md5(text.encode()).digest()
+        vec: list[float] = []
+        for i in range(dim):
+            byte_val = h[i % len(h)]
+            vec.append((byte_val / 255.0 - 0.5) * 2.0)
+        norm = sum(x * x for x in vec) ** 0.5
+        if norm > 0:
+            vec = [x / norm for x in vec]
+        return vec
+
+    @staticmethod
+    def _cosine_sim(a: list[float], b: list[float]) -> float:
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        dot = sum(x * y for x, y in zip(a, b))
+        na = sum(x * x for x in a) ** 0.5
+        nb = sum(x * x for x in b) ** 0.5
+        return dot / (na * nb) if na * nb > 0 else 0.0
+
+    def stats(self) -> dict[str, Any]:
+        if not self._entries:
+            return {"total": 0}
+        successes = [e for e in self._entries if e.success]
+        return {
+            "total": len(self._entries),
+            "success_rate": round(len(successes) / len(self._entries), 3),
+            "avg_nodes": sum(e.node_count for e in self._entries) / len(self._entries),
+            "avg_waves": sum(e.wave_count for e in self._entries) / len(self._entries),
+            "avg_latency_ms": sum(e.total_latency_ms for e in self._entries) / len(self._entries),
+        }
+
+
+_plan_memory: PlanMemory | None = None
+
+
+def get_plan_memory() -> PlanMemory | None:
+    global _plan_memory
+    if _plan_memory is not None:
+        return _plan_memory
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        if not get_settings().enable_plan_memory:
+            return None
+        _plan_memory = PlanMemory()
+        return _plan_memory
+    except Exception:
+        return None
