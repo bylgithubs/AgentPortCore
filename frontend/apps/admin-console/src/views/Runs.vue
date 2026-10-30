@@ -1,9 +1,78 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { engineApi, portApi } from '@agentportcore/shared-lib'
 import { RunBadge, useAppI18n } from '@agentportcore/engine-ui-kit'
 import type { RunSummary, RunEventItem } from '@agentportcore/shared-lib'
+
+const EVENT_TYPE_LABEL: Record<string, string> = {
+  dag_plan: '📋 DAG规划',
+  dag_node_start: '▶️ 节点启动',
+  dag_node_completed: '✅ 节点完成',
+  dag_node_failed: '❌ 节点失败',
+  dag_replan_triggered: '🔄 重规划触发',
+  dag_plan_complete: '🏁 DAG完成',
+  run_started: '🚀 Run启动',
+  run_completed: '💯 Run完成',
+  run_failed: '💥 Run失败',
+  run_cancelled: '⛔ Run取消',
+}
+
+const REPLAN_STRATEGY_LABEL: Record<string, { label: string; color: string }> = {
+  s1_retry_same_agent: { label: 'S1 同Agent重试', color: '#409eff' },
+  s2_switch_agent: { label: 'S2 切换Agent', color: '#67c23a' },
+  s3_skip_node_verify: { label: 'S3 跳过节点', color: '#e6a23c' },
+  s4_rewrite_subgraph: { label: 'S4 重写子图', color: '#f56c6c' },
+  heuristic: { label: '启发式判定', color: '#909399' },
+  llm: { label: 'LLM判定', color: '#909399' },
+}
+
+function eventTypeLabel(ev: RunEventItem): string {
+  const raw = (ev.event_type || '').replace('dag_', '')
+  return EVENT_TYPE_LABEL[ev.event_type || ''] || raw || 'event'
+}
+
+function replanStrategyTag(payload: any): { label: string; color: string } | null {
+  if (!payload) return null
+  const s = payload.replan_strategy || payload.strategy || ''
+  if (!s) return null
+  return REPLAN_STRATEGY_LABEL[s] || { label: s, color: '#909399' }
+}
+
+function formatDagPlanSummary(payload: any): string {
+  if (!payload) return ''
+  const totalNodes = (payload.nodes || []).length
+  const totalWaves = payload.total_waves ?? payload.waves ?? '?'
+  const primaryAgent = payload.primary_agent ?? '?'
+  const complexity = payload.complexity_level ?? '?'
+  const planMemHit = payload.plan_memory_hit ? '⚡记忆命中' : ''
+  return `primary=${primaryAgent} complexity=${complexity} nodes=${totalNodes} waves=${totalWaves} ${planMemHit}`.trim()
+}
+
+function formatReplanSummary(payload: any): string {
+  if (!payload) return ''
+  const round = payload.replan_round ?? payload.replan_count ?? '?'
+  const failed = payload.failed_node ?? '?'
+  const strategy = payload.replan_strategy ?? payload.strategy ?? '?'
+  const newNodes = payload.new_plan?.nodes?.length ?? '?'
+  return `round=${round} failed=${failed} strategy=${strategy} new_nodes=${newNodes}`
+}
+
+function eventSummary(ev: RunEventItem): string {
+  const payload = typeof ev.payload === 'string' ? (() => { try { return JSON.parse(ev.payload) } catch { return null } })() : ev.payload
+  switch (ev.event_type) {
+    case 'dag_plan': return formatDagPlanSummary(payload)
+    case 'dag_replan_triggered': return formatReplanSummary(payload)
+    case 'dag_node_start':
+    case 'dag_node_completed':
+    case 'dag_node_failed':
+      return `${payload?.node_id ?? '?'} agent=${payload?.agent_slug ?? '?'}`
+    case 'dag_plan_complete':
+      return `total_nodes=${payload?.total_nodes ?? '?'} completed=${payload?.completed ?? '?'} failed=${payload?.failed ?? '?'}`
+    default:
+      return typeof payload === 'object' ? JSON.stringify(payload).slice(0, 120) : String(payload || '').slice(0, 120)
+  }
+}
 
 const threadId = ref('')
 const loading = ref(false)
@@ -13,6 +82,10 @@ const eventsLoading = ref(false)
 const showEventsDialog = ref(false)
 const { t } = useAppI18n()
 const inspectRunId = ref('')
+
+const dagPlanEvents = computed(() =>
+  eventsModal.value.filter((e: any) => e.event_type === 'dag_plan')
+)
 
 async function loadRuns() {
   loading.value = true
@@ -83,6 +156,36 @@ async function handleRollback(runId: string) {
   }
 }
 
+const feedbackRunId = ref('')
+const feedbackScore = ref(0.8)
+const feedbackComment = ref('')
+const showFeedbackDialog = ref(false)
+const feedbackLoading = ref(false)
+
+async function handleFeedback(run: RunSummary) {
+  feedbackRunId.value = run.id
+  feedbackScore.value = 0.8
+  feedbackComment.value = ''
+  showFeedbackDialog.value = true
+}
+
+async function submitFeedback() {
+  feedbackLoading.value = true
+  try {
+    await portApi.applyPlanFeedback({
+      plan_id: feedbackRunId.value,
+      score: feedbackScore.value,
+      comment: feedbackComment.value || undefined,
+    })
+    ElMessage.success('✅ Feedback 已提交，将影响后续相似 Plan 的推荐排序')
+    showFeedbackDialog.value = false
+  } catch (e: any) {
+    ElMessage.error(e?.message || 'Feedback 提交失败（PlanMemory 可能未启用）')
+  } finally {
+    feedbackLoading.value = false
+  }
+}
+
 onMounted(() => {
   const params = new URLSearchParams(window.location.search)
   threadId.value = params.get('thread') || ''
@@ -112,13 +215,18 @@ onMounted(() => {
           <template #default="{ row }">{{ row.attempt_count ?? 0 }}</template>
         </el-table-column>
         <el-table-column prop="created_at" :label="$t('common.createTime')" width="220" />
-        <el-table-column :label="$t('common.operation')" width="160">
+        <el-table-column :label="$t('common.operation')" width="200">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
               {{ $t('common.event') }}
             </el-button>
             <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
             <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
+            <el-button
+              size="small" link type="success"
+              :disabled="row.status !== 'completed' && row.status !== 'failed'"
+              @click="handleFeedback(row)"
+            >👍Feedback</el-button>
             <el-button
               size="small" link type="danger"
               :disabled="['completed', 'failed', 'cancelled'].includes(row.status)"
@@ -130,13 +238,48 @@ onMounted(() => {
       <el-empty v-if="!loading && runs.length === 0" :description="$t('run.noRunRecords')" />
     </el-card>
 
-    <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="700px">
-      <el-table :data="eventsModal" v-loading="eventsLoading" style="width: 100%" max-height="400">
+    <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="960px">
+      <el-table :data="eventsModal" v-loading="eventsLoading" style="width: 100%" max-height="500" row-key="seq">
         <el-table-column prop="seq" label="Seq" width="60" />
-        <el-table-column prop="event_type" :label="$t('run.eventType')" width="140" />
-        <el-table-column label="Payload" show-overflow-tooltip>
+        <el-table-column :label="$t('run.eventType')" width="200">
           <template #default="{ row }">
-            <code class="payload">{{ JSON.stringify(row.payload) }}</code>
+            <div class="event-type-cell">
+              <span class="event-type-label">{{ eventTypeLabel(row) }}</span>
+              <el-tag
+                v-if="row.event_type === 'dag_replan_triggered' && replanStrategyTag(row.payload)"
+                :style="{ backgroundColor: replanStrategyTag(row.payload)!.color + '20', borderColor: replanStrategyTag(row.payload)!.color, color: replanStrategyTag(row.payload)!.color }"
+                effect="plain"
+                size="small"
+                class="replan-strategy-tag"
+              >
+                {{ replanStrategyTag(row.payload)!.label }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="详情" min-width="380">
+          <template #default="{ row }">
+            <div class="event-summary">{{ eventSummary(row) }}</div>
+            <div v-if="row.event_type === 'dag_plan' && row.payload?.nodes" class="dag-nodes-preview">
+              <el-table :data="row.payload.nodes" size="small" border style="margin-top: 6px; font-size: 12px">
+                <el-table-column prop="id" label="节点ID" width="160" show-overflow-tooltip />
+                <el-table-column prop="agent_slug" label="Agent" width="140" />
+                <el-table-column label="意图" min-width="200">
+                  <template #default="{ nodeRow }">
+                    <span class="node-task-desc">
+                      {{ nodeRow.task_description || nodeRow.label || nodeRow.id }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="wave" label="波次" width="50" align="center" />
+                <el-table-column label="来源" width="120">
+                  <template #default="{ nodeRow }">
+                    <el-tag v-if="nodeRow.assigned_by" size="small" type="success">{{ nodeRow.assigned_by }}</el-tag>
+                    <span v-if="nodeRow.config_instance_id" class="instance-id">·{{ String(nodeRow.config_instance_id).slice(0, 8) }}</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
           </template>
         </el-table-column>
         <el-table-column prop="created_at" :label="$t('run.time')" width="180" />
@@ -148,6 +291,37 @@ onMounted(() => {
         <pre v-if="traceModal && Object.keys(traceModal).length > 0" style="font-size: 12px; background: #f5f7fa; padding: 12px; border-radius: 4px; overflow: auto; max-height: 400px;">{{ JSON.stringify(traceModal, null, 2) }}</pre>
         <el-empty v-else :description="$t('run.noTraceData')" />
       </div>
+    </el-dialog>
+
+    <el-dialog v-model="showFeedbackDialog" title="👍 运行反馈" width="480px">
+      <div class="feedback-dialog-content">
+        <div class="feedback-hint">
+          <el-icon :size="16"><LightBulb /></el-icon>
+          <span>您的评分会写入 PlanMemory，影响后续相似查询的 Plan 推荐排序</span>
+        </div>
+        <el-form-item label="评分">
+          <el-slider
+            v-model="feedbackScore"
+            :min="0" :max="1" :step="0.1"
+            show-input show-input-stops
+            :marks="{ 0: '👎很差', 0.5: '🙂一般', 1: '👍很好' }"
+          />
+        </el-form-item>
+        <el-form-item label="备注（可选）">
+          <el-input
+            v-model="feedbackComment"
+            type="textarea"
+            :rows="3"
+            placeholder="描述这次运行的好坏体验，帮助系统学习..."
+            maxlength="500"
+            show-word-limit
+          />
+        </el-form-item>
+      </div>
+      <template #footer>
+        <el-button @click="showFeedbackDialog = false">取消</el-button>
+        <el-button type="primary" :loading="feedbackLoading" @click="submitFeedback">提交反馈</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
@@ -162,4 +336,48 @@ onMounted(() => {
 }
 .toolbar { display: flex; gap: 12px; align-items: center; }
 .payload { font-size: 11px; color: #909399; }
+.event-type-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.event-type-label { font-weight: 500; font-size: 13px; }
+.replan-strategy-tag { font-size: 11px; width: fit-content; }
+.event-summary {
+  font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.dag-nodes-preview {
+  max-height: 280px;
+  overflow: auto;
+}
+.node-task-desc {
+  font-size: 12px;
+  color: #303133;
+  line-height: 1.4;
+}
+.node-task-desc:not(.has-task) { color: #909399; font-style: italic; }
+.instance-id {
+  font-size: 11px;
+  color: #909399;
+  margin-left: 4px;
+}
+.feedback-dialog-content {
+  padding: 0 12px;
+}
+.feedback-hint {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: #f0f9eb;
+  border: 1px solid #e1f3d8;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  color: #67c23a;
+}
 </style>

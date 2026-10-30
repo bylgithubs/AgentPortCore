@@ -570,7 +570,10 @@ async def _try_llm_replan_fallback(
                     node_id=nn["node_id"],
                     agent_slug=nn["agent_slug"],
                     description=nn.get("description", ""),
+                    task_description=nn.get("task_description"),
                     depends_on=nn.get("depends_on", []),
+                    config_instance_id=nn.get("config_instance_id"),
+                    assigned_by=nn.get("assigned_by"),
                 )
             )
 

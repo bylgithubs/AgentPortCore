@@ -579,6 +579,7 @@ class Replanner:
         failed_node: DagNode,
         dag_session: DagSession,
         instance_candidates: dict | None = None,
+    available_agents: list[str] | None = None,
     ) -> str | None:
         """Phase 3: 通用 LLM rewrite — 优先用 llm_gateway, fallback planner_agent."""
         try:

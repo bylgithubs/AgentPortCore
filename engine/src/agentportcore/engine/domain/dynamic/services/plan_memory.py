@@ -25,6 +25,8 @@ class PlanMemoryEntry:
     wave_count: int = 0
     node_count: int = 0
     created_at: float = field(default_factory=time.time)
+    feedback_score: float = 0.5
+    feedback_count: int = 0
 
 
 class PlanMemory:
@@ -176,10 +178,13 @@ class PlanMemory:
     def _emit_plan_memory_metrics(reason: str, count: str = "0") -> None:
         try:
             from agentportcore.engine.infrastructure import metrics
-            metrics.incr(
-                "agentportcore_plan_memory_hit",
-                labels={"reason": reason, "count": count},
-            )
+            degraded_reasons = {"miss_empty", "miss_pg_threshold", "pg_error", "import_error"}
+            metric_name = "agentportcore_plan_memory_hit"
+            if reason in degraded_reasons:
+                metric_name = "agentportcore_plan_memory_degraded"
+            elif reason.startswith("hit"):
+                metric_name = "agentportcore_plan_memory_hit"
+            metrics.incr(metric_name, labels={"reason": reason, "count": count})
         except Exception:
             pass
 
@@ -218,6 +223,26 @@ class PlanMemory:
         na = sum(x * x for x in a) ** 0.5
         nb = sum(x * x for x in b) ** 0.5
         return dot / (na * nb) if na * nb > 0 else 0.0
+
+    def apply_feedback(self, plan_id: str, score: float, *, comment: str | None = None) -> bool:
+        """Phase 5 Feedback 闭环: 用户对某个 plan_id 评分, 影响后续相似度排序."""
+        clipped = max(0.0, min(1.0, score))
+        for e in self._entries:
+            if e.plan_id == plan_id:
+                alpha = 0.3
+                e.feedback_score = e.feedback_score * (1 - alpha) + clipped * alpha
+                e.feedback_count += 1
+                return True
+        return False
+
+    @staticmethod
+    def _emit_semantic_latency(t0: float) -> None:
+        try:
+            from agentportcore.engine.infrastructure import metrics
+            latency_ms = int((time.time() - t0) * 1000)
+            metrics.incr("agentportcore_semantic_routing_latency", labels={"ms": str(latency_ms)})
+        except Exception:
+            pass
 
     def stats(self) -> dict[str, Any]:
         if not self._entries:

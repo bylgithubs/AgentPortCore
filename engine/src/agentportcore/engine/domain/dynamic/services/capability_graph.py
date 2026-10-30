@@ -80,6 +80,14 @@ class AgentCapabilityGraph:
         except Exception:
             pass
 
+        try:
+            from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+            pm = get_plan_memory()
+            if pm is not None:
+                pass
+        except Exception:
+            pass
+
     def get_snapshot(self, slug: str, instance_id: str | None = None) -> AgentCapabilitySnapshot:
         key = f"{slug}:{instance_id}" if instance_id else slug
         with self._lock:
@@ -87,6 +95,23 @@ class AgentCapabilityGraph:
             if snap is None:
                 snap = AgentCapabilitySnapshot(slug=slug, instance_id=instance_id)
             return snap
+
+    def success_rate_of(self, slug: str) -> float | None:
+        """查询某个 agent slug 的实时成功率 (0-1), 无数据时返回 None."""
+        with self._lock:
+            _best: AgentCapabilitySnapshot | None = None
+            _best_ts = 0.0
+            for key, snap in self._snapshots.items():
+                if key == slug or key.startswith(f"{slug}:"):
+                    if snap.last_seen_ts > _best_ts:
+                        _best = snap
+                        _best_ts = snap.last_seen_ts
+            if _best is None:
+                return None
+            total = _best.success_count_24h + _best.fail_count_24h
+            if total == 0:
+                return None
+            return _best.success_count_24h / total
 
     def rank_candidates(
         self,

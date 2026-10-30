@@ -41,6 +41,30 @@
 - **后端状态 API**:
   - `GET /v1/dynamic/plan-memory/stats`
   - `GET /v1/dynamic/capability-graph/dump`
+- **智能路由强制化 + 手动 Agent 选择移除**:
+  - 后端 `core.py` 删除 `slug_override` 分支，所有请求强制走 meta_router 三层流水线
+  - `CreateRunRequest.agent_slug` 从必填改为可选，仅作为偏好排序提示
+  - `via` 标签新增: `auto_route_pref` / `fallback_agent` / `fallback_chatbot`
+  - 前端 `App.vue` 移除 agent 下拉框，替换为 "🧭 智能路由·自动选择最佳 Agent" 提示标签
+- **CapabilityGraph ↔ PlanMemory 双向联动**:
+  - `CapabilityGraph.success_rate_of(slug)` 查询 24h 成功率
+  - `PlanMemory.store()` 时把 primary_agent/sub_agents 执行结果喂给 `CapabilityGraph.record_execution`
+  - `PlanMemory.find_similar()` 排序乘 `cg_weight = 0.6 + 0.4 * success_rate` 加权
+  - PlanMemoryEntry 新增 `feedback_score` / `feedback_count` 字段
+- **PlanMemory Feedback 闭环**:
+  - 后端 `POST /v1/plan-memory/feedback` 路由（`advanced.py`）
+  - `PlanMemory.apply_feedback(plan_id, score, comment)` 指数加权更新 feedback_score
+  - 前端 `Runs.vue` 👍Feedback 按钮 + 评分滑块对话框（0-1 步进 0.1 + 可选备注）
+  - shared-lib portApi 新增 `applyPlanFeedback`
+- **Replanner S4 Layer B 深度接入**:
+  - LLM prompt `agents_raw` 融合 `instance_candidates.keys()` + `available_agents` 全量
+  - SSE 事件 `dag_replan_triggered` payload 穿透 `strategy` 字段（S1-S4）
+- **Phase 开关渐进式配置**:
+  - 7 个开关默认值: Phase2 Layer B InstanceSelector=True, 其余全 False
+  - `GET /v1/dynamic/switches` 聚合返回所有 phase 开关状态
+- **SSE EventSource 原生 API 解析器** (`sse.ts`):
+  - 自动解析后端 SSE 推送的 JSON `{event_type, payload, seq}` 结构
+  - 支持 `resumeFromSeq` 断点续连
 - **pytest 单元测试骨架**:
   - `test_capability_graph.py` (8 tests, 覆盖 heartbeat/record/sweep/rank/list)
   - `test_plan_memory.py` (7 tests, 覆盖 store/find/cosine/embedding)

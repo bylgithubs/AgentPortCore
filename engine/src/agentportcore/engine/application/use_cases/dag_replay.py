@@ -106,7 +106,11 @@ async def debug_dag_step(
             node = DagNode(
                 node_id=node.get("node_id", node_id),
                 agent_slug=node.get("agent_slug", "unknown"),
+                description=node.get("description", ""),
+                task_description=node.get("task_description"),
                 depends_on=node.get("depends_on", []),
+                config_instance_id=node.get("config_instance_id"),
+                assigned_by=node.get("assigned_by"),
             )
 
     results: dict[str, Any] = {}
@@ -184,6 +188,9 @@ async def replay_dag_session(
                     agent_slug=raw.get("agent_slug", "unknown"),
                     depends_on=raw.get("depends_on", []),
                     description=raw.get("description", ""),
+                    task_description=raw.get("task_description"),
+                    config_instance_id=raw.get("config_instance_id"),
+                    assigned_by=raw.get("assigned_by"),
                 )
                 dn.status = raw.get("status", "pending")
                 _node_states[dn.node_id] = raw

@@ -262,6 +262,9 @@ export const portApi = {
   getPlanMemoryStats: () =>
     engineClient.get<any>('/v1/dynamic/plan-memory/stats').then(r => r.data),
 
+  applyPlanFeedback: (req: { plan_id: string; score: number; comment?: string }) =>
+    engineClient.post<{ success: boolean; plan_id: string; score: number }>('/v1/plan-memory/feedback', req).then(r => r.data),
+
   getCapabilityGraphDump: () =>
     engineClient.get<any>('/v1/dynamic/capability-graph/dump').then(r => r.data),
   getDynamicSwitches: () =>

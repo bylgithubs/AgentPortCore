@@ -309,28 +309,38 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
     if not has_content:
         return _err("MESSAGE_REQUIRED", "message or content_blocks is required", status=400)
 
-    agent_slug_for_service = req.agent_slug
-    via = "slug_override"
+    agent_slug_for_service: str | None = None
+    via = "auto_route"
     decision: object | None = None
+    _user_pref_slug = req.agent_slug if req.agent_slug and agent_registry.is_enabled(req.agent_slug) else None
 
-    if req.instance_id is None and not req.agent_slug:
-        agent_list = agent_registry.get_all()
-        if agent_list and text_for_router:
-            decision = await meta_router.route(text_for_router, agent_list)
-            agent_slug_for_service = decision.primary_agent
-        else:
-            agent_slug_for_service = "ChatbotAgent"
-        via = "auto_route"
-    elif req.instance_id is None and req.agent_slug and not agent_registry.is_enabled(req.agent_slug):
-        agent_list = agent_registry.get_all()
-        if agent_list and text_for_router:
-            decision = await meta_router.route(text_for_router, agent_list)
-            agent_slug_for_service = decision.primary_agent
-        else:
-            agent_slug_for_service = "ChatbotAgent"
-        via = "auto_route_fallback"
-    elif req.instance_id is not None:
+    if req.instance_id is not None:
+        agent_slug_for_service = None
         via = "instance"
+    else:
+        agent_list = agent_registry.get_all()
+        if agent_list and text_for_router:
+            if _user_pref_slug:
+                agent_list_sorted = sorted(
+                    agent_list,
+                    key=lambda a: 0 if a.get("slug") == _user_pref_slug else 1,
+                )
+                decision = await meta_router.route(text_for_router, agent_list_sorted)
+                if decision.primary_agent != _user_pref_slug:
+                    logger.info(
+                        f"[create_run] user pref {_user_pref_slug} overridden by meta_router → {decision.primary_agent}"
+                    )
+                via = "auto_route_pref"
+            else:
+                decision = await meta_router.route(text_for_router, agent_list)
+                via = "auto_route"
+            agent_slug_for_service = decision.primary_agent
+        elif agent_list:
+            agent_slug_for_service = _user_pref_slug or agent_list[0].get("slug", "ChatbotAgent")
+            via = "fallback_agent"
+        else:
+            agent_slug_for_service = "ChatbotAgent"
+            via = "fallback_chatbot"
 
     settings = get_settings()
 

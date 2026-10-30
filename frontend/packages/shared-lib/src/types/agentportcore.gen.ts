@@ -3869,10 +3869,9 @@ export interface components {
             uid: string;
             /**
              * Agent Slug
-             * @description Agent标识
-             * @default ChatbotAgent
+             * @description Agent标识（可选偏好提示）。若传值则作为偏好排序依据，但最终 primary_agent 必须由 meta_router 双轨复杂度判定 + Layer A/B/C 三层流水线自动选择
              */
-            agent_slug: string;
+            agent_slug?: string | null;
             /**
              * Message
              * @description 用户消息：纯文本 str 或 多模态 content blocks 数组

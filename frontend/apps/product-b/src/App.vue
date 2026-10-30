@@ -5,7 +5,6 @@ import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 const { t } = useAppI18n()
 
-const agentSlug = ref('data-analyst')
 const uid = ref('product-b-user')
 const prompt = ref('')
 const threadId = ref('thread-' + Math.random().toString(36).slice(2, 12))
@@ -14,8 +13,6 @@ const analysis = ref<string>('')
 const runStatus = ref<string>('')
 const engineOk = ref(false)
 const runHistory = ref<Array<{ id: string; agent_slug: string; status: string; created_at: string }>>([])
-
-const agentSlugs = ['data-analyst', 'report-writer', 'code-reviewer']
 
 onMounted(async () => {
   try {
@@ -45,7 +42,6 @@ async function analyze() {
 
   try {
     const resp: RunResponse = await engineApi.createRun({
-      agent_slug: agentSlug.value,
       conversation_thread_id: threadId.value,
       uid: uid.value,
       input: { query: text },
@@ -134,10 +130,9 @@ const statusTag = (s: string) => {
     <main class="pb-main">
       <section class="pb-input">
         <div class="pb-toolbar">
-          <span>{{ $t('productB.selectAgent') }}</span>
-          <el-select v-model="agentSlug" size="default" style="width: 180px">
-            <el-option v-for="a in agentSlugs" :key="a" :label="a" :value="a" />
-          </el-select>
+          <el-tooltip content="基于启发式+LLM双轨复杂度判定与三层流水线自动选择最佳Agent" placement="top">
+            <span class="auto-route-hint">🧭 智能路由 · 自动选择最佳 Agent</span>
+          </el-tooltip>
         </div>
         <div class="pb-textarea">
           <el-input
@@ -224,6 +219,14 @@ const statusTag = (s: string) => {
   box-shadow: 0 2px 12px rgba(0,0,0,0.04);
 
   .pb-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; color: #606266; font-size: 14px; }
+  .auto-route-hint {
+    font-size: 12px;
+    color: #409eff;
+    background: #ecf5ff;
+    padding: 4px 12px;
+    border-radius: 12px;
+    border: 1px solid #d9ecff;
+  }
   .pb-textarea { margin-bottom: 12px; }
   .pb-actions { display: flex; gap: 16px; align-items: center; }
   .pb-run-status { margin-left: auto; font-size: 13px; color: #909399; }

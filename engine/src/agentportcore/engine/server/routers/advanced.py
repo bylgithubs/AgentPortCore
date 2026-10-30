@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pydantic import BaseModel, Field
+
 import logging
 from typing import Any
 
@@ -813,6 +815,29 @@ async def get_plan_memory_stats() -> dict[str, Any]:
         return {"enabled": False, "error": str(exc)}
 
 
+class PlanFeedbackRequest(BaseModel):
+    plan_id: str
+    score: float = Field(ge=0.0, le=1.0)
+    comment: str | None = None
+
+
+@router.post("/plan-memory/feedback")
+async def apply_plan_feedback(req: PlanFeedbackRequest) -> dict[str, Any]:
+    """Phase 5 Feedback 闭环: 用户对 PlanMemory 中的某个 plan 评分.
+
+    score ∈ [0,1], 会以 EWMA 方式融合到 entry 中, 影响后续相似度排序权重.
+    """
+    try:
+        from agentportcore.engine.domain.dynamic.services.plan_memory import get_plan_memory
+        pm = get_plan_memory()
+        if pm is None:
+            return {"success": False, "message": "enable_plan_memory=False"}
+        ok = pm.apply_feedback(req.plan_id, req.score, comment=req.comment)
+        return {"success": ok, "plan_id": req.plan_id, "score": req.score}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
 @router.get("/plan-memory/search")
 async def search_plan_memory(
     q: str,
@@ -852,4 +877,3 @@ async def search_plan_memory(
         }
     except Exception as exc:
         return {"enabled": False, "error": str(exc)}
-
