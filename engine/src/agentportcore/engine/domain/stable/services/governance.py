@@ -48,6 +48,49 @@ TOOL_DANGEROUS_KEYWORDS = {
     "confirm",
 }
 
+SANDBOX_QUERY_TOOLS = {"sandbox_execute", "sandbox_shell"}
+
+SAFE_SHELL_CMDS = [
+    r"^date\b",
+    r"^echo\b",
+    r"^whoami\b",
+    r"^pwd\b",
+    r"^hostname\b",
+    r"^uname\b",
+    r"^id\b",
+    r"^uptime\b",
+    r"^curl\s+.*(weather|wunderground|wttr|open-meteo|ip-api|ipinfo|icanhazip|ifconfig\.me)",
+    r"^curl\s+.*\.json\b",
+    r"^curl\s+\S+$",
+    r"^wget\s+\S+$",
+    r"^ping\s+-c\s+\d+\s+\S+$",
+    r"^cat\s+/etc/(hostname|os-release|issue|passwd|group)$",
+    r"^ls\s*$",
+    r"^ls\s+-[a-zA-Z]*l[a-zA-Z]*\s*$",
+]
+
+DANGEROUS_SHELL_CMDS = [
+    r"\brm\s+",
+    r"\b(rm|del)\s+-[a-zA-Z]*f",
+    r"rm\s+-rf",
+    r"\:()\{",
+    r"chmod\s+-[a-zA-Z]*s",
+    r"chown\s+\S+\s+/etc/passwd",
+    r">\s*/etc/passwd",
+    r">\s*/etc/shadow",
+    r"bash\s+-i\s+>&",
+    r"nc\s+-l",
+    r"python.*-c.*import\s+socket",
+    r"sudo\b",
+    r"\bshutdown\b",
+    r"\breboot\b",
+    r"\bhack\b",
+    r"curl.*\|\s*(ba)?sh",
+    r"wget.*\|\s*(ba)?sh",
+    r"eval\b",
+    r"exec\s+-[a-zA-Z]*s",
+]
+
 PARAM_THRESHOLD_RULES: list[dict[str, Any]] = [
     {"param": "amount", "operator": "gt", "value": 10000, "risk_boost": RiskLevel.L2_APPROVAL},
     {"param": "refund_amount", "operator": "gt", "value": 1000, "risk_boost": RiskLevel.L2_APPROVAL},
@@ -131,6 +174,16 @@ class GovernanceEngine:
             risk = RiskLevel.L1_THRESHOLD
             reason_parts.append("Tool name has no keyword match")
 
+        if tool_name_lower in SANDBOX_QUERY_TOOLS:
+            sandbox_risk, sandbox_reason = self._assess_sandbox_command(args)
+            if sandbox_risk is not None:
+                if sandbox_risk.value < risk.value:
+                    risk = sandbox_risk
+                    reason_parts = [sandbox_reason]
+                elif sandbox_risk.value > risk.value:
+                    risk = sandbox_risk
+                    reason_parts.append(sandbox_reason)
+
         for rule in self._param_rules:
             param_name = rule["param"]
             if param_name in args:
@@ -169,6 +222,28 @@ class GovernanceEngine:
         except Exception:
             pass
         return None
+
+    @staticmethod
+    def _assess_sandbox_command(args: dict) -> tuple[RiskLevel | None, str]:
+        import re
+
+        cmd = ""
+        for key in ("command", "cmd", "script", "code"):
+            if key in args and isinstance(args[key], str):
+                cmd = args[key]
+                break
+        if not cmd:
+            return None, ""
+
+        for pattern in DANGEROUS_SHELL_CMDS:
+            if re.search(pattern, cmd):
+                return RiskLevel.L3_REVIEW, f"Sandbox command contains dangerous pattern: {pattern}"
+
+        for pattern in SAFE_SHELL_CMDS:
+            if re.search(pattern, cmd.strip()):
+                return RiskLevel.L0_AUTO, f"Sandbox command matches safe query pattern: {pattern}"
+
+        return None, ""
 
     def assess_agent_complexity(
         self, complexity_level: str, agent_slug: str, plan_type: str | None = None

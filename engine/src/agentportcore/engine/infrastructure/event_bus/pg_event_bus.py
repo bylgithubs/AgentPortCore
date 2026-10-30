@@ -17,6 +17,16 @@ if TYPE_CHECKING:
 _TERMINAL_EVENTS = frozenset(("run_completed", "run_failed", "run_cancelled", "run_interrupted"))
 
 
+def _normalize_run_id(run_id: str) -> str:
+    if "-" in run_id and len(run_id) == 36:
+        try:
+            from uuid import UUID
+            return UUID(run_id).hex
+        except Exception:
+            pass
+    return run_id
+
+
 class MemoryEventBus:
     """纯内存 asyncio.Queue 事件总线（本地模式）"""
 
@@ -37,6 +47,7 @@ class MemoryEventBus:
         self._post_publish_hooks.append(hook)
 
     async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None:
+        run_id = _normalize_run_id(run_id)
         seq = self._seq_counters.get(run_id, 0) + 1
         self._seq_counters[run_id] = seq
         event = StreamEvent(
@@ -70,6 +81,7 @@ class MemoryEventBus:
                 logger.debug(f"post_publish_hook error (non-critical): {exc}")
 
     async def subscribe(self, run_id: str, resume_from_seq: int | None = None) -> AsyncIterator[dict]:
+        run_id = _normalize_run_id(run_id)
         if run_id not in self._queues:
             self._queues[run_id] = asyncio.Queue()
         q = self._queues[run_id]
@@ -87,6 +99,7 @@ class MemoryEventBus:
                 break
 
     async def subscribe_queue(self, run_id: str, resume_from_seq: int | None = None) -> asyncio.Queue[StreamEvent]:
+        run_id = _normalize_run_id(run_id)
         q: asyncio.Queue[StreamEvent] = asyncio.Queue()
         self._subscribers.setdefault(run_id, set()).add(q)
         if run_id not in self._queues:
@@ -105,6 +118,7 @@ class MemoryEventBus:
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
+        run_id = _normalize_run_id(run_id)
         if queue is not None:
             subs = self._subscribers.get(run_id)
             if subs:
@@ -118,6 +132,7 @@ class MemoryEventBus:
             self._history.pop(run_id, None)
 
     async def consume(self, run_id: str) -> AsyncIterator[StreamEvent]:
+        run_id = _normalize_run_id(run_id)
         if run_id not in self._queues:
             self._queues[run_id] = asyncio.Queue()
         q = self._queues[run_id]
@@ -128,6 +143,7 @@ class MemoryEventBus:
                 break
 
     async def replay_events(self, run_id: str, from_seq: int = 0) -> list[dict]:
+        run_id = _normalize_run_id(run_id)
         history = self._history.get(run_id, [])
         return [
             {
@@ -159,12 +175,14 @@ class PgPersistentEventBus:
         self._local.add_post_publish_hook(hook)
 
     async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None:
+        run_id = _normalize_run_id(run_id)
         await self._local.publish(run_id, event_type, payload, thread_id=thread_id)
         task = safe_create_task(self._persist(run_id, event_type, payload, thread_id))
         self._persist_tasks.add(task)
         task.add_done_callback(self._persist_tasks.discard)
 
     async def subscribe(self, run_id: str, resume_from_seq: int | None = None) -> AsyncIterator[dict]:
+        run_id = _normalize_run_id(run_id)
         if resume_from_seq is not None and resume_from_seq > 0:
             async for event in self._replay_from_db(run_id, resume_from_seq):
                 yield event
@@ -172,6 +190,7 @@ class PgPersistentEventBus:
             yield event
 
     async def subscribe_queue(self, run_id: str, resume_from_seq: int | None = None) -> asyncio.Queue[StreamEvent]:
+        run_id = _normalize_run_id(run_id)
         q = await self._local.subscribe_queue(run_id, resume_from_seq)
         from_seq = resume_from_seq if resume_from_seq is not None else 0
         try:
@@ -190,13 +209,16 @@ class PgPersistentEventBus:
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
+        run_id = _normalize_run_id(run_id)
         await self._local.unsubscribe(run_id, queue)
 
     async def consume(self, run_id: str) -> AsyncIterator[StreamEvent]:
+        run_id = _normalize_run_id(run_id)
         async for event in self._local.consume(run_id):
             yield event
 
     async def replay_events(self, run_id: str, from_seq: int = 0) -> list[dict]:
+        run_id = _normalize_run_id(run_id)
         results: list[dict] = []
         async for event in self._replay_from_db(run_id, from_seq):
             results.append(event)

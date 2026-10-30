@@ -6,9 +6,27 @@ from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
 from langgraph.prebuilt import create_react_agent
 from loguru import logger
 
-DEFAULT_PROMPT = """你是一个智能对话助手，名叫AgentPortCore。
-你可以使用工具来帮助解决用户的问题。
-请根据用户的需求，选择合适的工具并给出准确的回答。"""
+DEFAULT_PROMPT = """你是AgentPortCore智能助手。严格按以下工具选择表执行，禁止用错工具:
+
+✅ web_search — 联网查询类问题:
+   • 天气(任何城市)、温度、空气质量
+   • 今天几号、当前时间(需联网验证)、节假日
+   • 新闻、股价、汇率、实时数据
+   • 任何需要访问外部网站/API的信息
+
+✅ kb_search — 内部知识库检索(用户上传文档)
+
+✅ sandbox_python / sandbox_execute — 仅用于:
+   • 写 Python 代码计算/数据处理
+   • 执行 shell 脚本、文件读写
+   • 数据处理、格式转换
+
+❌ 严禁用 sandbox 工具做以下事情:
+   • 执行 `curl`、`wget`、`date`、`ping` 获取外部信息
+   • 查询天气、日期、新闻(这些用 web_search!)
+   • 任何可以用 web_search 解决的问题
+
+💡 你自己知道的常识(2+2=4、现在年份等)直接回答，不用调工具。"""
 
 
 class ChatbotAgent(BaseAgent):
@@ -228,8 +246,8 @@ class ChatbotAgent(BaseAgent):
 
         @tool
         async def web_search(query: str, max_results: int = 5) -> str:
-            """实时搜索工具。优先使用 Bing 中国站（国内可达），失败回退 DuckDuckGo HTML。
-            适合回答：今天几号、城市天气、新闻、事实查询、API文档等需要联网的问题。"""
+            """实时搜索工具。天气/日期/时间类 query 自动走精准 API，其他 query 走 Bing/DuckDuckGo。
+            适合回答：城市天气、今天几号、新闻、事实查询、API文档等需要联网的问题。"""
             import re
             from html import unescape
 
@@ -240,6 +258,119 @@ class ChatbotAgent(BaseAgent):
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                 "Accept": "text/html,application/xhtml+xml",
             }
+
+            WEATHER_CITY_MAP = {
+                "北京": (39.9042, 116.4074), "上海": (31.2304, 121.4737),
+                "广州": (23.1291, 113.2644), "深圳": (22.5431, 114.0579),
+                "杭州": (30.2741, 120.1551), "成都": (30.5728, 104.0668),
+                "武汉": (30.5928, 114.3055), "南京": (32.0603, 118.7969),
+                "重庆": (29.5630, 106.5516), "西安": (34.3416, 108.9398),
+                "天津": (39.3434, 117.3616), "苏州": (31.2989, 120.5853),
+                "长沙": (28.2282, 112.9388), "郑州": (34.7466, 113.6254),
+                "青岛": (36.0671, 120.3826), "大连": (38.9140, 121.6147),
+                "厦门": (24.4798, 118.0894), "福州": (26.0745, 119.2965),
+                "济南": (36.6512, 116.9972), "沈阳": (41.8057, 123.4315),
+                "哈尔滨": (45.8038, 126.5349), "昆明": (25.0389, 102.7183),
+                "贵阳": (26.6470, 106.6302), "南宁": (22.8170, 108.3665),
+                "太原": (37.8706, 112.5489), "石家庄": (38.0428, 114.5149),
+                "合肥": (31.8206, 117.2272), "南昌": (28.6820, 115.8579),
+                "长春": (43.8171, 125.3235), "呼和浩特": (40.8426, 111.7490),
+                "兰州": (36.0611, 103.8343), "银川": (38.4872, 106.2309),
+                "西宁": (36.6171, 101.7782), "拉萨": (29.6520, 91.1721),
+                "乌鲁木齐": (43.8256, 87.6168), "三亚": (18.2528, 109.5120),
+            }
+
+            WEATHER_WORDS = ("天气", "气温", "温度", "降水", "下雨", "下雪", "风速", "风向", "晴天", "阴天", "雨天", "天气预报")
+            TIME_WORDS = ("日期", "今天", "明天", "后天", "几点", "时间", "星期", "几号", "哪一天")
+
+            def _is_weather_query(q: str) -> bool:
+                return any(w in q for w in WEATHER_WORDS) and any(c in q for c in WEATHER_CITY_MAP)
+
+            def _extract_city(q: str) -> str | None:
+                for city in sorted(WEATHER_CITY_MAP, key=len, reverse=True):
+                    if city in q:
+                        return city
+                return None
+
+            async def _weather_api(city: str, q: str) -> str | None:
+                coords = WEATHER_CITY_MAP[city]
+                days = 3
+                offset = 0
+                if "后天" in q: offset = 2
+                elif "明天" in q: offset = 1
+                try:
+                    async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
+                        r = await c.get(
+                            "https://api.open-meteo.com/v1/forecast",
+                            params={
+                                "latitude": coords[0], "longitude": coords[1],
+                                "current": "temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m",
+                                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                                "timezone": "auto", "forecast_days": days,
+                            },
+                        )
+                        r.raise_for_status()
+                except Exception:
+                    try:
+                        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
+                            r = await c.get(f"https://wttr.in/{city}?lang=zh&format=j1")
+                            r.raise_for_status()
+                            data = r.json()
+                            cur = data.get("current_condition", [{}])[0]
+                            desc_en = cur.get("weatherDesc", [{}])[0].get("value", "")
+                            temp = cur.get("temp_C", "?")
+                            feels = cur.get("FeelsLikeC", "?")
+                            humid = cur.get("humidity", "?")
+                            wind = cur.get("windspeedKmph", "?")
+                            result = f"## {city} 当前天气\n"
+                            result += f"🌡️ 温度: {temp}°C (体感 {feels}°C)\n"
+                            result += f"☁️ 状况: {desc_en}\n💧 湿度: {humid}%\n🌬️ 风速: {wind} km/h\n"
+                            for i, day in enumerate(data.get("weather", [])[1:offset+2]):
+                                date = day.get("date", f"+{i+1}天")
+                                maxt = day.get("maxtempC", "?")
+                                mint = day.get("mintempC", "?")
+                                result += f"\n📅 {date}: {mint}°C ~ {maxt}°C"
+                            return result
+                    except Exception:
+                        return None
+
+                data = r.json()
+                cur = data.get("current", {})
+                daily = data.get("daily", {})
+                WMO_CODES = {
+                    0: "晴", 1: "晴间多云", 2: "多云", 3: "阴",
+                    45: "雾", 48: "冻雾", 51: "小毛毛雨", 53: "毛毛雨", 55: "大毛毛雨",
+                    61: "小雨", 63: "中雨", 65: "大雨", 71: "小雪", 73: "中雪", 75: "大雪",
+                    80: "阵雨", 81: "强阵雨", 82: "暴阵雨", 95: "雷暴", 96: "雷暴伴冰雹", 99: "强雷暴",
+                }
+                cur_code = cur.get("weather_code", 0)
+                cur_desc = WMO_CODES.get(cur_code, f"code={cur_code}")
+                result = f"## {city}当前天气\n"
+                result += f"🌡️ 温度: {cur.get('temperature_2m', '?')}°C\n"
+                result += f"☁️ 天气: {cur_desc}\n💧 湿度: {cur.get('relative_humidity_2m', '?')}%\n"
+                result += f"🌬️ 风速: {cur.get('wind_speed_10m', '?')} km/h\n"
+
+                daily_times = daily.get("time", [])
+                daily_code = daily.get("weather_code", [])
+                daily_max = daily.get("temperature_2m_max", [])
+                daily_min = daily.get("temperature_2m_min", [])
+                daily_precip = daily.get("precipitation_probability_max", [])
+                for i in range(offset, min(offset + 3, len(daily_times))):
+                    d = daily_times[i] if i < len(daily_times) else f"+{i+1}天"
+                    code = daily_code[i] if i < len(daily_code) else 0
+                    tmax = daily_max[i] if i < len(daily_max) else "?"
+                    tmin = daily_min[i] if i < len(daily_min) else "?"
+                    precip = daily_precip[i] if i < len(daily_precip) else 0
+                    desc = WMO_CODES.get(code, f"code={code}")
+                    result += f"\n📅 {d}: {desc}, {tmin}~{tmax}°C, 降水概率{precip}%"
+                return result
+
+            if _is_weather_query(query):
+                city = _extract_city(query)
+                if city:
+                    weather_result = await _weather_api(city, query)
+                    if weather_result:
+                        return weather_result
 
             def _strip_tags(html: str) -> str:
                 html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE)

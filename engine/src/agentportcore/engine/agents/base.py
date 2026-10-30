@@ -664,6 +664,9 @@ class BaseAgent:
 
         self._check_subagent_depth(ctx)
 
+        resolved = await prepare_runtime_context(ctx)
+        ctx["system_prompt"] = resolved.get("system_prompt", ctx.get("system_prompt", ""))
+
         context_hash = await _compute_config_hash(ctx)
         return await graph_registry.get_or_create(
             agent_id=self.id,

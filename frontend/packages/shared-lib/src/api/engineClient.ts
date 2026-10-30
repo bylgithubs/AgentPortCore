@@ -91,6 +91,7 @@ export const engineApi = {
         'step_created', 'step_started', 'step_completed', 'step_failed',
         'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
         'tool_start', 'tool_end', 'custom',
+        'approval_required', 'approval_resumed',
       ]
       eventNames.forEach(name => es!.addEventListener(name, handle(name)))
       es.onopen = () => { retryCount = 0; options?.onStatus?.('open') }
@@ -133,6 +134,12 @@ export const engineApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     }).then(r => r.data)
   },
+
+  approveApproval: (requestId: string, comment?: string) =>
+    engineClient.post<any>(`/v1/hitl/approvals/${requestId}/approve`, comment ? { comment } : {}).then(r => r.data),
+
+  rejectApproval: (requestId: string, comment?: string) =>
+    engineClient.post<any>(`/v1/hitl/approvals/${requestId}/reject`, comment ? { comment } : {}).then(r => r.data),
 
   getMultimodalObjectUrl: (key: string) => `/api/engine/v1/multimodal/object/${encodeURIComponent(key)}`,
 }

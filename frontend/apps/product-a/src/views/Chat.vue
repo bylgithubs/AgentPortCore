@@ -78,8 +78,17 @@ interface ChatMessage {
   dagPlan?: DagPlanProgress
   groupChat?: GroupChatInfo
   handoff?: HandoffInfo
+  approval?: ApprovalInfo
   error?: string
   createdAt: number
+}
+
+interface ApprovalInfo {
+  request_id: string
+  tool: string
+  risk: string
+  step_id: string
+  status: 'pending' | 'approved' | 'rejected'
 }
 
 const { t } = useAppI18n()
@@ -432,6 +441,7 @@ function startSSE(
   onDagPlan?: (plan: DagPlanProgress) => void,
   onGroupChat?: (info: GroupChatInfo) => void,
   onHandoff?: (info: HandoffInfo) => void,
+  onApproval?: (info: ApprovalInfo) => void,
 ) {
   let fullReceived = false
   const dagPlan = buildEmptyDagPlan()
@@ -444,6 +454,28 @@ function startSSE(
         if (!eventName) return
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
         if (terminalEvents.includes(eventName)) { onDone(); return }
+        if (eventName === 'approval_required') {
+          const p = data.payload || data
+          if (onApproval) onApproval({
+            request_id: p.request_id,
+            tool: p.tool,
+            risk: p.risk,
+            step_id: p.step_id,
+            status: 'pending',
+          })
+          return
+        }
+        if (eventName === 'approval_resumed') {
+          const p = data.payload || data
+          if (onApproval) onApproval({
+            request_id: p.request_id,
+            tool: p.tool,
+            risk: p.risk || 'L2_APPROVAL',
+            step_id: p.step_id || '',
+            status: 'approved',
+          })
+          return
+        }
         if (eventName.startsWith('dag_')) {
       handleDagEvent(dagPlan, eventName, data)
       if (onDagPlan) onDagPlan({ ...dagPlan, waves: dagPlan.waves.map(w => [...w]) })
@@ -478,6 +510,20 @@ function startSSE(
   } catch {
     return null
   }
+}
+
+async function approveTool(approval: ApprovalInfo) {
+  try {
+    await engineApi.approveApproval(approval.request_id)
+    approval.status = 'approved'
+  } catch { /* ignore */ }
+}
+
+async function rejectTool(approval: ApprovalInfo) {
+  try {
+    await engineApi.rejectApproval(approval.request_id)
+    approval.status = 'rejected'
+  } catch { /* ignore */ }
 }
 
 function guessBlockType(filename: string, mime: string): string {
@@ -729,6 +775,17 @@ async function sendMessage() {
   (handoff) => {
     messages.value[pendingIdx].handoff = handoff
   },
+  (approvalInfo) => {
+    const msg = messages.value[pendingIdx]
+    if (approvalInfo.status === 'approved') {
+      if (msg.approval && msg.approval.request_id === approvalInfo.request_id) {
+        msg.approval.status = 'approved'
+      }
+    } else {
+      msg.approval = approvalInfo
+      msg.status = 'running'
+    }
+  },
 )
     if (streamCloser) closeStream = streamCloser
 
@@ -868,6 +925,28 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
   </div>
   <div v-if="msg.content" class="msg-text">{{ msg.content }}</div>
 </div>
+            <div
+              v-if="msg.role === 'assistant' && msg.approval"
+              class="approval-card"
+            >
+              <div class="approval-header">
+                <el-icon :size="14" :class="msg.approval.status === 'pending' ? 'is-loading' : ''"><Warning /></el-icon>
+                <span v-if="msg.approval.status === 'pending'">工具调用需要审批</span>
+                <span v-else-if="msg.approval.status === 'approved'" class="approved">已通过</span>
+                <span v-else-if="msg.approval.status === 'rejected'" class="rejected">已拒绝</span>
+                <el-tag size="small" :type="msg.approval.status === 'approved' ? 'success' : msg.approval.status === 'rejected' ? 'danger' : 'warning'">
+                  {{ msg.approval.risk }}
+                </el-tag>
+              </div>
+              <div class="approval-body">
+                <code class="approval-tool">{{ msg.approval.tool }}</code>
+                <span class="approval-desc">该工具可能涉及高风险操作，请确认是否允许执行</span>
+              </div>
+              <div v-if="msg.approval.status === 'pending'" class="approval-actions">
+                <el-button size="small" type="danger" @click="rejectTool(msg.approval)">拒绝</el-button>
+                <el-button size="small" type="success" @click="approveTool(msg.approval)">批准执行</el-button>
+              </div>
+            </div>
             <div
               v-if="msg.role === 'assistant' && msg.dagPlan && msg.dagPlan.total_nodes > 0"
               class="dag-progress"
@@ -1194,6 +1273,44 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         .msg-text { white-space: pre-wrap; }
       }
       .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
+      .approval-card {
+        margin-top: 10px;
+        padding: 10px 12px;
+        background: #fdf6ec;
+        border: 1px solid #faecd8;
+        border-radius: 8px;
+        font-size: 12px;
+        .approval-header {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-weight: 600;
+          color: #e6a23c;
+          margin-bottom: 6px;
+          .approved { color: #67c23a; }
+          .rejected { color: #f56c6c; }
+        }
+        .approval-body {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 8px;
+          .approval-tool {
+            background: #fff;
+            border: 1px solid #e4e7ed;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 11px;
+          }
+          .approval-desc { color: #909399; font-size: 11px; }
+        }
+        .approval-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+      }
       .dag-progress {
         margin-top: 10px;
         padding: 10px 12px;
