@@ -133,12 +133,6 @@ function regenerateThread() {
   router.replace({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
 
-watch(selectedInstanceId, () => {
-  if (messages.value.length > 0) {
-    regenerateThread()
-  }
-})
-
 watch(selectedKbs, (ids) => {
   if (ids.length) {
     localStorage.setItem('agentportcore:selectedKbId', ids[0])
@@ -167,12 +161,6 @@ async function loadInstances() {
       'default-dept',
     )
     availableInstances.value = instances.filter((i) => !i.is_subagent)
-    const defaultInst = availableInstances.value.find((i) => i.is_default)
-    if (defaultInst) {
-      selectedInstanceId.value = defaultInst.instance_id
-    } else if (availableInstances.value.length > 0) {
-      selectedInstanceId.value = availableInstances.value[0].instance_id
-    }
   } catch {
     availableInstances.value = []
     selectedInstanceId.value = null
