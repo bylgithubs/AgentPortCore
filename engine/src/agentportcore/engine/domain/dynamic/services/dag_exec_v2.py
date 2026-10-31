@@ -24,26 +24,30 @@ class DagExecutorV2:
     - CONDITIONAL:   ConditionalExpressionEvaluator 求值 → 分支选择
     """
 
-    _METRICS: dict[str, Any] | None = {}
+    _METRICS: dict[str, Any] = {}
     _METRICS_LOCK = threading.Lock()
     _WAVE_METRICS: dict[str, dict[str, Any]] = {}
     _WAVE_METRICS_LOCK = threading.Lock()
 
     @classmethod
+    def _default_metrics(cls) -> dict[str, Any]:
+        return {
+            "wave_count": 0,
+            "node_count": 0,
+            "completed_count": 0,
+            "failed_count": 0,
+            "skipped_count": 0,
+            "federated_count": 0,
+            "handoff_count": 0,
+            "total_wave_latency_ms": 0.0,
+            "total_node_latency_ms": 0.0,
+        }
+
+    @classmethod
     def _ensure_metrics(cls) -> dict[str, Any]:
         with cls._METRICS_LOCK:
-            if cls._METRICS is None:
-                cls._METRICS = {
-                    "wave_count": 0,
-                    "node_count": 0,
-                    "completed_count": 0,
-                    "failed_count": 0,
-                    "skipped_count": 0,
-                    "federated_count": 0,
-                    "handoff_count": 0,
-                    "total_wave_latency_ms": 0.0,
-                    "total_node_latency_ms": 0.0,
-                }
+            if not cls._METRICS:
+                cls._METRICS = cls._default_metrics()
             return cls._METRICS
 
     @classmethod
@@ -54,7 +58,7 @@ class DagExecutorV2:
     @classmethod
     def reset_metrics(cls) -> None:
         with cls._METRICS_LOCK:
-            cls._METRICS = {}
+            cls._METRICS = cls._default_metrics()
 
     def __init__(
         self,
@@ -171,6 +175,38 @@ class DagExecutorV2:
 
         # Phase 9: MetaCognition wave 完成后评估
         await self._invoke_meta_cognition_wave(session, actual_run, ctx)
+
+        # Phase 8: post-wave 动态节点追加钩子 — 允许外部 hook 基于 wave 结果追加新节点
+        self._check_post_wave_expansion(session, actual_run, ctx)
+
+    def _check_post_wave_expansion(
+        self,
+        session: DagSession,
+        actual_run: list[DagNode],
+        ctx: dict[str, Any],
+    ) -> None:
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            if not get_settings().enable_dynamic_node_manager:
+                return
+        except Exception:
+            return
+
+        hook = ctx.get("post_wave_expansion_hook")
+        if not callable(hook):
+            return
+
+        try:
+            new_nodes = hook(session, actual_run, ctx)
+            if new_nodes:
+                from agentportcore.engine.domain.dynamic.services.dynamic_node_manager import DynamicNodeManager
+                mgr = DynamicNodeManager(logger=self._logger)
+                for spec in new_nodes:
+                    if isinstance(spec, dict):
+                        mgr.append_node(session.dag_plan, **spec)
+                self._logger.info("post_wave_expansion: appended %d nodes", len(new_nodes))
+        except Exception as exc:
+            self._logger.warning("post_wave_expansion hook failed: %s", exc)
 
     async def _invoke_meta_cognition_wave(
         self,

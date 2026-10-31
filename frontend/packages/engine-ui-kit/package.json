@@ -10,7 +10,9 @@
     "./api/generated": "./src/api/generated.ts"
   },
   "scripts": {
-    "type-check": "vue-tsc --noEmit"
+    "type-check": "vue-tsc --noEmit",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build"
   },
   "dependencies": {
     "@agentportcore/shared-lib": "workspace:*",

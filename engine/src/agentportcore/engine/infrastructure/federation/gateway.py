@@ -74,6 +74,7 @@ class FederationGateway:
         messages: list[dict[str, Any]] | None = None,
         context: dict[str, Any] | None = None,
         timeout_ms: int = 60_000,
+        dag_provenance: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._calls_total += 1
 
@@ -83,7 +84,6 @@ class FederationGateway:
             self._calls_failed += 1
             return {"success": False, "error": f"circuit breaker OPEN for engine={engine_id}", "agent_id": agent_id}
 
-        # Phase 10: per-engine TokenBucket 限流
         try:
             if cb is not None and not cb.consume_token(engine_id):
                 self._calls_failed += 1
@@ -91,8 +91,15 @@ class FederationGateway:
         except Exception:
             pass
 
+        invoke_ctx: dict[str, Any] = dict(context or {})
+        if dag_provenance:
+            invoke_ctx["dag_provenance"] = dag_provenance
+            invoke_ctx["engine_id"] = engine_id
+
         try:
-            result = await self._registry.invoke(agent_id, query, messages=messages, context=context, timeout_ms=timeout_ms)
+            result = await self._registry.invoke(
+                agent_id, query, messages=messages, context=invoke_ctx, timeout_ms=timeout_ms,
+            )
             if result.get("success"):
                 if cb is not None:
                     cb.record_success(engine_id)
@@ -123,8 +130,8 @@ class FederationGateway:
     @staticmethod
     def _get_circuit_breaker() -> Any | None:
         try:
-            from agentportcore.engine.domain.dynamic.services.federation_circuit import CircuitBreakerRegistry
-            return CircuitBreakerRegistry()
+            from agentportcore.engine.domain.dynamic.services.federation_circuit import get_federation_circuit
+            return get_federation_circuit()
         except Exception:
             return None
 

@@ -99,6 +99,15 @@ from agentportcore.engine.server.schemas.security_schemas import (
     SandboxSessionsResponse,
     SecurityHealthResponse,
 )
+
+from agentportcore.engine.server.schemas.phase5_10_schemas import (
+    CircuitDiagnosticsResponse,
+    FederationStatusResponse,
+    PhaseSwitchesResponse,
+    PlannerInfoResponse,
+    ReplannerCheckpointResponse,
+)
+
 from agentportcore.engine.server.schemas.tools_schemas import (
     RegisteredTool,
     ToolRegisterRequest,

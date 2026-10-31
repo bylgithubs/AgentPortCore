@@ -105,15 +105,8 @@ class PerEngineCircuitBreaker:
             return bucket.try_consume()
 
     def consume_token(self, engine_id: str, tokens: int = 1) -> bool:
-        try:
-            from agentportcore.engine.domain.dynamic.services.federation_circuit import CircuitBreakerRegistry
-            registry = CircuitBreakerRegistry()
-            bucket = registry.get_or_create_bucket(engine_id)
-            if bucket is None:
-                return True
-            return bucket.consume(tokens)
-        except Exception:
-            return True
+        bucket = self._get_or_create_bucket(engine_id)
+        return bucket.try_consume(tokens)
 
     def record_success(self, engine_id: str) -> None:
         with self._lock:

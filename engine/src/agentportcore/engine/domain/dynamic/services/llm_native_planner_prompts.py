@@ -22,6 +22,13 @@ Output requirements (strict JSON only, no markdown fences):
       "output_key": "n1_result"
     }},
     ...
+  ],
+  "llm_conditions": [
+    {{
+      "node_id": "nX",
+      "branches": {{"default": "fallback slug", "success_path": "path slug"}},
+      "hint": "human-readable description of the condition"
+    }}
   ]
 }}
 
@@ -32,6 +39,7 @@ Hard constraints:
 4. agent_slug MUST be one from Available Agents list.
 5. First node(s) MUST have depends_on=[].
 6. Total nodes: L1=1-2, L2=2-4, L3=4-8, L4=6-15.
+7. llm_conditions is OPTIONAL — only include when some node's execution depends on prior outputs. Each entry maps a node_id to branch options the LLM Conditional Evaluator will pick from at runtime.
 """
 
 

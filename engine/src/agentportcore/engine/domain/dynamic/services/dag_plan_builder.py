@@ -25,7 +25,20 @@ class DagPlanBuilder:
     复杂度驱动拓扑：L1 串行 → L2 星型 → L3 树型 → L4 多层交叉
     """
 
-    def build(self, input_data: BuildPlanInput) -> DagPlan:
+    def build(self, input_data: Any) -> DagPlan:
+        if isinstance(input_data, str):
+            input_data = BuildPlanInput(query=input_data, primary_agent="default")
+        elif isinstance(input_data, dict):
+            input_data = BuildPlanInput(
+                query=input_data.get("query") or input_data.get("user_query") or str(input_data),
+                primary_agent=input_data.get("primary_agent") or input_data.get("agent") or "default",
+                plan_type=input_data.get("plan_type", "dag"),
+                complexity_level=input_data.get("complexity_level") or ComplexityLevel.L2_MODERATE,
+                sub_agents=input_data.get("sub_agents", []),
+                need_verify=input_data.get("need_verify", False),
+                custom_nodes=input_data.get("custom_nodes", []),
+            )
+
         nodes: list[DagNode] = []
 
         if input_data.custom_nodes:

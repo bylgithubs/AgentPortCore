@@ -127,7 +127,10 @@ class PlannerAgent:
                 logger.warning("PlannerAgent LangGraph path failed, fallback: %s", exc)
 
         # 直接同步 fallback
-        return await self._plan_node(state)
+        node_result = await self._plan_node(state)
+        if isinstance(node_result, dict):
+            return node_result.get("plan_result")
+        return node_result
 
     def _state_node(self, state: PlannerAgentState) -> dict[str, Any]:
         if not _gate_native_enabled():
@@ -163,7 +166,7 @@ class PlannerAgent:
         # Fallback: DagPlanBuilderV2
         if self._builder is not None:
             try:
-                builder_result = await self._builder.build(state.query)
+                builder_result = await self._builder.build_with_modes_async({'user_query': state.query})
                 logger.info("PlannerAgent DagPlanBuilderV2 fallback success")
                 return {"plan_result": builder_result}
             except Exception as exc:

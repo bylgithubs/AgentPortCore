@@ -60,6 +60,17 @@ class DagNode:
     # ── Phase 6: LLM Native Planner metadata ──────────────────
     planner_source: str | None = None
 
+    # ── P2: Causal Graph 演进 (预留字段, 默认空, 向后兼容) ─────
+    causes: list[str] = field(default_factory=list)
+    """显式因果依赖: node A.causes=[B, C] 表示 A 必须因果先于 B/C 完成 (区别于 depends_on 的拓扑序).
+
+    当为空时执行器沿用 depends_on 拓扑序; 当非空时执行器可做因果序求值 (Phase 8+ 执行器升级).
+    """
+
+    @property
+    def has_explicit_causes(self) -> bool:
+        return bool(self.causes)
+
     @property
     def resolved_mode_config(self) -> ExecutionModeConfig:
         return self.execution_mode_config or get_default_config(self.execution_mode)
@@ -103,6 +114,21 @@ class DagPlan:
     def node_map(self) -> dict[str, DagNode]:
         return {n.node_id: n for n in self.nodes}
 
+    # ── P2: Causal Graph 演进 (动态计算, 向后兼容) ───────────
+    @property
+    def causal_graph(self) -> dict[str, list[str]]:
+        """返回显式因果依赖图 {node_id: [causes...]}
+
+        - 当所有 node.causes 为空时返回 {} (纯 DAG 模式)
+        - 当存在显式 causes 时返回完整因果图
+        - 与 depends_on 的区别: depends_on 是拓扑序, causes 是语义因果序
+        """
+        return {n.node_id: n.causes for n in self.nodes if n.has_explicit_causes}
+
+    @property
+    def has_explicit_causal_links(self) -> bool:
+        return bool(self.causal_graph)
+
 
 @dataclass
 class DagSession:
@@ -121,6 +147,7 @@ class DagSession:
     instance_candidates: dict | None = None
     user_query: str = ""
     last_error: str = ""
+    replan_checkpoints: list[dict[str, Any]] = field(default_factory=list)
 
     def is_complete(self) -> bool:
         return self.status == "dag_completed"

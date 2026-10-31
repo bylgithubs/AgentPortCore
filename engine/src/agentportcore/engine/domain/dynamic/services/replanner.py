@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from enum import StrEnum
 from typing import Any
@@ -215,7 +216,23 @@ class Replanner:
             logger.warning(f"Replanner LLM strategy select failed: {exc}, using heuristic")
             return heuristic_fallback or self.select_strategy(dag_session, failed_node_id, reason)
 
-    # ── 统一入口 ────────────────────────────────────────────────────
+    def _snapshot_before_replan(self, dag_session: DagSession, failed_node_id: str) -> None:
+        checkpoint = {
+            "round": dag_session.replan_round,
+            "failed_node_id": failed_node_id,
+            "timestamp": time.time(),
+            "node_ids": [n.node_id for n in dag_session.dag_plan.nodes],
+            "waves": [list(w) for w in dag_session.dag_plan.waves],
+            "status": dag_session.status,
+        }
+        dag_session.replan_checkpoints.append(checkpoint)
+        self._logger.info(
+            "Replanner checkpoint saved: round=%d failed=%s nodes=%d waves=%d",
+            dag_session.replan_round, failed_node_id,
+            len(checkpoint["node_ids"]), len(checkpoint["waves"]),
+        )
+
+# ── 统一入口 ────────────────────────────────────────────────────
 
     async def replan_on_failure(
         self,
@@ -233,6 +250,8 @@ class Replanner:
 
         self._attempts[dag_session.dag_thread_id] = attempt + 1
         dag_session.replan_round = attempt + 1
+
+        self._snapshot_before_replan(dag_session, failed_node_id)
 
         strategy = self.select_strategy(dag_session, failed_node_id, reason)
 

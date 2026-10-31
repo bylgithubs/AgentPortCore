@@ -204,6 +204,12 @@ export interface PlanDetailResponse {
   steps: PlanStepDetail[]
   created_at?: string | null
   updated_at?: string | null
+  planner_source?: string | null
+  planner_reasoning?: string | null
+  baseline_plan_id?: string | null
+  baseline_similarity?: number | null
+  build_strategy?: string | null
+  replan_checkpoints?: Record<string, any>[]
 }
 
 export interface PlanEventItem {

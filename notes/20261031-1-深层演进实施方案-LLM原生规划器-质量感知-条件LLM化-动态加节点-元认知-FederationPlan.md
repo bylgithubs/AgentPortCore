@@ -77,7 +77,7 @@
 
 ---
 
-## 二、P0-1：Phase 6 LLM 原生规划器（核心增强）
+## 二、P0-1：Phase 6 LLM 原生规划器（核心增强） ✅ IMPLEMENTED
 
 ### 2.1 问题诊断：当前 Layer C 到底做了什么
 
@@ -412,7 +412,7 @@ native_planner_fallback_strict: bool = Field(
 
 ---
 
-## 三、P0-2：Phase 5 深化 — PlanMemory 质量感知排序
+## 三、P0-2：Phase 5 深化 — PlanMemory 质量感知排序 ✅ IMPLEMENTED
 
 ### 3.1 问题诊断
 
@@ -526,7 +526,7 @@ plan_memory_adaptation_similarity_threshold: float = Field(
 
 ---
 
-## 四、P0-3：Phase 7 Conditional 条件引擎 LLM 化
+## 四、P0-3：Phase 7 Conditional 条件引擎 LLM 化 ✅ IMPLEMENTED
 
 ### 4.1 问题诊断
 
@@ -689,7 +689,7 @@ llm_conditional_confidence_threshold: float = Field(
 
 ---
 
-## 五、P1-2：Phase 8 运行时动态加节点（Replanner S5 Expand）
+## 五、P1-2：Phase 8 运行时动态加节点（Replanner S5 Expand） ✅ IMPLEMENTED
 
 ### 5.1 问题诊断
 
@@ -850,7 +850,7 @@ s5_expand_max_nodes_per_run: int = Field(
 
 ---
 
-## 六、P1-4：Phase 9 执行过程元认知评估（Meta-Cognition）
+## 六、P1-4：Phase 9 执行过程元认知评估（Meta-Cognition） ✅ IMPLEMENTED
 
 ### 6.1 设计思路
 
@@ -987,7 +987,7 @@ meta_cognition_output_max_chars: int = Field(
 
 ---
 
-## 七、P1-3：Phase 10 Federation 跨引擎 Plan 协作
+## 七、P1-3：Phase 10 Federation 跨引擎 Plan 协作 ✅ IMPLEMENTED
 
 ### 7.1 问题诊断
 
@@ -1120,7 +1120,7 @@ federation_circuit_breaker_enabled: bool = Field(
 
 ---
 
-## 八、P2-1：从 DAG 到 Causal Graph（长期演进）
+## 八、P2-1：从 DAG 到 Causal Graph（长期演进） ⏳ FUTURE
 
 ### 8.1 设计思路
 
@@ -1159,7 +1159,7 @@ class CausalGraph:
 
 ---
 
-## 九、工程健壮性修复
+## 九、工程健壮性修复 ✅ E1/E2/E3/E4/E5 DONE
 
 ### 9.1 DagExecutorV2 Node 级 Error Boundary
 
@@ -1314,7 +1314,7 @@ async def get_settings_diff():
 
 ---
 
-## 十、前端演进（TypeScript + Vue 3）
+## 十、前端演进（TypeScript + Vue 3） ✅ COMPONENTS + COMPOSABLES
 
 ### 10.1 架构总览
 
@@ -1430,7 +1430,7 @@ export interface DagPlan {
 
 ---
 
-## 十一、后端测试与验收
+## 十一、后端测试与验收 ✅ 114/114 PASS — E2E TBD
 
 ### 11.1 新增测试文件清单
 

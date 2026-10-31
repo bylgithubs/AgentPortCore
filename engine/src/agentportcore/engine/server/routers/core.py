@@ -14,6 +14,8 @@ from agentportcore.engine.server.schemas import (
     AgentInfoResponse,
     AgentRegistrationRequest,
     AgentRegistrationResponse,
+    FederationStatusResponse,
+    PhaseSwitchesResponse,
     CancelRunResponse,
     CreateRunRequest,
     CreateRunResponse,
@@ -1109,7 +1111,12 @@ async def dynamic_switches():
         "enable_federated_plan_coordination": getattr(s, "enable_federated_plan_coordination", False),
     }
 
-@router.get("/dynamic/phase-switches")
+@router.get(
+    "/dynamic/phase-switches",
+    response_model=PhaseSwitchesResponse,
+    summary="Phase 5-10 深层演进开关状态一览",
+    description="返回 Phase 5 (PlanMemory 质量感知 + baseline 适配) 到 Phase 10 (Federation 跨引擎协作) 所有新增强特性的开关运行时状态, 用于运维审计和灰度发布检查.",
+)
 async def phase_switches():
     """Phase 5-10: 深层演进开关状态一览."""
     from agentportcore.engine.config.settings import get_settings
@@ -1134,21 +1141,41 @@ async def settings_diagnose():
     return s.diagnose_switches()
 
 
-@router.get("/federation/status")
+@router.get(
+    "/federation/status",
+    response_model=FederationStatusResponse,
+    summary="Phase 10 Federation 网关 + per-engine 熔断器诊断",
+    description="返回 FederationGateway 注册的远端引擎 endpoint、RemoteRegistry 节点列表、PerEngineCircuitBreaker 聚合诊断、累计调用数/失败数, 用于联邦调度运维监控.",
+)
 async def federation_status():
-    """Phase 10: Federation 网关状态 + 熔断器."""
+    """Phase 10: Federation 网关状态 + per-engine 熔断器诊断."""
     try:
         from agentportcore.engine.infrastructure.federation.gateway import get_federation_gateway
         gw = get_federation_gateway()
         if gw is None:
             return {"enabled": False, "error": "federation gateway not initialized"}
+
+        cb_diag = {}
+        try:
+            from agentportcore.engine.domain.dynamic.services.federation_circuit import get_federation_circuit
+            cb_diag = get_federation_circuit().diagnostics()
+        except Exception:
+            pass
+
+        try:
+            from agentportcore.engine.infrastructure.federation.remote_registry import get_registry
+            registry = get_registry()
+            registered_engines = list(registry.list_runtime_nodes()) if hasattr(registry, "list_runtime_nodes") else []
+        except Exception:
+            registered_engines = []
+
         return {
             "enabled": getattr(get_settings(), "enable_federated_plan_coordination", False),
             "endpoints": list(gw._endpoints.keys()) if hasattr(gw, "_endpoints") else [],
-            "circuit_breakers": {
-                eid: cb.state.name
-                for eid, cb in (gw._circuit_breakers or {}).items()
-            } if hasattr(gw, "_circuit_breakers") else {},
+            "registered_engines": registered_engines,
+            "circuit_breaker": cb_diag,
+            "calls_total": getattr(gw, "_calls_total", 0),
+            "calls_failed": getattr(gw, "_calls_failed", 0),
         }
     except Exception as exc:
         return {"enabled": False, "error": str(exc)}

@@ -430,3 +430,26 @@ jobs:
           name: ragas-eval-report
           path: /tmp/ragas_result.json
 
+  phase5-10-core-tests:
+    name: Phase 5-10 Core (Planner/DynamicNode/Meta/Federation)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install engine workspace
+        run: uv sync --all-extras
+        working-directory: engine
+      - name: Run Phase 5-10 E2E + integration (no DB required)
+        run: |
+          uv run pytest tests/unit/test_phase5_10_e2e.py \
+                          tests/unit/test_phase5_10_integration.py \
+                          tests/unit/test_complexity_integration.py \
+                -v --tb=short
+        working-directory: engine
+      - name: Run full unit suite
+        run: uv run pytest tests/ -q --tb=short --ignore=tests/unit/test_plan_memory_pg_e2e.py
+        working-directory: engine
