@@ -443,6 +443,11 @@ async def get_run(run_id: str) -> RunDetailResponse:
         token_usage=run.get("token_usage") or {},
         error_type=run.get("error_type"),
         error_message=run.get("error_message"),
+        planner_source=run.get("planner_source"),
+        planner_reasoning=run.get("planner_reasoning"),
+        build_strategy=run.get("build_strategy"),
+        baseline_plan_id=run.get("baseline_plan_id"),
+        baseline_similarity=run.get("baseline_similarity"),
     )
 
 
@@ -1083,7 +1088,7 @@ async def capability_graph_dump():
 
 @router.get("/dynamic/switches")
 async def dynamic_switches():
-    """Phase 1-5: 动态编排增量开关一览."""
+    """Phase 1-10: 动态编排增量开关一览."""
     from agentportcore.engine.config.settings import get_settings
     s = get_settings()
     return {
@@ -1095,6 +1100,13 @@ async def dynamic_switches():
         "phase4_runtime_registry": s.enable_runtime_registry,
         "phase5_plan_memory": s.enable_plan_memory,
         "phase5_pgvector": getattr(s, "pgvector_enabled", True),
+        "enable_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
+        "enable_llm_conditional": getattr(s, "enable_llm_conditional", False),
+        "enable_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
+        "replanner_expand_enabled": getattr(s, "replanner_expand_enabled", False),
+        "enable_meta_cognition": getattr(s, "enable_meta_cognition", False),
+        "enable_meta_cognition_llm": getattr(s, "enable_meta_cognition_llm", False),
+        "enable_federated_plan_coordination": getattr(s, "enable_federated_plan_coordination", False),
     }
 
 @router.get("/dynamic/phase-switches")
@@ -1181,4 +1193,3 @@ async def federation_plan_dispatch(request: Request):
         return {"success": True, "result": result}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
-

@@ -156,7 +156,7 @@ class DagExecutorV2:
                     self._conditional_eval.set_allowed_names(allowed)
                 except Exception:
                     pass
-                should_run = self._evaluate_conditional(node, ctx)
+                should_run = await self._evaluate_conditional(node, ctx, run_id=session.dag_thread_id)
                 if not should_run:
                     self._logger.info("Condition skipped node %s (expr=%s)", node.node_id, node.condition_expr)
                     node.status = "skipped"
@@ -181,20 +181,71 @@ class DagExecutorV2:
         """Phase 9: wave 完成后调用 MetaCognitionService 进行执行质量评估.
 
         仅在 settings.enable_meta_cognition=True 时激活.
-        评估结果写入 session.metadata, 供后续 Replanner / PlanAdaptation 使用.
+        评估结果写入 session.metadata + SSE 推送给前端.
         """
         try:
             from agentportcore.engine.config.settings import get_settings
             if not get_settings().enable_meta_cognition:
                 return
-            from agentportcore.engine.domain.dynamic.services.meta_cognition import MetaCognitionService
-            mc = MetaCognitionService()
-            wave_summary = await mc.evaluate_wave(session, wave_nodes)
+            from agentportcore.engine.domain.dynamic.services.meta_cognition import (
+                MetaCognitionService, WaveProgress,
+            )
+            mc = MetaCognitionService(logger=self._logger)
+            plan = session.dag_plan
+            wave_index = 0
+            for wi, wave in enumerate(getattr(plan, "waves", [])):
+                wave_node_ids = {n.node_id for n in wave_nodes}
+                if wave_node_ids.intersection(set(wave)):
+                    wave_index = wi
+                    break
+            success_count = sum(1 for n in wave_nodes if getattr(n, "status", "") == "completed")
+            failed_count = sum(1 for n in wave_nodes if getattr(n, "status", "") == "failed")
+            skipped_count = sum(1 for n in wave_nodes if getattr(n, "status", "") == "skipped")
+            errors = [getattr(n, "last_error", "") for n in wave_nodes if getattr(n, "status", "") == "failed"]
+            progress = WaveProgress(
+                wave_index=wave_index,
+                success_count=success_count,
+                failed_count=failed_count,
+                skipped_count=skipped_count,
+                node_status={n.node_id: getattr(n, "status", "") for n in wave_nodes},
+                errors=[e for e in errors if e],
+            )
+            decision = await mc.evaluate_after_wave(plan, wave_index, progress)
             session_metadata = getattr(session, "metadata", None) or {}
             if isinstance(session_metadata, dict):
-                session_metadata["last_meta_cognition"] = wave_summary
+                session_metadata["last_meta_cognition"] = {
+                    "wave_index": wave_index,
+                    "action": decision.action,
+                    "confidence": decision.confidence,
+                    "reason": decision.reason,
+                    "suggestion": decision.suggestion,
+                }
                 setattr(session, "metadata", session_metadata)
-            self._logger.debug("MetaCognition wave assessment summary=%s", wave_summary)
+            self._logger.info(
+                "MetaCognition wave=%d action=%s conf=%.2f reason=%s",
+                wave_index, decision.action, decision.confidence, decision.reason[:60],
+            )
+            run_id = getattr(session, "dag_thread_id", None) or ctx.get("session_id")
+            if run_id:
+                try:
+                    from agentportcore.engine.application.deps import event_bus
+                    await event_bus.publish(
+                        run_id,
+                        "dag_meta_cognition_wave",
+                        {
+                            "wave_index": wave_index,
+                            "action": decision.action,
+                            "decision": decision.action,
+                            "confidence": decision.confidence,
+                            "reason": decision.reason,
+                            "suggestion": decision.suggestion,
+                            "success_count": success_count,
+                            "failed_count": failed_count,
+                            "skipped_count": skipped_count,
+                        },
+                    )
+                except Exception as sse_exc:
+                    self._logger.debug("MetaCognition SSE publish skipped: %s", sse_exc)
         except Exception as exc:
             self._logger.warning("MetaCognition wave hook skipped: %s", exc)
 
@@ -396,7 +447,9 @@ class DagExecutorV2:
         with cls._WAVE_METRICS_LOCK:
             cls._WAVE_METRICS.pop(wave_id, None)
 
-    def _evaluate_conditional(self, node: DagNode, context: dict[str, Any]) -> bool:
+    async def _evaluate_conditional(
+        self, node: DagNode, context: dict[str, Any], run_id: str | None = None,
+) -> bool:
         from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import (
             ConditionalExpressionPermissionError,
         )
@@ -404,9 +457,25 @@ class DagExecutorV2:
         try:
             from agentportcore.engine.config.settings import get_settings
             if get_settings().enable_llm_conditional and getattr(node, "condition_hint", None):
-                llm_eval = self._try_llm_conditional(node, context)
-                if llm_eval is not None:
-                    return llm_eval
+                llm_bool, llm_branch, llm_conf = await self._try_llm_conditional(node, context)
+                if llm_bool is not None:
+                    if run_id:
+                        try:
+                            from agentportcore.engine.application.deps import event_bus
+                            await event_bus.publish(
+                                run_id,
+                                "dag_llm_conditional_eval",
+                                {
+                                    "node_id": node.node_id,
+                                    "condition_hint": getattr(node, "condition_hint", "")[:120],
+                                    "branch": llm_branch,
+                                    "confidence": llm_conf,
+                                    "decision": "execute" if llm_bool else "skip",
+                                },
+                            )
+                        except Exception as sse_exc:
+                            self._logger.debug("LLMConditional SSE publish skipped: %s", sse_exc)
+                    return llm_bool
         except Exception:
             pass
 
@@ -423,8 +492,11 @@ class DagExecutorV2:
             self._logger.warning("Condition eval failed for node %s: %s", node.node_id, exc)
             return False
 
-    def _try_llm_conditional(self, node: DagNode, context: dict[str, Any]) -> bool | None:
-        """Phase 7 集成: 尝试用 LLM 条件求值器判断, 置信度不够或失败返回 None 走传统引擎."""
+    async def _try_llm_conditional(self, node: DagNode, context: dict[str, Any]) -> tuple[bool | None, str | None, float]:
+        """Phase 7 集成: 尝试用 LLM 条件求值器判断. 返回 (bool_result, branch, confidence).
+
+        置信度不够或失败返回 (None, None, 0.0) 走传统引擎.
+        """
         try:
             from agentportcore.engine.domain.dynamic.services.llm_conditional_evaluator import LLMConditionalEvaluator
             branches = getattr(node, "conditional_branches", None) or {
@@ -432,23 +504,17 @@ class DagExecutorV2:
                 "false": "skip",
             }
             evaluator = LLMConditionalEvaluator(logger=self._logger)
-            import asyncio
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    return None
-                branch, conf = loop.run_until_complete(evaluator.evaluate(
-                    condition_hint=getattr(node, "condition_hint", None),
-                    branches=branches,
-                    context=context,
-                ))
-            except RuntimeError:
-                return None
+            branch, conf = await evaluator.evaluate(
+                condition_hint=getattr(node, "condition_hint", None),
+                branches=branches,
+                context=context,
+            )
             if branch is None:
-                return None
-            return branch.lower() in ("true", "execute", "run", "yes")
+                return None, None, conf
+            bool_result = branch.lower() in ("true", "execute", "run", "yes")
+            return bool_result, branch, conf
         except Exception:
-            return None
+            return None, None, 0.0
 
     def _serialize_handoff(self, context: dict[str, Any], node: DagNode) -> dict[str, Any]:
         import json

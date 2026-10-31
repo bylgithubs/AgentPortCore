@@ -508,13 +508,33 @@ async def _execute_dag_plan(
         },
     )
     try:
-        dag_plan = build_plan_from_query(
-            complexity_level=complexity_level,
-            plan_type=plan_type,
-            primary_agent=primary_agent,
-            sub_agents=sub_agents,
-            need_verify=need_verify,
-        )
+        _dag_plan: Any = None
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs6
+            from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2 as _BP6
+            _s6 = _gs6()
+            _uq6 = plan_data.get("user_query", "")
+            if _s6.enable_llm_native_planner and _uq6:
+                _np = await _BP6().build_native_plan(_uq6, complexity_level=complexity_level)
+                if _np is not None and len(_np.nodes) > 0:
+                    _dag_plan = _np
+                    dag_span.set_attribute("planner_source", "native_llm")
+                    logger.info(
+                        f"[Phase6 NativePlanner] generated DAG: "
+                        f"{len(_dag_plan.nodes)} nodes, waves={len(_dag_plan.waves)}"
+                    )
+        except Exception as _np_exc:
+            logger.debug(f"[Phase6 NativePlanner] skipped, falling back: {_np_exc}")
+
+        if _dag_plan is None:
+            _dag_plan = build_plan_from_query(
+                complexity_level=complexity_level,
+                plan_type=plan_type,
+                primary_agent=primary_agent,
+                sub_agents=sub_agents,
+                need_verify=need_verify,
+            )
+        dag_plan = _dag_plan
 
 
         try:
@@ -560,19 +580,24 @@ async def _execute_dag_plan(
         dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves)})
 
         try:
-            await event_bus.publish(
-                run_id,
-                "dag_plan_built",
-                {
-                    "plan_type": plan_type,
-                    "complexity_level": complexity_level,
-                    "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
-                    "complexity_source": plan_data.get("complexity_source", "heuristic"),
-                    "total_waves": len(dag_plan.waves),
-                    "total_nodes": len(dag_plan.nodes),
-                    "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
-                    "primary_agent": primary_agent,
-                },
+    await event_bus.publish(
+        run_id,
+        "dag_plan_built",
+        {
+            "plan_type": plan_type,
+            "complexity_level": complexity_level,
+            "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
+            "complexity_source": plan_data.get("complexity_source", "heuristic"),
+            "total_waves": len(dag_plan.waves),
+            "total_nodes": len(dag_plan.nodes),
+            "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
+            "primary_agent": primary_agent,
+            "planner_source": getattr(dag_plan, "planner_source", None),
+            "planner_reasoning": getattr(dag_plan, "planner_reasoning", None),
+            "build_strategy": getattr(dag_plan, "build_strategy", None),
+            "baseline_plan_id": getattr(dag_plan, "baseline_plan_id", None),
+            "baseline_similarity": getattr(dag_plan, "baseline_similarity", None),
+        },
             )
         except Exception:
             pass
@@ -580,6 +605,41 @@ async def _execute_dag_plan(
         if ctx.is_cancelled():
             dag_span.set_attribute("cancelled_before_exec", True)
             return ""
+
+        # Phase 10: Federation Plan 自动路由
+        _fed_handled = False
+        try:
+            from agentportcore.engine.config.settings import get_settings as _fed_gs
+            _fed_settings = _fed_gs()
+            if _fed_settings.enable_federated_plan_coordination:
+                _fed_candidate_nodes = [
+                    n for n in dag_plan.nodes
+                    if getattr(n, "routing_metadata", None) and n.routing_metadata.get("candidate_engines")
+                ]
+                _fed_candidate_count = len(_fed_candidate_nodes)
+                if _fed_candidate_count > 0:
+                    dag_span.set_attribute("federation_candidate_nodes", _fed_candidate_count)
+                    try:
+                        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import FederationPlanDispatcher
+                        _fed_dispatcher = FederationPlanDispatcher()
+                        _fed_result = await _fed_dispatcher.execute_distributed_plan(
+                            dag_plan, run_id, agent_context
+                        )
+                        dag_span.set_attribute("federation_mode", True)
+                        dag_span.set_attribute("federation_result", str(_fed_result))
+                        await event_bus.publish(run_id, "federation_plan_dispatched", {
+                            "federated": True,
+                            "candidate_nodes": _fed_candidate_count,
+                        })
+                        _fed_handled = True
+                    except Exception as _fed_exc:
+                        logger.warning(f"[FederationPlan] auto-routing skipped, local fallback: {_fed_exc}")
+        except Exception as _fed_outer:
+            logger.debug(f"[FederationPlan] hook not available: {_fed_outer}")
+
+        if _fed_handled:
+            final_output = dag_plan.get("federated_output") if isinstance(dag_plan, dict) else getattr(dag_plan, "federated_output", None)
+            return final_output or "[FederationPlan] distributed execution completed (local fallback empty)"
 
         for n in dag_plan.nodes:
             await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")

@@ -542,7 +542,7 @@ class Settings(BaseSettings):
     collaboration_min_for_consensus: int = Field(default=2)
 
     def diagnose_switches(self) -> dict[str, dict[str, Any]]:
-        """Settings 审计端点: 返回所有 phase 开关当前值 + 默认值.
+        """Settings 审计端点: 返回所有 phase 开关当前值 + 默认值 + 代码引用审计.
 
         用于 /api/v1/settings/diagnose 端点, 支持运维审计 Phase 5-10 开关状态.
         """
@@ -566,6 +566,7 @@ class Settings(BaseSettings):
             "federation_plan_sync_blackboard",
             "knowledge_pg_embedding_dim",
         ]
+        _ref_sources = self._switch_reference_map()
         result: dict[str, dict[str, Any]] = {}
         for key in phase_keys:
             cur_val = getattr(self, key, None)
@@ -576,12 +577,55 @@ class Settings(BaseSettings):
             except Exception:
                 default = None
                 is_overridden = False
+            refs = _ref_sources.get(key, [])
             result[key] = {
                 "current": cur_val,
                 "default": default,
                 "overridden": is_overridden,
+                "referenced_by": refs[:5],
+                "ref_count": len(refs),
             }
         return result
+
+    @classmethod
+    def _switch_reference_map(cls) -> dict[str, list[str]]:
+        """快速静态审计: 返回每个开关名被代码引用的文件/模块.
+
+        仅做 `grep` 级别扫描, 不做 AST 深度分析.
+        """
+        import os
+        import re
+        import pathlib
+
+        project_root = pathlib.Path(__file__).resolve().parent.parent.parent.parent.parent
+        src_root = project_root / "src"
+        engine_src = src_root / "agentportcore" / "engine"
+        results: dict[str, list[str]] = {}
+        switch_names = [
+            "plan_memory_quality_weight_enabled",
+            "plan_memory_adaptation_enabled",
+            "enable_llm_native_planner",
+            "enable_llm_conditional",
+            "enable_dynamic_node_manager",
+            "replanner_expand_enabled",
+            "enable_meta_cognition",
+            "enable_meta_cognition_llm",
+            "enable_federated_plan_coordination",
+            "federation_enabled",
+        ]
+        if not engine_src.exists():
+            return results
+        py_files = list(engine_src.rglob("*.py"))
+        for sf in switch_names:
+            for f in py_files:
+                try:
+                    text = f.read_text(encoding="utf-8", errors="ignore")
+                    if re.search(r'\b' + re.escape(sf) + r'\b', text):
+                        mod = "agentportcore.engine." + str(f.relative_to(engine_src)).replace(os.sep, ".").removesuffix(".py")
+                        results.setdefault(sf, []).append(mod)
+                except Exception:
+                    continue
+        return results
 
     @classmethod
     def list_phase_switches(cls) -> list[str]:

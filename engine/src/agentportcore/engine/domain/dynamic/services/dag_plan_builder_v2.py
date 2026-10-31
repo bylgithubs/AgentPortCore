@@ -121,8 +121,31 @@ class DagPlanBuilderV2:
                 conversation_history=conversation_history,
                 available_agents=available_agents,
             )
+            if result is None:
+                return None
             if isinstance(result, DagPlan):
+                if result.planner_source is None:
+                    result.planner_source = "native_llm"
+                    result.build_strategy = "native_llm_planner"
                 return result
+            try:
+                from agentportcore.engine.domain.value_objects.planner import PlannerOutput
+                if isinstance(result, PlannerOutput):
+                    nodes = result.to_dag_nodes()
+                    waves = result.compute_waves()
+                    plan = DagPlan(
+                        nodes=nodes,
+                        waves=waves,
+                        plan_type=result.plan_type or "dag",
+                        complexity_level=complexity_level,
+                        estimated_total_waves=len(waves),
+                        planner_source="native_llm",
+                        planner_reasoning=result.reasoning,
+                        build_strategy="native_llm_planner",
+                    )
+                    return plan
+            except Exception:
+                pass
             return None
         except Exception as exc:
             self._logger.warning("build_native_plan failed: %s", exc)
@@ -133,19 +156,36 @@ class DagPlanBuilderV2:
         input_data: Any,
         manifest_map: dict[str, AgentManifest] | None = None,
     ) -> DagPlan:
-        # Phase 6: Native Planner auto-routing (gate by settings)
+        """同步构建入口 (兼容旧调用方).
+
+        Phase 6 路由逻辑委托给 build_with_modes_async,
+        此处仅做 loop.run_until_complete 包装.
+        """
+        import asyncio
+        try:
+            return asyncio.get_event_loop().run_until_complete(
+                self.build_with_modes_async(input_data, manifest_map)
+            )
+        except Exception as _sync_exc:
+            self._logger.debug("build_with_modes sync wrap failed, legacy fallback: %s", _sync_exc)
+            plan = self._legacy.build(input_data)
+            if manifest_map:
+                self._mode_assigner.assign(plan.nodes, manifest_map)
+            self._auto_wire_io_mappings(plan)
+            return plan
+
+    async def build_with_modes_async(
+        self,
+        input_data: Any,
+        manifest_map: dict[str, AgentManifest] | None = None,
+    ) -> DagPlan:
+        """异步构建入口 (Phase 6 Native Planner 优先)."""
         try:
             from agentportcore.engine.config.settings import get_settings as _gs
             _s = _gs()
             if _s.enable_llm_native_planner:
                 _q = str(input_data)[:200] if input_data else ""
-                import asyncio
-                try:
-                    _loop = asyncio.get_event_loop()
-                except RuntimeError:
-                    _loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(_loop)
-                _np = _loop.run_until_complete(self.build_native_plan(_q))
+                _np = await self.build_native_plan(_q)
                 if _np is not None:
                     self._auto_wire_io_mappings(_np)
                     return _np

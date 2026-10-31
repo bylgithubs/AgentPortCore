@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { portApi, engineApi } from '@agentportcore/shared-lib'
 import { subscribeRunEvents, isDAGEvent, type SSEEvent } from '@agentportcore/shared-lib'
+import { FederationStatusPanel } from '@agentportcore/engine-ui-kit'
 import { ElMessage } from 'element-plus'
 
 const loading = ref(false)
@@ -69,7 +70,21 @@ function eventSummary(evt: SSEEvent): string {
   if (evt.event_type === 'dag_plan') {
     const src = p.complexity_source ?? 'heuristic'
     const conf = p.complexity_confidence != null ? ` conf=${(p.complexity_confidence * 100).toFixed(0)}%` : ''
-    return `complexity=${p.complexity_level ?? '-'}(${src}${conf}) pm_hit=${p.plan_memory_hit ? 'Y' : 'N'} nodes=${p.nodes?.length ?? '-'}`
+    const planner = p.planner_source ? ` planner=${p.planner_source}` : ''
+    return `complexity=${p.complexity_level ?? '-'}(${src}${conf}${planner}) pm_hit=${p.plan_memory_hit ? 'Y' : 'N'} nodes=${p.nodes?.length ?? '-'}`
+  }
+  if (evt.event_type === 'dag_plan_built') {
+    const ps = p.planner_source ? ` [planner=${p.planner_source}]` : ''
+    const strat = p.build_strategy ? ` [strategy=${p.build_strategy}]` : ''
+    return `plan built: ${p.total_nodes} nodes × ${p.total_waves} waves${ps}${strat}`
+  }
+  if (evt.event_type === 'federation_plan_dispatched') {
+    return `Federation dispatched: ${p.candidate_nodes} nodes federated=${p.federated}`
+  }
+  if (evt.event_type.includes('meta_cognition') || evt.event_type === 'dag_meta_cognition_wave') {
+    const decision = p.decision ?? '-'
+    const conf = p.confidence != null ? ` conf=${(p.confidence * 100).toFixed(0)}%` : ''
+    return `MetaCognition: decision=${decision}${conf} reason=${(p.reason ?? '').slice(0, 50)}`
   }
   if (evt.event_type === 'dag_node_start') {
     const inst = p.instance_id ? ` inst=${p.instance_id}` : ''
@@ -260,8 +275,34 @@ onUnmounted(() => {
           <span>Phase 5 · pgvector</span>
           <el-tag :type="switches.phase5_pgvector !== false ? 'success' : 'info'" size="small">{{ switches.phase5_pgvector !== false ? 'ON' : 'OFF' }}</el-tag>
         </div>
+        <div class="switch-item">
+          <span>Phase 6 · LLM Native Planner</span>
+          <el-tag :type="switches.enable_llm_native_planner ? 'success' : 'info'" size="small">{{ switches.enable_llm_native_planner ? 'ON' : 'OFF' }}</el-tag>
+        </div>
+        <div class="switch-item">
+          <span>Phase 7 · LLM Conditional</span>
+          <el-tag :type="switches.enable_llm_conditional ? 'success' : 'info'" size="small">{{ switches.enable_llm_conditional ? 'ON' : 'OFF' }}</el-tag>
+        </div>
+        <div class="switch-item">
+          <span>Phase 8 · Dynamic Node Mgr</span>
+          <el-tag :type="switches.enable_dynamic_node_manager ? 'success' : 'info'" size="small">{{ switches.enable_dynamic_node_manager ? 'ON' : 'OFF' }}</el-tag>
+        </div>
+        <div class="switch-item">
+          <span>Phase 8 · Replanner S5</span>
+          <el-tag :type="switches.replanner_expand_enabled ? 'success' : 'info'" size="small">{{ switches.replanner_expand_enabled ? 'ON' : 'OFF' }}</el-tag>
+        </div>
+        <div class="switch-item">
+          <span>Phase 9 · MetaCognition</span>
+          <el-tag :type="switches.enable_meta_cognition ? 'success' : 'info'" size="small">{{ switches.enable_meta_cognition ? 'ON' : 'OFF' }}</el-tag>
+        </div>
+        <div class="switch-item">
+          <span>Phase 10 · Federation Plan</span>
+          <el-tag :type="switches.enable_federated_plan_coordination ? 'success' : 'info'" size="small">{{ switches.enable_federated_plan_coordination ? 'ON' : 'OFF' }}</el-tag>
+        </div>
       </div>
     </el-card>
+
+    <FederationStatusPanel style="margin-top: 16px" />
 
     <el-card class="stat-card sse-card" style="margin-top: 16px">
       <template #header>

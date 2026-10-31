@@ -144,10 +144,21 @@ class Replanner:
             strategy = ReplanningStrategy.S1_RETRY_SAME
         elif has_capability:
             strategy = ReplanningStrategy.S2_SWITCH_AGENT
-        elif current_attempt == 0:
-            strategy = ReplanningStrategy.S1_RETRY_SAME
         else:
-            strategy = ReplanningStrategy.S3_SKIP_NODE if node_is_optional else ReplanningStrategy.S2_SWITCH_AGENT
+            try:
+                from agentportcore.engine.config.settings import get_settings as _rgs
+                _rs = _rgs()
+                if _rs.enable_dynamic_node_manager and _rs.replanner_expand_enabled and current_attempt == 0 and complexity_level in ("L3", "L4"):
+                    strategy = ReplanningStrategy.S5_EXPAND
+                elif current_attempt == 0:
+                    strategy = ReplanningStrategy.S1_RETRY_SAME
+                else:
+                    strategy = ReplanningStrategy.S3_SKIP_NODE if node_is_optional else ReplanningStrategy.S2_SWITCH_AGENT
+            except Exception:
+                if current_attempt == 0:
+                    strategy = ReplanningStrategy.S1_RETRY_SAME
+                else:
+                    strategy = ReplanningStrategy.S3_SKIP_NODE if node_is_optional else ReplanningStrategy.S2_SWITCH_AGENT
 
         self._logger.info(
             "Replanner heuristic: select_strategy=%s session=%s failed=%s reason=%s attempt=%d",
@@ -233,6 +244,8 @@ class Replanner:
             return self.execute_skip_node(dag_session, failed_node_id)
         elif strategy == ReplanningStrategy.S4_REWRITE_SUBGRAPH:
             return await self.execute_rewrite_subgraph(dag_session, failed_node_id, reason)
+        elif strategy == ReplanningStrategy.S5_EXPAND:
+            return self.execute_expand_expert_node(dag_session, failed_node_id, reason)
 
         return None
 

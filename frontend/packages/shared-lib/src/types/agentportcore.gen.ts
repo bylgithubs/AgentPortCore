@@ -4805,34 +4805,44 @@ export interface components {
             degraded: boolean;
         };
         /** PlanDetailResponse */
-        PlanDetailResponse: {
-            /** Plan Id */
-            plan_id: string;
-            /**
-             * Tenant Id
-             * @default default
-             */
-            tenant_id: string;
-            status: components["schemas"]["PlanStatus"];
-            /** Plan Type */
-            plan_type?: string | null;
-            /** Complexity Level */
-            complexity_level?: string | null;
-            /** Verify Step Id */
-            verify_step_id?: string | null;
-            /** Waves */
-            waves?: unknown[];
-            /** Metadata */
-            metadata?: {
-                [key: string]: unknown;
-            };
-            /** Steps */
-            steps?: components["schemas"]["PlanStepDetail"][];
-            /** Created At */
-            created_at?: string | null;
-            /** Updated At */
-            updated_at?: string | null;
-        };
+PlanDetailResponse: {
+    /** Plan Id */
+    plan_id: string;
+    /**
+     * Tenant Id
+     * @default default
+     */
+    tenant_id: string;
+    status: components["schemas"]["PlanStatus"];
+    /** Plan Type */
+    plan_type?: string | null;
+    /** Complexity Level */
+    complexity_level?: string | null;
+    /** Verify Step Id */
+    verify_step_id?: string | null;
+    /** Waves */
+    waves?: unknown[];
+    /** Metadata */
+    metadata?: {
+        [key: string]: unknown;
+    };
+    /** Steps */
+    steps?: components["schemas"]["PlanStepDetail"][];
+    /** Created At */
+    created_at?: string | null;
+    /** Updated At */
+    updated_at?: string | null;
+    /** Phase 6: Planner Source (native_llm / legacy / plan_memory) */
+    planner_source?: string | null;
+    /** Phase 6: Planner Reasoning Chain */
+    planner_reasoning?: string | null;
+    /** Phase 6: Build Strategy (native_llm_planner / plan_memory_refine / legacy) */
+    build_strategy?: string | null;
+    /** Phase 5 Deep: Baseline Plan ID for PlanMemory adaptation */
+    baseline_plan_id?: string | null;
+    /** Phase 5 Deep: Baseline Similarity Score */
+    baseline_similarity?: number | null;
+};
         /** PlanListItem */
         PlanListItem: {
             /** Plan Id */

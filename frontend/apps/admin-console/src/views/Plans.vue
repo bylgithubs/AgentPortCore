@@ -221,6 +221,26 @@ onUnmounted(() => {
           <el-descriptions-item :label="$t('common.updateTime')">{{ formatTime(detail.updated_at) }}</el-descriptions-item>
         </el-descriptions>
 
+        <el-divider content-position="left">Phase 6 Planner Info</el-divider>
+        <div class="planner-info" v-if="detail.planner_source || detail.planner_reasoning || detail.baseline_plan_id">
+          <div class="planner-tags">
+            <el-tag :type="detail.planner_source === 'native_llm' ? 'success' : 'info'" effect="dark" size="small">
+              Source: {{ detail.planner_source || 'legacy' }}
+            </el-tag>
+            <el-tag v-if="detail.build_strategy" type="warning" effect="plain" size="small">
+              Strategy: {{ detail.build_strategy }}
+            </el-tag>
+            <el-tag v-if="detail.baseline_plan_id" type="primary" effect="plain" size="small">
+              Baseline: {{ detail.baseline_similarity?.toFixed(3) || '-' }}
+            </el-tag>
+          </div>
+          <div v-if="detail.planner_reasoning" class="planner-reasoning">
+            <div class="reasoning-label">LLM Reasoning Chain</div>
+            <pre class="reasoning-body">{{ detail.planner_reasoning }}</pre>
+          </div>
+        </div>
+        <el-empty v-else description="Legacy Plan (no native planner)" :image-size="40" />
+
         <el-divider content-position="left">Steps ({{ detail.steps.length }})</el-divider>
         <div class="steps-list">
           <div v-for="(step, idx) in detail.steps" :key="step.step_id" class="step-card">
@@ -262,4 +282,22 @@ onUnmounted(() => {
 .step-title { font-size: 13px; color: #303133; margin-bottom: 6px; }
 .step-meta { display: flex; gap: 6px; }
 .pagination-wrap { display: flex; justify-content: flex-end; margin-top: 12px; }
+.planner-info { display: flex; flex-direction: column; gap: 10px; }
+.planner-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.planner-reasoning {
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: #fafbfc;
+}
+.reasoning-label { font-size: 12px; color: #909399; margin-bottom: 6px; }
+.reasoning-body {
+  font-size: 12px;
+  color: #606266;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+  max-height: 200px;
+  overflow-y: auto;
+}
 </style>

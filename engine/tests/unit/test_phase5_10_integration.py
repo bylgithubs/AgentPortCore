@@ -103,7 +103,7 @@ class TestPhase7LLMConditionalGate:
 
     def test_llm_conditional_evaluator_imports_cleanly(self):
         try:
-            from agentportcore.engine.domain.dynamic.services.llm_conditional import LLMConditionalEvaluator
+            from agentportcore.engine.domain.dynamic.services.llm_conditional_evaluator import LLMConditionalEvaluator
             evaluator = LLMConditionalEvaluator()
             assert evaluator is not None
         except ImportError as exc:
@@ -237,3 +237,267 @@ class TestNewRESTEndpointsRegistered:
         }
         missing = expected - paths
         assert not missing, f"missing REST endpoints: {missing}"
+
+class TestPhase6PlannerOutputConversion:
+    """Phase 6: NativeLLMPlanner 返回 PlannerOutput → build_native_plan 正确转换."""
+
+    def test_build_native_plan_converts_planner_output_correctly(self):
+        import asyncio
+
+        from agentportcore.engine.domain.value_objects.planner import PlannerOutput, PlannerNode
+        mock_output = PlannerOutput(
+            nodes=[
+                PlannerNode(node_id="root", agent_slug="planner", depends_on=[]),
+                PlannerNode(node_id="sub1", agent_slug="worker_a", depends_on=["root"]),
+                PlannerNode(node_id="sub2", agent_slug="worker_b", depends_on=["root"]),
+                PlannerNode(node_id="final", agent_slug="verifier", depends_on=["sub1", "sub2"]),
+            ],
+            reasoning="4-step linear→fanout→converge pattern",
+            primary_agent="planner",
+            plan_type="dag",
+        )
+
+        from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
+        builder = DagPlanBuilderV2()
+
+        with patch(
+            "agentportcore.engine.domain.dynamic.services.planner_agent.PlannerAgent",
+        ) as MockAgent:
+            instance = MagicMock()
+            instance.plan = AsyncMock(return_value=mock_output)
+            MockAgent.return_value = instance
+
+            plan = asyncio.run(builder.build_native_plan(
+                user_query="test query", complexity_level="L3",
+            ))
+
+        assert plan is not None, "build_native_plan should return DagPlan"
+        assert len(plan.nodes) == 4
+        assert plan.planner_source == "native_llm"
+        assert plan.planner_reasoning == "4-step linear→fanout→converge pattern"
+        assert plan.build_strategy == "native_llm_planner"
+        assert len(plan.waves) >= 2
+        node_ids = {n.node_id for n in plan.nodes}
+        assert {"root", "sub1", "sub2", "final"}.issubset(node_ids)
+
+    def test_planner_output_topo_validates_cycles(self):
+        from agentportcore.engine.domain.value_objects.planner import PlannerOutput, PlannerNode
+
+        valid = PlannerOutput(
+            nodes=[
+                PlannerNode(node_id="a", agent_slug="x"),
+                PlannerNode(node_id="b", agent_slug="y", depends_on=["a"]),
+                PlannerNode(node_id="c", agent_slug="z", depends_on=["b"]),
+            ],
+        )
+        assert valid.is_valid_topology() is True
+
+        cyclic = PlannerOutput(
+            nodes=[
+                PlannerNode(node_id="a", agent_slug="x", depends_on=["c"]),
+                PlannerNode(node_id="b", agent_slug="y", depends_on=["a"]),
+                PlannerNode(node_id="c", agent_slug="z", depends_on=["b"]),
+            ],
+        )
+        assert cyclic.is_valid_topology() is False
+
+
+class TestPhase8ReplannerS5Boundary:
+    """Phase 8: Replanner S5_EXPAND 触发条件边界测试."""
+
+    def test_select_strategy_returns_s5_when_all_gates_true(self):
+        from agentportcore.engine.domain.dynamic.services.replanner import Replanner, ReplanningStrategy
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode, DagSession
+
+        plan = DagPlan(
+            nodes=[
+                DagNode(node_id="n1", agent_slug="a1", description="x"),
+                DagNode(node_id="n2", agent_slug="a2", description="y", depends_on=["n1"]),
+            ],
+            waves=[["n1"], ["n2"]],
+            complexity_level="L3",
+        )
+        session = DagSession(dag_thread_id="test_tid", dag_plan=plan)
+        replanner = Replanner()
+
+        with patch(
+            "agentportcore.engine.config.settings.get_settings",
+        ) as mock_gs:
+            mock_settings = MagicMock()
+            mock_settings.enable_dynamic_node_manager = True
+            mock_settings.replanner_expand_enabled = True
+            mock_settings.enable_federated_plan_coordination = False
+            mock_gs.return_value = mock_settings
+
+            strategy = replanner.select_strategy(session, "n2", "unknown failure")
+
+        assert strategy == ReplanningStrategy.S5_EXPAND, \
+            f"Expected S5_EXPAND, got {strategy}"
+
+    def test_select_strategy_no_s5_when_complexity_low(self):
+        from agentportcore.engine.domain.dynamic.services.replanner import Replanner, ReplanningStrategy
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode, DagSession
+
+        plan = DagPlan(
+            nodes=[DagNode(node_id="n1", agent_slug="a1")],
+            waves=[["n1"]],
+            complexity_level="L1",
+        )
+        session = DagSession(dag_thread_id="t2", dag_plan=plan)
+        replanner = Replanner()
+
+        with patch(
+            "agentportcore.engine.config.settings.get_settings",
+        ) as mock_gs:
+            mock_settings = MagicMock()
+            mock_settings.enable_dynamic_node_manager = True
+            mock_settings.replanner_expand_enabled = True
+            mock_gs.return_value = mock_settings
+
+            strategy = replanner.select_strategy(session, "n1", "unknown")
+
+        assert strategy != ReplanningStrategy.S5_EXPAND, \
+            f"L1 should not trigger S5, got {strategy}"
+
+    def test_select_strategy_no_s5_when_gates_off(self):
+        from agentportcore.engine.domain.dynamic.services.replanner import Replanner, ReplanningStrategy
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode, DagSession
+
+        plan = DagPlan(
+            nodes=[DagNode(node_id="n1", agent_slug="a1")],
+            waves=[["n1"]],
+            complexity_level="L4",
+        )
+        session = DagSession(dag_thread_id="t3", dag_plan=plan)
+        replanner = Replanner()
+
+        with patch(
+            "agentportcore.engine.config.settings.get_settings",
+        ) as mock_gs:
+            mock_settings = MagicMock()
+            mock_settings.enable_dynamic_node_manager = False
+            mock_settings.replanner_expand_enabled = False
+            mock_gs.return_value = mock_settings
+
+            strategy = replanner.select_strategy(session, "n1", "unknown")
+
+        assert strategy != ReplanningStrategy.S5_EXPAND
+
+
+class TestPhase10FederationPartitionPlan:
+    """Phase 10: FederationPlanDispatcher.partition_plan 路由决策."""
+
+    def test_partition_plan_routes_agents_to_correct_engine(self):
+        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import FederationPlanDispatcher
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode
+
+        dispatcher = FederationPlanDispatcher()
+        plan = DagPlan(
+            nodes=[
+                DagNode(node_id="n1", agent_slug="fe_chat", description="chat"),
+                DagNode(node_id="n2", agent_slug="fe_search", description="search"),
+                DagNode(node_id="n3", agent_slug="be_analyze", description="analyze"),
+                DagNode(node_id="n4", agent_slug="local_helper", description="local"),
+            ],
+            waves=[["n1", "n2"], ["n3"], ["n4"]],
+        )
+
+        partitions = dispatcher.partition_plan(
+            plan,
+            engine_map={
+                "frontend_engine": ["fe_"],
+                "backend_engine": ["be_"],
+            },
+        )
+
+        assert "frontend_engine" in partitions
+        assert "backend_engine" in partitions
+        assert "local" in partitions
+
+        fe_ids = {n.node_id for n in partitions["frontend_engine"]}
+        be_ids = {n.node_id for n in partitions["backend_engine"]}
+        local_ids = {n.node_id for n in partitions["local"]}
+
+        assert fe_ids == {"n1", "n2"}
+        assert be_ids == {"n3"}
+        assert local_ids == {"n4"}
+
+    def test_partition_plan_empty_engine_map_all_local(self):
+        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import FederationPlanDispatcher
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode
+
+        dispatcher = FederationPlanDispatcher()
+        plan = DagPlan(
+            nodes=[
+                DagNode(node_id="n1", agent_slug="a1"),
+                DagNode(node_id="n2", agent_slug="a2"),
+            ],
+            waves=[["n1"], ["n2"]],
+        )
+
+        partitions = dispatcher.partition_plan(plan, engine_map={})
+        assert "local" in partitions
+        assert len(partitions["local"]) == 2
+        for key in partitions:
+            assert key == "local" or len(partitions[key]) == 0
+
+
+class TestPhase9MetaCognitionE2E:
+    """Phase 9: MetaCognition evaluate_after_wave 边界测试."""
+
+    def test_meta_cognition_switch_disabled_returns_continue(self):
+        import asyncio
+
+        from agentportcore.engine.domain.dynamic.services.meta_cognition import (
+            MetaCognitionService, WaveProgress,
+        )
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode
+
+        mc = MetaCognitionService()
+        plan = DagPlan(nodes=[DagNode(node_id="x", agent_slug="a")], waves=[["x"]])
+        progress = WaveProgress(wave_index=0, success_count=0, failed_count=5)
+
+        with patch(
+            "agentportcore.engine.config.settings.get_settings",
+        ) as mock_gs:
+            mock_settings = MagicMock()
+            mock_settings.enable_meta_cognition = False
+            mock_gs.return_value = mock_settings
+
+            decision = asyncio.run(mc.evaluate_after_wave(plan, 0, progress))
+
+        assert decision.action == "continue"
+        assert len(mc.decision_log()) == 0
+
+    def test_meta_cognition_high_fail_rate_triggers_replan(self):
+        import asyncio
+
+        from agentportcore.engine.domain.dynamic.services.meta_cognition import (
+            MetaCognitionService, WaveProgress,
+        )
+        from agentportcore.engine.domain.entities.dag import DagPlan, DagNode
+
+        mc = MetaCognitionService()
+        plan = DagPlan(
+            nodes=[DagNode(node_id=f"n{i}", agent_slug="a") for i in range(10)],
+            waves=[[f"n{i}" for i in range(10)]],
+        )
+        progress = WaveProgress(
+            wave_index=0,
+            success_count=1, failed_count=8, skipped_count=1,
+            errors=["connection timeout", "agent not found"],
+        )
+
+        with patch(
+            "agentportcore.engine.config.settings.get_settings",
+        ) as mock_gs:
+            mock_settings = MagicMock()
+            mock_settings.enable_meta_cognition = True
+            mock_settings.enable_meta_cognition_llm = False
+            mock_gs.return_value = mock_settings
+
+            decision = asyncio.run(mc.evaluate_after_wave(plan, 0, progress))
+
+        assert decision.action == "replan"
+        assert decision.confidence >= 0.9
+        assert len(mc.decision_log()) == 1

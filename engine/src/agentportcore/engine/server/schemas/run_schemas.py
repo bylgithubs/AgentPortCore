@@ -56,6 +56,11 @@ class RunDetailResponse(BaseModel):
     token_usage: dict[str, Any] = {}
     error_type: str | None = None
     error_message: str | None = None
+    planner_source: str | None = None
+    planner_reasoning: str | None = None
+    build_strategy: str | None = None
+    baseline_plan_id: str | None = None
+    baseline_similarity: float | None = None
 
 
 class CancelRunResponse(BaseModel):
