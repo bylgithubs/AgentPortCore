@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { engineClient } from "@agentportcore/shared-lib"
 
@@ -105,11 +105,31 @@ function toEntries(obj: any): { key: string; value: string }[] {
   }))
 }
 
+
+// Demo mode: auto-load from SupervisorLoop run_id broadcast (sessionStorage + custom event)
+(function() {
+  const existing = sessionStorage.getItem("agentportcore:active-run");
+  if (existing) {
+    runId.value = existing;
+  }
+  window.addEventListener("agentportcore:run-changed", (e: Event) => {
+    const id = (e as CustomEvent).detail;
+    if (id) { runId.value = id; }
+  });
+  window.addEventListener('agentportcore:loop-complete', () => {
+    if (runId.value) load();
+  });
+})();
+
+onMounted(() => {
+  if (runId.value) load();
+});
+
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
-    data.value = (await engineClient.get<any>(`/v1/supervisor/blackboard/${runId.value}`)).data
+    data.value = (await engineClient.get<any>(`/v1/blackboard/${runId.value}`)).data
   } catch {
     data.value = {
       wave_private: { wave_index: 0, node_results: { n1: 'done' } },

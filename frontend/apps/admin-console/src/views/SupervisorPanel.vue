@@ -172,6 +172,28 @@ function formatEventData(data: unknown) {
   return JSON.stringify(data, null, 2).slice(0, 500);
 }
 
+import { watch } from "vue";
+
+watch(
+  () => events.value.length,
+  () => {
+    const latest = events.value[events.value.length - 1];
+    if (latest?.run_id) {
+      sessionStorage.setItem("agentportcore:active-run", latest.run_id);
+      window.dispatchEvent(new CustomEvent("agentportcore:run-changed", { detail: latest.run_id }));
+    }
+  }
+);
+
+watch(connected, (isConnected, wasConnected) => {
+  // Loop just finished (connected went true → false)
+  if (wasConnected && !isConnected && events.value.length > 0) {
+    const latest = events.value[events.value.length - 1];
+    const runId = latest?.run_id || sessionStorage.getItem("agentportcore:active-run");
+    window.dispatchEvent(new CustomEvent("agentportcore:loop-complete", { detail: runId }));
+  }
+});
+
 onBeforeUnmount(() => stop());
 </script>
 

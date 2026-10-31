@@ -42,6 +42,8 @@ class RunDelta:
     timestamp: float = field(default_factory=time.time)
     elapsed_ms_at_snapshot: float = 0.0
     snapshot_json: str = ""
+    circuit_breaker_event: dict | None = None
+    execution_mode_snapshot: dict | None = None
 
 
 @dataclass
@@ -60,6 +62,8 @@ class SupervisorStateSnapshot:
     supervisor_decision: str | None = None
     restored_at: float = field(default_factory=time.time)
     elapsed_ms_at_snapshot: float = 0.0
+    circuit_breaker_event: dict | None = None
+    execution_mode_snapshot: dict | None = None
 
 
 class DeltaCheckpointStore:
@@ -218,13 +222,15 @@ class PostgresDeltaCheckpointStore:
                     await db.execute(
                         text("""
                             INSERT INTO checkpoint_deltas
-                                (run_id, iteration, node_status_changes, replan_patch_applied, replan_strategy, supervisor_decision, elapsed_ms_at_snapshot)
-                            VALUES (:run_id, :iteration, :node_status_changes, :replan_patch_applied, :replan_strategy, :supervisor_decision, :elapsed_ms_at_snapshot)
+                                (run_id, iteration, node_status_changes, replan_patch_applied, replan_strategy, supervisor_decision, circuit_breaker_event, execution_mode_snapshot, elapsed_ms_at_snapshot)
+                            VALUES (:run_id, :iteration, :node_status_changes, :replan_patch_applied, :replan_strategy, :supervisor_decision, :circuit_breaker_event, :execution_mode_snapshot, :elapsed_ms_at_snapshot)
                             ON CONFLICT (run_id, iteration) DO UPDATE SET
                                 node_status_changes=EXCLUDED.node_status_changes,
                                 replan_patch_applied=EXCLUDED.replan_patch_applied,
                                 replan_strategy=EXCLUDED.replan_strategy,
                                 supervisor_decision=EXCLUDED.supervisor_decision,
+                                circuit_breaker_event=EXCLUDED.circuit_breaker_event,
+                                execution_mode_snapshot=EXCLUDED.execution_mode_snapshot,
                                 elapsed_ms_at_snapshot=EXCLUDED.elapsed_ms_at_snapshot
                         """),
                         {
@@ -234,6 +240,8 @@ class PostgresDeltaCheckpointStore:
                             "replan_patch_applied": delta.replan_patch_applied,
                             "replan_strategy": delta.replan_strategy,
                             "supervisor_decision": delta.supervisor_decision,
+                            "circuit_breaker_event": json.dumps(delta.circuit_breaker_event) if delta.circuit_breaker_event else None,
+                            "execution_mode_snapshot": json.dumps(delta.execution_mode_snapshot) if delta.execution_mode_snapshot else None,
                             "elapsed_ms_at_snapshot": int(delta.elapsed_ms_at_snapshot),
                         },
                     )
@@ -249,7 +257,8 @@ class PostgresDeltaCheckpointStore:
                     result = await db.execute(
                         text("""
                             SELECT iteration, node_status_changes, replan_patch_applied,
-                                   replan_strategy, supervisor_decision, elapsed_ms_at_snapshot
+                                   replan_strategy, supervisor_decision, circuit_breaker_event,
+                                   execution_mode_snapshot, elapsed_ms_at_snapshot
                             FROM checkpoint_deltas
                             WHERE run_id=:run_id AND iteration<=:iteration
                             ORDER BY iteration
@@ -261,6 +270,8 @@ class PostgresDeltaCheckpointStore:
                     accumulated: dict[str, NodeStatusChange] = {}
                     last_decision = ""
                     last_elapsed = 0.0
+                    last_cb_event = None
+                    last_ems = None
                     for row in rows:
                         if row[0] is not None and int(row[0]) <= 0:
                             continue
@@ -281,8 +292,26 @@ class PostgresDeltaCheckpointStore:
                                 accumulated[nid] = nc
                         if row[4]:
                             last_decision = row[4]
-                        if row[5] is not None:
-                            last_elapsed = float(row[5])
+                        raw_cb = row[5]
+                        if raw_cb is not None:
+                            if isinstance(raw_cb, dict):
+                                last_cb_event = raw_cb
+                            elif isinstance(raw_cb, str):
+                                try:
+                                    last_cb_event = json.loads(raw_cb)
+                                except Exception:
+                                    pass
+                        raw_ems = row[6]
+                        if raw_ems is not None:
+                            if isinstance(raw_ems, dict):
+                                last_ems = raw_ems
+                            elif isinstance(raw_ems, str):
+                                try:
+                                    last_ems = json.loads(raw_ems)
+                                except Exception:
+                                    pass
+                        if row[7] is not None:
+                            last_elapsed = float(row[7])
                     return SupervisorStateSnapshot(
                         checkpoint_id=f"{run_id}:{iteration}",
                         run_id=run_id,
@@ -291,6 +320,8 @@ class PostgresDeltaCheckpointStore:
                         node_status_changes=accumulated,
                         restored_at=time.time(),
                         elapsed_ms_at_snapshot=last_elapsed,
+                        circuit_breaker_event=last_cb_event,
+                        execution_mode_snapshot=last_ems,
                     )
         except Exception as exc:
             logger.debug("PostgresDeltaCheckpointStore.replay_to Postgres unavailable, fallback memory: %s", exc)

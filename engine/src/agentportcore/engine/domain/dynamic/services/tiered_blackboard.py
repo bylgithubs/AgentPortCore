@@ -262,3 +262,24 @@ class TieredBlackboard:
     @property
     def last_snapshot_timestamp(self) -> float:
         return self._last_snapshot_ts
+
+
+class TieredBlackboardManager:
+    """Phase 13: 进程内 TieredBlackboard 实例缓存 —— 按 run_id 复用."""
+    _instances: dict[str, TieredBlackboard] = {}
+    _lock = __import__("threading").RLock()
+
+    @classmethod
+    def get(cls, run_id: str) -> TieredBlackboard:
+        with cls._lock:
+            if run_id not in cls._instances:
+                cls._instances[run_id] = TieredBlackboard(run_id=run_id)
+            return cls._instances[run_id]
+
+    @classmethod
+    def clear(cls, run_id: str | None = None) -> None:
+        with cls._lock:
+            if run_id is None:
+                cls._instances.clear()
+            else:
+                cls._instances.pop(run_id, None)

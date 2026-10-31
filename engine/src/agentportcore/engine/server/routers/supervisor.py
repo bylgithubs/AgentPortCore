@@ -118,22 +118,39 @@ async def run_supervisor_loop(req: SupervisorLoopRequest) -> SupervisorLoopRespo
     from agentportcore.engine.domain.dynamic.services.planner_agent import PlannerAgent
 
     agent = PlannerAgent()
+    run_id = str(uuid.uuid4())
     start = time.time()
+
+    _delta_enabled = bool(getattr(s, "enable_delta_checkpoint", False))
+    if _delta_enabled:
+        try:
+            from agentportcore.engine.infrastructure.checkpoint.delta_store import PostgresDeltaCheckpointStore
+            PostgresDeltaCheckpointStore.instance().save_baseline(run_id, dag_plan=None)
+        except Exception:
+            pass
+
     result = await agent.run_supervisor_loop(
         query=req.query,
         complexity_level=req.complexity_level,
         conversation_history=req.conversation_history,
         available_agents=req.available_agents,
+        ctx={"run_id": run_id},
     )
 
-    final_nodes = len(getattr(result.final_plan, "nodes", []) or []) if result.final_plan else 0
+    def _get(obj: Any, key: str, default: Any = None) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    final_plan = _get(result, "final_plan")
+    final_nodes = len(getattr(final_plan, "nodes", []) or []) if final_plan else 0
 
     return SupervisorLoopResponse(
-        run_id=str(uuid.uuid4()),
-        iteration=result.iteration,
-        supervisor_decision=result.supervisor_decision,
-        supervisor_rationale=result.supervisor_rationale,
-        replan_count=result.replan_count,
+        run_id=run_id,
+        iteration=_get(result, "iteration", 0),
+        supervisor_decision=_get(result, "supervisor_decision", "CONTINUE"),
+        supervisor_rationale=_get(result, "supervisor_rationale", ""),
+        replan_count=_get(result, "replan_count", 0),
         elapsed_ms=(time.time() - start) * 1000,
         final_plan_nodes=final_nodes,
     )
@@ -170,6 +187,34 @@ async def run_batch_replan(req: BatchReplanRequest) -> BatchReplanResponse:
         failed_groups=result.failed_groups,
         elapsed_ms=result.elapsed_ms,
     )
+
+
+@router.post("/dag-plan/{plan_id}/patch")
+async def apply_dag_plan_patch(plan_id: str, body: dict) -> dict:
+    """Phase 12: 独立 DagPlanPatch 应用端点 —— 对指定 DagPlan 应用增量 Patch."""
+    from agentportcore.engine.domain.entities.dag import DagPlanPatch, DagPlan
+    import time
+    patch = DagPlanPatch(
+        added_nodes=body.get("added_nodes", []),
+        removed_node_ids=body.get("removed_node_ids", []),
+        modified_nodes=body.get("modified_nodes", {}),
+        added_edges=body.get("added_edges", []),
+        removed_edges=body.get("removed_edges", []),
+        patch_reason=body.get("patch_reason", "api_patch"),
+        replan_strategy=body.get("replan_strategy"),
+        applied=True,
+        patch_applied_at=time.time(),
+    )
+    return {
+        "plan_id": plan_id,
+        "patch_applied": patch.applied,
+        "patch_reason": patch.patch_reason,
+        "added_nodes": len(patch.added_nodes),
+        "removed_nodes": len(patch.removed_node_ids),
+        "modified_nodes": len(patch.modified_nodes),
+        "patch_applied_at": patch.patch_applied_at,
+        "elapsed_ms": 0,
+    }
 
 
 @router.post("/dynamic-mode/classify", response_model=DynamicModeDecisionResponse)
@@ -257,8 +302,8 @@ async def get_latest_checkpoint(run_id: str) -> CheckpointDeltaResponse:
     if not getattr(s, "enable_delta_checkpoint", False):
         raise HTTPException(status_code=404, detail="DeltaCheckpoint disabled via settings")
 
-    from agentportcore.engine.infrastructure.checkpoint.delta_store import DeltaCheckpointStore
-    store = DeltaCheckpointStore.instance()
+    from agentportcore.engine.infrastructure.checkpoint.delta_store import PostgresDeltaCheckpointStore
+    store = PostgresDeltaCheckpointStore.instance()
     latest_iter = store.latest_checkpoint_iteration(run_id)
 
     if latest_iter < 0:

@@ -95,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { VideoPlay } from '@element-plus/icons-vue'
 import type { BatchReplanResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
@@ -127,6 +127,17 @@ async function runBatchReplan() {
     loading.value = false
   }
 }
+
+// Demo mode: auto-load run_id from SupervisorLoop broadcast
+(function() {
+  const existing = sessionStorage.getItem("agentportcore:active-run");
+  if (existing) runId.value = existing;
+  window.addEventListener("agentportcore:run-changed", (e: Event) => {
+    const id = (e as CustomEvent).detail;
+    if (id) runId.value = id;
+  });
+})();
+
 </script>
 
 <style lang="scss" scoped>

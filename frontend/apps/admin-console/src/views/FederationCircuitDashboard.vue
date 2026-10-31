@@ -37,7 +37,7 @@
         </el-col>
       </el-row>
 
-      <el-table :data="circuits" v-loading="loading" stripe class="circuit-table">
+      <el-table :data="circuits" v-loading="loading" stripe class="circuit-table" highlight-current-row @row-click="openDetail">
         <el-table-column prop="engine_id" label="Engine" width="160" />
         <el-table-column prop="agent_slug" label="Agent" width="140" />
         <el-table-column prop="circuit_state" label="State" width="120">
@@ -55,19 +55,60 @@
             {{ formatTs(row.opened_at) }}
           </template>
         </el-table-column>
+        <el-table-column label="Action" width="100" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="detailVisible" width="640px" :title="detailTitle">
+      <div v-if="detailRow" class="detail-grid">
+        <div class="detail-item"><span class="label">Engine</span><span class="value">{{ detailRow.engine_id }}</span></div>
+        <div class="detail-item"><span class="label">Agent</span><span class="value">{{ detailRow.agent_slug }}</span></div>
+        <div class="detail-item"><span class="label">State</span>
+          <el-tag :type="stateTagType(detailRow.circuit_state)" effect="dark" round>{{ detailRow.circuit_state }}</el-tag>
+        </div>
+        <div class="detail-item"><span class="label">Failures</span><span class="value danger">{{ detailRow.failure_count }}</span></div>
+        <div class="detail-item"><span class="label">Successes</span><span class="value success">{{ detailRow.success_count }}</span></div>
+        <div class="detail-item"><span class="label">Probes</span><span class="value">{{ detailRow.half_open_probe_count }}</span></div>
+        <div class="detail-item full"><span class="label">Opened At</span><span class="value">{{ formatTs(detailRow.opened_at) }}</span></div>
+      </div>
+
+      <el-divider>DeltaStore 熔断事件历史（最近 50 条）</el-divider>
+      <el-table :data="cbTimeline" size="small" v-loading="cbTimelineLoading" max-height="300">
+        <el-table-column prop="iteration" label="Iteration" width="100" />
+        <el-table-column label="State" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.state" :type="stateTagType(row.state)" size="small" effect="dark" round>{{ row.state }}</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="failure_count" label="Failures" width="100" />
+        <el-table-column label="Details">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="showCbJson(row)">JSON</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <el-dialog v-model="cbJsonVisible" title="Circuit Breaker Event JSON" width="520px">
+      <pre style="max-height:400px;overflow:auto;font-size:12px;">{{ cbJsonText }}</pre>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { FederationCircuitStateResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
 
 const circuits = ref<FederationCircuitStateResponse[]>([])
 const loading = ref(false)
+
 
 async function load() {
   loading.value = true
@@ -93,12 +134,77 @@ function stateTagType(state: string): 'success' | 'warning' | 'danger' | 'info' 
   }
 }
 
-function formatTs(ts: number | null | undefined): string {
+function formatTs(ts: number | null | undefined | Record<string, unknown>): string {
   if (!ts) return '-'
-  return new Date(ts * 1000).toLocaleString()
+  if (typeof ts === 'number') return new Date(ts * 1000).toLocaleString()
+  if (typeof ts === 'object') {
+    const n = Number(ts.value) || (ts as any).epoch || (ts as any).timestamp
+    if (n) return new Date(n * 1000).toLocaleString()
+  }
+  return String(ts)
 }
 
-onMounted(load)
+let refreshTimer: any = null
+onMounted(() => {
+  load()
+  refreshTimer = setInterval(load, 30000)
+})
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer)
+})
+
+const detailVisible = ref(false)
+const detailRow = ref<FederationCircuitStateResponse | null>(null)
+const cbTimeline = ref<any[]>([])
+const cbTimelineLoading = ref(false)
+const cbJsonVisible = ref(false)
+const cbJsonText = ref('')
+
+const detailTitle = computed(() => {
+  if (!detailRow.value) return '熔断详情'
+  return `${detailRow.value.engine_id} / ${detailRow.value.agent_slug} — 熔断状态详情`
+})
+
+async function openDetail(row: FederationCircuitStateResponse) {
+  detailRow.value = row
+  detailVisible.value = true
+  cbTimelineLoading.value = true
+  cbTimeline.value = []
+  try {
+    // 尝试从最新 run 的 checkpoint_deltas 查 cb_event 时间线
+    const runs = await engineClient.get<any[]>('/v1/supervisor/runs?limit=10').catch(() => ({ data: [] }))
+    for (const run of (runs.data || [])) {
+      try {
+        const snapshots = (await engineClient.get<any[]>(`/v1/supervisor/checkpoints/${run.run_id}`)).data
+        const hits: any[] = []
+        for (const snap of snapshots) {
+          const cb = snap.circuit_breaker_event
+          if (cb && typeof cb === 'object') {
+            for (const [agentKey, v] of Object.entries(cb)) {
+              if (agentKey.includes(row.agent_slug)) {
+                hits.push({ iteration: snap.iteration, state: (v as any).state, failure_count: (v as any).failure_count, raw: v })
+              }
+            }
+          }
+        }
+        if (hits.length) {
+          cbTimeline.value = hits.slice(0, 50)
+          break
+        }
+      } catch {}
+    }
+  } finally {
+    cbTimelineLoading.value = false
+  }
+}
+
+function showCbJson(row: any) {
+  cbJsonText.value = JSON.stringify(row.raw || row, null, 2)
+  cbJsonVisible.value = true
+}
+
+// React to loop completion
+window.addEventListener('agentportcore:loop-complete', () => load())
 </script>
 
 <style lang="scss" scoped>
@@ -114,4 +220,17 @@ onMounted(load)
   &.state-open { background: #fef0f0; .stat-value { color: #f56c6c; } }
 }
 .circuit-table { margin-top: 12px; }
+.detail-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+}
+.detail-item {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 12px;
+  background: #f5f7fa; border-radius: 6px;
+  &.full { grid-column: 1 / -1; }
+  .label { font-size: 12px; color: #909399; }
+  .value { font-size: 15px; font-weight: 600; color: #303133;
+    &.danger { color: #f56c6c; }
+    &.success { color: #67c23a; }
+  }
+}
 </style>

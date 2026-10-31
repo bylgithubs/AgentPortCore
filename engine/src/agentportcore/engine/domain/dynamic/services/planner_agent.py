@@ -328,8 +328,13 @@ class PlannerAgent:
                 plan_res = await self._plan_node_supervisor(state)
                 state.plan_result = plan_res.get("plan_result")
                 state.final_plan = state.plan_result
+                # Phase 16: CausalGraph 自动校验 DagPlan —— 拦截无条件循环
+                causal_blocked = self._emit_causal_graph_validate(state, state.plan_result)
+                if causal_blocked and state.supervisor_decision != "REPLAN":
+                    state.supervisor_decision = "REPLAN"
+                    state.supervisor_rationale = (state.supervisor_rationale + " | " if state.supervisor_rationale else "") + "CausalGraph: unconditional cycle detected, forcing replan"
 
-            # Step 2: execute current wave
+# Step 2: execute current wave
             exec_res = await self._exec_node(state)
             state.execution_results.extend(exec_res.get("wave_results", []))
             state.current_wave_index = exec_res.get("next_wave_index", state.current_wave_index)
@@ -342,6 +347,9 @@ class PlannerAgent:
                 "completed_count": len([r for r in exec_res.get("wave_results", []) if getattr(r, "status", "") != "failed"]),
                 "failed_count": len(exec_res.get("wave_failures", [])),
             })
+
+            # Phase 13: TieredBlackboard wave_private 自动写入
+            self._emit_tiered_blackboard(state, exec_res)
 
             # Step 3: supervise (decision gate)
             sup_res = await self._supervise_node(state)
@@ -356,6 +364,9 @@ class PlannerAgent:
                 "rationale": state.supervisor_rationale,
                 "replan_count": state.replan_count,
             })
+
+            # Phase 17: DeltaCheckpoint 自动保存 (enable_delta_checkpoint=True 时)
+            await self._emit_delta_checkpoint(state)
 
             if state.supervisor_decision == "FINISH":
                 break
@@ -390,8 +401,107 @@ class PlannerAgent:
             logger.debug("emit_event %s skipped: %s", event_type, exc)
 
     # ── Phase 11 七个节点实现 ────────────────────────────────
+
+    async def _emit_delta_checkpoint(self, state: PlannerAgentSupervisorState) -> None:
+        """Phase 17: DeltaCheckpoint 自动保存 —— 静默失败, 不影响主流程."""
+        ctx = getattr(state, "ctx", None) or {}
+        run_id = ctx.get("run_id")
+        if not run_id:
+            return
+        try:
+            settings = _get_settings()
+            if not getattr(settings, "enable_delta_checkpoint", False):
+                return
+            from agentportcore.engine.infrastructure.checkpoint.delta_store import (
+                DeltaCheckpointStore,
+                NodeStatusChange,
+                PostgresDeltaCheckpointStore,
+                RunDelta,
+            )
+            iteration = getattr(state, "iteration", 0) or 0
+            decision = getattr(state, "supervisor_decision", "CONTINUE") or "CONTINUE"
+            changes: dict[str, NodeStatusChange] = {}
+            plan = getattr(state, "final_plan", None) or getattr(state, "plan_result", None)
+            for node in getattr(plan, "nodes", []) or []:
+                nid = getattr(node, "node_id", None) or getattr(node, "id", None)
+                nstatus = getattr(node, "status", None) or getattr(node, "state", None)
+                if nid and nstatus:
+                    changes[nid] = NodeStatusChange(
+                        node_id=nid, old_status="", new_status=nstatus
+                    )
+            replan = decision == "REPLAN"
+            # Phase 14: 查询最近 CircuitBreaker 熔断事件
+            cb_event = None
+            try:
+                from agentportcore.engine.domain.dynamic.services.federation_circuit_v2 import (
+                    FederationCircuitBreakerV2,
+                )
+                breaker = FederationCircuitBreakerV2.instance() if hasattr(FederationCircuitBreakerV2, "instance") else None
+                if breaker is not None:
+                    import threading
+                    # 获取最近 60s 内有状态变化的熔断项
+                    cb_event = {
+                        k: {"state": v.state, "failure_count": v.failure_count, "opened_at": getattr(v, "opened_at", None)}
+                        for k, v in breaker._states.items()
+                        if getattr(v, "state", "CLOSED") != "CLOSED"
+                    } or None
+            except Exception:
+                pass
+
+            # Phase 15: 收集所有 node 的 execution_mode 快照
+            execution_mode_snapshot = None
+            try:
+                ems = {}
+                for node in getattr(plan, "nodes", []) or []:
+                    nid = getattr(node, "node_id", None) or getattr(node, "id", None)
+                    em = getattr(node, "execution_mode", None)
+                    if nid and em is not None:
+                        ems[nid] = em if isinstance(em, str) else (getattr(em, "mode", str(em)) or str(em))
+                if ems:
+                    execution_mode_snapshot = ems
+            except Exception:
+                pass
+
+            delta = RunDelta(
+                iteration=iteration,
+                dag_node_status_changes=changes,
+                supervisor_decision=decision,
+                replan_patch_applied=replan,
+                replan_strategy="supervisor_loop" if replan else None,
+                elapsed_ms_at_snapshot=int((time.time() - getattr(state, "execution_started_at", time.time())) * 1000),
+                circuit_breaker_event=cb_event,
+                execution_mode_snapshot=execution_mode_snapshot,
+            )
+            await PostgresDeltaCheckpointStore.instance().save_delta(run_id, delta)
+        except Exception:
+            pass
     def _supervisor_state_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
         return {"error": None}
+
+    def _emit_tiered_blackboard(self, state: PlannerAgentSupervisorState, exec_res: dict) -> None:
+        """Phase 13: TieredBlackboard wave_private 自动写入 —— 同步、静默失败."""
+        ctx = getattr(state, "ctx", None) or {}
+        run_id = ctx.get("run_id")
+        if not run_id:
+            return
+        try:
+            settings = _get_settings()
+            if not getattr(settings, "enable_tiered_blackboard", False):
+                return
+            from agentportcore.engine.domain.dynamic.services.tiered_blackboard import TieredBlackboardManager
+            bb = TieredBlackboardManager.get(run_id)
+            wave_idx = getattr(state, "current_wave_index", 0)
+            bb.put("wave_index", wave_idx, tier="wave_private", wave_index=wave_idx)
+            bb.put("iteration", getattr(state, "iteration", 0), tier="wave_private", wave_index=wave_idx)
+            bb.put("wave_results", exec_res.get("wave_results", []), tier="wave_private", wave_index=wave_idx)
+            bb.put("wave_failures", exec_res.get("wave_failures", []), tier="wave_private", wave_index=wave_idx)
+            plan = getattr(state, "plan_result", None) or getattr(state, "final_plan", None)
+            if plan is not None:
+                bb.put("total_plan_nodes", len(getattr(plan, "nodes", []) or []), tier="shared")
+                bb.put("plan_id", getattr(plan, "plan_id", ""), tier="shared")
+        except Exception:
+            pass
+
 
     async def _plan_node_supervisor(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
         native_result = None
@@ -622,6 +732,29 @@ class PlannerAgent:
         except Exception as exc:
             logger.debug("Supervisor LLM exception: %s", exc)
             return self._decision("CONTINUE", f"llm exception: {exc}", None)
+
+    def _emit_causal_graph_validate(self, state: PlannerAgentSupervisorState, plan_result: Any) -> bool:
+        """Phase 16: CausalGraph 自动校验 DagPlan —— 返回 True 表示有无条件循环(需拦截)."""
+        ctx = getattr(state, "ctx", None) or {}
+        run_id = ctx.get("run_id")
+        if not run_id or plan_result is None:
+            return False
+        try:
+            settings = _get_settings()
+            if not getattr(settings, "enable_causal_graph", False):
+                return False
+            graph = plan_result.to_causal_graph()
+            warnings = graph.validate()
+            if warnings:
+                from agentportcore.engine.domain.dynamic.services.tiered_blackboard import TieredBlackboardManager
+                bb = TieredBlackboardManager.get(run_id)
+                bb.put("causal_graph_warnings", warnings, tier="shared")
+                bb.put("causal_graph_has_warnings", True, tier="shared")
+                return any("unconditional" in w for w in warnings)
+        except Exception:
+            pass
+        return False
+
 
     async def _replan_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
         """Phase 11: Replan 节点 —— 委托 Phase 12 BatchReplanner."""

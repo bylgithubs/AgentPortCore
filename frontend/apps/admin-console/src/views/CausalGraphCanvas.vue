@@ -5,9 +5,11 @@
         <div class="header">
           <span>CausalGraph Visualizer (Phase 16)</span>
           <div class="header-actions">
-            <el-input v-model="planId" placeholder="Plan ID" style="width: 240px" :loading="loading" />
-            <el-button type="primary" :icon="Search" :loading="loading" @click="load">Load Graph</el-button>
-          </div>
+          <el-input v-model="runId" placeholder="Run ID (optional)" style="width: 200px" :loading="loading" @keyup.enter="loadFromRunId" />
+          <el-input v-model="planId" placeholder="Plan ID" style="width: 240px" :loading="loading" @keyup.enter="load" />
+          <el-button type="primary" :icon="Search" :loading="loading" @click="load">Load Graph</el-button>
+          <el-button type="success" :icon="Promotion" :loading="loading" @click="loadFromRunId" :disabled="!runId.trim()">Auto via Run ID</el-button>
+        </div>
         </div>
       </template>
 
@@ -112,11 +114,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { Search } from '@element-plus/icons-vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { Search, Promotion } from '@element-plus/icons-vue'
 import type { CausalGraphResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
 
+const runId = ref('')
+watch(runId, (v) => {
+  if (v.trim()) {
+    // debounced auto-load
+    if (loadTimer) clearTimeout(loadTimer)
+    loadTimer = setTimeout(() => loadFromRunId(), 500)
+  }
+})
+let loadTimer: any = null
 const planId = ref('')
 const loading = ref(false)
 const loaded = ref(false)
@@ -218,6 +229,27 @@ function edgeTagType(type: string): 'primary' | 'warning' | 'danger' | 'success'
   }
 }
 
+async function loadFromRunId() {
+  if (!runId.value.trim()) return
+  loading.value = true
+  try {
+    const bb: any = (await engineClient.get(`/v1/blackboard/${runId.value}`)).data
+    const pid = bb?.plan_id?.value ?? bb?.data?.plan_id
+    if (pid) {
+      planId.value = pid
+      await load()
+    } else {
+      graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['No plan_id found in TieredBlackboard for this run'] }
+      loaded.value = true
+    }
+  } catch {
+    graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['Failed to look up run → plan_id'] }
+    loaded.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
 async function load() {
   if (!planId.value.trim()) return
   loading.value = true
@@ -230,6 +262,19 @@ async function load() {
     loading.value = false
   }
 }
+
+onMounted(() => {
+  if (runId.value) loadFromRunId();
+});
+
+window.addEventListener('agentportcore:run-changed', (e: Event) => {
+  const id = (e as CustomEvent).detail;
+  if (id) { runId.value = id; }
+});
+
+window.addEventListener('agentportcore:loop-complete', () => {
+  if (runId.value) loadFromRunId();
+});
 </script>
 
 <style lang="scss" scoped>
