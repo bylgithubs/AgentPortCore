@@ -76,24 +76,57 @@ class FederationGateway:
         timeout_ms: int = 60_000,
     ) -> dict[str, Any]:
         self._calls_total += 1
-        result = await self._registry.invoke(agent_id, query, messages=messages, context=context, timeout_ms=timeout_ms)
-        if not result.get("success"):
+
+        engine_id = self._extract_engine_id(agent_id, context)
+        cb = self._get_circuit_breaker()
+        if cb is not None and not cb.allow(engine_id):
             self._calls_failed += 1
-        return result
+            return {"success": False, "error": f"circuit breaker OPEN for engine={engine_id}", "agent_id": agent_id}
 
-    def stats(self) -> FederationStats:
-        from agentportcore.engine.config.settings import get_settings
+        # Phase 10: per-engine TokenBucket 限流
+        try:
+            if cb is not None and not cb.consume_token(engine_id):
+                self._calls_failed += 1
+                return {"success": False, "error": f"rate limited by token bucket for engine={engine_id}", "agent_id": agent_id}
+        except Exception:
+            pass
 
-        s = get_settings()
-        agents = self._registry.list_agents(available_only=False)
-        return FederationStats(
-            enabled=self._registry.enabled,
-            endpoints_configured=len(s.federation_endpoints),
-            agents_discovered=len(agents),
-            agents_available=sum(1 for a in agents if a.is_available),
-            remote_calls_total=self._calls_total,
-            remote_calls_failed=self._calls_failed,
-        )
+        try:
+            result = await self._registry.invoke(agent_id, query, messages=messages, context=context, timeout_ms=timeout_ms)
+            if result.get("success"):
+                if cb is not None:
+                    cb.record_success(engine_id)
+            else:
+                self._calls_failed += 1
+                if cb is not None:
+                    cb.record_failure(engine_id)
+            return result
+        except Exception as exc:
+            self._calls_failed += 1
+            if cb is not None:
+                cb.record_failure(engine_id)
+            return {"success": False, "error": str(exc), "agent_id": agent_id}
+
+
+    @staticmethod
+    def _extract_engine_id(agent_id: str, context: dict[str, Any] | None) -> str:
+        if context and isinstance(context, dict):
+            eid = context.get("engine_id") or context.get("federation_engine_id")
+            if eid:
+                return str(eid)
+        if "_" in agent_id:
+            parts = agent_id.split("_")
+            if parts[0] in ("engine", "federated") and len(parts) >= 2:
+                return parts[1]
+        return "default"
+
+    @staticmethod
+    def _get_circuit_breaker() -> Any | None:
+        try:
+            from agentportcore.engine.domain.dynamic.services.federation_circuit import CircuitBreakerRegistry
+            return CircuitBreakerRegistry()
+        except Exception:
+            return None
 
 
 gateway = FederationGateway()

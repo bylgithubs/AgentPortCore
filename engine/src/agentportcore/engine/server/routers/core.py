@@ -1096,3 +1096,89 @@ async def dynamic_switches():
         "phase5_plan_memory": s.enable_plan_memory,
         "phase5_pgvector": getattr(s, "pgvector_enabled", True),
     }
+
+@router.get("/dynamic/phase-switches")
+async def phase_switches():
+    """Phase 5-10: 深层演进开关状态一览."""
+    from agentportcore.engine.config.settings import get_settings
+    s = get_settings()
+    return {
+        "phase5_plan_memory_quality": getattr(s, "plan_memory_quality_weight_enabled", False),
+        "phase5_plan_memory_adaptation": getattr(s, "plan_memory_adaptation_enabled", False),
+        "phase6_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
+        "phase7_llm_conditional": getattr(s, "enable_llm_conditional", False),
+        "phase8_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
+        "phase8_replanner_expand": getattr(s, "replanner_expand_enabled", False),
+        "phase9_meta_cognition": getattr(s, "enable_meta_cognition", False),
+        "phase10_federation": getattr(s, "enable_federated_plan_coordination", False),
+    }
+
+
+@router.get("/settings/diagnose")
+async def settings_diagnose():
+    """运维审计: 返回所有 phase 开关当前值 vs 默认值."""
+    from agentportcore.engine.config.settings import get_settings
+    s = get_settings()
+    return s.diagnose_switches()
+
+
+@router.get("/federation/status")
+async def federation_status():
+    """Phase 10: Federation 网关状态 + 熔断器."""
+    try:
+        from agentportcore.engine.infrastructure.federation.gateway import get_federation_gateway
+        gw = get_federation_gateway()
+        if gw is None:
+            return {"enabled": False, "error": "federation gateway not initialized"}
+        return {
+            "enabled": getattr(get_settings(), "enable_federated_plan_coordination", False),
+            "endpoints": list(gw._endpoints.keys()) if hasattr(gw, "_endpoints") else [],
+            "circuit_breakers": {
+                eid: cb.state.name
+                for eid, cb in (gw._circuit_breakers or {}).items()
+            } if hasattr(gw, "_circuit_breakers") else {},
+        }
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+
+@router.get('/api/v1/dag/runs/{run_id}/checkpoints')
+async def list_run_checkpoints(run_id: str):
+    """Phase 8/9: 列出 Run 的所有 Checkpoint 快照."""
+    try:
+        from agentportcore.engine.infrastructure.postgres.dag_persistence import list_checkpoints
+        snapshots = await list_checkpoints(run_id)
+        return {"run_id": run_id, "snapshots": snapshots, "count": len(snapshots)}
+    except Exception as exc:
+        return {"run_id": run_id, "snapshots": [], "error": str(exc)}
+
+@router.post('/api/v1/dag/runs/{run_id}/rollback')
+async def rollback_run_to_snapshot(run_id: str, version: int | None = None):
+    """Phase 8/9: 将 Run 回滚到指定 Checkpoint 版本."""
+    try:
+        from agentportcore.engine.infrastructure.postgres.dag_persistence import rollback_to_snapshot
+        return await rollback_to_snapshot(run_id, version=version)
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+@router.post('/api/v1/federation/plan-dispatch')
+async def federation_plan_dispatch(request: Request):
+    """Phase 10: Federation Plan 级 dispatch 执行入口."""
+    try:
+        body = await request.json()
+        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import FederationPlanDispatcher
+        dispatcher = FederationPlanDispatcher()
+        from agentportcore.engine.domain.entities.dag import DagPlan
+        plan_data = body.get("plan")
+        if plan_data:
+            plan = DagPlan.model_validate(plan_data)
+        else:
+            return {"success": False, "error": "missing plan in body"}
+        result = await dispatcher.execute_distributed_plan(
+            plan,
+            source_engine_id=body.get("source_engine_id", "local"),
+            engine_map=body.get("engine_map"),
+        )
+        return {"success": True, "result": result}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+

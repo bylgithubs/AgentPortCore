@@ -60,6 +60,7 @@ class ReplanningStrategy(StrEnum):
     S2_SWITCH_AGENT = "s2_switch_agent"
     S3_SKIP_NODE = "s3_skip_node_verify"
     S4_REWRITE_SUBGRAPH = "s4_rewrite_subgraph"
+    S5_EXPAND = "s5_expand_expert_node"
 
 
 _REASON_TIMEOUT_KEYWORDS = {"timeout", "rate_limit", "temporarily", "busy", "overloaded", "503", "429", "connect"}
@@ -573,6 +574,42 @@ class Replanner:
         )
         return new_plan
 
+
+
+    def execute_expand_expert_node(
+        self,
+        dag_session: Any,
+        failed_node_id: str,
+        reason: str = "",
+    ):
+        """Phase 8 S5: 把一个失败节点拆成 2 个专家节点链."""
+        try:
+            from agentportcore.engine.domain.dynamic.services.dynamic_node_manager import DynamicNodeManager
+            dnm = DynamicNodeManager(self._logger)
+            plan = dag_session.dag_plan
+            node = plan.node_map.get(failed_node_id)
+            if node is None:
+                return None
+
+            plan.nodes = [n for n in plan.nodes if n.node_id != failed_node_id]
+            prev = failed_node_id
+            expert_slugs = self._try_agent_registry_slugs() or [node.agent_slug]
+            for i in range(2):
+                new_slug = expert_slugs[i % len(expert_slugs)]
+                inserted = dnm.insert_after(
+                    plan, prev, agent_slug=new_slug,
+                    description=f"[S5 Expert {i+1}] split from {failed_node_id}",
+                )
+                if inserted:
+                    prev = inserted.node_id
+
+            plan.waves = dnm.compute_waves(plan.nodes)
+            dag_session.dag_plan = plan
+            self._logger.info("S5 Expand: split %s into 2 expert nodes", failed_node_id)
+            return plan
+        except Exception as exc:
+            self._logger.warning("S5 Expand failed, manual retry: %s", exc)
+            return None
 
     async def _call_llm_for_rewrite(
         self,

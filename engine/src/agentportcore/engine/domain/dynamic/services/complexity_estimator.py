@@ -177,9 +177,14 @@ class ComplexityEstimator:
             scores[ComplexityLevel.L4_ADVANCED] += 1
 
         if not any(scores.values()):
-            level = ComplexityLevel.L2_MODERATE
-            confidence = 0.4
-            reason = "default L2 (no keyword match)"
+            if word_count <= 6:
+                level = ComplexityLevel.L1_SIMPLE
+                confidence = 0.45
+                reason = "short query (≤6 words) defaults to L1"
+            else:
+                level = ComplexityLevel.L2_MODERATE
+                confidence = 0.4
+                reason = "default L2 (no keyword match)"
         else:
             level = max(scores, key=lambda k: scores[k])
             total = sum(scores.values())

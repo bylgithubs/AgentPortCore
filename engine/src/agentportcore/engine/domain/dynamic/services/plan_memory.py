@@ -164,6 +164,8 @@ class PlanMemory:
             age_hours = (now - e.created_at) / 3600
             decay = max(0.3, 1.0 - age_hours / 720.0)
             final_score = sim * decay
+            if self._quality_weight_enabled():
+                final_score = self._score_with_quality(final_score, e)
             if final_score >= min_similarity:
                 scored.append((final_score, e))
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -173,6 +175,32 @@ class PlanMemory:
         else:
             self._emit_plan_memory_metrics("miss_threshold")
         return results
+
+    @staticmethod
+    def _quality_weight_enabled() -> bool:
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            return get_settings().plan_memory_quality_weight_enabled
+        except Exception:
+            return True
+
+    @staticmethod
+    def _score_with_quality(base_score: float, entry: PlanMemoryEntry) -> float:
+        """Phase 5 Deep: 质量因子加权评分.
+
+        quality = f(success, feedback, latency, waves)
+        final = base_score * (0.6 + 0.4 * quality)
+        """
+        quality = 0.5
+        if entry.success:
+            quality += 0.3
+        if entry.feedback_count > 0:
+            quality += min(0.15, entry.feedback_score * 0.15)
+        if entry.total_latency_ms > 0:
+            norm_lat = min(1.0, 5000.0 / max(entry.total_latency_ms, 1.0))
+            quality += 0.05 * norm_lat
+        quality = max(0.0, min(1.0, quality))
+        return base_score * (0.6 + 0.4 * quality)
 
     @staticmethod
     def _emit_plan_memory_metrics(reason: str, count: str = "0") -> None:
@@ -189,6 +217,7 @@ class PlanMemory:
             pass
 
     async def _embed(self, text: str) -> list[float]:
+        target_dim = self._target_embedding_dim()
         try:
             from agentportcore.engine.application.deps import embeddings as _emb_getter
 
@@ -198,8 +227,8 @@ class PlanMemory:
             result = await adapter.embed([text])
             if result and len(result) > 0:
                 vec = list(result[0])
-                if len(vec) >= 384:
-                    return vec[:384]
+                if len(vec) >= target_dim:
+                    return vec[:target_dim]
                 return vec
         except Exception:
             try:
@@ -207,7 +236,19 @@ class PlanMemory:
                 logger.debug(f"PlanMemory._embed fallback to hash for text={text!r}")
             except Exception:
                 pass
-        return self._hash_embedding(text)
+        return self._hash_embedding(text, dim=target_dim)
+
+    @staticmethod
+    def _target_embedding_dim() -> int:
+        """9.4: 从 settings.knowledge_pg_embedding_dim 读取目标维度, 保证与 PG 向量列对齐."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            dim = get_settings().knowledge_pg_embedding_dim
+            if dim and dim > 0:
+                return dim
+        except Exception:
+            pass
+        return 384
 
     @staticmethod
     def _hash_embedding(text: str, dim: int = 384) -> list[float]:
@@ -229,7 +270,9 @@ class PlanMemory:
         dot = sum(x * y for x, y in zip(a, b))
         na = sum(x * x for x in a) ** 0.5
         nb = sum(x * x for x in b) ** 0.5
-        return dot / (na * nb) if na * nb > 0 else 0.0
+        if na < 1e-9 or nb < 1e-9:
+            return 0.0
+        return dot / (na * nb)
 
     def apply_feedback(self, plan_id: str, score: float, *, comment: str | None = None) -> bool:
         """Phase 5 Feedback 闭环: 用户对某个 plan_id 评分, 影响后续相似度排序."""

@@ -24,26 +24,27 @@ class DagExecutorV2:
     - CONDITIONAL:   ConditionalExpressionEvaluator 求值 → 分支选择
     """
 
-    _METRICS: dict[str, Any] | None = None
+    _METRICS: dict[str, Any] | None = {}
     _METRICS_LOCK = threading.Lock()
     _WAVE_METRICS: dict[str, dict[str, Any]] = {}
     _WAVE_METRICS_LOCK = threading.Lock()
 
     @classmethod
     def _ensure_metrics(cls) -> dict[str, Any]:
-        if cls._METRICS is None:
-            cls._METRICS = {
-                "wave_count": 0,
-                "node_count": 0,
-                "completed_count": 0,
-                "failed_count": 0,
-                "skipped_count": 0,
-                "federated_count": 0,
-                "handoff_count": 0,
-                "total_wave_latency_ms": 0.0,
-                "total_node_latency_ms": 0.0,
-            }
-        return cls._METRICS
+        with cls._METRICS_LOCK:
+            if cls._METRICS is None:
+                cls._METRICS = {
+                    "wave_count": 0,
+                    "node_count": 0,
+                    "completed_count": 0,
+                    "failed_count": 0,
+                    "skipped_count": 0,
+                    "federated_count": 0,
+                    "handoff_count": 0,
+                    "total_wave_latency_ms": 0.0,
+                    "total_node_latency_ms": 0.0,
+                }
+            return cls._METRICS
 
     @classmethod
     def get_metrics(cls) -> dict[str, Any]:
@@ -52,7 +53,8 @@ class DagExecutorV2:
 
     @classmethod
     def reset_metrics(cls) -> None:
-        cls._METRICS = None
+        with cls._METRICS_LOCK:
+            cls._METRICS = {}
 
     def __init__(
         self,
@@ -167,6 +169,35 @@ class DagExecutorV2:
 
         await self._run_nodes_sorted(actual_run, session, ctx)
 
+        # Phase 9: MetaCognition wave 完成后评估
+        await self._invoke_meta_cognition_wave(session, actual_run, ctx)
+
+    async def _invoke_meta_cognition_wave(
+        self,
+        session: DagSession,
+        wave_nodes: list[DagNode],
+        ctx: dict[str, Any],
+    ) -> None:
+        """Phase 9: wave 完成后调用 MetaCognitionService 进行执行质量评估.
+
+        仅在 settings.enable_meta_cognition=True 时激活.
+        评估结果写入 session.metadata, 供后续 Replanner / PlanAdaptation 使用.
+        """
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            if not get_settings().enable_meta_cognition:
+                return
+            from agentportcore.engine.domain.dynamic.services.meta_cognition import MetaCognitionService
+            mc = MetaCognitionService()
+            wave_summary = await mc.evaluate_wave(session, wave_nodes)
+            session_metadata = getattr(session, "metadata", None) or {}
+            if isinstance(session_metadata, dict):
+                session_metadata["last_meta_cognition"] = wave_summary
+                setattr(session, "metadata", session_metadata)
+            self._logger.debug("MetaCognition wave assessment summary=%s", wave_summary)
+        except Exception as exc:
+            self._logger.warning("MetaCognition wave hook skipped: %s", exc)
+
     async def _run_nodes_sorted(
         self,
         nodes: list[DagNode],
@@ -221,33 +252,38 @@ class DagExecutorV2:
             output: Any = None
 
             if node.execution_mode == ExecutionMode.ISOLATED and self._subagent_executor is not None:
-                parent_run = type("Run", (), {
-                    "id": session.dag_thread_id,
-                    "conversation_thread_id": session.dag_thread_id,
-                    "run_type": None,
-                    "created_by_run_id": session.parent_run_id,
-                })()
-                iso_ctx = self._apply_handoff_context(dict(context))
-                iso_ctx.setdefault("handoff_thread_id", getattr(node, "thread_id", None) or "")
-                parent_depth = int(context.get("subagent_depth", 0) or 0)
-                result = await self._subagent_executor.execute_isolated(
-                    node=node,
-                    parent_run=parent_run,
-                    config_instance=type("Inst", (), {"instance_id": node.config_instance_id})(),
-                    blackboard_snapshot=iso_ctx,
-                    dag_thread_id=session.dag_thread_id,
-                    parent_subagent_depth=parent_depth,
-                )
-                node.thread_id = result.child_thread_id
-                node.result = result.output
-                if result.status_code == 409:
-                    node.status = "busy"
-                    node.error = result.error
-                elif result.status_code == 403:
-                    node.status = "forbidden"
-                    node.error = result.error
+                # 9.5 ISOLATED 幂等: 已有 thread_id 直接标记 completed 跳过重复启动
+                if getattr(node, "thread_id", None) and node.status not in ("failed", "busy", "forbidden"):
+                    self._logger.info("ISOLATED node %s already has thread_id=%s, idempotent skip", node.node_id, node.thread_id)
+                    node.status = "completed"
                 else:
-                    node.status = "completed" if result.succeeded else "failed"
+                    parent_run = type("Run", (), {
+                        "id": session.dag_thread_id,
+                        "conversation_thread_id": session.dag_thread_id,
+                        "run_type": None,
+                        "created_by_run_id": session.parent_run_id,
+                    })()
+                    iso_ctx = self._apply_handoff_context(dict(context))
+                    iso_ctx.setdefault("handoff_thread_id", getattr(node, "thread_id", None) or "")
+                    parent_depth = int(context.get("subagent_depth", 0) or 0)
+                    result = await self._subagent_executor.execute_isolated(
+                        node=node,
+                        parent_run=parent_run,
+                        config_instance=type("Inst", (), {"instance_id": node.config_instance_id})(),
+                        blackboard_snapshot=iso_ctx,
+                        dag_thread_id=session.dag_thread_id,
+                        parent_subagent_depth=parent_depth,
+                    )
+                    node.thread_id = result.child_thread_id
+                    node.result = result.output
+                    if result.status_code == 409:
+                        node.status = "busy"
+                        node.error = result.error
+                    elif result.status_code == 403:
+                        node.status = "forbidden"
+                        node.error = result.error
+                    else:
+                        node.status = "completed" if result.succeeded else "failed"
 
             elif node.execution_mode == ExecutionMode.FEDERATED and self._federation_router is not None:
                 ep = self._federation_router.route_node(node.node_id, node.agent_slug)
@@ -364,6 +400,16 @@ class DagExecutorV2:
         from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import (
             ConditionalExpressionPermissionError,
         )
+
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            if get_settings().enable_llm_conditional and getattr(node, "condition_hint", None):
+                llm_eval = self._try_llm_conditional(node, context)
+                if llm_eval is not None:
+                    return llm_eval
+        except Exception:
+            pass
+
         if not node.condition_expr:
             return True
         try:
@@ -376,6 +422,33 @@ class DagExecutorV2:
         except ConditionalExpressionError as exc:
             self._logger.warning("Condition eval failed for node %s: %s", node.node_id, exc)
             return False
+
+    def _try_llm_conditional(self, node: DagNode, context: dict[str, Any]) -> bool | None:
+        """Phase 7 集成: 尝试用 LLM 条件求值器判断, 置信度不够或失败返回 None 走传统引擎."""
+        try:
+            from agentportcore.engine.domain.dynamic.services.llm_conditional_evaluator import LLMConditionalEvaluator
+            branches = getattr(node, "conditional_branches", None) or {
+                "true": "execute",
+                "false": "skip",
+            }
+            evaluator = LLMConditionalEvaluator(logger=self._logger)
+            import asyncio
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    return None
+                branch, conf = loop.run_until_complete(evaluator.evaluate(
+                    condition_hint=getattr(node, "condition_hint", None),
+                    branches=branches,
+                    context=context,
+                ))
+            except RuntimeError:
+                return None
+            if branch is None:
+                return None
+            return branch.lower() in ("true", "execute", "run", "yes")
+        except Exception:
+            return None
 
     def _serialize_handoff(self, context: dict[str, Any], node: DagNode) -> dict[str, Any]:
         import json

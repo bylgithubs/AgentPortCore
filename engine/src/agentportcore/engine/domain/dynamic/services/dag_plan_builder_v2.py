@@ -102,11 +102,56 @@ class DagPlanBuilderV2:
         self._mode_assigner = ExecutionModeAssigner(logger)
         self._logger = logger or logging.getLogger(__name__)
 
+
+    async def build_native_plan(
+        self,
+        user_query: str,
+        *,
+        complexity_level: str = "L2",
+        conversation_history: list[dict[str, str]] | None = None,
+        available_agents: list[str] | None = None,
+    ) -> DagPlan | None:
+        """Phase 6: PlannerAgent 原生规划 (LangGraph 骨架)."""
+        try:
+            from agentportcore.engine.domain.dynamic.services.planner_agent import PlannerAgent
+            agent = PlannerAgent()
+            result = await agent.plan(
+                query=user_query,
+                complexity_level=complexity_level,
+                conversation_history=conversation_history,
+                available_agents=available_agents,
+            )
+            if isinstance(result, DagPlan):
+                return result
+            return None
+        except Exception as exc:
+            self._logger.warning("build_native_plan failed: %s", exc)
+            return None
+
     def build_with_modes(
         self,
         input_data: Any,
         manifest_map: dict[str, AgentManifest] | None = None,
     ) -> DagPlan:
+        # Phase 6: Native Planner auto-routing (gate by settings)
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            _s = _gs()
+            if _s.enable_llm_native_planner:
+                _q = str(input_data)[:200] if input_data else ""
+                import asyncio
+                try:
+                    _loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    _loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(_loop)
+                _np = _loop.run_until_complete(self.build_native_plan(_q))
+                if _np is not None:
+                    self._auto_wire_io_mappings(_np)
+                    return _np
+        except Exception as _exc:
+            self._logger.debug("Phase 6 native planner skipped: %s", _exc)
+
         plan = self._legacy.build(input_data)
 
         if manifest_map:
@@ -163,7 +208,16 @@ class DagPlanBuilderV2:
                 self._logger.debug(f"[PlanMemory] retrieval failed: {exc}")
 
         if baseline_plan is not None:
-            plan = await self._refine_from_baseline(baseline_plan, input_data, user_query)
+            _adapt = True
+            try:
+                from agentportcore.engine.config.settings import get_settings as _gs2
+                _adapt = _gs2().plan_memory_adaptation_enabled
+            except Exception:
+                pass
+            if _adapt:
+                plan = await self._refine_from_baseline(baseline_plan, input_data, user_query)
+            else:
+                plan = baseline_plan
         elif isinstance(input_data, DagPlan):
             plan = input_data
             self._auto_wire_io_mappings(plan)

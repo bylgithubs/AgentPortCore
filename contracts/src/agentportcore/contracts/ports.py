@@ -138,6 +138,28 @@ class PlanningPort(Protocol):
 
 
 @runtime_checkable
+class NativePlannerPort(Protocol):
+    """Phase 6: LLM 原生规划器 Port — PlannerAgent 从零生成拓扑合法 DAG Plan."""
+
+    async def plan(
+        self,
+        user_query: str,
+        *,
+        available_agents: list[dict[str, Any]] | None = None,
+        complexity_level: str | None = None,
+    ) -> Any: ...
+
+    async def plan_with_baseline(
+        self,
+        user_query: str,
+        baseline_plan: Any | None,
+        *,
+        similarity: float | None = None,
+        available_agents: list[dict[str, Any]] | None = None,
+    ) -> Any: ...
+
+
+@runtime_checkable
 class DynamicCollaborationPort(Protocol):
     """DynamicCollaboration 端口组 — 执行模式分发 + 协作/联邦路由。
 
@@ -225,6 +247,7 @@ __all__ = [
     "DynamicPortBundlePort",
     "EngineServicePort",
     "InterventionPort",
+    "NativePlannerPort",
     "PermissionPort",
     "PlanningPort",
     "QuotaPort",

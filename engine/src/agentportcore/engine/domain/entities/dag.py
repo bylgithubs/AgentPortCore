@@ -50,6 +50,16 @@ class DagNode:
 
     thread_id: str | None = None
 
+    # ── Phase 7: LLM Conditional ────────────────────────────────
+    condition_hint: str | None = None
+    condition_llm_label: str | None = None
+
+    # ── Phase 10: Federation ────────────────────────────────────
+    routing_metadata: dict[str, Any] = field(default_factory=dict)
+
+    # ── Phase 6: LLM Native Planner metadata ──────────────────
+    planner_source: str | None = None
+
     @property
     def resolved_mode_config(self) -> ExecutionModeConfig:
         return self.execution_mode_config or get_default_config(self.execution_mode)
@@ -67,6 +77,15 @@ class DagPlan:
     group_chat_participants: list[str] = field(default_factory=list)
     group_chat_rounds: int = 0
     group_chat_orchestrator: str = "rule"
+
+    # ── Phase 6: LLM Native Planner 元数据 ──────────────────────
+    planner_source: str | None = None
+    planner_reasoning: str | None = None
+    build_strategy: str | None = None
+
+    # ── Phase 5 Deep: Plan Adaptation 基线追踪 ──────────────────
+    baseline_plan_id: str | None = None
+    baseline_similarity: float | None = None
 
     @property
     def node_count(self) -> int:

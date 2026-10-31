@@ -57,7 +57,11 @@ async def persist_dag_node_state(
 
 
 async def load_dag_state(run_id: str) -> dict[str, Any]:
-    """加载 Run 的 DAG 执行状态"""
+    """加载 Run 的 DAG 执行状态.
+
+    E4 修复: 增加拓扑一致性校验 — 校验 waves 与 nodes 拓扑是否一致,
+    发现不一致时自动从 plan.nodes 重算 waves.
+    """
     async with db_manager.read_session() as db:
         result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
         run = result.scalar_one_or_none()
@@ -65,12 +69,86 @@ async def load_dag_state(run_id: str) -> dict[str, Any]:
             return {"nodes": {}, "plan": {}}
         tree = run.execution_tree or {}
         plan = run.plan_data or {}
+
+        plan = _validate_and_repair_plan_topology(plan)
+
         return {
             "nodes": tree.get("dag_nodes", {}),
             "plan": plan,
             "run_status": run.status,
             "agent_slug": run.agent_slug,
         }
+
+
+def _validate_and_repair_plan_topology(plan: dict[str, Any]) -> dict[str, Any]:
+    """E4: restore 时校验 waves ↔ nodes 拓扑一致性, 发现问题则重算."""
+    if not plan or not isinstance(plan, dict):
+        return plan
+    nodes_raw = plan.get("nodes") or plan.get("node_list") or []
+    if not nodes_raw:
+        return plan
+
+    try:
+        node_map: dict[str, list[str]] = {}
+        for n in nodes_raw:
+            if isinstance(n, dict):
+                nid = n.get("node_id") or n.get("id") or ""
+                deps = n.get("depends_on", []) or []
+                node_map[nid] = list(deps)
+        if not node_map:
+            return plan
+
+        known_ids = set(node_map.keys())
+        in_deg = {nid: 0 for nid in known_ids}
+        adj: dict[str, list[str]] = {nid: [] for nid in known_ids}
+        for nid, deps in node_map.items():
+            for d in deps:
+                if d in known_ids:
+                    adj[d].append(nid)
+                    in_deg[nid] += 1
+
+        recomputed_waves: list[list[str]] = []
+        remaining = dict(in_deg)
+        while remaining:
+            wave = sorted([nid for nid, deg in remaining.items() if deg == 0])
+            if not wave:
+                has_cycle = True
+                break
+            recomputed_waves.append(wave)
+            for nid in wave:
+                del remaining[nid]
+                for nb in adj.get(nid, []):
+                    if nb in remaining:
+                        remaining[nb] -= 1
+        else:
+            has_cycle = False
+
+        old_waves = plan.get("waves", [])
+        waves_match = _waves_equal(old_waves, recomputed_waves)
+
+        if has_cycle:
+            logger.warning(f"DagPersistence restore: plan has CYCLE! keeping original waves")
+        elif not waves_match:
+            logger.info(f"DagPersistence restore: waves topology mismatch detected, repairing from {old_waves} → {recomputed_waves}")
+            plan["waves"] = recomputed_waves
+            plan["estimated_total_waves"] = len(recomputed_waves)
+        elif not old_waves:
+            plan["waves"] = recomputed_waves
+            plan["estimated_total_waves"] = len(recomputed_waves)
+
+    except Exception as exc:
+        logger.debug(f"DagPersistence topology validation skipped: {exc}")
+
+    return plan
+
+
+def _waves_equal(a: list[list[str]], b: list[list[str]]) -> bool:
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if sorted(x) != sorted(y):
+            return False
+    return True
 
 
 async def recover_dag_run(run_id: str) -> dict[str, Any]:
@@ -343,3 +421,93 @@ async def dag_session_update_plan(
         tree = run.execution_tree or {}
         tree["waves"] = plan_data.get("waves", [])
         run.execution_tree = tree
+
+async def list_checkpoints(run_id: str) -> list[dict[str, Any]]:
+    """Phase 8/9: 列出某个 Run 的所有 Checkpoint 快照.
+
+    Replanner S4 在每次 rewrite 前通过 save_checkpoint() 保存快照.
+    """
+    try:
+        from agentportcore.engine.infrastructure.postgres.db_manager import DatabaseManager
+        from agentportcore.engine.infrastructure.postgres.models import DagCheckpoint
+        from sqlalchemy import select, desc
+        db_manager = DatabaseManager()
+        async with db_manager.session() as db:
+            result = await db.execute(
+                select(DagCheckpoint).where(DagCheckpoint.run_id == run_id)
+                .order_by(desc(DagCheckpoint.version))
+            )
+            rows = result.scalars().all()
+            return [
+                {
+                    "version": r.version,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "reason": getattr(r, "reason", None),
+                    "dag_plan_json": r.dag_plan_json,
+                }
+                for r in rows
+            ]
+    except Exception:
+        return []
+
+
+async def rollback_to_snapshot(
+    run_id: str,
+    *,
+    version: int | None = None,
+) -> dict[str, Any]:
+    """Phase 8/9: 将 Run 的 DAG 回滚到指定 Checkpoint 快照版本.
+
+    1. 列出 snapshots → 找到目标 version (默认取最新)
+    2. 反序列化 dag_plan_json → 构造 DagPlan
+    3. 通过 db 更新 AgentRun.execution_tree['dag_plan'] 和所有节点状态回退
+    4. 返回 rollback 结果
+
+    这与 recover_running_dag 不同: recover 是进程崩溃后的自动恢复,
+    rollback 是 Replanner 主动 rewrite 失败后的人工/Agent 触发回滚.
+    """
+    snapshots = await list_checkpoints(run_id)
+    if not snapshots:
+        return {"success": False, "error": f"no checkpoints found for run {run_id}"}
+
+    target = None
+    if version is not None:
+        for s in snapshots:
+            if s["version"] == version:
+                target = s
+                break
+    if target is None:
+        target = snapshots[0]
+
+    try:
+        plan_data = target.get("dag_plan_json")
+        if isinstance(plan_data, str):
+            import json as _json
+            plan_data = _json.loads(plan_data)
+
+        from agentportcore.engine.domain.entities.dag import DagPlan
+        restored_plan = DagPlan.model_validate(plan_data)
+
+        from agentportcore.engine.infrastructure.postgres.db_manager import DatabaseManager
+        from agentportcore.engine.infrastructure.postgres.models import AgentRun
+        db_manager = DatabaseManager()
+        async with db_manager.session() as db:
+            result = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
+            run = result.scalar_one_or_none()
+            if run is None:
+                return {"success": False, "error": f"run {run_id} not found"}
+            tree = run.execution_tree or {}
+            tree["dag_plan"] = restored_plan.model_dump()
+            tree["rollback_version"] = target["version"]
+            tree["rollback_at"] = _now_iso()
+            run.execution_tree = tree
+
+        return {
+            "success": True,
+            "run_id": run_id,
+            "rolled_back_to_version": target["version"],
+            "restored_nodes": len(restored_plan.nodes),
+            "waves_count": len(restored_plan.waves),
+        }
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}

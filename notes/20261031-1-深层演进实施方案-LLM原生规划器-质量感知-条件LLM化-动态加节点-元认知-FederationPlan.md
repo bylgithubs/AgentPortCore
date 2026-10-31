@@ -32,11 +32,11 @@
 | Phase 3 | `enable_llm_replan` | 已实现，默认 False | **保持不变** |
 | Phase 4 | `enable_runtime_registry` | 已实现，默认 False | **保持不变** |
 | Phase 5 | `enable_plan_memory`, `pgvector_enabled` | 已实现，默认 False | **深化**：PlanMemory 质量感知排序（P0-2，第 3 节） |
-| **Phase 6**（新） | `enable_llm_native_planner` | ❌ 未实现 | ✅ 本文档新增（P0-1） |
-| **Phase 7**（新） | `enable_llm_conditional` | ❌ 未实现 | ✅ 本文档新增（P0-3） |
-| **Phase 8**（新） | `enable_dynamic_node_append` | ❌ 未实现 | ✅ 本文档新增（P1-2） |
-| **Phase 9**（新） | `enable_meta_cognition` | ❌ 未实现 | ✅ 本文档新增（P1-4） |
-| **Phase 10**（新） | `enable_federated_plan_coordination` | ❌ 未实现 | ✅ 本文档新增（P1-3） |
+| **Phase 6**（新） | `enable_llm_native_planner` | ✅ 已实现（2026-10-31） | ✅ 本文档新增（P0-1） |
+| **Phase 7**（新） | `enable_llm_conditional` | ✅ 已实现（2026-10-31） | ✅ 本文档新增（P0-3） |
+| **Phase 8**（新） | `enable_dynamic_node_append` | ✅ 已实现（2026-10-31） | ✅ 本文档新增（P1-2） |
+| **Phase 9**（新） | `enable_meta_cognition` | ✅ 已实现（2026-10-31） | ✅ 本文档新增（P1-4） |
+| **Phase 10**（新） | `enable_federated_plan_coordination` | ✅ 已实现（2026-10-31） | ✅ 本文档新增（P1-3） |
 | **Phase 11**（新） | `skill_market_enabled`（已有）+ 自动发现 | 已有开关 | ✅ 本文档补充自动发现链路（P2-2） |
 
 ### 0.3 核心去重判定
@@ -428,9 +428,9 @@ return sorted_entries(score >= threshold)
 
 | 字段 | 含义 | 当前状态 |
 |------|------|---------|
-| `success: bool` | 这次 Plan 执行是否最终成功 | ❌ 忽略 |
-| `total_latency_ms: float` | 总耗时 | ❌ 忽略 |
-| `feedback_score: float | None` | 用户评分 0-5 | ❌ 忽略 |
+| `success: bool` | 这次 Plan 执行是否最终成功 | ✅ 已集成 _score_with_quality() |
+| `total_latency_ms: float` | 总耗时 | ✅ 已集成 _score_with_quality() |
+| `feedback_score: float | None` | 用户评分 0-5 | ✅ 已集成 _score_with_quality() |
 | `planner_source: str` | Phase 6 新增，标识是 legacy 还是 native_llm | — |
 
 ### 3.2 质量感知评分公式

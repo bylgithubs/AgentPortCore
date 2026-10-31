@@ -210,6 +210,44 @@ class Settings(BaseSettings):
     pgvector_enabled: bool = Field(default=True, description="Phase 5: 启用 pgvector 后端 (PlanMemory 自动降级)")
     pgvector_connection_url: str | None = Field(default=None, description="pgvector 连接 URL (为空则复用 database_url)")
 
+    # ── Phase 5 Deep: PlanMemory 质量感知 + Plan Adaptation ───────
+    plan_memory_quality_weight_enabled: bool = Field(default=True, description="Phase 5 Deep: PlanMemory 质量因子加权排序")
+    plan_memory_adaptation_enabled: bool = Field(default=False, description="Phase 5: Plan Adaptation 历史基线适配（默认 False, 需 enable_plan_memory=True）")
+    plan_memory_plan_adaptation_enabled: bool = Field(default=False, description="Phase 5 Deep: LLM 辅助 Plan Adaptation（默认 False 开关）")
+    plan_memory_adaptation_min_similarity: float = Field(default=0.65, ge=0.0, le=1.0, description="Phase 5 Deep: 相似度达此阈值才触发 Plan Adaptation")
+    plan_memory_adaptation_max_new_nodes: int = Field(default=3, ge=1, le=10, description="Phase 5 Deep: Adaptation LLM 最多新增节点数")
+
+    # ── Phase 6: LLM Native Planner ────────────────────────────────
+    enable_llm_native_planner: bool = Field(default=False, description="Phase 6: 启用 PlannerAgent 原生 LLM DAG 规划（默认 False 开关）")
+    native_planner_temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="Phase 6: PlannerAgent LLM 温度")
+    native_planner_max_tokens: int = Field(default=4096, ge=512, le=16384, description="Phase 6: PlannerAgent 最大输出 token")
+    native_planner_complexity_threshold: str = Field(default="L3", description="Phase 6: 复杂度 >= 此等级才触发原生规划（L2/L3/L4）")
+    native_planner_fallback_to_builder: bool = Field(default=True, description="Phase 6: PlannerAgent 失败时是否 fallback DagPlanBuilderV2")
+
+    # ── Phase 7: LLM Conditional ───────────────────────────────────
+    enable_llm_conditional: bool = Field(default=False, description="Phase 7: 启用 LLM 条件分支求值（默认 False 开关）")
+    llm_conditional_confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0, description="Phase 7: LLM 条件求值置信度阈值，低于此值 fallback expression")
+    llm_conditional_max_tokens: int = Field(default=512, ge=64, le=2048, description="Phase 7: LLM 条件求值最大输出 token")
+
+    # ── Phase 8: Dynamic Node Append ───────────────────────────────
+    replanner_expand_enabled: bool = Field(default=False, description="Phase 8: Replanner S5 Expand 策略开关（默认 False）")
+    enable_dynamic_node_manager: bool = Field(default=False, description="Phase 8: DynamicNodeManager 运行时加节点（默认 False）")
+    enable_dynamic_node_append: bool = Field(default=False, description="Phase 8: 运行时动态追加节点（默认 False 开关）")
+    s5_expand_max_nodes_per_run: int = Field(default=3, ge=1, le=10, description="Phase 8: S5 Expand 单次最多新增节点")
+    s5_expand_max_total_nodes: int = Field(default=10, ge=3, le=30, description="Phase 8: 单次 Run 累计动态新增节点上限")
+
+    # ── Phase 9: Meta Cognition ────────────────────────────────────
+    enable_meta_cognition: bool = Field(default=False, description="Phase 9: DAG 执行元认知评估（默认 False 开关）")
+    enable_meta_cognition_llm: bool = Field(default=False, description="Phase 9: 启用 LLM 驱动的元认知评估增强（默认 False，需先 enable_meta_cognition=True）")
+    meta_cognition_interval_waves: int = Field(default=2, ge=1, le=10, description="Phase 9: 每 N wave 评估一次")
+    meta_cognition_skip_all_success: bool = Field(default=True, description="Phase 9: 连续成功 wave 自动跳过评估")
+    meta_cognition_max_tokens: int = Field(default=1024, ge=128, le=4096, description="Phase 9: Meta-Cognition 输出 token 上限")
+
+    # ── Phase 10: Federation Plan Coordination ─────────────────────
+    enable_federated_plan_coordination: bool = Field(default=False, description="Phase 10: 跨引擎 Plan 协作（默认 False 开关）")
+    federation_plan_sync_blackboard: bool = Field(default=True, description="Phase 10: 联邦节点结果自动回源引擎 Blackboard 同步")
+    federation_circuit_breaker_failure_threshold: int = Field(default=5, ge=1, le=20, description="Phase 10: Federation per-engine 熔断阈值")
+
     # ── Object Storage ────────────────────────────────────────────────
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
     object_store_endpoint: str = Field(default="localhost:9000")
@@ -463,6 +501,7 @@ class Settings(BaseSettings):
     )
 
     # ── Sandbox ────────────────────────────────────────────────────────
+    knowledge_pg_embedding_dim: int = Field(default=384, ge=64, le=4096, description="知识库 PG 向量嵌入维度, PlanMemory 对齐此值")
     sandbox_workspace_dir: str = Field(
         default="",
         description="本地 sandbox 工作区根目录。默认自动解析为 AgentPortCore 项目 src/agentportcore/workspaces/local_sandbox",
@@ -501,6 +540,57 @@ class Settings(BaseSettings):
     collaboration_max_debate_rounds: int = Field(default=5)
     collaboration_consensus_threshold: float = Field(default=0.6)
     collaboration_min_for_consensus: int = Field(default=2)
+
+    def diagnose_switches(self) -> dict[str, dict[str, Any]]:
+        """Settings 审计端点: 返回所有 phase 开关当前值 + 默认值.
+
+        用于 /api/v1/settings/diagnose 端点, 支持运维审计 Phase 5-10 开关状态.
+        """
+        phase_keys = [
+            "plan_memory_quality_weight_enabled",
+            "plan_memory_adaptation_enabled",
+            "plan_memory_adaptation_max_new_nodes",
+            "enable_llm_native_planner",
+            "native_planner_temperature",
+            "native_planner_max_tokens",
+            "enable_llm_conditional",
+            "llm_conditional_confidence_threshold",
+            "llm_conditional_max_tokens",
+            "enable_dynamic_node_manager",
+            "replanner_expand_enabled",
+            "enable_meta_cognition",
+            "enable_meta_cognition_llm",
+            "meta_cognition_max_tokens",
+            "enable_federated_plan_coordination",
+            "federation_circuit_breaker_failure_threshold",
+            "federation_plan_sync_blackboard",
+            "knowledge_pg_embedding_dim",
+        ]
+        result: dict[str, dict[str, Any]] = {}
+        for key in phase_keys:
+            cur_val = getattr(self, key, None)
+            try:
+                field_info = type(self).model_fields.get(key)
+                default = field_info.default if field_info else None
+                is_overridden = cur_val != default
+            except Exception:
+                default = None
+                is_overridden = False
+            result[key] = {
+                "current": cur_val,
+                "default": default,
+                "overridden": is_overridden,
+            }
+        return result
+
+    @classmethod
+    def list_phase_switches(cls) -> list[str]:
+        return [
+            "enable_llm_native_planner",
+            "enable_llm_conditional",
+            "enable_meta_cognition",
+            "enable_federated_plan_coordination",
+        ]
 
 
 @lru_cache(maxsize=1)
