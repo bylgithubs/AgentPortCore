@@ -400,6 +400,7 @@ export default {
     metrics: 'Prometheus Metrics',
     dynamicOrchestration: 'Dynamic Orchestration',
     opsView: 'Ops View',
+    supervisorPanel: 'Supervisor Loop Console',
   },
   productB: {
     title: 'Product B · Data Analysis Assistant',

@@ -54,6 +54,14 @@ class NativeLLMPlanner(NativePlannerPort):
         agents_raw = self._format_agents(available_agents)
         federation_hint = self._format_federation_hint(settings)
 
+        # Phase 16: CausalGraph 模式检查
+        causal_mode = False
+        try:
+            if settings is not None and getattr(settings, "enable_causal_graph", False):
+                causal_mode = True
+        except Exception:
+            pass
+
         prompt = NATIVE_PLANNER_USER_PROMPT.format(
             user_query=user_query[:1500],
             complexity=complexity_level or "L2",
@@ -165,11 +173,29 @@ class NativeLLMPlanner(NativePlannerPort):
         if not nodes:
             return None
 
+        # Phase 16: causal_edges 解析
+        causal_edges_raw = data.get("causal_edges", [])
+        causal_edges_parsed = []
+        for ce in causal_edges_raw:
+            if not isinstance(ce, dict):
+                continue
+            fid = ce.get("from_node_id", ce.get("from", ""))
+            tid = ce.get("to_node_id", ce.get("to", ""))
+            etype = ce.get("edge_type", "depends_on")
+            cexpr = ce.get("condition_expr")
+            mloops = ce.get("max_loops")
+            causal_edges_parsed.append({
+                "from_node_id": fid, "to_node_id": tid,
+                "edge_type": etype, "condition_expr": cexpr,
+                "max_loops": mloops,
+            })
+
         output = PlannerOutput(
             nodes=nodes,
             reasoning=str(data.get("reasoning", "")),
             primary_agent=str(data.get("primary_agent", "")),
             plan_type=str(data.get("plan_type", "dag")),
+            causal_edges=causal_edges_parsed,
         )
 
         if not output.is_valid_topology():

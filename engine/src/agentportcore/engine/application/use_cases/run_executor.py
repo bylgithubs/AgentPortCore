@@ -536,6 +536,38 @@ async def _execute_dag_plan(
             )
         dag_plan = _dag_plan
 
+        # Phase 11: 启用 SupervisorLoop 时，用 PlannerAgent 替换单次 plan
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs11
+            _s11 = _gs11()
+            if getattr(_s11, "enable_supervisor_loop", False):
+                from agentportcore.engine.domain.dynamic.services.planner_agent import PlannerAgent
+                _pa11 = PlannerAgent()
+                _uq11 = plan_data.get("user_query", "")
+                if _uq11:
+                    _sv_state = await _pa11.run_supervisor_loop(
+                        query=_uq11,
+                        complexity_level=complexity_level,
+                        baseline_plan=dag_plan,
+                        ctx={"run_id": run_id},
+                    )
+                    if getattr(_sv_state, "final_plan", None) is not None:
+                        dag_plan = _sv_state.final_plan
+                        dag_span.set_attribute("planner_source", "phase11_supervisor_loop")
+                        logger.info(
+                            f"[Phase11 SupervisorLoop] final_plan: "
+                            f"{len(getattr(dag_plan, 'nodes', []) or [])} nodes"
+                        )
+                        try:
+                            await event_bus.publish(run_id, "phase11_supervisor_final_plan", {
+                                "nodes": len(getattr(dag_plan, "nodes", []) or []),
+                                "waves": len(getattr(dag_plan, "waves", []) or []),
+                                "planner_source": "phase11_supervisor_loop",
+                            })
+                        except Exception:
+                            pass
+        except Exception as _pa_exc:
+            logger.debug(f"[Phase11 SupervisorLoop] skipped, using baseline plan: {_pa_exc}")
 
         try:
             from agentportcore.engine.config.settings import get_settings as _gs
@@ -580,25 +612,25 @@ async def _execute_dag_plan(
         dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves)})
 
         try:
-    await event_bus.publish(
-        run_id,
-        "dag_plan_built",
-        {
-            "plan_type": plan_type,
-            "complexity_level": complexity_level,
-            "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
-            "complexity_source": plan_data.get("complexity_source", "heuristic"),
-            "total_waves": len(dag_plan.waves),
-            "total_nodes": len(dag_plan.nodes),
-            "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
-            "primary_agent": primary_agent,
-            "planner_source": getattr(dag_plan, "planner_source", None),
-            "planner_reasoning": getattr(dag_plan, "planner_reasoning", None),
-            "build_strategy": getattr(dag_plan, "build_strategy", None),
-            "baseline_plan_id": getattr(dag_plan, "baseline_plan_id", None),
-            "baseline_similarity": getattr(dag_plan, "baseline_similarity", None),
-        },
-            )
+            await event_bus.publish(
+            run_id,
+            "dag_plan_built",
+            {
+                "plan_type": plan_type,
+                "complexity_level": complexity_level,
+                "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
+                "complexity_source": plan_data.get("complexity_source", "heuristic"),
+                "total_waves": len(dag_plan.waves),
+                "total_nodes": len(dag_plan.nodes),
+                "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
+                "primary_agent": primary_agent,
+                "planner_source": getattr(dag_plan, "planner_source", None),
+                "planner_reasoning": getattr(dag_plan, "planner_reasoning", None),
+                "build_strategy": getattr(dag_plan, "build_strategy", None),
+                "baseline_plan_id": getattr(dag_plan, "baseline_plan_id", None),
+                "baseline_similarity": getattr(dag_plan, "baseline_similarity", None),
+            },
+                )
         except Exception:
             pass
 

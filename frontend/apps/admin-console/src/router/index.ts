@@ -9,6 +9,7 @@ const Plans = () => import('../views/Plans.vue')
 const KnowledgeBases = () => import('../views/KnowledgeBases.vue')
 const MultimodalResources = () => import('../views/MultimodalResources.vue')
 const DynamicOrchestration = () => import('../views/DynamicOrchestration.vue')
+const SupervisorPanel = () => import('../views/SupervisorPanel.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -23,6 +24,7 @@ const router = createRouter({
     { path: '/admin/multimodal', name: 'MultimodalResources', component: MultimodalResources, meta: { title: 'admin.multimodalResource' } },
     { path: '/admin/metrics', name: 'Metrics', component: Metrics, meta: { title: 'admin.metrics' } },
     { path: '/admin/dynamic', name: 'DynamicOrchestration', component: DynamicOrchestration, meta: { title: 'admin.dynamicOrchestration' } },
+    { path: '/admin/supervisor', name: 'Supervisor', component: SupervisorPanel, meta: { title: 'admin.supervisorPanel' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],
 })

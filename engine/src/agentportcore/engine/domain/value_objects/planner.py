@@ -43,11 +43,21 @@ class PlannerNode:
 
 
 @dataclass
+class PlannerCausalEdge:
+    from_node_id: str
+    to_node_id: str
+    edge_type: str = "depends_on"
+    condition_expr: str | None = None
+    max_loops: int | None = None
+
+
+@dataclass
 class PlannerOutput:
     nodes: list[PlannerNode] = field(default_factory=list)
     reasoning: str = ""
     primary_agent: str = ""
     plan_type: str = "dag"
+    causal_edges: list[PlannerCausalEdge] = field(default_factory=list)
 
     def to_dag_nodes(self) -> list[DagNode]:
         return [n.to_dag_node() for n in self.nodes]

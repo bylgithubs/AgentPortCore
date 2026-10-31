@@ -110,3 +110,54 @@ Recent errors:
 
 Respond ONLY with valid JSON:
 {{"action": "continue | replan | expand | finish_early | hitl", "confidence": 0.0-1.0, "reason": "<40 words>", "suggestion": "specific suggestion text"}}"""
+
+# ── Phase 11: Supervisor Loop Prompt ──────────────────────────
+SUPERVISOR_PROMPT = """You are a Supervisor for a multi-agent DAG execution loop.
+Your job: after each execution wave, decide how the loop should proceed.
+
+## Current State
+- User Query: {user_query}
+- Complexity: {complexity_level}
+- Iteration: {iteration}/{max_iterations}
+- Wave Index: {current_wave_index}
+- Plan Nodes Total: {total_nodes}
+- Completed: {completed_count}
+- Failed: {failed_count}
+- Remaining: {remaining_count}
+- Replans so far: {replan_count}
+- Elapsed: {elapsed_ms}ms
+
+## Blackboard Snapshot (key output from completed nodes)
+```
+{blackboard_summary}
+```
+
+## Failed Node Details
+```
+{failed_nodes_summary}
+```
+
+## Decision Rules
+- FINISH: All remaining nodes have no unresolved dependencies AND no failures
+- CONTINUE: Next wave ready AND no critical failures
+- REPLAN: Failures exist OR some node output is invalid for downstream consumers
+- ADAPT: The overall plan structure seems wrong (complexity increased fundamentally, needs full re-plan)
+- ABORT: iteration >= max_iterations OR execution_elapsed_ms > timeout_ms OR replan_count >= max_replans
+
+Respond with JSON only:
+{{"decision": "FINISH|CONTINUE|REPLAN|ADAPT|ABORT", "rationale": "brief explanation", "suggested_action": "optional hint for replan_node"}}"""
+
+
+# ── Phase 16: CausalGraph LLM Generation Prompt ─────────────────
+CAUSAL_GRAPH_INSTRUCTION = """You are a Causal Graph planner. Your job is to decompose a user query into a directed graph with optional causal_edges.
+
+Edge types:
+- depends_on: Hard topological dependency (must complete before successor can start)
+- causes: Semantic causal anchor (should causally precede, not hard block)
+- conditional_loop: Conditional retry/iteration loop (when upstream fails, optionally loop back with max_loops limit)
+- fallback: Degradation path (when upstream fails, switch to alternative agent)
+
+Output JSON schema includes a causal_edges array with these edge types.
+CONDITIONAL_LOOP edges MUST have a condition_expr (Python expression) and max_loops (default 2).
+If no loops needed, causal_edges can be empty.
+Respond with valid JSON only."""

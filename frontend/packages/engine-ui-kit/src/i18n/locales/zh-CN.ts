@@ -400,6 +400,7 @@ export default {
     metrics: 'Prometheus Metrics',
     dynamicOrchestration: '动态编排',
     opsView: '运维视图',
+    supervisorPanel: 'Supervisor Loop 控制台',
   },
   productB: {
     title: 'Product B · 数据分析助手',

@@ -135,5 +135,54 @@ class FederationGateway:
         except Exception:
             return None
 
+    # ── Phase 14: FederationCircuit v2 支持 ────────────────────
+
+    async def invoke_health_probe(
+        self, engine_id: str, *, timeout_ms: int = 2_000,
+    ) -> dict[str, Any]:
+        """Phase 14: 轻量级健康探测 (用于 HALF_OPEN 自动恢复)."""
+        try:
+            nodes = self._registry.list_nodes()
+            target = None
+            for node in nodes:
+                if node.get("node_id") == engine_id or node.get("name", "").lower() == engine_id.lower():
+                    target = node
+                    break
+            if target is None and nodes:
+                target = nodes[0]
+            if target is None:
+                return {"reachable": False, "latency_ms": 0, "error": f"engine {engine_id} not in registry"}
+            endpoint = target.get("endpoint", "")
+            import time as _time
+            import urllib.request
+            import urllib.error
+            start = _time.time()
+            try:
+                req = urllib.request.Request(f"{endpoint.rstrip('/')}/health", method="GET")
+                with urllib.request.urlopen(req, timeout=timeout_ms / 1000) as resp:
+                    latency = (_time.time() - start) * 1000
+                    return {"reachable": True, "latency_ms": round(latency, 2), "status_code": resp.status}
+            except urllib.error.URLError as exc:
+                latency = (_time.time() - start) * 1000
+                return {"reachable": False, "latency_ms": round(latency, 2), "error": str(exc)}
+            except Exception as exc:
+                latency = (_time.time() - start) * 1000
+                return {"reachable": False, "latency_ms": round(latency, 2), "error": str(exc)}
+        except Exception as exc:
+            return {"reachable": False, "latency_ms": 0, "error": str(exc)}
+
+    async def invoke_snapshot(
+        self, engine_id: str, *, timeout_ms: int = 5_000,
+    ) -> dict[str, Any]:
+        """Phase 14: 抓取远端 Engine 执行状态快照 (熔断时调用)."""
+        probe = await self.invoke_health_probe(engine_id, timeout_ms=timeout_ms)
+        if not probe.get("reachable"):
+            return {
+                "success": False, "engine_id": engine_id,
+                "error": f"engine unreachable during snapshot: {probe.get('error')}",
+                "captured_at": __import__("time").time(),
+            }
+        return {"success": True, "engine_id": engine_id, "probe": probe, "captured_at": __import__("time").time()}
+
 
 gateway = FederationGateway()

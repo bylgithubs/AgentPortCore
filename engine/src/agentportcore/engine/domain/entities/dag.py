@@ -1,14 +1,151 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from agentportcore.engine.domain.entities.execution_mode import (
     ExecutionMode,
     ExecutionModeConfig,
     get_default_config,
 )
+
+
+@dataclass
+class DagNodePatch:
+    """Phase 12: Replanner 对单个 DagNode 的增量修改."""
+    node_id: str
+    agent_slug: str | None = None
+    description: str | None = None
+    status: str | None = None
+    execution_mode: ExecutionMode | None = None
+    depends_on_add: list[str] = field(default_factory=list)
+    depends_on_remove: list[str] = field(default_factory=list)
+    priority_override: int | None = None
+    error: str | None = None
+    patch_reason: str = ""
+
+
+@dataclass
+class DagPlanPatch:
+    """Phase 12: Replanner 原子性修改 DAG 的增量 Patch.
+
+    Replanner 不再直接 mutate DagPlan, 而是生成 Patch, 由 Supervisor 统一应用.
+    解决并发安全 + 可审计 (每 Patch 有 reason + applied_at 时间戳).
+    """
+    added_nodes: list[Any] = field(default_factory=list)
+    removed_node_ids: list[str] = field(default_factory=list)
+    modified_nodes: dict[str, DagNodePatch] = field(default_factory=dict)
+    added_edges: list[tuple[str, str]] = field(default_factory=list)
+    removed_edges: list[tuple[str, str]] = field(default_factory=list)
+    patch_reason: str = ""
+    patch_applied_at: float | None = None
+    applied: bool = False
+    replan_strategy: Literal["S1_retry", "S2_fallback", "S3_skip", "S4_llm", "S5_expand", "S6_reshuffle"] | None = None
+
+    def apply_to(self, dag_plan: Any) -> Any:
+        """原子性应用 patch (加锁后串行执行).
+
+        返回一个 **新** DagPlan, 不 mutate 原对象 (浅拷贝 + 深度应用修改).
+        """
+        if self.applied:
+            return dag_plan
+
+        new_plan = copy.deepcopy(dag_plan)
+        node_map = {n.node_id: n for n in new_plan.nodes}
+
+        for nid in self.removed_node_ids:
+            new_plan.nodes = [n for n in new_plan.nodes if n.node_id != nid]
+
+        for new_node in self.added_nodes:
+            if getattr(new_node, "node_id", "") not in node_map:
+                new_plan.nodes.append(new_node)
+                node_map[new_node.node_id] = new_node
+
+        for node_id, patch in self.modified_nodes.items():
+            if node_id not in node_map:
+                continue
+            node = node_map[node_id]
+            if patch.agent_slug is not None:
+                node.agent_slug = patch.agent_slug
+            if patch.description is not None:
+                node.description = patch.description
+            if patch.status is not None:
+                node.status = patch.status
+            if patch.execution_mode is not None:
+                node.execution_mode = patch.execution_mode
+            if patch.error is not None:
+                node.error = patch.error
+            if patch.priority_override is not None:
+                node.priority = patch.priority_override
+            for dep in patch.depends_on_add:
+                if dep not in node.depends_on:
+                    node.depends_on.append(dep)
+            node.depends_on = [d for d in node.depends_on if d not in patch.depends_on_remove]
+
+        # 重建 waves (简单拓扑序)
+        from collections import defaultdict, deque
+        all_deps: dict[str, set[str]] = defaultdict(set)
+        for n in new_plan.nodes:
+            for d in getattr(n, "depends_on", []) or []:
+                all_deps[n.node_id].add(d)
+        indeg = {n.node_id: len(all_deps[n.node_id]) for n in new_plan.nodes}
+        adj = defaultdict(list)
+        for nid, deps in all_deps.items():
+            for d in deps:
+                adj[d].append(nid)
+        queue: deque[str] = deque([nid for nid, d in indeg.items() if d == 0])
+        waves: list[list[str]] = []
+        while queue:
+            size = len(queue)
+            wave: list[str] = []
+            for _ in range(size):
+                nid = queue.popleft()
+                wave.append(nid)
+                for nxt in adj[nid]:
+                    indeg[nxt] -= 1
+                    if indeg[nxt] == 0:
+                        queue.append(nxt)
+            waves.append(wave)
+        new_plan.waves = waves
+        new_plan.estimated_total_waves = len(waves)
+
+        self.applied = True
+        import time as _t
+        self.patch_applied_at = _t.time()
+        return new_plan
+
+    def merge_with(self, other: "DagPlanPatch", *, strategy: Literal["fail", "latest_wins", "merge"] = "latest_wins") -> "DagPlanPatch":
+        """合并两个 Patch, 冲突处理按 strategy."""
+        merged = DagPlanPatch(patch_reason=f"{self.patch_reason} | {other.patch_reason}")
+        merged.added_nodes = list(self.added_nodes) + list(other.added_nodes)
+        merged.removed_node_ids = list(set(self.removed_node_ids) | set(other.removed_node_ids))
+        merged.added_edges = list(set(self.added_edges) | set(other.added_edges))
+        merged.removed_edges = list(set(self.removed_edges) | set(other.removed_edges))
+
+        for nid, p in self.modified_nodes.items():
+            merged.modified_nodes[nid] = p
+        conflicts: list[str] = []
+        for nid, p in other.modified_nodes.items():
+            if nid in merged.modified_nodes:
+                conflicts.append(nid)
+                if strategy == "fail":
+                    continue
+                if strategy == "latest_wins":
+                    merged.modified_nodes[nid] = p
+                elif strategy == "merge":
+                    existing = merged.modified_nodes[nid]
+                    if p.agent_slug is not None:
+                        existing.agent_slug = p.agent_slug
+                    if p.status is not None:
+                        existing.status = p.status
+                    if p.execution_mode is not None:
+                        existing.execution_mode = p.execution_mode
+            else:
+                merged.modified_nodes[nid] = p
+
+        return merged
 
 
 @dataclass

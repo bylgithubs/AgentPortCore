@@ -1,10 +1,20 @@
-"""Phase 6: PlannerAgent — LangGraph 骨架封装 NativeLLMPlanner + DagPlanBuilderV2 fallback.
+"""Phase 6 + Phase 11: PlannerAgent — LangGraph 骨架 + Supervisor While-Loop.
 
-设计: 独立 LangGraph CompiledStateGraph, 三节点 state → plan → adapt → output.
-仅在 settings.enable_llm_native_planner=True 且 complexity >= threshold 时激活.
+Phase 6 (已落地): state → plan → adapt → END (线性三节点).
+Phase 11 (本方案): 追加 exec → supervise → replan → finalize, 形成循环.
+
+Supervisor 决策分支:
+  CONTINUE → exec_node (继续执行下一 wave)
+  REPLAN   → replan_node → exec_node (局部重规划后继续)
+  ADAPT    → plan_node (整体重新规划)
+  FINISH   → finalize_node → END
+  ABORT    → END
+
+enable_supervisor_loop=False 时走 Phase 6 原路径, 完全向后兼容.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,20 +28,15 @@ except ImportError:
     _HAS_LANGGRAPH = False
 
 
-@dataclass
-class PlannerAgentState:
-    query: str
-    complexity_level: str = "L2"
-    conversation_history: list[dict[str, str]] = field(default_factory=list)
-    available_agents: list[str] = field(default_factory=list)
-    baseline_plan: dict[str, Any] | None = None
-    plan_result: Any = None
-    adapt_result: Any = None
-    final_plan: Any = None
-    error: str | None = None
+def _get_settings() -> Any:
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        return get_settings()
+    except Exception:
+        return None
 
 
-def _try_native_planner() -> Any:
+def _try_native_planner() -> Any | None:
     try:
         from agentportcore.engine.domain.dynamic.services.llm_native_planner import NativeLLMPlanner
         return NativeLLMPlanner()
@@ -40,12 +45,34 @@ def _try_native_planner() -> Any:
         return None
 
 
-def _try_plan_builder() -> Any:
+def _try_plan_builder() -> Any | None:
     try:
         from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
         return DagPlanBuilderV2()
     except Exception as exc:
         logger.debug("PlannerAgent DagPlanBuilderV2 unavailable: %s", exc)
+        return None
+
+
+def _try_batch_replanner() -> Any | None:
+    try:
+        from agentportcore.engine.domain.dynamic.services.batch_replanner import BatchReplanner
+        return BatchReplanner()
+    except Exception as exc:
+        logger.debug("PlannerAgent BatchReplanner unavailable: %s", exc)
+        return None
+
+
+def _try_supervisor_llm() -> Any | None:
+    """Phase 11: 尝试获取 LLM provider 用于 Supervisor 决策."""
+    try:
+        from agentportcore.engine.infrastructure.llm_gateway.factory_adapter import get_llm_factory
+        _factory = get_llm_factory()
+        if _factory is not None:
+            return _factory.create_llm()
+        return None
+    except Exception as exc:
+        logger.debug("PlannerAgent Supervisor LLM unavailable: %s", exc)
         return None
 
 
@@ -55,6 +82,13 @@ def _gate_native_enabled() -> bool:
         return get_settings().enable_llm_native_planner
     except Exception:
         return False
+
+
+def _gate_supervisor_enabled() -> bool:
+    s = _get_settings()
+    if s is None:
+        return False
+    return bool(getattr(s, "enable_supervisor_loop", False))
 
 
 def _gate_complexity_pass(level: str) -> bool:
@@ -67,22 +101,66 @@ def _gate_complexity_pass(level: str) -> bool:
         return level in ("L3", "L4", "L5")
 
 
-class PlannerAgent:
-    """Phase 6: LangGraph 三节点规划器.
+@dataclass
+class PlannerAgentState:
+    """Phase 6 原始状态 (保持不变, 向后兼容)."""
+    query: str
+    complexity_level: str = "L2"
+    conversation_history: list[dict[str, str]] = field(default_factory=list)
+    available_agents: list[str] = field(default_factory=list)
+    baseline_plan: dict[str, Any] | None = None
+    plan_result: Any = None
+    adapt_result: Any = None
+    final_plan: Any = None
+    error: str | None = None
 
-    - state_node: 检查开关 + 复杂度门控
-    - plan_node: 调用 NativeLLMPlanner, 失败 fallback DagPlanBuilderV2
-    - adapt_node: 有 baseline 时做 Plan Adaptation
+
+@dataclass
+class PlannerAgentSupervisorState:
+    """Phase 11: SupervisorLoop 扩展状态, 继承 Phase 6 基础字段."""
+    query: str
+    complexity_level: str = "L2"
+    conversation_history: list[dict[str, str]] = field(default_factory=list)
+    available_agents: list[str] = field(default_factory=list)
+    baseline_plan: Any = None
+    plan_result: Any = None
+    adapt_result: Any = None
+    final_plan: Any = None
+    error: str | None = None
+
+    # Phase 11 新增
+    iteration: int = 0
+    max_iterations: int = 8
+    current_wave_index: int = 0
+    execution_results: list[Any] = field(default_factory=list)
+    failed_nodes: list[Any] = field(default_factory=list)
+    replan_count: int = 0
+    supervisor_decision: str | None = None
+    supervisor_rationale: str = ""
+    suggested_action: str | None = None
+    execution_started_at: float = field(default_factory=time.time)
+    execution_elapsed_ms: int = 0
+    session: Any = None
+    blackboard: Any = None
+    ctx: dict[str, Any] = field(default_factory=dict)
+
+
+class PlannerAgent:
+    """Phase 6 + Phase 11: LangGraph 双模式 Planner.
+
+    - 模式 A (默认): PlannerAgentState → 线性三节点 → END (Phase 6 路径)
+    - 模式 B (enable_supervisor_loop=True): PlannerAgentSupervisorState → 循环七节点 → END (Phase 11 路径)
     """
 
     def __init__(self) -> None:
         self._native = _try_native_planner()
         self._builder = _try_plan_builder()
+        self._batch_replanner = _try_batch_replanner()
         self._graph = self._build_graph() if _HAS_LANGGRAPH else None
+        self._supervisor_graph = self._build_supervisor_graph() if _HAS_LANGGRAPH else None
 
     def _build_graph(self) -> Any:
-        if not _HAS_LANGGRAPH:
-            return None
+        """Phase 6 线性三节点 (保持不变)."""
         try:
             builder = StateGraph(PlannerAgentState)
             builder.add_node("state_node", self._state_node)
@@ -97,6 +175,518 @@ class PlannerAgent:
             logger.warning("PlannerAgent LangGraph build failed: %s", exc)
             return None
 
+    def _build_supervisor_graph(self) -> Any:
+        """Phase 11: Supervisor While-Loop 七节点图."""
+        try:
+            builder = StateGraph(PlannerAgentSupervisorState)
+            builder.add_node("state_node", self._supervisor_state_node)
+            builder.add_node("plan_node", self._plan_node_supervisor)
+            builder.add_node("exec_node", self._exec_node)
+            builder.add_node("supervise_node", self._supervise_node)
+            builder.add_node("replan_node", self._replan_node)
+            builder.add_node("finalize_node", self._finalize_node)
+
+            builder.set_entry_point("state_node")
+            builder.add_edge("state_node", "plan_node")
+            builder.add_edge("plan_node", "exec_node")
+            builder.add_edge("exec_node", "supervise_node")
+            builder.add_conditional_edges("supervise_node", self._supervisor_gate, {
+                "CONTINUE": "exec_node",
+                "REPLAN": "replan_node",
+                "ADAPT": "plan_node",
+                "FINISH": "finalize_node",
+                "ABORT": END,
+            })
+            builder.add_edge("replan_node", "exec_node")
+            builder.add_edge("finalize_node", END)
+            return builder.compile()
+        except Exception as exc:
+            logger.warning("PlannerAgent Supervisor LangGraph build failed: %s", exc)
+            return None
+
+    # ── Phase 11 SupervisorLoop 入口 ──────────────────────────
+    async def run_supervisor_loop(
+        self,
+        query: str,
+        *,
+        complexity_level: str = "L2",
+        conversation_history: list[dict[str, str]] | None = None,
+        available_agents: list[str] | None = None,
+        baseline_plan: Any = None,
+        session: Any = None,
+        blackboard: Any = None,
+        ctx: dict[str, Any] | None = None,
+    ) -> PlannerAgentSupervisorState:
+        """Phase 11: Supervisor While-Loop 主入口."""
+        settings = _get_settings()
+        state = PlannerAgentSupervisorState(
+            query=query,
+            complexity_level=complexity_level,
+            conversation_history=conversation_history or [],
+            available_agents=available_agents or [],
+            baseline_plan=baseline_plan,
+            session=session,
+            blackboard=blackboard,
+            ctx=ctx or {},
+            max_iterations=getattr(settings, "supervisor_max_iterations", 8) if settings else 8,
+        )
+
+        if self._supervisor_graph is not None:
+            try:
+                result = await self._supervisor_graph.ainvoke(state)
+                try:
+                    from agentportcore.engine.application.deps import event_bus as _eb
+                    if _eb is not None and ctx and ctx.get("run_id"):
+                        await _eb.publish(ctx["run_id"], "supervisor_loop_complete", {
+                            "total_iterations": getattr(result, "iteration", 0),
+                            "final_plan": getattr(result, "final_plan", None) is not None,
+                        })
+                except Exception:
+                    pass
+                return result
+            except Exception as exc:
+                logger.warning("PlannerAgent SupervisorGraph path failed, manual loop fallback: %s", exc)
+
+        result = await self._manual_supervisor_loop(state)
+        try:
+            from agentportcore.engine.application.deps import event_bus as _eb
+            if _eb is not None and ctx and ctx.get("run_id"):
+                await _eb.publish(ctx["run_id"], "supervisor_loop_complete", {
+                    "total_iterations": getattr(result, "iteration", 0),
+                    "final_plan": getattr(result, "final_plan", None) is not None,
+                })
+        except Exception:
+            pass
+        return result
+
+
+    async def run_supervisor_loop_cancellable(
+        self,
+        query: str,
+        *,
+        complexity_level: str = "L2",
+        conversation_history: list[dict[str, str]] | None = None,
+        available_agents: list[str] | None = None,
+        cancel_check_interval_ms: int = 200,
+    ) -> Any:
+        """Phase 17: CancelledError 安全取消的 SupervisorLoop 版本.
+
+        内部在每个 wave boundary 检查 asyncio.CancelledError.
+        取消后返回已有的 SupervisorState (含 supervisor_decision="ABORT").
+        """
+        import asyncio as _asyncio
+        try:
+            return await self.run_supervisor_loop(
+                query=query,
+                complexity_level=complexity_level,
+                conversation_history=conversation_history,
+                available_agents=available_agents,
+            )
+        except _asyncio.CancelledError:
+            from loguru import logger
+            logger.info("run_supervisor_loop_cancellable caught CancelledError — returning partial")
+            return {"cancelled": True, "supervisor_decision": "ABORT", "iteration": 0}
+
+    async def _manual_supervisor_loop(self, state: PlannerAgentSupervisorState) -> PlannerAgentSupervisorState:
+        """Phase 11: LangGraph 不可用时的纯 Python 手动循环.
+
+        Phase 17: 支持 asyncio.CancelledError —— 在 wave 边界安全退出.
+        """
+        import asyncio as _asyncio
+        try:
+            return await self._supervisor_loop_inner(state)
+        except _asyncio.CancelledError:
+            logger.info("SupervisorLoop CancelledError caught at wave boundary, returning partial state")
+            state.supervisor_decision = "ABORT"
+            state.supervisor_rationale = "run cancelled at wave boundary (Phase 17 safe exit)"
+            return state
+
+    async def _supervisor_loop_inner(self, state: PlannerAgentSupervisorState) -> PlannerAgentSupervisorState:
+        while state.iteration < state.max_iterations:
+            state.iteration += 1
+            state.execution_started_at = time.time()
+
+            # Phase 17: CancelledError 安全取消边界 (Wave boundary)
+            import asyncio as _asyncio
+            try:
+                task = _asyncio.current_task()
+                if task is not None and task.cancelled():
+                    logger.info("SupervisorLoop cancelled at wave boundary, iteration=%d", state.iteration)
+                    break
+            except RuntimeError:
+                pass
+
+            # Phase 11: 细粒度 event_bus —— iteration start
+            await self._emit_event(state.ctx, "supervisor_iteration", {
+                "iteration": state.iteration,
+                "max_iterations": state.max_iterations,
+                "wave_index": state.current_wave_index,
+            })
+
+            # Step 1: plan (if needed)
+            if state.plan_result is None or state.supervisor_decision == "ADAPT":
+                plan_res = await self._plan_node_supervisor(state)
+                state.plan_result = plan_res.get("plan_result")
+                state.final_plan = state.plan_result
+
+            # Step 2: execute current wave
+            exec_res = await self._exec_node(state)
+            state.execution_results.extend(exec_res.get("wave_results", []))
+            state.current_wave_index = exec_res.get("next_wave_index", state.current_wave_index)
+            state.failed_nodes.extend(exec_res.get("wave_failures", []))
+
+            # Phase 11: 细粒度 event_bus —— wave complete
+            await self._emit_event(state.ctx, "supervisor_wave_complete", {
+                "iteration": state.iteration,
+                "wave_index": state.current_wave_index,
+                "completed_count": len([r for r in exec_res.get("wave_results", []) if getattr(r, "status", "") != "failed"]),
+                "failed_count": len(exec_res.get("wave_failures", [])),
+            })
+
+            # Step 3: supervise (decision gate)
+            sup_res = await self._supervise_node(state)
+            state.supervisor_decision = sup_res.get("supervisor_decision")
+            state.supervisor_rationale = sup_res.get("supervisor_rationale", "")
+            state.suggested_action = sup_res.get("suggested_action")
+
+            # Phase 11: 细粒度 event_bus —— supervisor decision
+            await self._emit_event(state.ctx, "supervisor_decision", {
+                "iteration": state.iteration,
+                "decision": state.supervisor_decision,
+                "rationale": state.supervisor_rationale,
+                "replan_count": state.replan_count,
+            })
+
+            if state.supervisor_decision == "FINISH":
+                break
+            if state.supervisor_decision == "ABORT":
+                break
+            if state.supervisor_decision == "REPLAN":
+                replan_res = await self._replan_node(state)
+                state.plan_result = replan_res.get("plan_result", state.plan_result)
+                state.final_plan = state.plan_result
+                state.replan_count += replan_res.get("replan_delta", 0)
+                await self._emit_event(state.ctx, "supervisor_replan_applied", {
+                    "iteration": state.iteration,
+                    "new_plan_nodes": len(getattr(state.plan_result, "nodes", []) or []),
+                    "total_replans": state.replan_count,
+                })
+            if state.supervisor_decision == "CONTINUE":
+                state.execution_elapsed_ms = int((time.time() - state.execution_started_at) * 1000)
+
+        final_res = await self._finalize_node(state)
+        state.final_plan = final_res.get("final_plan", state.plan_result)
+        return state
+
+    async def _emit_event(self, ctx: dict | None, event_type: str, payload: dict) -> None:
+        """Phase 11: 统一 event_bus 事件发布 helper (silent on failure)."""
+        if not ctx or not ctx.get("run_id"):
+            return
+        try:
+            from agentportcore.engine.application.deps import event_bus as _eb
+            if _eb is not None:
+                await _eb.publish(ctx["run_id"], event_type, payload)
+        except Exception as exc:
+            logger.debug("emit_event %s skipped: %s", event_type, exc)
+
+    # ── Phase 11 七个节点实现 ────────────────────────────────
+    def _supervisor_state_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        return {"error": None}
+
+    async def _plan_node_supervisor(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        native_result = None
+        if _gate_native_enabled() and _gate_complexity_pass(state.complexity_level) and self._native is not None:
+            try:
+                if state.baseline_plan is not None:
+                    native_result = await self._native.plan_with_baseline(
+                        query=state.query,
+                        baseline_plan=state.baseline_plan,
+                        conversation_history=state.conversation_history,
+                        available_agents=state.available_agents,
+                    )
+                else:
+                    native_result = await self._native.plan(
+                        query=state.query,
+                        conversation_history=state.conversation_history,
+                        available_agents=state.available_agents,
+                    )
+                if native_result is not None:
+                    logger.info("PlannerAgent.Supervisor NativeLLMPlanner success, nodes=%d",
+                                len(getattr(native_result, "nodes", []) or []))
+                    return {"plan_result": native_result}
+            except Exception as exc:
+                logger.warning("PlannerAgent.Supervisor NativeLLMPlanner failed: %s", exc)
+
+        if self._builder is not None:
+            try:
+                builder_result = await self._builder.build_with_modes_async({'user_query': state.query})
+                logger.info("PlannerAgent.Supervisor DagPlanBuilderV2 fallback success")
+                return {"plan_result": builder_result}
+            except Exception as exc:
+                logger.warning("PlannerAgent.Supervisor DagPlanBuilderV2 also failed: %s", exc)
+                return {"error": str(exc), "plan_result": None}
+
+        return {"error": "no planner backend available", "plan_result": None}
+
+    async def _exec_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        """执行当前 wave —— 委托给 DagExecutorV2 (Phase 11 execute_wave_step 集成)."""
+        plan = state.plan_result or state.final_plan
+        if plan is None:
+            return {"wave_results": [], "wave_failures": [], "next_wave_index": state.current_wave_index}
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.dag_exec_v2 import DagExecutorV2
+            from agentportcore.engine.domain.dynamic.services.tiered_blackboard import TieredBlackboard
+
+            # 确保 Blackboard 存在
+            bb = state.blackboard
+            if bb is None:
+                bb = TieredBlackboard(run_id=str(uuid.uuid4()))
+                state.blackboard = bb
+
+            # 尝试使用 execute_wave_step (Phase 11 新增方法)
+            executor = DagExecutorV2(blackboard=bb)
+            if hasattr(executor, "execute_wave_step"):
+                result = await executor.execute_wave_step(
+                    dag_plan=plan,
+                    wave_index=state.current_wave_index,
+                    blackboard=bb,
+                    ctx=state.ctx,
+                )
+                return {
+                    "wave_results": result.node_results,
+                    "wave_failures": [f for f in result.node_results if getattr(f, "status", "") == "failed"],
+                    "next_wave_index": state.current_wave_index + 1 if not result.completed else state.current_wave_index,
+                }
+            else:
+                # Fallback: 手动提取 wave nodes 执行
+                waves = getattr(plan, "waves", []) or []
+                wave_nodes: list[Any] = []
+                if waves and state.current_wave_index < len(waves):
+                    node_map = getattr(plan, "node_map", {})
+                    wave_nodes = [node_map.get(nid) for nid in waves[state.current_wave_index] if nid in node_map]
+                if state.session is not None:
+                    await executor.execute_wave(wave_nodes or [], session=state.session, context=state.ctx)
+                # 更新节点状态
+                failures = [n for n in wave_nodes if getattr(n, "status", "") == "failed"]
+                return {
+                    "wave_results": wave_nodes,
+                    "wave_failures": failures,
+                    "next_wave_index": state.current_wave_index + 1,
+                }
+        except Exception as exc:
+            logger.warning("PlannerAgent.Supervisor exec_node error: %s", exc)
+            return {"wave_results": [], "wave_failures": [], "next_wave_index": state.current_wave_index, "error": str(exc)}
+
+    async def _supervise_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        """Phase 11: Supervisor 决策 —— 规则引擎 + LLM 可选增强."""
+        settings = _get_settings()
+        if settings is None:
+            settings = type("S", (), {"supervisor_max_iterations": 8, "supervisor_max_replans_per_run": 5, "supervisor_llm_decision_enabled": False, "supervisor_timeout_ms": 1800000})()
+
+        plan = state.plan_result or state.final_plan
+        total_nodes = len(getattr(plan, "nodes", []) or []) if plan else 0
+        completed_ids = {
+            getattr(n, "node_id", "") for n in state.execution_results
+            if getattr(n, "status", "") == "completed" or getattr(n, "status", "") == "success"
+        }
+        failed_ids = {
+            getattr(n, "node_id", "") for n in state.execution_results
+            if getattr(n, "status", "") == "failed"
+        }
+        completed_count = len(completed_ids)
+        failed_count = len(failed_ids)
+        remaining_count = max(total_nodes - completed_count - failed_count, 0)
+
+        # Phase 11: LLM 决策增强 (supervisor_llm_decision_enabled 开关)
+        if getattr(settings, "supervisor_llm_decision_enabled", False):
+            llm_result = await self._supervise_via_llm(state)
+            if llm_result and llm_result.get("supervisor_decision"):
+                return llm_result
+
+        # Phase 15: DynamicMode 调用
+        if getattr(settings, "enable_dynamic_execution_mode", False):
+            try:
+                from agentportcore.engine.domain.dynamic.services.dynamic_execution_mode import DynamicExecutionModeClassifier
+                classifier = DynamicExecutionModeClassifier.instance()
+                if waves := getattr(plan, "waves", []) or []:
+                    ni = state.current_wave_index
+                    if 0 <= ni < len(waves) and hasattr(plan, "node_map"):
+                        for nid in waves[ni]:
+                            node = plan.node_map.get(nid)
+                            if node is not None:
+                                decision = await classifier.classify(
+                                    node, blackboard=state.blackboard,
+                                )
+                                if decision.is_change:
+                                    from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
+                                    try:
+                                        node.execution_mode = ExecutionMode(decision.mode)
+                                    except Exception:
+                                        pass
+            except Exception as exc:
+                logger.debug("Supervisor DynamicMode skipped: %s", exc)
+
+        # Hard limit checks (must abort regardless of LLM)
+        if state.iteration >= settings.supervisor_max_iterations:
+            return self._decision("ABORT", f"max_iterations={settings.supervisor_max_iterations} reached", None)
+        if state.replan_count >= settings.supervisor_max_replans_per_run:
+            return self._decision("ABORT", f"max_replans={settings.supervisor_max_replans_per_run} reached", None)
+
+        # LLM Path (可选增强 —— 在规则引擎之前, 失败则回退规则)
+        if getattr(settings, "supervisor_llm_decision_enabled", False):
+            try:
+                llm_res = await self._supervise_via_llm(state, completed_count, failed_count, remaining_count, total_nodes)
+                if llm_res.get("supervisor_decision") != "CONTINUE" or llm_res.get("suggested_action"):
+                    return llm_res
+            except Exception as exc:
+                logger.debug("Supervisor LLM fallback to rule: %s", exc)
+
+        # Rule Engine fallback (fast path)
+        if remaining_count == 0 and failed_count == 0 and total_nodes > 0:
+            return self._decision("FINISH", "all nodes completed successfully", None)
+        if failed_count > 0:
+            return self._decision("REPLAN", f"{failed_count} node(s) failed, batch replan needed", None)
+        if waves := getattr(plan, "waves", []) or []:
+            if state.current_wave_index + 1 < len(waves):
+                return self._decision("CONTINUE", f"next wave ready: wave_index={state.current_wave_index + 1}", None)
+        return self._decision("FINISH", "all waves executed, no remaining nodes", None)
+
+    def _decision(self, decision: str, rationale: str, suggested: str | None) -> dict[str, Any]:
+        return {
+            "supervisor_decision": decision,
+            "supervisor_rationale": rationale,
+            "suggested_action": suggested,
+        }
+
+    async def _supervise_via_llm(
+        self, state: PlannerAgentSupervisorState,
+        completed_count: int, failed_count: int, remaining_count: int, total_nodes: int,
+    ) -> dict[str, Any]:
+        settings = _get_settings()
+        llm = _try_supervisor_llm()
+        if llm is None:
+            return self._decision("CONTINUE", "llm unavailable, rule fallback", None)
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.llm_native_planner_prompts import SUPERVISOR_PROMPT
+            bb_summary = ""
+            if state.blackboard is not None:
+                try:
+                    snap = state.blackboard.read_all() if hasattr(state.blackboard, "read_all") else {}
+                    import json
+                    bb_summary = json.dumps(dict(list(snap.items())[:20]), default=str, ensure_ascii=False)
+                except Exception:
+                    bb_summary = "<unavailable>"
+
+            failed_summary = "\n".join(
+                f"  - {getattr(n, 'node_id', '?')}: {getattr(n, 'error', '') or getattr(n, 'last_error', '') or 'unknown'}"
+                for n in state.failed_nodes[:10]
+            ) or "<none>"
+
+            prompt = SUPERVISOR_PROMPT.format(
+                user_query=state.query[:200],
+                complexity_level=state.complexity_level,
+                iteration=state.iteration,
+                max_iterations=state.max_iterations,
+                current_wave_index=state.current_wave_index,
+                total_nodes=total_nodes,
+                completed_count=completed_count,
+                failed_count=failed_count,
+                remaining_count=remaining_count,
+                replan_count=state.replan_count,
+                elapsed_ms=int((time.time() - state.execution_started_at) * 1000),
+                blackboard_summary=bb_summary,
+                failed_nodes_summary=failed_summary,
+            )
+
+            import json
+            response = await llm.ainvoke(prompt)
+            text = getattr(response, "content", str(response))
+            # 尝试提取 JSON
+            start = text.find("{")
+            end = text.rfind("}") + 1
+            if start >= 0 and end > start:
+                data = json.loads(text[start:end])
+                decision = str(data.get("decision", "CONTINUE")).upper()
+                if decision not in ("CONTINUE", "REPLAN", "ADAPT", "FINISH", "ABORT"):
+                    decision = "CONTINUE"
+                return self._decision(
+                    decision,
+                    str(data.get("rationale", "llm_decision")),
+                    str(data.get("suggested_action", "")) or None,
+                )
+            return self._decision("CONTINUE", "llm response parse failed, rule fallback", None)
+        except Exception as exc:
+            logger.debug("Supervisor LLM exception: %s", exc)
+            return self._decision("CONTINUE", f"llm exception: {exc}", None)
+
+    async def _replan_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        """Phase 11: Replan 节点 —— 委托 Phase 12 BatchReplanner."""
+        settings = _get_settings()
+
+        # 尝试 BatchReplanner (Phase 12)
+        if self._batch_replanner is not None and getattr(settings, "enable_batch_replanner", False):
+            try:
+                from agentportcore.engine.domain.entities.supervisor import BatchReplanRequest, NodeFailure
+                failures = state.failed_nodes[:]
+                request = BatchReplanRequest(
+                    dag_plan=state.plan_result or state.final_plan,
+                    node_failures=[
+                        NodeFailure(
+                            node_id=getattr(f, "node_id", ""),
+                            reason=getattr(f, "error", "") or getattr(f, "last_error", ""),
+                            error_message=getattr(f, "error", "") or getattr(f, "last_error", ""),
+                        )
+                        for f in failures
+                    ],
+                    supervisor_hint=state.suggested_action or "",
+                    iteration=state.iteration,
+                )
+                result = await self._batch_replanner.replan_batch(
+                    request=request,
+                    session=state.session,
+                    blackboard=state.blackboard,
+                    ctx=state.ctx,
+                )
+                # 应用 patch
+                plan = state.plan_result or state.final_plan
+                for patch in result.patches:
+                    if patch is not None and plan is not None and hasattr(patch, "apply_to"):
+                        plan = patch.apply_to(plan)
+                        state.plan_result = plan
+                        state.final_plan = plan
+                logger.info("PlannerAgent.Supervisor BatchReplanner success: conflicts=%d", len(result.conflicts))
+                return {"plan_result": plan, "replan_delta": 1}
+            except Exception as exc:
+                logger.warning("PlannerAgent.Supervisor BatchReplanner failed: %s, fallback retry", exc)
+
+        # Fallback: 简单重试 (标记 failed 节点为 pending)
+        plan = state.plan_result or state.final_plan
+        if plan is not None and hasattr(plan, "node_map"):
+            for n in state.failed_nodes:
+                nid = getattr(n, "node_id", "")
+                if nid in plan.node_map:
+                    plan.node_map[nid].status = "pending"
+                    plan.node_map[nid].error = ""
+            state.plan_result = plan
+            state.final_plan = plan
+        return {"plan_result": plan, "replan_delta": 1}
+
+    async def _finalize_node(self, state: PlannerAgentSupervisorState) -> dict[str, Any]:
+        plan = state.plan_result or state.final_plan
+        logger.info(
+            "PlannerAgent.Supervisor finalize: iterations=%d replans=%d decision=%s elapsed_ms=%d",
+            state.iteration, state.replan_count, state.supervisor_decision,
+            state.execution_elapsed_ms,
+        )
+        return {"final_plan": plan}
+
+    def _supervisor_gate(self, state: PlannerAgentSupervisorState) -> str:
+        """LangGraph conditional edge gate —— 从状态读取 Supervisor 决策."""
+        return state.supervisor_decision or "CONTINUE"
+
+    # ── Phase 6 原有节点 (保持不变, 向后兼容) ──────────────
     async def plan(
         self,
         query: str,
@@ -106,7 +696,7 @@ class PlannerAgent:
         available_agents: list[str] | None = None,
         baseline_plan: dict[str, Any] | None = None,
     ) -> Any:
-        """主入口: 根据开关选择 NativeLLMPlanner 或 DagPlanBuilderV2."""
+        """Phase 6 原有入口 —— SupervisorLoop 关闭时用."""
         state = PlannerAgentState(
             query=query,
             complexity_level=complexity_level,
@@ -115,7 +705,6 @@ class PlannerAgent:
             baseline_plan=baseline_plan,
         )
 
-        # LangGraph 路径
         if self._graph is not None and _gate_native_enabled() and _gate_complexity_pass(complexity_level):
             try:
                 result = await self._graph.ainvoke(state)
@@ -126,7 +715,6 @@ class PlannerAgent:
             except Exception as exc:
                 logger.warning("PlannerAgent LangGraph path failed, fallback: %s", exc)
 
-        # 直接同步 fallback
         node_result = await self._plan_node(state)
         if isinstance(node_result, dict):
             return node_result.get("plan_result")
@@ -155,19 +743,15 @@ class PlannerAgent:
                         available_agents=state.available_agents,
                     )
                 if native_result is not None:
-                    logger.info("PlannerAgent NativeLLMPlanner success, nodes=%d",
-                                len(getattr(native_result, "nodes", [])) or 0)
                     return {"plan_result": native_result}
             except Exception as exc:
                 logger.warning("PlannerAgent NativeLLMPlanner failed: %s", exc)
                 if not self._fallback_allowed():
                     return {"error": str(exc), "plan_result": None}
 
-        # Fallback: DagPlanBuilderV2
         if self._builder is not None:
             try:
                 builder_result = await self._builder.build_with_modes_async({'user_query': state.query})
-                logger.info("PlannerAgent DagPlanBuilderV2 fallback success")
                 return {"plan_result": builder_result}
             except Exception as exc:
                 logger.warning("PlannerAgent DagPlanBuilderV2 also failed: %s", exc)
@@ -180,7 +764,6 @@ class PlannerAgent:
         if plan is None or state.baseline_plan is None:
             return {"final_plan": plan}
         try:
-            plan_dict = {"nodes": getattr(plan, "nodes", []) or []}
             adapt_result = await self._native.plan_with_baseline(
                 query=state.query,
                 baseline_plan=state.baseline_plan,

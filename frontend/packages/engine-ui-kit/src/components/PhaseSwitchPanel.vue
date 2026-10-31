@@ -19,13 +19,20 @@ const phaseMeta: Record<string, { label: string; icon: string }> = {
   phase8: { label: 'Phase 8 · 运行时动态加节点', icon: '⚡' },
   phase9: { label: 'Phase 9 · 执行过程元认知', icon: '🔍' },
   phase10: { label: 'Phase 10 · 跨引擎 Federation', icon: '🌐' },
+  phase11: { label: 'Phase 11 · Supervisor While-Loop', icon: '🎯' },
+  phase12: { label: 'Phase 12 · Batch Replanner', icon: '🔁' },
+  phase13: { label: 'Phase 13 · Tiered Blackboard', icon: '📋' },
+  phase14: { label: 'Phase 14 · Federation Circuit V2', icon: '🔌' },
+  phase15: { label: 'Phase 15 · Dynamic Execution Mode', icon: '🎚️' },
+  phase16: { label: 'Phase 16 · Causal Graph', icon: '🔗' },
+  phase17: { label: 'Phase 17 · Delta Checkpoint', icon: '💾' },
 }
 
 async function loadSwitches() {
   loading.value = true
   error.value = null
   try {
-    const resp = await fetch('/api/v1/dynamic/phase-switches')
+    const resp = await fetch('/v1/dynamic/phase-switches')
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const data: Record<string, boolean> = await resp.json()
     switches.value = Object.entries(data).map(([k, v]) => {

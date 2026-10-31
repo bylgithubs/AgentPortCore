@@ -1113,23 +1113,35 @@ async def dynamic_switches():
 
 @router.get(
     "/dynamic/phase-switches",
-    response_model=PhaseSwitchesResponse,
-    summary="Phase 5-10 深层演进开关状态一览",
-    description="返回 Phase 5 (PlanMemory 质量感知 + baseline 适配) 到 Phase 10 (Federation 跨引擎协作) 所有新增强特性的开关运行时状态, 用于运维审计和灰度发布检查.",
+    summary="Phase 5-17 深层演进开关状态一览",
+    description="返回 Phase 5 (PlanMemory 质量感知) 到 Phase 17 (Delta 检查点) 所有新增强特性的开关运行时状态, 用于运维审计和灰度发布检查.",
 )
 async def phase_switches():
-    """Phase 5-10: 深层演进开关状态一览."""
+    """Phase 5-17: 深层演进开关状态一览."""
     from agentportcore.engine.config.settings import get_settings
     s = get_settings()
     return {
-        "phase5_plan_memory_quality": getattr(s, "plan_memory_quality_weight_enabled", False),
-        "phase5_plan_memory_adaptation": getattr(s, "plan_memory_adaptation_enabled", False),
-        "phase6_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
-        "phase7_llm_conditional": getattr(s, "enable_llm_conditional", False),
-        "phase8_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
-        "phase8_replanner_expand": getattr(s, "replanner_expand_enabled", False),
-        "phase9_meta_cognition": getattr(s, "enable_meta_cognition", False),
-        "phase10_federation": getattr(s, "enable_federated_plan_coordination", False),
+        "phases": {
+            "phase5_plan_memory_quality": getattr(s, "plan_memory_quality_weight_enabled", False),
+            "phase5_plan_memory_adaptation": getattr(s, "plan_memory_adaptation_enabled", False),
+            "phase6_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
+            "phase7_llm_conditional": getattr(s, "enable_llm_conditional", False),
+            "phase8_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
+            "phase8_replanner_expand": getattr(s, "replanner_expand_enabled", False),
+            "phase9_meta_cognition": getattr(s, "enable_meta_cognition", False),
+            "phase10_federation": getattr(s, "enable_federated_plan_coordination", False),
+            "phase11_supervisor_loop": getattr(s, "enable_supervisor_loop", False),
+            "phase11_supervisor_llm_decision": getattr(s, "supervisor_llm_decision_enabled", False),
+            "phase12_batch_replanner": getattr(s, "enable_batch_replanner", False),
+            "phase13_tiered_blackboard": getattr(s, "enable_tiered_blackboard", False),
+            "phase14_federation_circuit_v2": getattr(s, "federation_circuit_v2_enabled", False),
+            "phase15_dynamic_execution_mode": getattr(s, "enable_dynamic_execution_mode", False),
+            "phase15_dynamic_mode_llm": getattr(s, "enable_dynamic_mode_llm", False),
+            "phase16_causal_graph": getattr(s, "enable_causal_graph", False),
+            "phase17_delta_checkpoint": getattr(s, "enable_delta_checkpoint", False),
+        },
+        "total_switches": 17,
+        "phase_range": "5-17",
     }
 
 

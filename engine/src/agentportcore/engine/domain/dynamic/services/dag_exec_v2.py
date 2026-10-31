@@ -916,3 +916,129 @@ class GroupChatExecutor:
         except Exception as exc:
             self._logger.debug(f"llm speaker pick failed: {exc}")
             return None
+
+    # ── Phase 11: SupervisorLoop execute_wave_step ──────────────────
+    async def execute_wave_step(
+        self,
+        *,
+        dag_plan: Any,
+        wave_index: int,
+        blackboard: Any | None = None,
+        ctx: dict[str, Any] | None = None,
+    ) -> "_WaveStepResult":
+        """Phase 11: 单步执行 —— 针对指定 wave_index 的节点.
+
+        返回 _WaveStepResult (Phase 11 新增 dataclass), 供 SupervisorLoop 调用.
+        自动合并 Tier 1 → Tier 2 (Phase 13).
+        """
+        import time as _time
+
+        ctx = ctx or {}
+        plan = dag_plan
+        node_map = getattr(plan, "node_map", {})
+        waves = getattr(plan, "waves", []) or []
+        total_waves = len(waves)
+
+        node_results: list[Any] = []
+        failed_count = 0
+        completed_count = 0
+        skipped_count = 0
+
+        wave_nodes: list[Any] = []
+        if waves and 0 <= wave_index < total_waves:
+            for nid in waves[wave_index]:
+                node = node_map.get(nid)
+                if node is not None:
+                    wave_nodes.append(node)
+
+        if not wave_nodes and node_map:
+            # Fallback: 所有 pending 节点
+            wave_nodes = [n for n in node_map.values() if getattr(n, "status", "pending") in ("pending", "running")]
+
+        start = _time.time()
+
+        # Phase 17: CancelledError wave boundary 检查
+        import asyncio as _asyncio
+        try:
+            _t = _asyncio.current_task()
+            if _t is not None and _t.cancelled():
+                self._logger.info("DagExecutorV2.execute_wave_step cancelled at wave boundary, wave_index=%d", wave_index)
+                wave_result = type("_WaveStepResult", (), {
+                    "wave_index": wave_index, "node_results": [],
+                    "completed_count": 0, "failed_count": 0, "skipped_count": 0,
+                    "elapsed_ms": (_time.time() - start) * 1000, "cancelled": True,
+                })()
+                return wave_result
+        except RuntimeError:
+            pass
+
+        try:
+            await self.execute_wave(wave_nodes, context=ctx)
+        except _asyncio.CancelledError:
+            self._logger.info("DagExecutorV2.execute_wave_step CancelledError caught wave_index=%d", wave_index)
+            raise
+        except Exception as exc:
+            self._logger.warning("DagExecutorV2.execute_wave_step wave_index=%d error: %s", wave_index, exc)
+
+        for node in wave_nodes:
+            st = getattr(node, "status", "pending")
+            result = type("_NodeResult", (), {
+                "node_id": getattr(node, "node_id", ""),
+                "status": st,
+                "latency_ms": getattr(node, "latency_ms", 0),
+                "error": getattr(node, "error", "") or getattr(node, "last_error", ""),
+                "output": getattr(node, "output", None),
+            })()
+            node_results.append(result)
+            if st == "completed" or st == "success":
+                completed_count += 1
+            elif st == "failed":
+                failed_count += 1
+            elif st == "skipped":
+                skipped_count += 1
+
+        # Phase 13: Tier 1 → Tier 2 merge
+        merged_keys: list[str] = []
+        if blackboard is not None and hasattr(blackboard, "merge_wave_to_run"):
+            try:
+                merged_keys = blackboard.merge_wave_to_run(wave_index)
+            except Exception as exc:
+                self._logger.debug("DagExecutorV2 wave merge skipped: %s", exc)
+
+        # 检查是否完成所有 wave
+        next_wave_ready = False
+        if wave_index + 1 < total_waves:
+            next_wave_ready = True
+        else:
+            remaining = [n for n in node_map.values() if getattr(n, "status", "pending") in ("pending", "running")]
+            next_wave_ready = len(remaining) > 0
+
+        completed = not next_wave_ready and failed_count == 0
+
+        from dataclasses import dataclass, field
+
+        @dataclass
+        class _WaveStepResult:
+            node_results: list[Any] = field(default_factory=list)
+            completed_count: int = 0
+            failed_count: int = 0
+            skipped_count: int = 0
+            merged_blackboard_keys: list[str] = field(default_factory=list)
+            wave_index: int = 0
+            total_waves: int = 0
+            completed: bool = False
+            next_wave_ready: bool = False
+            elapsed_ms: float = 0.0
+
+        return _WaveStepResult(
+            node_results=node_results,
+            completed_count=completed_count,
+            failed_count=failed_count,
+            skipped_count=skipped_count,
+            merged_blackboard_keys=merged_keys,
+            wave_index=wave_index,
+            total_waves=total_waves,
+            completed=completed,
+            next_wave_ready=next_wave_ready,
+            elapsed_ms=(_time.time() - start) * 1000,
+        )

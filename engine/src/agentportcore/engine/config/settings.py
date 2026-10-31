@@ -248,6 +248,128 @@ class Settings(BaseSettings):
     federation_plan_sync_blackboard: bool = Field(default=True, description="Phase 10: 联邦节点结果自动回源引擎 Blackboard 同步")
     federation_circuit_breaker_failure_threshold: int = Field(default=5, ge=1, le=20, description="Phase 10: Federation per-engine 熔断阈值")
 
+    # ── Phase 11: Supervisor Loop Planner ───────────────────────
+    enable_supervisor_loop: bool = Field(
+        default=False,
+        description="Phase 11: 启用 PlannerAgent Supervisor While 循环（默认 False, 需先 enable_llm_native_planner=True）",
+    )
+    supervisor_max_iterations: int = Field(
+        default=8, ge=3, le=20,
+        description="Phase 11: Supervisor 循环最大迭代次数",
+    )
+    supervisor_max_replans_per_run: int = Field(
+        default=5, ge=1, le=15,
+        description="Phase 11: 单次 Run 最多允许的 replan 次数",
+    )
+    supervisor_llm_decision_enabled: bool = Field(
+        default=False,
+        description="Phase 11: Supervisor 节点启用 LLM 驱动决策（False=规则引擎硬编码）",
+    )
+    supervisor_timeout_ms: int = Field(
+        default=1800000, ge=60000, le=7200000,
+        description="Phase 11: 单次 Supervisor 循环超时（ms）",
+    )
+
+    # ── Phase 12: Batch Replanner ───────────────────────────────
+    enable_batch_replanner: bool = Field(
+        default=False,
+        description="Phase 12: 启用批量并行 Replanner（默认 False, 需 enable_supervisor_loop=True）",
+    )
+    batch_replanner_max_parallel_groups: int = Field(
+        default=4, ge=1, le=10,
+        description="Phase 12: 单次 batch replan 最大并行组数",
+    )
+    batch_replanner_conflict_resolution: Literal["fail", "latest_wins", "merge"] = Field(
+        default="latest_wins",
+        description="Phase 12: 多个 Replanner patch 冲突时的解决策略",
+    )
+
+    # ── Phase 13: Tiered Blackboard ─────────────────────────────
+    enable_tiered_blackboard: bool = Field(
+        default=False,
+        description="Phase 13: 启用分层 Blackboard（默认 False, 保持 v1 扁平模式兼容）",
+    )
+    blackboard_tier1_max_waves: int = Field(
+        default=4, ge=1, le=20,
+        description="Phase 13: Tier 1 wave_private 最多保留的 wave 数（超过自动 merge）",
+    )
+    blackboard_delta_export_enabled: bool = Field(
+        default=False,
+        description="Phase 13: export_for_isolated_node 支持 Delta 模式",
+    )
+    blackboard_priority_propagation_enabled: bool = Field(
+        default=False,
+        description="Phase 13: 高价值节点输出自动提升到 Tier 3",
+    )
+
+    # ── Phase 14: Federation Circuit v2 ─────────────────────────
+    federation_circuit_v2_enabled: bool = Field(
+        default=False,
+        description="Phase 14: 启用 Agent 粒度熔断 + 状态快照 + 自动恢复（默认 False, 保持 v1 兼容）",
+    )
+    federation_circuit_probe_interval_seconds: int = Field(
+        default=30, ge=5, le=300,
+        description="Phase 14: HALF_OPEN 状态下自动探测间隔（秒）",
+    )
+    federation_circuit_probe_timeout_ms: int = Field(
+        default=1000, ge=200, le=10000,
+        description="Phase 14: 单次健康探测超时（ms）",
+    )
+    federation_snapshot_on_circuit_open: bool = Field(
+        default=True,
+        description="Phase 14: 熔断时是否抓取远端执行快照",
+    )
+
+    # ── Phase 15: Dynamic ExecutionMode ────────────────────────
+    enable_dynamic_execution_mode: bool = Field(
+        default=False,
+        description="Phase 15: 启用运行时 ExecutionMode 自适应（默认 False）",
+    )
+    enable_dynamic_mode_llm: bool = Field(
+        default=False,
+        description="Phase 15: ExecutionMode 动态切换时启用 LLM 辅助判断（默认 False）",
+    )
+    dynamic_mode_confidence_threshold: float = Field(
+        default=0.7, ge=0.5, le=0.99,
+        description="Phase 15: 模式切换决策置信度阈值",
+    )
+    dynamic_mode_per_node_limit: int = Field(
+        default=3, ge=1, le=10,
+        description="Phase 15: 单个节点最多允许模式切换次数（防止抖动）",
+    )
+
+    # ── Phase 16: Causal Graph ──────────────────────────────────
+    enable_causal_graph: bool = Field(
+        default=False,
+        description="Phase 16: 启用 CausalGraph 实体 + LangGraph 循环边支持（默认 False, 保持 DagPlan 兼容）",
+    )
+    causal_graph_max_loops_per_edge: int = Field(
+        default=2, ge=1, le=5,
+        description="Phase 16: 单条 CONDITIONAL_LOOP 边最多循环次数",
+    )
+    causal_graph_llm_generation_enabled: bool = Field(
+        default=False,
+        description="Phase 16: LLM Native Planner v2 是否自动生成 causal_edges",
+    )
+
+    # ── Phase 17: Durable Execution ────────────────────────────
+    enable_delta_checkpoint: bool = Field(
+        default=False,
+        description="Phase 17: 启用 DeltaCheckpointStore 增量 Checkpoint (Temporal 风格, 默认 False)",
+    )
+    checkpoint_mode: Literal["standard", "delta"] = Field(
+        default="delta",
+        description="Checkpoint 存储模式: standard 全量 / delta 增量 (Temporal 风格)",
+    )
+    delta_checkpoint_atomic_transfer: bool = Field(
+        default=True,
+        description="Phase 17: PlanPatch + Blackboard + Checkpoint 三者原子保存",
+    )
+    run_cancel_safe_at_wave_boundary: bool = Field(
+        default=True,
+        description="Phase 17: Run 取消时等待 Wave 边界安全退出（而非硬杀）",
+    )
+
     # ── Object Storage ────────────────────────────────────────────────
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
     object_store_endpoint: str = Field(default="localhost:9000")
@@ -444,8 +566,7 @@ class Settings(BaseSettings):
     # ── Checkpoint ────────────────────────────────────────────────────
     checkpoint_enabled: bool = Field(default=True)
     checkpoint_store: Literal["postgres", "memory"] = Field(default="postgres")
-    checkpoint_mode: Literal["standard", "delta"] = Field(default="delta")
-
+    # checkpoint_mode 已在 Phase 17 Durable Execution section 定义 (L360)
     checkpoint_ttl_days: int = Field(default=7, ge=1, description="Checkpoint 过期 TTL（天），超过此时间自动清理")
     checkpoint_keep_per_thread: int = Field(default=50, ge=5, description="每个 thread 保留的 checkpoint 版本上限")
     checkpoint_janitor_interval_minutes: int = Field(default=30, ge=5, description="定时清理任务间隔（分钟）")
