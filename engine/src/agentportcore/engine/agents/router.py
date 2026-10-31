@@ -330,7 +330,7 @@ class MetaAgentRouterV2:
         prompt = COMPLEXITY_PROMPT_TEMPLATE.format(query=query[:800])
         try:
             text = await llm_gateway.invoke_text(prompt, temperature=0.1)
-            json_str = text.strip().strip("```json").strip("```").strip()
+            json_str = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             parsed = _json.loads(json_str)
             level = parsed.get("level", "L1")
             conf = float(parsed.get("confidence", 0.6))

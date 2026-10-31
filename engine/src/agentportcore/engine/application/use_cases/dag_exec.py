@@ -511,11 +511,10 @@ async def _try_replanner_v2(
 
     instance_candidates = None
     user_query = ""
-    complexity_level = "L2"
     if agent_context:
         instance_candidates = agent_context.get("instance_candidates")
         user_query = agent_context.get("user_query", "")
-        complexity_level = agent_context.get("complexity_level", "L2")
+        agent_context.get("complexity_level", "L2")
 
     dag_thread_id = f"session-{run_id}-{replan_count}"
     session = DagSession(

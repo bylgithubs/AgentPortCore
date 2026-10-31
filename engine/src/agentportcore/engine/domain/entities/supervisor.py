@@ -8,7 +8,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
-
 SupervisorDecision = Literal["CONTINUE", "REPLAN", "ADAPT", "FINISH", "ABORT"]
 
 

@@ -55,10 +55,9 @@ class NativeLLMPlanner(NativePlannerPort):
         federation_hint = self._format_federation_hint(settings)
 
         # Phase 16: CausalGraph 模式检查
-        causal_mode = False
         try:
             if settings is not None and getattr(settings, "enable_causal_graph", False):
-                causal_mode = True
+                pass
         except Exception:
             pass
 
@@ -141,7 +140,7 @@ class NativeLLMPlanner(NativePlannerPort):
     def _parse_planner_output(text: str) -> PlannerOutput | None:
         json_str = text.strip()
         if json_str.startswith("```"):
-            json_str = json_str.strip("```json").strip("```").strip()
+            json_str = json_str.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         try:
             data = json.loads(json_str)
         except (json.JSONDecodeError, TypeError):

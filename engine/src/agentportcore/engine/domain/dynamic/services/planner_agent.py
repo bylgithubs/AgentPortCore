@@ -22,7 +22,7 @@ from typing import Any
 from loguru import logger
 
 try:
-    from langgraph.graph import StateGraph, END
+    from langgraph.graph import END, StateGraph
     _HAS_LANGGRAPH = True
 except ImportError:
     _HAS_LANGGRAPH = False
@@ -500,14 +500,16 @@ class PlannerAgent:
 
         # Phase 11: LLM 决策增强 (supervisor_llm_decision_enabled 开关)
         if getattr(settings, "supervisor_llm_decision_enabled", False):
-            llm_result = await self._supervise_via_llm(state)
+            llm_result = await self._supervise_via_llm(state, completed_count, failed_count, remaining_count, total_nodes)
             if llm_result and llm_result.get("supervisor_decision"):
                 return llm_result
 
         # Phase 15: DynamicMode 调用
         if getattr(settings, "enable_dynamic_execution_mode", False):
             try:
-                from agentportcore.engine.domain.dynamic.services.dynamic_execution_mode import DynamicExecutionModeClassifier
+                from agentportcore.engine.domain.dynamic.services.dynamic_execution_mode import (
+                    DynamicExecutionModeClassifier,
+                )
                 classifier = DynamicExecutionModeClassifier.instance()
                 if waves := getattr(plan, "waves", []) or []:
                     ni = state.current_wave_index
@@ -563,7 +565,7 @@ class PlannerAgent:
         self, state: PlannerAgentSupervisorState,
         completed_count: int, failed_count: int, remaining_count: int, total_nodes: int,
     ) -> dict[str, Any]:
-        settings = _get_settings()
+        _get_settings()
         llm = _try_supervisor_llm()
         if llm is None:
             return self._decision("CONTINUE", "llm unavailable, rule fallback", None)

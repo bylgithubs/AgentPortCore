@@ -652,7 +652,9 @@ async def _execute_dag_plan(
                 if _fed_candidate_count > 0:
                     dag_span.set_attribute("federation_candidate_nodes", _fed_candidate_count)
                     try:
-                        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import FederationPlanDispatcher
+                        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
+                            FederationPlanDispatcher,
+                        )
                         _fed_dispatcher = FederationPlanDispatcher()
                         _fed_result = await _fed_dispatcher.execute_distributed_plan(
                             dag_plan, run_id, agent_context

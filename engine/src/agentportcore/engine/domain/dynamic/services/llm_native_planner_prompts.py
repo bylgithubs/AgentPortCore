@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 NATIVE_PLANNER_SYSTEM_PROMPT = """You are a DAG planner. Your job is to decompose a user query into a Directed Acyclic Graph (DAG) of agent nodes.
 
 Output requirements (strict JSON only, no markdown fences):

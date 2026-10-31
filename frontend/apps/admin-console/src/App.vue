@@ -50,6 +50,21 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
         <el-menu-item index="/admin/dynamic">
           <el-icon><Share /></el-icon><span>{{ $t('admin.dynamicOrchestration') }}</span>
         </el-menu-item>
+        <el-menu-item index="/admin/tiered-blackboard">
+          <el-icon><Tickets /></el-icon><span>{{ $t('admin.tieredBlackboard') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/batch-replan">
+          <el-icon><Operation /></el-icon><span>{{ $t('admin.batchReplanResult') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/federation-circuit">
+          <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuitDashboard') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/causal-graph">
+          <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraphCanvas') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/checkpoint-replay">
+          <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpointReplayPanel') }}</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

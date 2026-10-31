@@ -254,9 +254,7 @@ def _is_bad_result(content: str) -> bool:
     if len(stripped) < _MIN_RESULT_LENGTH:
         return True
     lower = stripped.lower()
-    if any(lower.startswith(p) for p in _BAD_RESULT_PREFIXES):
-        return True
-    return False
+    return bool(any(lower.startswith(p) for p in _BAD_RESULT_PREFIXES))
 
 
 def _args_fingerprint(args: dict | None) -> int:

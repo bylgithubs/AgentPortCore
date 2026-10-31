@@ -10,10 +10,9 @@ LangGraph 原生支持 while-loop, 循环边通过 add_conditional_edges 实现.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 from collections import defaultdict, deque
+from dataclasses import dataclass, field
 from typing import Any, Literal
-
 
 CausalEdgeType = Literal["depends_on", "causes", "conditional_loop", "fallback"]
 
@@ -131,7 +130,7 @@ class CausalGraph:
             for v in adj[u]:
                 if color.get(v, WHITE) == GRAY:
                     idx = path.index(v) if v in path else 0
-                    cycles.append(path[idx:] + [v])
+                    cycles.append([*path[idx:], v])
                 elif color.get(v, WHITE) == WHITE:
                     dfs(v, path)
             path.pop()

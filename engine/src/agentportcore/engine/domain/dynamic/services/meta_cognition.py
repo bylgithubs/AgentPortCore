@@ -86,7 +86,7 @@ class MetaCognitionService:
         if skip_rate >= 0.7 and progress.success_count == 0:
             decision = MetaCognitionDecision(
                 action="hitl", confidence=0.75,
-                reason=f"all nodes skipped (condition evaluation may be wrong)",
+                reason="all nodes skipped (condition evaluation may be wrong)",
                 suggestion="HITL: verify conditions",
             )
             self._log(decision)
@@ -149,7 +149,7 @@ class MetaCognitionService:
             return MetaCognitionDecision(action="continue", confidence=0.5)
         json_str = text.strip()
         if json_str.startswith("```"):
-            json_str = json_str.strip("```json").strip("```").strip()
+            json_str = json_str.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         try:
             data = json.loads(json_str)
             return MetaCognitionDecision(

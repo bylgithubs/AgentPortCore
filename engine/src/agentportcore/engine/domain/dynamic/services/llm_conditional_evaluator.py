@@ -68,7 +68,7 @@ class LLMConditionalEvaluator:
 
         json_str = text.strip()
         if json_str.startswith("```"):
-            json_str = json_str.strip("```json").strip("```").strip()
+            json_str = json_str.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         try:
             data = json.loads(json_str)
         except Exception:

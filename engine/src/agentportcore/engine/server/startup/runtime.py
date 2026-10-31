@@ -62,6 +62,7 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
     if settings.enable_runtime_registry:
         try:
             import asyncio
+
             from agentportcore.engine.agents.registry import agent_registry
             hb_task = asyncio.create_task(
                 agent_registry.start_heartbeat_loop(

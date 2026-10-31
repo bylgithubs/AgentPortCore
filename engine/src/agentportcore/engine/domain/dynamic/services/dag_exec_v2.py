@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import (
@@ -11,6 +12,20 @@ from agentportcore.engine.domain.dynamic.services.conditional_expr_engine import
 )
 from agentportcore.engine.domain.entities.dag import DagNode, DagSession
 from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
+
+
+@dataclass
+class _WaveStepResult:
+    node_results: list[Any] = field(default_factory=list)
+    completed_count: int = 0
+    failed_count: int = 0
+    skipped_count: int = 0
+    merged_blackboard_keys: list[str] = field(default_factory=list)
+    wave_index: int = 0
+    total_waves: int = 0
+    completed: bool = False
+    next_wave_ready: bool = False
+    elapsed_ms: float = 0.0
 
 
 class DagExecutorV2:
@@ -269,7 +284,8 @@ class DagExecutorV2:
             if not get_settings().enable_meta_cognition:
                 return
             from agentportcore.engine.domain.dynamic.services.meta_cognition import (
-                MetaCognitionService, WaveProgress,
+                MetaCognitionService,
+                WaveProgress,
             )
             mc = MetaCognitionService(logger=self._logger)
             plan = session.dag_plan
@@ -301,7 +317,7 @@ class DagExecutorV2:
                     "reason": decision.reason,
                     "suggestion": decision.suggestion,
                 }
-                setattr(session, "metadata", session_metadata)
+                session.metadata = session_metadata
             self._logger.info(
                 "MetaCognition wave=%d action=%s conf=%.2f reason=%s",
                 wave_index, decision.action, decision.confidence, decision.reason[:60],
@@ -925,7 +941,7 @@ class GroupChatExecutor:
         wave_index: int,
         blackboard: Any | None = None,
         ctx: dict[str, Any] | None = None,
-    ) -> "_WaveStepResult":
+    ) -> _WaveStepResult:
         """Phase 11: 单步执行 —— 针对指定 wave_index 的节点.
 
         返回 _WaveStepResult (Phase 11 新增 dataclass), 供 SupervisorLoop 调用.
@@ -1014,21 +1030,6 @@ class GroupChatExecutor:
             next_wave_ready = len(remaining) > 0
 
         completed = not next_wave_ready and failed_count == 0
-
-        from dataclasses import dataclass, field
-
-        @dataclass
-        class _WaveStepResult:
-            node_results: list[Any] = field(default_factory=list)
-            completed_count: int = 0
-            failed_count: int = 0
-            skipped_count: int = 0
-            merged_blackboard_keys: list[str] = field(default_factory=list)
-            wave_index: int = 0
-            total_waves: int = 0
-            completed: bool = False
-            next_wave_ready: bool = False
-            elapsed_ms: float = 0.0
 
         return _WaveStepResult(
             node_results=node_results,

@@ -127,7 +127,7 @@ def _validate_and_repair_plan_topology(plan: dict[str, Any]) -> dict[str, Any]:
         waves_match = _waves_equal(old_waves, recomputed_waves)
 
         if has_cycle:
-            logger.warning(f"DagPersistence restore: plan has CYCLE! keeping original waves")
+            logger.warning("DagPersistence restore: plan has CYCLE! keeping original waves")
         elif not waves_match:
             logger.info(f"DagPersistence restore: waves topology mismatch detected, repairing from {old_waves} → {recomputed_waves}")
             plan["waves"] = recomputed_waves
@@ -145,10 +145,7 @@ def _validate_and_repair_plan_topology(plan: dict[str, Any]) -> dict[str, Any]:
 def _waves_equal(a: list[list[str]], b: list[list[str]]) -> bool:
     if len(a) != len(b):
         return False
-    for x, y in zip(a, b):
-        if sorted(x) != sorted(y):
-            return False
-    return True
+    return all(sorted(x) == sorted(y) for x, y in zip(a, b))
 
 
 async def recover_dag_run(run_id: str) -> dict[str, Any]:
@@ -430,7 +427,7 @@ async def list_checkpoints(run_id: str) -> list[dict[str, Any]]:
     try:
         from agentportcore.engine.infrastructure.postgres.db_manager import DatabaseManager
         from agentportcore.engine.infrastructure.postgres.models import DagCheckpoint
-        from sqlalchemy import select, desc
+        from sqlalchemy import desc, select
         db_manager = DatabaseManager()
         async with db_manager.session() as db:
             result = await db.execute(

@@ -715,8 +715,8 @@ class Settings(BaseSettings):
         仅做 `grep` 级别扫描, 不做 AST 深度分析.
         """
         import os
-        import re
         import pathlib
+        import re
 
         project_root = pathlib.Path(__file__).resolve().parent.parent.parent.parent.parent
         src_root = project_root / "src"

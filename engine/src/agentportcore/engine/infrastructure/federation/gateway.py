@@ -154,8 +154,8 @@ class FederationGateway:
                 return {"reachable": False, "latency_ms": 0, "error": f"engine {engine_id} not in registry"}
             endpoint = target.get("endpoint", "")
             import time as _time
-            import urllib.request
             import urllib.error
+            import urllib.request
             start = _time.time()
             try:
                 req = urllib.request.Request(f"{endpoint.rstrip('/')}/health", method="GET")

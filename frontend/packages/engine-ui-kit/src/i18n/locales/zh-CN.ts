@@ -401,6 +401,11 @@ export default {
     dynamicOrchestration: '动态编排',
     opsView: '运维视图',
     supervisorPanel: 'Supervisor Loop 控制台',
+    federationCircuit: 'Agent 粒度熔断面板',
+    causalGraph: '因果图可视化',
+    checkpoints: '增量 Checkpoint 回放',
+    batchReplan: '批量并行重规划',
+    tieredBlackboard: '三层黑板面板',
   },
   productB: {
     title: 'Product B · 数据分析助手',

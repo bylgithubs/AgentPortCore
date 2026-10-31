@@ -53,13 +53,13 @@ class _ExecutionHistory:
 class DynamicExecutionModeClassifier:
     """Phase 15: 运行时 ExecutionMode 动态分类."""
 
-    _INSTANCE: "DynamicExecutionModeClassifier | None" = None
+    _INSTANCE: DynamicExecutionModeClassifier | None = None
 
     def __init__(self) -> None:
         self._history = _ExecutionHistory()
 
     @classmethod
-    def instance(cls) -> "DynamicExecutionModeClassifier":
+    def instance(cls) -> DynamicExecutionModeClassifier:
         if cls._INSTANCE is None:
             cls._INSTANCE = DynamicExecutionModeClassifier()
         return cls._INSTANCE
@@ -106,7 +106,7 @@ class DynamicExecutionModeClassifier:
             if blackboard is not None:
                 snapshot = blackboard.read_all() if hasattr(blackboard, "read_all") else None
                 if snapshot:
-                    has_critical_input = any(k.startswith("critical:") or k.startswith("plan:") for k in snapshot.keys())
+                    has_critical_input = any(k.startswith("critical:") or k.startswith("plan:") for k in snapshot)
         except Exception:
             pass
         return {
@@ -124,7 +124,7 @@ class DynamicExecutionModeClassifier:
         errors = signals["error_count"]
         latency = signals["latency_ms"]
         deps = signals["dep_count"]
-        priority = signals["priority"]
+        signals["priority"]
         has_critical = signals["has_critical_input"]
         thread_id = signals["thread_id"]
 

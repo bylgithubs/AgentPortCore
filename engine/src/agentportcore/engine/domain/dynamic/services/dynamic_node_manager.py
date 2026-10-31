@@ -138,13 +138,13 @@ class DynamicNodeManager:
 
     def insert_after(
         self,
-        plan: "DagPlan",
+        plan: DagPlan,
         target_node_id: str,
         *,
         agent_slug: str,
         description: str,
         **kwargs,
-    ) -> "DagNode | None":
+    ) -> DagNode | None:
         """在 target_node 之后插入新节点 (depends_on = target_node_id)."""
         from agentportcore.engine.domain.entities.dag import DagNode as _DN
         target = plan.node_map.get(target_node_id)
@@ -162,7 +162,7 @@ class DynamicNodeManager:
         self._dynamic_added_total += 1
         return new_node
 
-    def compute_waves(self, nodes: list["DagNode"]) -> list[list[str]]:
+    def compute_waves(self, nodes: list[DagNode]) -> list[list[str]]:
         """拓扑排序: 把 nodes 切成并行 waves."""
         ids = {n.node_id for n in nodes}
         waves: list[list[str]] = []

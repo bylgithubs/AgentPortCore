@@ -10,7 +10,6 @@ from typing import Any
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan, DagSession
 from loguru import logger
 
-
 _LLM_STRATEGY_PROMPT = """You are a DAG replanner. A node failed.
 
 node_id: {node_id}
@@ -670,7 +669,7 @@ class Replanner:
             ) or "  (no surviving nodes)"
 
             if instance_candidates:
-                agents_raw = "\n".join(f"  {s}" for s in instance_candidates.keys())
+                agents_raw = "\n".join(f"  {s}" for s in instance_candidates)
             elif self._available_agents_provider:
                 try:
                     agents = self._available_agents_provider()

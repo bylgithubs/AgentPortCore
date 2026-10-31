@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from datetime import UTC
 from typing import Any
-
-from sqlalchemy import select, text
 
 from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
 from agentportcore.engine.infrastructure.postgres.models import PlanMemoryEntryORM
+from sqlalchemy import select, text
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +140,7 @@ class PlanMemoryRepository:
 
     async def delete_before(self, *, cutoff_ts: float) -> int:
         from datetime import datetime, timezone
-        cutoff = datetime.fromtimestamp(cutoff_ts, tz=timezone.utc)
+        cutoff = datetime.fromtimestamp(cutoff_ts, tz=UTC)
         async with self._db.session() as sess:
             result = await sess.execute(
                 select(PlanMemoryEntryORM.id).where(

@@ -17,33 +17,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from agentportcore.engine.domain.entities.federation import (
+    CircuitState,
+    FederationHealthResult,
+    RemoteExecutionSnapshot,
+)
 from loguru import logger
-
-
-CircuitState = Literal["CLOSED", "OPEN", "HALF_OPEN"]
-
-
-@dataclass
-class RemoteExecutionSnapshot:
-    """Phase 14: 熔断时抓取远端 Engine 当前执行状态."""
-    engine_id: str
-    run_ids: list[str] = field(default_factory=list)
-    running_node_ids: list[str] = field(default_factory=list)
-    checkpoint_ts: float | None = None
-    blackboard_summary: dict[str, Any] = field(default_factory=dict)
-    captured_at: float = field(default_factory=time.time)
-    success: bool = True
-    error: str = ""
-
-
-@dataclass
-class FederationHealthResult:
-    """Phase 14: HALF_OPEN 健康探测结果."""
-    engine_id: str
-    latency_ms: float = 0.0
-    reachable: bool = True
-    error: str = ""
-    tested_at: float = field(default_factory=time.time)
 
 
 @dataclass
@@ -76,7 +55,7 @@ def _get_settings() -> Any:
 class FederationCircuitBreakerV2:
     """Phase 14: Agent 粒度熔断器 + 状态快照 + 自动恢复."""
 
-    _INSTANCE: "FederationCircuitBreakerV2 | None" = None
+    _INSTANCE: FederationCircuitBreakerV2 | None = None
 
     def __init__(self) -> None:
         self._states: dict[str, _CircuitStateData] = {}
@@ -84,7 +63,7 @@ class FederationCircuitBreakerV2:
         self._probe_tasks: dict[str, asyncio.Task[Any]] = {}
 
     @classmethod
-    def instance(cls) -> "FederationCircuitBreakerV2":
+    def instance(cls) -> FederationCircuitBreakerV2:
         if cls._INSTANCE is None:
             cls._INSTANCE = FederationCircuitBreakerV2()
         return cls._INSTANCE
@@ -141,7 +120,7 @@ class FederationCircuitBreakerV2:
                 await self._open_circuit(engine_id, agent_slug, data)
 
     async def record_success(self, engine_id: str, agent_slug: str | None = None) -> None:
-        settings = _get_settings()
+        _get_settings()
         key = self._key(engine_id, agent_slug)
         async with self._lock:
             data = self._states.setdefault(key, _CircuitStateData())
@@ -153,6 +132,26 @@ class FederationCircuitBreakerV2:
                 if data.consecutive_probe_success >= 3:
                     await self._close_circuit(engine_id, agent_slug, data)
 
+    async def _publish_event(self, event_type: str, engine_id: str, agent_slug: str | None, data: _CircuitStateData) -> None:
+        try:
+            from agentportcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+            bus = MemoryEventBus.instance() if hasattr(MemoryEventBus, "instance") else None
+            if bus is None:
+                return
+            await bus.publish(
+                run_id="federation",
+                event_type=event_type,
+                payload={
+                    "engine_id": engine_id,
+                    "agent_slug": agent_slug,
+                    "state": data.state,
+                    "failure_count": data.failure_count,
+                    "success_count": data.success_count,
+                },
+            )
+        except Exception:
+            pass
+
     async def _open_circuit(
         self, engine_id: str, agent_slug: str | None, data: _CircuitStateData,
     ) -> None:
@@ -162,14 +161,14 @@ class FederationCircuitBreakerV2:
         logger.warning("FederationCircuit OPEN engine=%s agent=%s failures=%d",
                        engine_id, agent_slug or "*", data.failure_count)
 
-        # Phase 14: 触发 snapshot
+        await self._publish_event("federation.circuit.opened", engine_id, agent_slug, data)
+
         if settings.federation_snapshot_on_circuit_open:
             try:
                 data.snapshot = await self.snapshot_remote_execution(engine_id)
             except Exception as exc:
                 logger.debug("FederationCircuit snapshot skipped: %s", exc)
 
-        # Phase 14: 启动自动恢复探测协程
         probe_task = asyncio.create_task(self._auto_probe_loop(engine_id, agent_slug))
         self._probe_tasks[self._key(engine_id, agent_slug)] = probe_task
 
@@ -180,6 +179,7 @@ class FederationCircuitBreakerV2:
         data.failure_count = 0
         data.consecutive_probe_success = 0
         logger.info("FederationCircuit CLOSED engine=%s agent=%s", engine_id, agent_slug or "*")
+        await self._publish_event("federation.circuit.closed", engine_id, agent_slug, data)
 
     async def _auto_probe_loop(self, engine_id: str, agent_slug: str | None) -> None:
         """HALF_OPEN 探测循环: 定期调用 health probe, 检测恢复."""
@@ -243,7 +243,7 @@ class FederationCircuitBreakerV2:
                 engine_id=engine_id, latency_ms=latency,
                 reachable=getattr(result, "reachable", True) if hasattr(result, "reachable") else True,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return FederationHealthResult(engine_id=engine_id, reachable=False, error="timeout")
         except Exception as exc:
             return FederationHealthResult(engine_id=engine_id, reachable=False, error=str(exc))

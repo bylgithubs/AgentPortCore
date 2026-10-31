@@ -58,7 +58,7 @@ async def test_sse_frame_format_with_seq():
     frame = _sse_frame("plan_step_completed", {"plan_id": "abc"}, seq=7)
     lines = frame.strip().split("\n")
     assert "event: plan_step_completed" in lines
-    assert "seq: 7" in lines
+    assert "id: 7" in lines
     assert any(l.startswith("data:") for l in lines)
     assert json.dumps({"plan_id": "abc"}) in frame
     assert frame.endswith("\n\n")
@@ -68,7 +68,7 @@ async def test_sse_frame_without_seq():
     frame = _sse_frame("connected", {"ok": True})
     lines = frame.strip().split("\n")
     assert "event: connected" in lines
-    assert not any(l.startswith("seq:") for l in lines)
+    assert not any(l.startswith("id:") for l in lines)
     assert any(l.startswith("data:") for l in lines)
 
 
@@ -90,8 +90,8 @@ async def test_sse_stream_resume_filters_old_events():
     await drain()
 
     assert len(frames) == 2
-    assert "seq: 2" in frames[0]
-    assert "seq: 3" in frames[1]
+    assert "id: 2" in frames[0]
+    assert "id: 3" in frames[1]
     assert "old" not in frames[0] + frames[1]
 
 
@@ -127,9 +127,9 @@ async def test_sse_stream_on_connect_first_frame():
 
     await drain()
 
-    assert frames[0].startswith("event: connected")
+    assert "event: connected" in frames[0]
     assert "hi" in frames[0]
-    assert frames[1].startswith("event: real_event")
+    assert "event: real_event" in frames[1]
 
 
 async def test_memory_eventbus_unsubscribe_removes_queue():

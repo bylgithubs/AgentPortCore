@@ -101,9 +101,11 @@ class BatchReplanner:
         group_results: list[_GroupReplanResult] = []
         failed_groups: list[str] = []
         for i, r in enumerate(raw_results):
-            if isinstance(r, Exception):
-                failed_groups.append(groups[i].root_cause_id)
-                continue
+            if isinstance(r, BaseException):
+                if isinstance(r, Exception):
+                    failed_groups.append(groups[i].root_cause_id)
+                    continue
+                raise r
             group_results.append(r)
 
         # Step 3: 合并 Patch + 冲突检测
@@ -161,8 +163,9 @@ class BatchReplanner:
         # 构造 DagSession + 调用 Replanner.replan_on_failure (Phase 3 主入口)
         if self._replanner is not None and dag_plan is not None:
             try:
-                from agentportcore.engine.domain.entities.dag import DagSession
                 import uuid as _uuid
+
+                from agentportcore.engine.domain.entities.dag import DagSession
 
                 plan_copy = _copy.deepcopy(dag_plan)
                 dag_session = DagSession(
@@ -196,7 +199,7 @@ class BatchReplanner:
 
         # Fallback: 自生成 DagPlanPatch (标记 failed 为 pending)
         try:
-            from agentportcore.engine.domain.entities.dag import DagPlanPatch, DagNodePatch
+            from agentportcore.engine.domain.entities.dag import DagNodePatch, DagPlanPatch
             patch = DagPlanPatch(
                 patch_reason=f"batch_replanner_fallback:{group.root_cause_id}",
                 replan_strategy="S1_retry",
@@ -224,7 +227,7 @@ class BatchReplanner:
     @staticmethod
     def _diff_plans(old_plan: Any, new_plan: Any) -> Any:
         """Phase 12: 对比两个 DagPlan 生成 DagPlanPatch."""
-        from agentportcore.engine.domain.entities.dag import DagPlanPatch, DagNodePatch
+        from agentportcore.engine.domain.entities.dag import DagNodePatch, DagPlanPatch
 
         old_map = getattr(old_plan, "node_map", {})
         new_map = getattr(new_plan, "node_map", {})

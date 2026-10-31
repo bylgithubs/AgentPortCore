@@ -374,11 +374,11 @@ class DagPlanBuilderV2:
         )
         try:
             text = await llm_gateway.invoke_text(prompt, temperature=0.2)
-            json_str = text.strip().strip("```json").strip("```").strip()
+            json_str = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             parsed = _json.loads(json_str)
             updates = {item["node_id"]: item.get("task_description", "") for item in parsed}
             for node in plan.nodes:
-                if node.node_id in updates and updates[node.node_id]:
+                if updates.get(node.node_id):
                     node.task_description = updates[node.node_id][:300]
                     node.assigned_by = (node.assigned_by + "+llm_desc") if node.assigned_by else "llm_desc"
             logger.debug(f"[Layer C] node descriptions enriched for {len(updates)}/{len(plan.nodes)} nodes")
@@ -423,7 +423,7 @@ class DagPlanBuilderV2:
         )
         try:
             text = await llm_gateway.invoke_text(prompt, temperature=0.1)
-            json_str = text.strip().strip("```json").strip("```").strip()
+            json_str = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             parsed = _json.loads(json_str)
 
             valid_slugs = (

@@ -116,7 +116,7 @@ class DagPlanPatch:
         self.patch_applied_at = _t.time()
         return new_plan
 
-    def merge_with(self, other: "DagPlanPatch", *, strategy: Literal["fail", "latest_wins", "merge"] = "latest_wins") -> "DagPlanPatch":
+    def merge_with(self, other: DagPlanPatch, *, strategy: Literal["fail", "latest_wins", "merge"] = "latest_wins") -> DagPlanPatch:
         """合并两个 Patch, 冲突处理按 strategy."""
         merged = DagPlanPatch(patch_reason=f"{self.patch_reason} | {other.patch_reason}")
         merged.added_nodes = list(self.added_nodes) + list(other.added_nodes)
@@ -265,6 +265,31 @@ class DagPlan:
     @property
     def has_explicit_causal_links(self) -> bool:
         return bool(self.causal_graph)
+
+    def to_causal_graph(self) -> Any:
+        """Phase 16: DagPlan → CausalGraph 双向转换 (与 CausalGraph.to_dag_plan 对称).
+
+        将 DagPlan.nodes + DagNode.depends_on + DagNode.causes 转为 CausalGraph.
+        CausalGraph 向下兼容 DagPlan (已有 to_dag_plan 方法), 本方法补齐向上转换.
+        """
+        try:
+            from agentportcore.engine.domain.entities.causal import CausalEdge, CausalGraph
+        except Exception:
+            return None
+        edges: list[CausalEdge] = []
+        seen: set[tuple[str, str, str]] = set()
+        for node in self.nodes:
+            for dep in getattr(node, "depends_on", []) or []:
+                key = (node.node_id, dep, "depends_on")
+                if key not in seen:
+                    edges.append(CausalEdge(edge_type="depends_on", from_node=dep, to_node=node.node_id))
+                    seen.add(key)
+            for cause in getattr(node, "causes", []) or []:
+                key = (node.node_id, cause, "causes")
+                if key not in seen:
+                    edges.append(CausalEdge(edge_type="causes", from_node=node.node_id, to_node=cause))
+                    seen.add(key)
+        return CausalGraph(nodes=list(self.nodes), causal_edges=edges, graph_version=2)
 
 
 @dataclass

@@ -11,9 +11,11 @@
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 
 from loguru import logger
@@ -39,20 +41,25 @@ class RunDelta:
     supervisor_decision: str = "CONTINUE"
     timestamp: float = field(default_factory=time.time)
     elapsed_ms_at_snapshot: float = 0.0
+    snapshot_json: str = ""
 
 
 @dataclass
 class SupervisorStateSnapshot:
     """Phase 17: 完整 Supervisor Loop 状态快照."""
     run_id: str
-    iteration: int
+    iteration: int = 0
+    checkpoint_id: str = ""
+    total_iterations: int = 0
+    node_status_changes: dict[str, NodeStatusChange] = field(default_factory=dict)
     dag_plan: Any | None = None
     blackboard_keys: list[str] = field(default_factory=list)
     completed_node_ids: list[str] = field(default_factory=list)
     failed_node_ids: list[str] = field(default_factory=list)
     replan_count: int = 0
     supervisor_decision: str | None = None
-    restored_at: float = 0.0
+    restored_at: float = field(default_factory=time.time)
+    elapsed_ms_at_snapshot: float = 0.0
 
 
 class DeltaCheckpointStore:
@@ -61,7 +68,7 @@ class DeltaCheckpointStore:
     Postgres 版通过 Alembic 迁移接入 checkpoint_deltas 表.
     """
 
-    _INSTANCE: "DeltaCheckpointStore | None" = None
+    _INSTANCE: DeltaCheckpointStore | None = None
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -70,7 +77,7 @@ class DeltaCheckpointStore:
         self._latest_iterations: dict[str, int] = {}
 
     @classmethod
-    def instance(cls) -> "DeltaCheckpointStore":
+    def instance(cls) -> DeltaCheckpointStore:
         if cls._INSTANCE is None:
             cls._INSTANCE = DeltaCheckpointStore()
         return cls._INSTANCE
@@ -116,7 +123,6 @@ class DeltaCheckpointStore:
         failed: list[str] = []
         replan_count = 0
         last_decision: str | None = None
-        elapsed_at = 0.0
 
         for it in range(target_iteration + 1):
             delta = deltas.get(it)
@@ -138,7 +144,6 @@ class DeltaCheckpointStore:
             if delta.replan_patch_applied:
                 replan_count += 1
             last_decision = delta.supervisor_decision
-            elapsed_at = delta.elapsed_ms_at_snapshot
 
         return SupervisorStateSnapshot(
             run_id=run_id,
@@ -166,70 +171,126 @@ class DeltaCheckpointStore:
             self._baselines.pop(run_id, None)
             self._latest_iterations.pop(run_id, None)
 
+
 class PostgresDeltaCheckpointStore:
     """Phase 17: Postgres 持久化 Delta Checkpoint (生产级).
 
-    通过 DatabaseManager 写入 checkpoint_deltas 表.
+    使用项目标准 DatabaseManager.session() + SQLAlchemy text() 模式.
+    checkpoint_deltas 表由 Alembic migration yb2g7u8srprx 创建.
     """
+
+    _instance: PostgresDeltaCheckpointStore | None = None
 
     def __init__(self) -> None:
         try:
-            from agentportcore.engine.infrastructure.postgres.database_manager import DatabaseManager
-            self._db = DatabaseManager.get_instance()
+            from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
+            self._dbm = DatabaseManager()
+            self._pg_available = True
         except Exception:
-            self._db = None
-        self._mem = DeltaCheckpointStore()  # 内存 fallback
+            self._dbm = None
+            self._pg_available = False
+        self._mem = DeltaCheckpointStore()
 
     @classmethod
-    def instance(cls) -> "PostgresDeltaCheckpointStore":
-        if not hasattr(cls, "_instance"):
+    def instance(cls) -> PostgresDeltaCheckpointStore:
+        if cls._instance is None:
             cls._instance = cls()
         return cls._instance
 
+    def _run_async(self, coro):
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(asyncio.run, coro)
+                    return future.result(timeout=15)
+            return loop.run_until_complete(coro)
+        except RuntimeError:
+            return asyncio.run(coro)
+
     async def save_delta(self, run_id: str, delta: RunDelta) -> None:
         try:
-            if self._db is not None:
-                await self._db.execute(
-                    "INSERT INTO checkpoint_deltas (run_id, iteration, dag_node_status_changes, replan_patch_applied, replan_strategy, supervisor_decision, snapshot_json) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                    run_id, delta.iteration,
-                    json.dumps({k: v.model_dump() for k, v in delta.dag_node_status_changes.items()}),
-                    delta.replan_patch_applied,
-                    delta.replan_strategy,
-                    delta.supervisor_decision,
-                    delta.snapshot_json,
-                )
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async with self._dbm.session() as db:
+                    await db.execute(
+                        text("""
+                            INSERT INTO checkpoint_deltas
+                                (run_id, iteration, node_status_changes, replan_patch_applied, replan_strategy, supervisor_decision, elapsed_ms_at_snapshot)
+                            VALUES (:run_id, :iteration, :node_status_changes, :replan_patch_applied, :replan_strategy, :supervisor_decision, :elapsed_ms_at_snapshot)
+                            ON CONFLICT (run_id, iteration) DO UPDATE SET
+                                node_status_changes=EXCLUDED.node_status_changes,
+                                replan_patch_applied=EXCLUDED.replan_patch_applied,
+                                replan_strategy=EXCLUDED.replan_strategy,
+                                supervisor_decision=EXCLUDED.supervisor_decision,
+                                elapsed_ms_at_snapshot=EXCLUDED.elapsed_ms_at_snapshot
+                        """),
+                        {
+                            "run_id": run_id,
+                            "iteration": delta.iteration,
+                            "node_status_changes": json.dumps({k: asdict(v) for k, v in delta.dag_node_status_changes.items()}),
+                            "replan_patch_applied": delta.replan_patch_applied,
+                            "replan_strategy": delta.replan_strategy,
+                            "supervisor_decision": delta.supervisor_decision,
+                            "elapsed_ms_at_snapshot": int(delta.elapsed_ms_at_snapshot),
+                        },
+                    )
         except Exception as exc:
             logger.debug("PostgresDeltaCheckpointStore.save_delta Postgres unavailable, fallback memory: %s", exc)
         await self._mem.save_delta(run_id, delta)
 
     async def replay_to(self, run_id: str, iteration: int) -> SupervisorStateSnapshot | None:
-        """Phase 17: 从 Postgres + Memory 累积回放 Delta 到指定 iteration."""
-        # 优先从 Postgres 拉 (增量回放)
         try:
-            if self._db is not None:
-                rows = await self._db.fetch(
-                    "SELECT iteration, dag_node_status_changes, replan_patch_applied, replan_strategy, supervisor_decision, snapshot_json FROM checkpoint_deltas WHERE run_id=$1 AND iteration<=$2 ORDER BY iteration",
-                    run_id, iteration,
-                )
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async with self._dbm.read_session() as db:
+                    result = await db.execute(
+                        text("""
+                            SELECT iteration, node_status_changes, replan_patch_applied,
+                                   replan_strategy, supervisor_decision, elapsed_ms_at_snapshot
+                            FROM checkpoint_deltas
+                            WHERE run_id=:run_id AND iteration<=:iteration
+                            ORDER BY iteration
+                        """),
+                        {"run_id": run_id, "iteration": iteration},
+                    )
+                    rows = result.all()
                 if rows:
                     accumulated: dict[str, NodeStatusChange] = {}
                     last_decision = ""
-                    snapshot_json = None
+                    last_elapsed = 0.0
                     for row in rows:
-                        changes = json.loads(row[1]) if row[1] else {}
+                        if row[0] is not None and int(row[0]) <= 0:
+                            continue
+                        raw_changes = row[1]
+                        if isinstance(raw_changes, dict):
+                            changes = raw_changes
+                        elif raw_changes:
+                            changes = json.loads(raw_changes)
+                        else:
+                            changes = {}
                         for nid, nc in changes.items():
-                            accumulated[nid] = NodeStatusChange(**nc) if isinstance(nc, dict) else nc
-                        if row[5]:
-                            snapshot_json = json.loads(row[5])
-                        last_decision = row[4] or last_decision
+                            if isinstance(nc, dict):
+                                try:
+                                    accumulated[nid] = NodeStatusChange(**nc)
+                                except Exception:
+                                    pass
+                            else:
+                                accumulated[nid] = nc
+                        if row[4]:
+                            last_decision = row[4]
+                        if row[5] is not None:
+                            last_elapsed = float(row[5])
                     return SupervisorStateSnapshot(
                         checkpoint_id=f"{run_id}:{iteration}",
                         run_id=run_id,
                         supervisor_decision=last_decision or "CONTINUE",
                         total_iterations=iteration,
                         node_status_changes=accumulated,
-                        restored_at=datetime.now(),
-                        elapsed_ms_at_snapshot=0.0,
+                        restored_at=time.time(),
+                        elapsed_ms_at_snapshot=last_elapsed,
                     )
         except Exception as exc:
             logger.debug("PostgresDeltaCheckpointStore.replay_to Postgres unavailable, fallback memory: %s", exc)
@@ -237,18 +298,79 @@ class PostgresDeltaCheckpointStore:
 
     def latest_checkpoint_iteration(self, run_id: str) -> int:
         try:
-            if self._db is not None:
-                import asyncio
-                loop = asyncio.new_event_loop()
-                try:
-                    row = loop.run_until_complete(self._db.fetchrow(
-                        "SELECT MAX(iteration) FROM checkpoint_deltas WHERE run_id=$1", run_id,
-                    ))
-                    if row and row[0] is not None:
-                        return int(row[0])
-                finally:
-                    loop.close()
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async def _q():
+                    async with self._dbm.read_session() as db:
+                        result = await db.execute(
+                            text("SELECT MAX(iteration) FROM checkpoint_deltas WHERE run_id=:run_id AND iteration>0"),
+                            {"run_id": run_id},
+                        )
+                        row = result.fetchone()
+                        return int(row[0]) if row and row[0] is not None else -1
+                pg_result = self._run_async(_q())
+                if pg_result >= 0:
+                    return pg_result
         except Exception:
             pass
         return self._mem.latest_checkpoint_iteration(run_id)
 
+    def save_baseline(self, run_id: str, dag_plan: Any) -> None:
+        baseline_json = json.dumps({
+            "type": "baseline",
+            "node_count": len(getattr(dag_plan, "nodes", []) or []),
+            "waves": len(getattr(dag_plan, "waves", []) or []),
+        })
+        try:
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async def _q():
+                    async with self._dbm.session() as db:
+                        await db.execute(
+                            text("""
+                                INSERT INTO checkpoint_deltas
+                                    (run_id, iteration, node_status_changes, supervisor_decision, elapsed_ms_at_snapshot)
+                                VALUES (:run_id, 0, :baseline_json, 'BASELINE', 0)
+                                ON CONFLICT (run_id, iteration) DO UPDATE SET node_status_changes=EXCLUDED.node_status_changes
+                            """),
+                            {"run_id": run_id, "baseline_json": baseline_json},
+                        )
+                self._run_async(_q())
+        except Exception as exc:
+            logger.debug("PostgresDeltaCheckpointStore.save_baseline Postgres unavailable: %s", exc)
+        self._mem.save_baseline(run_id, dag_plan)
+
+    def stats(self) -> dict[str, int]:
+        try:
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async def _q():
+                    async with self._dbm.read_session() as db:
+                        result = await db.execute(
+                            text("SELECT COUNT(DISTINCT run_id) as runs, COUNT(*) as deltas FROM checkpoint_deltas WHERE iteration>0"),
+                        )
+                        row = result.fetchone()
+                        if row:
+                            return {"total_runs": int(row[0] or 0), "total_deltas": int(row[1] or 0)}
+                    return None
+                pg_result = self._run_async(_q())
+                if pg_result is not None:
+                    return pg_result
+        except Exception:
+            pass
+        return self._mem.stats()
+
+    def clear_run(self, run_id: str) -> None:
+        try:
+            if self._pg_available and self._dbm is not None:
+                from sqlalchemy import text
+                async def _q():
+                    async with self._dbm.session() as db:
+                        await db.execute(
+                            text("DELETE FROM checkpoint_deltas WHERE run_id=:run_id"),
+                            {"run_id": run_id},
+                        )
+                self._run_async(_q())
+        except Exception:
+            pass
+        self._mem.clear_run(run_id)

@@ -401,6 +401,11 @@ export default {
     dynamicOrchestration: 'Dynamic Orchestration',
     opsView: 'Ops View',
     supervisorPanel: 'Supervisor Loop Console',
+    federationCircuit: 'Agent Circuit Breaker',
+    causalGraph: 'CausalGraph Visualizer',
+    checkpoints: 'Delta Checkpoint Replay',
+    batchReplan: 'Batch Parallel Replan',
+    tieredBlackboard: 'Tiered Blackboard',
   },
   productB: {
     title: 'Product B · Data Analysis Assistant',

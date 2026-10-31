@@ -293,7 +293,6 @@ class ChatbotAgent(BaseAgent):
             }
 
             WEATHER_WORDS = ("天气", "气温", "温度", "降水", "下雨", "下雪", "风速", "风向", "晴天", "阴天", "雨天", "天气预报")
-            TIME_WORDS = ("日期", "今天", "明天", "后天", "几点", "时间", "星期", "几号", "哪一天")
 
             def _is_weather_query(q: str) -> bool:
                 return any(w in q for w in WEATHER_WORDS) and any(c in q for c in WEATHER_CITY_MAP)
@@ -308,8 +307,10 @@ class ChatbotAgent(BaseAgent):
                 coords = WEATHER_CITY_MAP[city]
                 days = 3
                 offset = 0
-                if "后天" in q: offset = 2
-                elif "明天" in q: offset = 1
+                if "后天" in q:
+                    offset = 2
+                elif "明天" in q:
+                    offset = 1
                 try:
                     async with httpx.AsyncClient(timeout=10, follow_redirects=True) as c:
                         r = await c.get(

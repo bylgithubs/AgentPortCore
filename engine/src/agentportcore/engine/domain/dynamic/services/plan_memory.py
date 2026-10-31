@@ -324,8 +324,8 @@ def get_plan_memory() -> PlanMemory | None:
 
     pg_repo = None
     try:
-        from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
         from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
         pg_repo = PlanMemoryRepository(db_manager)
     except Exception:
         pass
