@@ -3,4 +3,5 @@ packages:
   - 'packages/*'
 allowBuilds:
   '@parcel/watcher': true
+  aws-sdk: set this to true or false
   esbuild: true

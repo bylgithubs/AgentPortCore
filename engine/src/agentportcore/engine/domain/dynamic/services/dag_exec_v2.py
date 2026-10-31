@@ -132,6 +132,18 @@ class DagExecutorV2:
 
         node_map = session.dag_plan.node_map
 
+        # Phase 8 Causal Graph: 显式因果依赖序校验
+        causal_violations = self._validate_causal_order(wave_nodes, node_map)
+        if causal_violations:
+            self._logger.warning(
+                "Causal order violations in wave: %s — deferring %d nodes to next wave",
+                causal_violations, len(causal_violations),
+            )
+            wave_nodes = [n for n in wave_nodes if n.node_id not in causal_violations]
+            for nid in causal_violations:
+                if nid in node_map:
+                    node_map[nid].status = "pending"
+
         if session.priority_queue:
             pq_nodes: list[DagNode] = []
             remaining_pq: list[tuple[int, str]] = []
@@ -178,6 +190,39 @@ class DagExecutorV2:
 
         # Phase 8: post-wave 动态节点追加钩子 — 允许外部 hook 基于 wave 结果追加新节点
         self._check_post_wave_expansion(session, actual_run, ctx)
+
+    def _validate_causal_order(
+        self,
+        wave_nodes: list[DagNode],
+        node_map: dict[str, DagNode],
+    ) -> list[str]:
+        """Phase 8 Causal Graph: 检查 wave 内节点的显式因果依赖是否满足.
+
+        - 对于有 `causes` 字段的节点, 其每个 cause 必须 status == "completed"
+        - 违规节点返回其 node_id 列表, 由调用方 defer 到下一波
+        - 纯 depends_on 拓扑序 (无显式 causes) 不受影响
+        """
+        violations: list[str] = []
+        for node in wave_nodes:
+            causes = getattr(node, "causes", None) or []
+            if not causes:
+                continue
+            for cause_id in causes:
+                if cause_id not in node_map:
+                    self._logger.warning(
+                        "Node %s causes references unknown node %s — ignoring",
+                        node.node_id, cause_id,
+                    )
+                    continue
+                cause_node = node_map[cause_id]
+                if cause_node.status != "completed":
+                    violations.append(node.node_id)
+                    self._logger.info(
+                        "Causal violation: node %s cannot run until cause %s completes (status=%s)",
+                        node.node_id, cause_id, cause_node.status,
+                    )
+                    break
+        return violations
 
     def _check_post_wave_expansion(
         self,
