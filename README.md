@@ -420,5 +420,5 @@ POST   /v1/agent-configs/{instance_id}/resolve-context  # 合并 manifest overri
 |------|------|---------|
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 4 种代码示例 + Port 速查表 + 9 铁律 Checklist | 新开发者 / 快速上手 |
 | [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |
-| [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](notes/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
+| [corenotes/scheme2-three-layer-hexagon-dynamic-core-domain.md](notes/archive/scheme2-three-layer-hexagon-dynamic-core-domain.md) | 完整实施方案（Port 组设计、硬边界规则、LangGraph 集成路径） | 全量架构参考 |
 | [frontend/packages/shared-lib/src/types/ports.ts](frontend/packages/shared-lib/src/types/ports.ts) | Port 协议 TypeScript 类型定义（1:1 映射 contracts） | 前端开发者 |
