@@ -134,7 +134,9 @@ class TestPlanMemoryBackendFallback:
         assert results[0].user_query == "memory only after pg fail"
 
     @pytest.mark.asyncio
-    async def test_entry_has_embedding_dim_384(self):
+    async def test_entry_has_embedding_dim_matches_settings(self):
+        from agentportcore.engine.config.settings import get_settings
+        expected_dim = get_settings().memory_pg_embedding_dim or 1024
         pm = PlanMemory(pg_repository=None)
         plan = _make_plan()
         await pm.store("embedding test", plan)
@@ -143,4 +145,4 @@ class TestPlanMemoryBackendFallback:
 
         results = await pm.find_similar("embedding", top_k=1)
         assert len(results) == 1
-        assert len(results[0].query_embedding) == 384
+        assert len(results[0].query_embedding) == expected_dim

@@ -67,6 +67,10 @@ class CausalGraph:
     def node_map(self) -> dict[str, Any]:
         return {getattr(n, "node_id", ""): n for n in self.nodes}
 
+    def detect_cycles(self) -> CycleResult:
+        """BUG-002: 检测循环并标记边类型."""
+        return detect_cycles_with_edge_types(self)
+
     def to_dag_plan(self) -> Any:
         """向下兼容: 剥离 conditional_loop / fallback 扩展边, 转为纯 DAG 供 DagExecutorV2 使用."""
         try:
@@ -189,3 +193,53 @@ class CausalGraph:
         if cycles:
             errors.append(f"unconditional cycle detected: {cycles}")
         return errors
+
+@dataclass
+class CycleResult:
+    """Phase 16 + BUG-002: 循环检测结果, 区分合法 cond_loop 和非法 depends_on."""
+    has_cycle: bool = False
+    cycle_path: list[str] = field(default_factory=list)
+    edge_types: list[str] = field(default_factory=list)
+
+    @property
+    def is_legal_cond_loop(self) -> bool:
+        return self.has_cycle and all(t == "conditional_loop" for t in self.edge_types)
+
+
+def detect_cycles_with_edge_types(cg: CausalGraph) -> CycleResult:
+    """BUG-002: 检测循环并标记边类型, 区分合法 cond_loop 和非法 depends_on.
+
+    算法: DFS 找环, 同时记录每条边的 edge_type.
+    """
+    WHITE, GRAY, BLACK = 0, 1, 2
+    color = {nid: WHITE for nid in cg.node_ids}
+    parent_edge_type: dict[str, str | None] = {}
+    result = CycleResult()
+
+    adj: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for e in cg.causal_edges:
+        adj[e.from_node].append((e.to_node, e.edge_type))
+
+    def dfs(u: str, path: list[str]):
+        color[u] = GRAY
+        for v, etype in adj.get(u, []):
+            if color.get(v, WHITE) == GRAY:
+                idx = path.index(v) if v in path else -1
+                if idx >= 0:
+                    result.has_cycle = True
+                    result.cycle_path = path[idx:] + [v]
+                    result.edge_types = [parent_edge_type.get(n, "depends_on") for n in result.cycle_path[:-1]] + [etype]
+                    return True
+            elif color.get(v, WHITE) == WHITE:
+                parent_edge_type[v] = etype
+                if dfs(v, path + [u]):
+                    return True
+        color[u] = BLACK
+        return False
+
+    for nid in cg.node_ids:
+        if color.get(nid, WHITE) == WHITE:
+            if dfs(nid, []):
+                break
+
+    return result

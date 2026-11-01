@@ -9,13 +9,15 @@
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "vue": "^3.5.13",
-    "vue-router": "^4.5.0",
-    "pinia": "^3.0.0",
-    "element-plus": "^2.8.4",
-    "@element-plus/icons-vue": "^2.3.1",
+    "@agentportcore/engine-ui-kit": "workspace:*",
     "@agentportcore/shared-lib": "workspace:*",
-    "@agentportcore/engine-ui-kit": "workspace:*"
+    "@antv/g6": "^5.1.1",
+    "@element-plus/icons-vue": "^2.3.1",
+    "d3": "^7.9.0",
+    "element-plus": "^2.8.4",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

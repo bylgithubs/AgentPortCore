@@ -149,6 +149,10 @@ class DeltaCheckpointStore:
                 replan_count += 1
             last_decision = delta.supervisor_decision
 
+        try:
+            recovered_plan.version = baseline.version
+        except Exception:
+            pass
         return SupervisorStateSnapshot(
             run_id=run_id,
             iteration=target_iteration,

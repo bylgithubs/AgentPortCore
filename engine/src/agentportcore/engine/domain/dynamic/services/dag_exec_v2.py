@@ -1000,7 +1000,46 @@ class GroupChatExecutor:
             pass
 
         try:
+            # Phase 28: Node Span 埋点 —— 每个 wave 内 node 执行前后创建 node 级 span
+            _node_spans: list[tuple[str, Any, Any]] = []
+            try:
+                from agentportcore.engine.infrastructure.observability.otel_tracer import Phase28SixLayerSpanBuilder
+                _s = getattr(self, "_phase28_span_builder", None)
+                if _s is None:
+                    try:
+                        from agentportcore.engine.config.settings import get_settings as _gs
+                        _ss = _gs()
+                        if getattr(_ss, "enable_otel_full_chain_trace", False):
+                            _s = Phase28SixLayerSpanBuilder()
+                            setattr(self, "_phase28_span_builder", _s)
+                    except Exception:
+                        pass
+                if _s is not None:
+                    run_id = ctx.get("run_id") or ctx.get("session_id") or ""
+                    for _node in wave_nodes:
+                        _nid = getattr(_node, "node_id", "")
+                        _agent = getattr(_node, "agent_slug", "")
+                        _span_ctx, _span = _s.start_node_span(
+                            run_id=run_id, node_id=_nid, agent_slug=_agent, wave_index=wave_index,
+                        )
+                        _node_spans.append((_nid, _span_ctx, _span))
+            except Exception:
+                _node_spans = []
+
             await self.execute_wave(wave_nodes, context=ctx)
+
+            # Phase 28: 收尾 Node Span
+            for _nid, _span_ctx, _span in _node_spans:
+                try:
+                    _node_status = "pending"
+                    for _n in wave_nodes:
+                        if getattr(_n, "node_id", "") == _nid:
+                            _node_status = getattr(_n, "status", "pending")
+                            break
+                    if _s is not None:
+                        _s.end_node_span(_span_ctx, node_id=_nid, status=_node_status)
+                except Exception:
+                    pass
         except _asyncio.CancelledError:
             self._logger.info("DagExecutorV2.execute_wave_step CancelledError caught wave_index=%d", wave_index)
             raise
@@ -1041,6 +1080,36 @@ class GroupChatExecutor:
             next_wave_ready = len(remaining) > 0
 
         completed = not next_wave_ready and failed_count == 0
+
+        # ★ Phase 27: wave_execution → PostgreSQL 持久化 (fire-and-forget)
+        try:
+            _run_id = ctx.get("run_id") or ctx.get("session_id") or ""
+            if _run_id:
+                from agentportcore.engine.config.settings import get_settings as _gs2
+                _ss2 = _gs2()
+                if getattr(_ss2, "enable_reflection_database", False):
+                    async def _pg_record_wave():
+                        try:
+                            from agentportcore.engine.domain.dynamic.services.reflection_database import ReflectionDatabase
+                            _rd = ReflectionDatabase(enabled=True, run_store_enabled=True, wave_store_enabled=True, vector_backend='pgvector')
+                            await _rd.record_wave_execution(
+                                run_id=str(_run_id), wave_index=wave_index, iteration=0,
+                                node_results=[{
+                                    "node_id": getattr(n, "node_id", str(n)),
+                                    "status": getattr(n, "status", "unknown"),
+                                    "latency_ms": getattr(n, "latency_ms", 0.0),
+                                } for n in node_results],
+                                completed_count=completed_count, failed_count=failed_count, skipped_count=skipped_count,
+                                latency_ms=(_time.time() - start) * 1000,
+                            )
+                        except Exception:
+                            pass
+                    import asyncio as _asyncio2
+                    _loop = _asyncio2.get_event_loop()
+                    if _loop.is_running():
+                        _loop.create_task(_pg_record_wave())
+        except Exception:
+            pass
 
         return _WaveStepResult(
             node_results=node_results,

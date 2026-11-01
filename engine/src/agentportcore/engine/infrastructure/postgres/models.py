@@ -690,7 +690,7 @@ class AgentMemoryEntry(Base):
     confidence = Column(Float, nullable=False, default=0.5)
     tags = Column(JSONB, default=list, nullable=False)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
-    embedding = Column(Vector(384), nullable=True)
+    embedding = Column(Vector(1024), nullable=True)
     access_count = Column(Integer, nullable=False, default=0)
     accessed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now)
@@ -712,7 +712,7 @@ class AgentProceduralEntry(Base):
     success_rate = Column(Float, nullable=False, default=0.0)
     usage_count = Column(Integer, nullable=False, default=0)
     quality_score = Column(Float, nullable=False, default=0.5)
-    embedding = Column(Vector(384), nullable=True)
+    embedding = Column(Vector(1024), nullable=True)
     extra_metadata = Column(JSONB, default=dict, nullable=False)
     last_used_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now)
@@ -768,7 +768,7 @@ class PlanMemoryEntryORM(Base):
     tenant_id = Column(String(64), nullable=False, index=True)
 
     user_query = Column(Text, nullable=False)
-    query_embedding = Column(Vector(384), nullable=True)
+    query_embedding = Column(Vector(1024), nullable=True)
     dag_plan_json = Column(Text, nullable=False)
 
     complexity_level = Column(String(16), nullable=False, default="L2")

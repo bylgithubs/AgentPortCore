@@ -86,7 +86,9 @@ def plan_memory(repo):
 
 
 def _embedding(n: float = 0.5) -> list[float]:
-    return [n] * 384
+    from agentportcore.engine.config.settings import get_settings
+    _DIM = get_settings().memory_pg_embedding_dim or 1024
+    return [n] * _DIM
 
 
 class FakePlan:

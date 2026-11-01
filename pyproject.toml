@@ -107,3 +107,27 @@ filterwarnings = [
     "ignore::ResourceWarning:aiosqlite.*",
     "ignore::pytest.PytestUnhandledThreadExceptionWarning:aiosqlite.*",
 ]
+
+[tool.pyright]
+include = [
+    "contracts/src",
+    "shared/src",
+    "engine/src",
+    "orchestrator/src",
+    "mcp_ecosystem/src",
+    "apps/product_a/src",
+    "apps/product_b/src",
+    "deploy",
+]
+exclude = [
+    "frontend",
+    "**/.venv",
+    "**/__pycache__",
+    "**/.mypy_cache",
+    "**/.pytest_cache",
+    "**/node_modules",
+    "**/dist",
+    "**/build",
+]
+venvPath = "."
+venv = ".venv"

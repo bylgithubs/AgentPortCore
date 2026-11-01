@@ -144,10 +144,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { FederationCircuitStateResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
-import PlanCompilerPanel from "@agentportcore/engine-ui-kit/PlanCompilerPanel.vue"
-import SelfReflectionBanner from "@agentportcore/engine-ui-kit/SelfReflectionBanner.vue"
-import CapabilityMatchBadge from "@agentportcore/engine-ui-kit/CapabilityMatchBadge.vue"
-import PlanTreeView from "@agentportcore/engine-ui-kit/PlanTreeView.vue"
+import { PlanCompilerPanel, SelfReflectionBanner, CapabilityMatchBadge, PlanTreeView } from "@agentportcore/engine-ui-kit"
 
 const circuits = ref<FederationCircuitStateResponse[]>([])
 const loading = ref(false)

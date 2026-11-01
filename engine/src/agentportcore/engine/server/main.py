@@ -287,6 +287,35 @@ for _router in API_ROUTERS:
 for _router in PROTOCOL_ROUTERS:
     app.include_router(_router)
 
+# Phase 26/31: 动态注册生产级 router (按 Settings 开关)
+try:
+    from agentportcore.engine.config.settings import get_settings
+    _s = get_settings()
+    if getattr(_s, "enable_a2a_protocol_v1", False):
+        from agentportcore.engine.server.routers import PHASE26_API_ROUTERS
+        for _r in PHASE26_API_ROUTERS:
+            app.include_router(_r)
+        logger.info("Phase 26 A2A Task API routers registered (enable_a2a_protocol_v1=True)")
+    _enable_v3 = any(
+        getattr(_s, f, False) for f in (
+            "enable_pregel_execution", "enable_reflection_database",
+            "enable_otel_full_chain_trace", "enable_cognitive_reflection",
+            "enable_patch_applicator_v2",
+        )
+    )
+    if _enable_v3:
+        from agentportcore.engine.server.routers import PHASE31_API_ROUTERS
+        for _r in PHASE31_API_ROUTERS:
+            app.include_router(_r)
+        logger.info("Phase 31 Frontend V3 API routers registered (Phase25-30 switches enabled)")
+except Exception as exc:
+    logger.debug("Phase 26/31 dynamic router registration skipped: %s", exc)
+
+
+
+def create_app() -> FastAPI:
+    """Phase 32: 工厂函数 — 返回全局 FastAPI app 实例 (向后兼容)."""
+    return app
 
 if __name__ == "__main__":
     from pathlib import Path

@@ -33,7 +33,11 @@ class DagPlanPatch:
 
     Replanner 不再直接 mutate DagPlan, 而是生成 Patch, 由 Supervisor 统一应用.
     解决并发安全 + 可审计 (每 Patch 有 reason + applied_at 时间戳).
+
+    Phase 30: 追加 patch_id / expected_version, 支撑 DagPlanPatchApplicatorV2 的版本号校验 + 审计日志.
     """
+    patch_id: str = field(default_factory=lambda: f"patch_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S_%f')}")
+    expected_version: int | None = None
     added_nodes: list[Any] = field(default_factory=list)
     removed_node_ids: list[str] = field(default_factory=list)
     modified_nodes: dict[str, DagNodePatch] = field(default_factory=dict)
@@ -43,6 +47,17 @@ class DagPlanPatch:
     patch_applied_at: float | None = None
     applied: bool = False
     replan_strategy: Literal["S1_retry", "S2_fallback", "S3_skip", "S4_llm", "S5_expand", "S6_reshuffle"] | None = None
+
+    @property
+    def has_changes(self) -> bool:
+        """判断是否实际携带修改."""
+        return bool(
+            self.added_nodes
+            or self.removed_node_ids
+            or self.added_edges
+            or self.removed_edges
+            or self.modified_nodes
+        )
 
     def apply_to(self, dag_plan: Any) -> Any:
         """原子性应用 patch (加锁后串行执行).
@@ -110,6 +125,9 @@ class DagPlanPatch:
             waves.append(wave)
         new_plan.waves = waves
         new_plan.estimated_total_waves = len(waves)
+
+        # Phase 30: 版本号自动递增 —— 支撑 DagPlanPatchApplicatorV2 版本校验闭环
+        new_plan.version = getattr(new_plan, "version", 1) + 1
 
         self.applied = True
         import time as _t
@@ -234,6 +252,9 @@ class DagPlan:
     # ── Phase 5 Deep: Plan Adaptation 基线追踪 ──────────────────
     baseline_plan_id: str | None = None
     baseline_similarity: float | None = None
+
+    # ── Phase 30: DagPlan 版本号 —— 支撑 DagPlanPatchApplicatorV2 版本校验 ────
+    version: int = 1
 
     @property
     def node_count(self) -> int:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
@@ -275,3 +276,282 @@ class FederationPlanDispatcher:
             aggregated["total_failed"],
         )
         return aggregated
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Phase 26: FederationPlanDispatcher V2 — A2A 1.0 标准协议驱动升级
+# ═══════════════════════════════════════════════════════════════════
+# 
+# V2 vs V1 (Phase 10) 区别:
+#   V1: 简单 node dispatch + 自定义 FederationGateway payload
+#   V2: A2A Task API V1 协议 + auto_delegate 策略 + Push Notifications
+#       + Multimodal Artifact + W3C Trace Context 自动注入
+#
+# 向后兼容: enable_federation_plan_dispatcher_v2=False 时保持 V1 行为
+
+import json as _json
+import time as _time
+from typing import Any, Literal as _Literal
+
+from loguru import logger
+
+A2A_TASK_STATUS = _Literal["submitted", "working", "input-required", "completed", "canceled", "failed", "expired"]
+
+
+@dataclass
+class A2ATaskMessage:
+    """Phase 26: A2A Task Message — A2A Task API V1 标准消息格式."""
+    task_id: str
+    message: str
+    message_id: str | None = None
+    role: str = "user"
+    parts: list[dict[str, Any]] = field(default_factory=list)
+    trace_context: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class A2ATaskArtifact:
+    """Phase 26: A2A Task Artifact — 多模态产出."""
+    artifact_id: str
+    name: str
+    description: str = ""
+    mime_type: str = "application/json"
+    content: Any | None = None
+    binary_content: bytes | None = None
+
+
+@dataclass
+class FederationPlanDispatcherV2Result:
+    """Phase 26: V2 dispatch 统一返回."""
+    plan_id: str
+    target_engine_id: str
+    a2a_task_id: str
+    success: bool
+    task_status: str = "submitted"
+    artifacts: list[A2ATaskArtifact] = field(default_factory=list)
+    trace_parent: str = ""
+    latency_ms: float = 0.0
+    error: str = ""
+
+
+class FederationPlanDispatcherV2(FederationPlanDispatcher):
+    """Phase 26: A2A 1.0 标准协议驱动的 Federation Dispatcher.
+
+    继承 Phase 10 FederationPlanDispatcher, 增加 A2A 协议层.
+    """
+
+    def __init__(
+        self,
+        *,
+        auto_delegate_enabled: bool = False,
+        push_notifications_enabled: bool = False,
+        multimodal_artifacts_enabled: bool = False,
+    ) -> None:
+        super().__init__()
+        self.auto_delegate_enabled = auto_delegate_enabled
+        self.push_notifications_enabled = push_notifications_enabled
+        self.multimodal_artifacts_enabled = multimodal_artifacts_enabled
+        self._a2a_task_registry: dict[str, dict[str, Any]] = {}
+
+    # ── V2 核心: A2A Task API 协议封装 ────────────────────────────
+
+    def _build_a2a_task_payload(
+        self,
+        plan_id: str,
+        source_engine_id: str,
+        nodes: list[DagNode],
+    ) -> dict[str, Any]:
+        """Phase 26: 构造 A2A Task API V1 标准 payload."""
+        from agentportcore.engine.infrastructure.observability.otel_tracer import inject_tracecontext_to_a2a
+
+        dag_plan_json = {
+            "plan_id": plan_id,
+            "plan_type": "dag",
+            "nodes": [
+                {
+                    "node_id": n.node_id,
+                    "agent_slug": n.agent_slug,
+                    "description": n.description,
+                    "depends_on": list(getattr(n, "depends_on", []) or []),
+                    "execution_mode": getattr(n, "execution_mode", "collaborative"),
+                    "priority": getattr(n, "priority", 50),
+                }
+                for n in nodes
+            ],
+        }
+
+        task_payload = {
+            "id": f"a2a_task_{plan_id}_{int(_time.time() * 1000):x}",
+            "contextId": plan_id,
+            "status": {"state": "submitted"},
+            "message": {
+                "role": "user",
+                "parts": [
+                    {
+                        "kind": "text",
+                        "text": _json.dumps({
+                            "action": "execute_dag_plan",
+                            "plan": dag_plan_json,
+                            "source_engine": source_engine_id,
+                        }, ensure_ascii=False),
+                    }
+                ],
+            },
+            "metadata": {
+                "agentportcore.source_engine_id": source_engine_id,
+                "agentportcore.protocol": "A2A-1.0",
+                "agentportcore.dispatch_source": "FederationPlanDispatcherV2",
+            },
+        }
+
+        return task_payload
+
+    async def dispatch_v2(
+        self,
+        plan_id: str,
+        source_engine_id: str,
+        target_engine_id: str,
+        nodes: list[DagNode],
+    ) -> FederationPlanDispatcherV2Result:
+        """Phase 26: A2A Task API 协议驱动的 dispatch (替代 Phase 10 dispatch)."""
+        t0 = _time.time()
+
+        if not nodes:
+            return FederationPlanDispatcherV2Result(
+                plan_id=plan_id,
+                target_engine_id=target_engine_id,
+                a2a_task_id="",
+                success=True,
+                task_status="completed",
+                latency_ms=0.0,
+            )
+
+        payload = self._build_a2a_task_payload(plan_id, source_engine_id, nodes)
+        a2a_task_id = payload["id"]
+
+        self._a2a_task_registry[a2a_task_id] = {
+            "plan_id": plan_id,
+            "source_engine": source_engine_id,
+            "target_engine": target_engine_id,
+            "status": "submitted",
+            "submitted_at": _time.time(),
+        }
+
+        try:
+            from agentportcore.engine.infrastructure.observability.otel_tracer import inject_tracecontext_to_a2a
+
+            headers = {"Content-Type": "application/json"}
+            headers = inject_tracecontext_to_a2a(headers)
+            trace_parent = headers.get("traceparent", "")
+
+            from agentportcore.engine.infrastructure.federation.gateway import gateway
+            gateway_result = await gateway.invoke(
+                agent_id=f"engine_{target_engine_id}_a2a_task_executor",
+                query=None,
+                messages=[{"role": "user", "content": _json.dumps(payload, ensure_ascii=False)}],
+                context={
+                    "engine_id": target_engine_id,
+                    "a2a_task_id": a2a_task_id,
+                    "protocol": "A2A-1.0",
+                },
+                timeout_ms=300_000,
+            )
+
+            success = bool(gateway_result.get("success"))
+            a2a_status = gateway_result.get("a2a_task_status", "completed" if success else "failed")
+
+            artifacts: list[A2ATaskArtifact] = []
+            if self.multimodal_artifacts_enabled:
+                raw_artifacts = gateway_result.get("artifacts") or []
+                for ra in raw_artifacts:
+                    if isinstance(ra, dict):
+                        artifacts.append(A2ATaskArtifact(
+                            artifact_id=ra.get("artifact_id", f"artifact_{int(_time.time()*1000):x}"),
+                            name=ra.get("name", "node_result"),
+                            mime_type=ra.get("mime_type", "application/json"),
+                            content=ra.get("content"),
+                        ))
+
+            self._a2a_task_registry[a2a_task_id]["status"] = a2a_status
+
+            return FederationPlanDispatcherV2Result(
+                plan_id=plan_id,
+                target_engine_id=target_engine_id,
+                a2a_task_id=a2a_task_id,
+                success=success,
+                task_status=a2a_status,
+                artifacts=artifacts,
+                trace_parent=trace_parent,
+                latency_ms=(_time.time() - t0) * 1000,
+            )
+        except Exception as exc:
+            logger.error(f"Phase 26 dispatch_v2 失败: {exc}")
+            self._a2a_task_registry[a2a_task_id]["status"] = "failed"
+            return FederationPlanDispatcherV2Result(
+                plan_id=plan_id,
+                target_engine_id=target_engine_id,
+                a2a_task_id=a2a_task_id,
+                success=False,
+                task_status="failed",
+                error=str(exc),
+                latency_ms=(_time.time() - t0) * 1000,
+            )
+
+    # ── A2A Task Query / Cancel / Resubmit ────────────────────────
+
+    def get_task(self, a2a_task_id: str) -> dict[str, Any] | None:
+        return self._a2a_task_registry.get(a2a_task_id)
+
+    def cancel_task(self, a2a_task_id: str) -> bool:
+        task = self._a2a_task_registry.get(a2a_task_id)
+        if task is None:
+            return False
+        task["status"] = "canceled"
+        return True
+
+    def resubmit_task(self, a2a_task_id: str) -> bool:
+        task = self._a2a_task_registry.get(a2a_task_id)
+        if task is None:
+            return False
+        task["status"] = "submitted"
+        return True
+
+    def list_tasks(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        tasks = list(self._a2a_task_registry.values())
+        if status:
+            tasks = [t for t in tasks if t.get("status") == status]
+        return tasks
+
+    # ── Auto-Delegate 策略 ──────────────────────────────────────────
+
+    def auto_delegate(
+        self,
+        plan: DagPlan,
+        *,
+        criteria: Literal["agent_capability", "latency", "cost"] = "agent_capability",
+        engine_catalog: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Phase 26: 自动决定哪些节点需要委托到哪个远程引擎."""
+        if not self.auto_delegate_enabled:
+            return {"delegations": [], "reason": "auto_delegate_disabled"}
+
+        engine_catalog = engine_catalog or {}
+        delegations: list[dict[str, Any]] = []
+
+        for node in getattr(plan, "nodes", []) or []:
+            agent_slug = getattr(node, "agent_slug", "")
+            for eid, catalog in engine_catalog.items():
+                if isinstance(catalog, dict):
+                    capabilities = catalog.get("capabilities", [])
+                    agents = catalog.get("agents", [])
+                    if criteria == "agent_capability":
+                        if agent_slug in agents or any(cap in agent_slug for cap in capabilities):
+                            delegations.append({
+                                "node_id": node.node_id,
+                                "target_engine_id": eid,
+                                "criteria": "agent_capability",
+                            })
+                            break
+
+        logger.info(f"Phase 26 auto_delegate: {len(delegations)} delegations decided")
+        return {"delegations": delegations, "criteria": criteria}

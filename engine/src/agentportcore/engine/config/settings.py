@@ -508,8 +508,166 @@ class Settings(BaseSettings):
         description="Phase 24: 启用 AG-UI 任务序列化 (LangGraph Studio 互操作)",
     )
 
+    # ── Phase 25: LangGraph Pregel 原生执行融合 ────────────────────
+    enable_pregel_execution: bool = Field(
+        default=False,
+        description="Phase 25: 启用 LangGraph Pregel 原生 Wave 执行 (替代 DagExecutorV2 Wave 并行)",
+    )
+    pregel_subgraph_merge_enabled: bool = Field(
+        default=False,
+        description="Phase 25: PlanTree 子计划自动编译为 LangGraph Subgraph 并合并",
+    )
+    pregel_checkpoint_mode: Literal["langgraph_native", "delta_v2", "off"] = Field(
+        default="delta_v2",
+        description="Phase 25: Pregel checkpoint 存储模式",
+    )
+    pregel_streaming_mode: Literal["off", "node", "token"] = Field(
+        default="node",
+        description="Phase 25: Pregel streaming 粒度 (off/node/token)",
+    )
+    pregel_max_parallel_waves: int = Field(
+        default=4,
+        ge=1,
+        le=16,
+        description="Phase 25: Pregel 运行时最大并行 Wave 数 (覆盖 dag_wave_concurrency)",
+    )
 
-    # ── Phase 18-24 别名属性 (统一 camelCase 命名风格) ──────────
+    # ── Phase 26: Linux Foundation A2A 1.0 标准深度对齐 ────────────
+    enable_a2a_task_api: bool = Field(
+        default=False,
+        description="Phase 26: 暴露 A2A Task API V1 /tasks 端点 (GET/POST/CANCEL/RESUBMIT)",
+    )
+    enable_federation_plan_dispatcher_v2: bool = Field(
+        default=False,
+        description="Phase 26: FederationPlanDispatcher V2 (A2A 协议驱动的跨引擎 Plan 分发)",
+    )
+    federation_plan_dispatcher_delegation: bool = Field(
+        default=False,
+        description="Phase 26: FederationPlanDispatcher V2 委托模式 (auto_delegate 策略)",
+    )
+    a2a_task_push_notifications: bool = Field(
+        default=False,
+        description="Phase 26: A2A Task Push Notifications (WS / SSE / Webhook)",
+    )
+    a2a_multimodal_artifact_enabled: bool = Field(
+        default=False,
+        description="Phase 26: A2A Multimodal Artifact (binary content + mime_type)",
+    )
+
+    # ── Phase 27: Reflection Database 三层存储 ──────────────────────
+    enable_reflection_database: bool = Field(
+        default=False,
+        description="Phase 27: 启用 RunExperienceStore / WaveExecutionStore / PlanMemory 三层存储",
+    )
+    reflection_run_experience_enabled: bool = Field(
+        default=False,
+        description="Phase 27: RunExperienceStore (完整 Run 经验 + 上下文 + 结果)",
+    )
+    reflection_wave_execution_enabled: bool = Field(
+        default=False,
+        description="Phase 27: WaveExecutionStore (Wave 级别粒度 + 元认知信号)",
+    )
+    reflection_plan_memory_enabled: bool = Field(
+        default=False,
+        description="Phase 27: PlanMemory (成功 Plan 模板库 + pattern 索引)",
+    )
+    reflection_vector_backend: Literal["pgvector", "faiss", "off"] = Field(
+        default="pgvector",
+        description="Phase 27: PlanMemory 向量检索后端 (默认 pgvector)",
+    )
+
+    # ── Phase 28: OTel 全链路追踪 ──────────────────────────────────
+    enable_otel_full_chain_trace: bool = Field(
+        default=False,
+        description="Phase 28: 启用 OTel 六层 Span (Run→Supervisor→Wave→Node→Replanner→Reflection)",
+    )
+    otel_span_run: bool = Field(default=True, description="Phase 28: Run Span (根 Span)")
+    otel_span_supervisor: bool = Field(default=True, description="Phase 28: Supervisor Loop Span")
+    otel_span_wave: bool = Field(default=True, description="Phase 28: Wave 级 Span")
+    otel_span_node: bool = Field(default=True, description="Phase 28: Node 执行 Span")
+    otel_span_replanner: bool = Field(default=True, description="Phase 28: Replanner Span")
+    otel_span_reflection: bool = Field(default=True, description="Phase 28: Reflection Span")
+    otel_baggage_propagation: bool = Field(
+        default=False,
+        description="Phase 28: OTel Baggage 传播 (run_id / session_id / user_id 跨 Span 传递)",
+    )
+
+    # ── Phase 29: Cognitive Reflection + Plan Mutation ──────────────
+    enable_cognitive_reflection: bool = Field(
+        default=False,
+        description="Phase 29: 启用认知反思层 (CognitiveReflectionLoop → DagPlanPatch 直接产出)",
+    )
+    cognitive_reflection_interval_iterations: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        description="Phase 29: CognitiveReflection 每 N 轮 Supervisor 迭代触发一次",
+    )
+    cognitive_plan_mutation_enabled: bool = Field(
+        default=False,
+        description="Phase 29: 允许 CognitiveReflection 产出的 DagPlanPatch 直接修改 DagPlan",
+    )
+    cognitive_mutation_conflict_strategy: Literal["fail", "latest_wins", "merge", "conservative"] = Field(
+        default="latest_wins",
+        description="Phase 29: Plan Mutation 冲突处理策略",
+    )
+
+    # ── Phase 30: DagPlanPatch 全链路统一 ──────────────────────────
+    enable_patch_applicator_v2: bool = Field(
+        default=False,
+        description="Phase 30: DagPlanPatchApplicator V2 (原子操作 + 冲突检测 + 版本号)",
+    )
+    patch_applicator_version_conflict_check: bool = Field(
+        default=True,
+        description="Phase 30: DagPlanPatchApplicator 应用前先校验 Plan 版本号",
+    )
+    patch_applicator_atomic_apply: bool = Field(
+        default=True,
+        description="Phase 30: DagPlanPatchApplicator 全 Patch 原子应用 (任一修改失败则全部回滚)",
+    )
+    patch_applicator_audit_log: bool = Field(
+        default=True,
+        description="Phase 30: DagPlanPatchApplicator 每次应用写入审计日志",
+    )
+
+    # ── Phase 31: 前端 V3 可视化控制台 ──────────────────────────────
+    frontend_v3_enabled: bool = Field(
+        default=False,
+        description="Phase 31: 启用前端 V3 API 端点 (G6/D3 驱动 DagCanvas / SupervisorTimeline / PlanDiff)",
+    )
+    frontend_v3_dag_canvas_enabled: bool = Field(
+        default=False,
+        description="Phase 31: DagCanvas (DAG 拓扑可视化 + 实时节点状态)",
+    )
+    frontend_v3_supervisor_timeline_enabled: bool = Field(
+        default=False,
+        description="Phase 31: SupervisorTimeline (决策时间线 + LLM thinking)",
+    )
+    frontend_v3_plan_diff_enabled: bool = Field(
+        default=False,
+        description="Phase 31: PlanDiff (Plan 版本对比 + Patch 可视化)",
+    )
+    frontend_v3_wave_gantt_enabled: bool = Field(
+        default=False,
+        description="Phase 31: WaveGantt (Wave 执行甘特图 + 关键路径高亮)",
+    )
+
+    # ── Phase 32: 生产级集成 + 性能回归 ──────────────────────────────
+    enable_settings_priority_matrix: bool = Field(
+        default=False,
+        description="Phase 32: 启用 SettingsPriorityMatrix (CLI > 环境变量 > pyproject.toml > default)",
+    )
+    enable_e2e_integration_test: bool = Field(
+        default=False,
+        description="Phase 32: 启用端到端集成测试 (CI 运行完整 Supervisor Loop)",
+    )
+    enable_performance_regression_guard: bool = Field(
+        default=False,
+        description="Phase 32: 启用性能回归守卫 (P95 latency / cost 超阈值 fail CI)",
+    )
+
+
+    # ── Phase 18-32 别名属性 (统一 camelCase 命名风格) ──────────
     @property
     def enable_manifest_v2_validation(self) -> bool:
         return self.agent_manifest_v2_enabled
@@ -786,11 +944,11 @@ class Settings(BaseSettings):
         description="Load persisted memory entries from Postgres into the in-memory store at boot",
     )
     memory_pg_embedding_dim: int = Field(
-        default=384, description="Vector dimension for pgvector column on memory tables"
+        default=1024, description="Vector dimension for pgvector column on memory tables, 与全链 1024 维统一"
     )
 
     # ── Sandbox ────────────────────────────────────────────────────────
-    knowledge_pg_embedding_dim: int = Field(default=384, ge=64, le=4096, description="知识库 PG 向量嵌入维度, PlanMemory 对齐此值")
+    knowledge_pg_embedding_dim: int = Field(default=1024, ge=64, le=4096, description="知识库 PG 向量嵌入维度, 与 knowledge_chunks.embedding vector(1024) 对齐")
     sandbox_workspace_dir: str = Field(
         default="",
         description="本地 sandbox 工作区根目录。默认自动解析为 AgentPortCore 项目 src/agentportcore/workspaces/local_sandbox",
@@ -901,6 +1059,12 @@ class Settings(BaseSettings):
             "enable_meta_cognition_llm",
             "enable_federated_plan_coordination",
             "federation_enabled",
+            "enable_pregel_execution",
+            "enable_a2a_protocol_v1",
+            "enable_reflection_database",
+            "enable_otel_full_chain_trace",
+            "enable_cognitive_reflection",
+            "enable_patch_applicator_v2",
         ]
         if not engine_src.exists():
             return results
@@ -923,9 +1087,187 @@ class Settings(BaseSettings):
             "enable_llm_conditional",
             "enable_meta_cognition",
             "enable_federated_plan_coordination",
+            "enable_pregel_execution",
+            "enable_a2a_protocol_v1",
+            "enable_reflection_database",
+            "enable_otel_full_chain_trace",
+            "enable_cognitive_reflection",
+            "enable_patch_applicator_v2",
         ]
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
+# ── Phase 32: Settings Priority Matrix ────────────────────
+# 优先级: CLI 参数 > 环境变量 > pyproject.toml / .env > Settings 默认值
+# 向后兼容: get_settings() 返回 Settings (已用默认值), 新层 SettingsPriorityResolver 覆盖
+
+import os as _os
+import re as _re
+from pathlib import Path as _Path
+
+
+_PYPROJECT_PREFIX = "tool.agentportcore"
+_ENV_PREFIX = "AGENTPORTCORE_"
+
+
+class SettingsPriorityResolver:
+    """Phase 32: 配置优先级矩阵解析器.
+
+    优先级 (从高到低):
+    1. CLI 命令行参数 (cli_overrides dict)
+    2. 环境变量 (AGENTPORTCORE_XXX, snake_case → UPPER_SNAKE)
+    3. pyproject.toml [tool.agentportcore] section + .env 文件
+    4. Pydantic Field 默认值 (Settings 类定义)
+
+    用法:
+        resolver = SettingsPriorityResolver.from_default()
+        settings_dict = resolver.resolve()
+        merged = Settings(**settings_dict)
+    """
+
+    def __init__(
+        self,
+        *,
+        cli_overrides: dict[str, Any] | None = None,
+        pyproject_path: _Path | None = None,
+        dotenv_path: _Path | None = None,
+    ) -> None:
+        self._cli_overrides = dict(cli_overrides or {})
+        self._pyproject_path = pyproject_path
+        self._dotenv_path = dotenv_path
+
+    # ── 工厂 ────────────────────────────────────────────────
+
+    @classmethod
+    def from_default(cls, cli_overrides: dict[str, Any] | None = None) -> "SettingsPriorityResolver":
+        """从项目根目录自动定位 pyproject.toml / .env."""
+        root = _Path(__file__).resolve().parent.parent.parent.parent.parent
+        return cls(
+            cli_overrides=cli_overrides,
+            pyproject_path=root / "pyproject.toml",
+            dotenv_path=root / ".env",
+        )
+
+    # ── 解析入口 ────────────────────────────────────────────
+
+    def resolve(self) -> dict[str, Any]:
+        """按优先级合并所有配置源, 返回最终 dict."""
+        merged: dict[str, Any] = {}
+
+        # Level 4: Pydantic Field 默认值 (Settings 类定义) —— 取为 baseline
+        try:
+            defaults = self._get_settings_defaults()
+            merged.update(defaults)
+        except Exception:
+            pass
+
+        # Level 3: pyproject.toml + .env
+        merged.update(self._load_pyproject())
+        merged.update(self._load_dotenv())
+
+        # Level 2: 环境变量 (AGENTPORTCORE_*)
+        merged.update(self._load_env_vars())
+
+        # Level 1: CLI overrides (最高优先级)
+        merged.update(self._cli_overrides)
+
+        return merged
+
+    def get_settings(self) -> Settings:
+        """按优先级解析后构造 Settings 实例."""
+        data = self.resolve()
+        return Settings(**data)
+
+    # ── 各层实现 ─────────────────────────────────────────────
+
+    @staticmethod
+    def _get_settings_defaults() -> dict[str, Any]:
+        """通过 Settings.model_fields 提取每个字段的默认值."""
+        result: dict[str, Any] = {}
+        for name, field in Settings.model_fields.items():
+            if field.default is not None and field.default is not ...:
+                result[name] = field.default
+        return result
+
+    def _load_pyproject(self) -> dict[str, Any]:
+        """读取 pyproject.toml [tool.agentportcore] section."""
+        result: dict[str, Any] = {}
+        if self._pyproject_path is None or not self._pyproject_path.exists():
+            return result
+        try:
+            import tomllib
+            with open(self._pyproject_path, "rb") as f:
+                data = tomllib.load(f)
+            section = (data.get("tool") or {}).get("agentportcore") or {}
+            result.update(section)
+        except Exception as exc:
+            logger.debug("SettingsPriorityResolver pyproject.toml load skipped: %s", exc)
+        return result
+
+    def _load_dotenv(self) -> dict[str, Any]:
+        """读取 .env 文件中的 AGENTPORTCORE_* 行."""
+        result: dict[str, Any] = {}
+        if self._dotenv_path is None or not self._dotenv_path.exists():
+            return result
+        try:
+            for raw in open(self._dotenv_path, encoding="utf-8"):
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key = key.strip()
+                if not key.startswith(_ENV_PREFIX):
+                    continue
+                field_name = key[len(_ENV_PREFIX):].lower()
+                result[field_name] = self._coerce_value(val.strip())
+        except Exception as exc:
+            logger.debug("SettingsPriorityResolver .env load skipped: %s", exc)
+        return result
+
+    def _load_env_vars(self) -> dict[str, Any]:
+        """扫描环境变量中的 AGENTPORTCORE_*."""
+        result: dict[str, Any] = {}
+        for env_key, env_val in _os.environ.items():
+            if not env_key.startswith(_ENV_PREFIX):
+                continue
+            field_name = env_key[len(_ENV_PREFIX):].lower()
+            result[field_name] = self._coerce_value(env_val)
+        return result
+
+    @staticmethod
+    def _coerce_value(val: str) -> Any:
+        """字符串 → 自动类型推断 (bool/int/float/str)."""
+        v = val.strip().strip('"').strip("'")
+        if v.lower() in ("true", "yes", "1", "on"):
+            return True
+        if v.lower() in ("false", "no", "0", "off"):
+            return False
+        try:
+            return int(v)
+        except ValueError:
+            pass
+        try:
+            return float(v)
+        except ValueError:
+            pass
+        return v
+
+
+# ── Phase 32: get_settings_v2 (推荐入口, 向后兼容) ─────────
+
+@lru_cache(maxsize=1)
+def get_settings_v2(cli_overrides: frozenset[tuple[str, Any]] | None = None) -> Settings:
+    """Phase 32: 带完整优先级解析的 settings 入口.
+
+    cli_overrides 使用 frozenset 以便被 lru_cache 缓存.
+    """
+    overrides = dict(cli_overrides or [])
+    return SettingsPriorityResolver.from_default(cli_overrides=overrides).get_settings()
+
+
+def resolve_settings(cli_overrides: dict[str, Any] | None = None) -> Settings:
+    """Phase 32: 一次性解析 (不走 lru_cache, 适合 CLI 每次独立读取)."""
+    return SettingsPriorityResolver.from_default(cli_overrides=cli_overrides).get_settings()

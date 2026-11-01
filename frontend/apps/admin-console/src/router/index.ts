@@ -15,6 +15,10 @@ const CausalGraphCanvas = () => import('../views/CausalGraphCanvas.vue')
 const CheckpointReplayPanel = () => import('../views/CheckpointReplayPanel.vue')
 const BatchReplanResult = () => import('../views/BatchReplanResult.vue')
 const TieredBlackboardPanel = () => import('../views/TieredBlackboardPanel.vue')
+const Phase31Console = () => import('../views/Phase31Console.vue')
+const PlanDiffPanel = () => import('../views/PlanDiffPanel.vue')
+const WaveGanttPanel = () => import('../views/WaveGanttPanel.vue')
+const ReflectionInsightsPanel = () => import('../views/ReflectionInsightsPanel.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -35,6 +39,10 @@ const router = createRouter({
     { path: '/admin/checkpoints', name: 'Checkpoints', component: CheckpointReplayPanel, meta: { title: 'admin.checkpoints' } },
     { path: '/admin/batch-replan', name: 'BatchReplan', component: BatchReplanResult, meta: { title: 'admin.batchReplan' } },
     { path: '/admin/blackboard', name: 'Blackboard', component: TieredBlackboardPanel, meta: { title: 'admin.tieredBlackboard' } },
+    { path: '/admin/v3-console', name: 'Phase31Console', component: Phase31Console, meta: { title: 'admin.phase31Console' } },
+    { path: '/admin/plan-diff', name: 'PlanDiff', component: PlanDiffPanel, meta: { title: 'admin.planDiff' } },
+    { path: '/admin/wave-gantt', name: 'WaveGantt', component: WaveGanttPanel, meta: { title: 'admin.waveGantt' } },
+    { path: '/admin/reflection-insights', name: 'ReflectionInsights', component: ReflectionInsightsPanel, meta: { title: 'admin.reflectionInsights' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],
 })

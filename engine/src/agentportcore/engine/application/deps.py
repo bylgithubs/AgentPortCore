@@ -332,9 +332,18 @@ def __getattr__(name: str) -> Any:
 # ──────────────────────────────────────────────────────────────────
 
 def get_dag_plan_builder():
-    from agentportcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
+    """Phase 24: v1 builder 已 deprecated —— 自动升级到 DagPlanBuilderV2.
 
-    return DagPlanBuilder()
+    保留函数签名向后兼容, 内部直接返回 DagPlanBuilderV2().
+    """
+    import warnings as _warnings
+    _warnings.warn(
+        "get_dag_plan_builder() (v1) is DEPRECATED — returning DagPlanBuilderV2 automatically. "
+        "Please migrate to get_dag_plan_builder_v2() explicitly.",
+        DeprecationWarning, stacklevel=2,
+    )
+    from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
+    return DagPlanBuilderV2()
 
 
 def make_build_plan_input(

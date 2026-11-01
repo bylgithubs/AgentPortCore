@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <div class="header">
-          <span>CausalGraph Visualizer (Phase 16)</span>
+          <span>V3 DagCanvas (Phase 31, G6-powered)</span>
           <div class="header-actions">
           <el-input v-model="runId" placeholder="Run ID (optional)" style="width: 200px" :loading="loading" @keyup.enter="loadFromRunId" />
           <el-input v-model="planId" placeholder="Plan ID" style="width: 240px" :loading="loading" @keyup.enter="load" />
@@ -31,49 +31,7 @@
 
         <el-row :gutter="16">
           <el-col :span="14">
-            <div class="graph-canvas">
-              <svg :width="canvasWidth" :height="canvasHeight" class="causal-svg">
-                <defs>
-                  <marker id="arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                    <polygon points="0 0, 10 3.5, 0 7" fill="#909399" />
-                  </marker>
-                  <marker id="arrow-loop" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                    <polygon points="0 0, 10 3.5, 0 7" fill="#e6a23c" />
-                  </marker>
-                  <marker id="arrow-fallback" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                    <polygon points="0 0, 10 3.5, 0 7" fill="#f56c6c" />
-                  </marker>
-                  <marker id="arrow-causes" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                    <polygon points="0 0, 10 3.5, 0 7" fill="#409eff" />
-                  </marker>
-                </defs>
-
-                <g v-for="edge in positionedEdges" :key="edge.key">
-                  <path
-                    :d="edge.path"
-                    :stroke="edgeColor(edge.type)"
-                    stroke-width="2"
-                    fill="none"
-                    :marker-end="edgeMarker(edge.type)"
-                    :stroke-dasharray="edge.type === 'conditional_loop' ? '6 4' : 'none'"
-                  />
-                </g>
-
-                <g v-for="node in positionedNodes" :key="node.id">
-                  <circle
-                    :cx="node.x"
-                    :cy="node.y"
-                    r="30"
-                    :fill="node.fill"
-                    stroke="#fff"
-                    stroke-width="2"
-                    class="graph-node"
-                  />
-                  <text :x="node.x" :y="node.y" text-anchor="middle" dominant-baseline="middle" font-size="11" fill="#fff">
-                    {{ node.label }}
-                  </text>
-                </g>
-              </svg>
+            <div class="graph-canvas" ref="g6Container">
             </div>
           </el-col>
 
@@ -114,15 +72,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Search, Promotion } from '@element-plus/icons-vue'
+import { Graph as G6Graph, register } from '@antv/g6'
 import type { CausalGraphResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
 
 const runId = ref('')
 watch(runId, (v) => {
   if (v.trim()) {
-    // debounced auto-load
     if (loadTimer) clearTimeout(loadTimer)
     loadTimer = setTimeout(() => loadFromRunId(), 500)
   }
@@ -132,9 +90,13 @@ const planId = ref('')
 const loading = ref(false)
 const loaded = ref(false)
 const graph = ref<CausalGraphResponse>({ plan_id: '', nodes: [], edges: [], warnings: [] })
+const phase31Data = ref<any>(null)
 
 const canvasWidth = 700
 const canvasHeight = 500
+
+let g6Instance: G6Graph | null = null
+const g6Container = ref<HTMLElement | null>(null)
 
 interface PositionedNode {
   id: string
@@ -233,20 +195,41 @@ async function loadFromRunId() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
-    const bb: any = (await engineClient.get(`/v1/blackboard/${runId.value}`)).data
-    const pid = bb?.plan_id?.value ?? bb?.data?.plan_id
-    if (pid) {
-      planId.value = pid
-      await load()
-    } else {
-      graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['No plan_id found in TieredBlackboard for this run'] }
-      loaded.value = true
+    let phase31Ok = false
+    try {
+      const p31: any = (await engineClient.get(`/v3/dag/canvas/${runId.value}`)).data
+      if (p31 && (p31.nodes?.length || p31.edges?.length)) {
+        phase31Data.value = p31
+        graph.value = {
+          plan_id: p31.plan_id ?? p31.run_id ?? '',
+          nodes: (p31.nodes || []).map((n: any) => ({ id: n.node_id ?? n.id, node_id: n.node_id ?? n.id, label: n.label ?? n.node_id ?? n.id, ...n })),
+          edges: (p31.edges || []).map((e: any) => ({ from_node: e.source ?? e.from_node, to_node: e.target ?? e.to_node, edge_type: e.type ?? e.edge_type ?? 'depends_on', ...e })),
+          warnings: p31.warnings || [],
+        }
+        if (p31.plan_id) planId.value = p31.plan_id
+        phase31Ok = true
+      }
+    } catch {}
+
+    if (!phase31Ok) {
+      const bb: any = (await engineClient.get(`/v1/blackboard/${runId.value}`)).data
+      const pid = bb?.plan_id?.value ?? bb?.data?.plan_id
+      if (pid) {
+        planId.value = pid
+        await load()
+      } else {
+        graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['No plan_id found in TieredBlackboard for this run'] }
+        loaded.value = true
+      }
     }
   } catch {
-    graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['Failed to look up run → plan_id'] }
+    graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['Failed to load graph data'] }
     loaded.value = true
   } finally {
     loading.value = false
+    loaded.value = true
+    await nextTick()
+    initG6()
   }
 }
 
@@ -260,11 +243,92 @@ async function load() {
     graph.value = { plan_id: planId.value, nodes: [], edges: [], warnings: ['Failed to load CausalGraph'] }
   } finally {
     loading.value = false
+    await nextTick()
+    initG6()
   }
+}
+
+async function initG6() {
+  if (!g6Container.value) return
+  if (g6Instance) {
+    await g6Instance.destroy()
+    g6Instance = null
+  }
+  const STATUS_COLORS: Record<string, string> = {
+    completed: '#67c23a', success: '#67c23a',
+    failed: '#f56c6c', error: '#f56c6c',
+    running: '#409eff', executing: '#409eff',
+    pending: '#909399', queued: '#909399',
+    skipped: '#e6a23c', blocked: '#e6a23c',
+  }
+  const EDGE_STYLES: Record<string, any> = {
+    depends_on: { lineWidth: 2, stroke: '#606266' },
+    data_flow: { lineWidth: 2, stroke: '#409eff', lineDash: [4, 2] },
+    control_flow: { lineWidth: 2, stroke: '#e6a23c' },
+    fallback: { lineWidth: 2, stroke: '#f56c6c', lineDash: [2, 2] },
+  }
+  const nodeFill = (d: any) => STATUS_COLORS[(d.data?.status || '').toLowerCase()] || '#409eff'
+  const getEdgeStyle = (e: any) => EDGE_STYLES[(e.data?.type || '').toLowerCase()] || EDGE_STYLES.depends_on
+
+  const nodes = (graph.value.nodes || []).map((n: any, i: number) => ({
+    id: String(n.id ?? n.node_id ?? i),
+    data: {
+      label: String(n.label ?? n.name ?? n.node_id ?? i).slice(0, 14),
+      status: n.status ?? n.node_status ?? 'pending',
+    },
+  }))
+  const edges = (graph.value.edges || []).map((e: any, i: number) => ({
+    id: `e-${i}`,
+    source: String(e.from_node ?? e.source ?? ''),
+    target: String(e.to_node ?? e.target ?? ''),
+    data: { type: e.edge_type ?? e.type ?? 'depends_on' },
+  })).filter(e => e.source && e.target)
+  if (!nodes.length) return
+  const container = g6Container.value
+  g6Instance = new G6Graph({
+    container,
+    width: container.clientWidth || canvasWidth,
+    height: container.clientHeight || canvasHeight,
+    autoFit: 'view',
+    data: { nodes, edges },
+    layout: { type: 'dagre', rankdir: 'LR', nodesep: 40, ranksep: 60 },
+    node: {
+      style: (d: any) => ({
+        labelText: d.data?.label || d.id,
+        labelPlacement: 'bottom',
+        size: 44,
+        fill: nodeFill(d),
+        stroke: '#fff',
+        lineWidth: 3,
+      }),
+      state: {
+        hover: { lineWidth: 4, stroke: '#f56c6c', cursor: 'pointer' },
+      },
+    },
+    edge: {
+      style: (e: any) => ({
+        endArrow: true,
+        ...getEdgeStyle(e),
+      }),
+    },
+    animation: false,
+  })
+  g6Instance.on('node:click', (evt: any) => {
+    const item = evt.item
+    if (!item) return
+    const model = g6Instance?.getNodeData?.(item.id)
+    console.log('[G6 Node Click]', model)
+    alert(`Node: ${model?.id}\nStatus: ${model?.data?.status}\nLabel: ${model?.data?.label}`)
+  })
+  await g6Instance.render()
 }
 
 onMounted(() => {
   if (runId.value) loadFromRunId();
+});
+
+onBeforeUnmount(async () => {
+  if (g6Instance) { await g6Instance.destroy(); g6Instance = null }
 });
 
 window.addEventListener('agentportcore:run-changed', (e: Event) => {
@@ -287,7 +351,9 @@ window.addEventListener('agentportcore:loop-complete', () => {
   background: #fafafa;
   border-radius: 8px;
   border: 1px solid #ebeef5;
-  overflow: auto;
+  overflow: hidden;
+  min-height: 500px;
+  height: calc(100vh - 280px);
 }
 .causal-svg { display: block; }
 .graph-node { cursor: pointer; transition: fill 0.2s; &:hover { fill: #66b1ff; } }

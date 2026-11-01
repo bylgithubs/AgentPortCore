@@ -20,6 +20,58 @@ def _get_dag_exec_semaphore() -> asyncio.Semaphore:
     return _DAG_EXEC_SEMAPHORE
 
 
+def _phase27_try_record_wave(
+    run_id: str,
+    wave_idx: int,
+    wave: list[str],
+    wave_results: list[Any],
+    node_map: dict,
+    elapsed_ms: int,
+) -> None:
+    try:
+        _ss = get_settings()
+        if not getattr(_ss, "enable_reflection_database", False):
+            return
+
+        completed_count = 0
+        failed_count = 0
+        skipped_count = 0
+        node_results = []
+        for nid, result in zip(wave, wave_results, strict=False):
+            node = node_map.get(nid)
+            if isinstance(result, Exception):
+                failed_count += 1
+                status = "failed"
+            else:
+                completed_count += 1
+                status = "completed"
+            node_results.append({
+                "node_id": nid,
+                "agent_slug": getattr(node, "agent_slug", "unknown") if node else "unknown",
+                "status": status,
+                "latency_ms": 0.0,
+            })
+
+        async def _do_write():
+            try:
+                from agentportcore.engine.domain.dynamic.services.reflection_database import ReflectionDatabase
+                _rd = ReflectionDatabase(enabled=True, run_store_enabled=True, wave_store_enabled=True, vector_backend='pgvector')
+                await _rd.record_wave_execution(
+                    run_id=run_id, wave_index=wave_idx, iteration=0,
+                    node_results=node_results,
+                    completed_count=completed_count, failed_count=failed_count, skipped_count=skipped_count,
+                    latency_ms=float(elapsed_ms),
+                )
+            except Exception:
+                pass
+
+        _loop = asyncio.get_event_loop()
+        if _loop.is_running():
+            _loop.create_task(_do_write())
+    except Exception:
+        pass
+
+
 async def _execute_dag_waves(
     plan: DagPlan,
     run_handler: Any,
@@ -159,6 +211,10 @@ async def _execute_dag_waves(
                             "error": str(result)[:300],
                         },
                     )
+
+        # ★ Phase 27: wave_execution → PostgreSQL 持久化 (fire-and-forget)
+        if _run_id:
+            _phase27_try_record_wave(_run_id, wave_idx, wave, wave_results, node_map, _wave_elapsed_ms)
 
     if plan.verify_node and not await check_cancelled(cancel_checker):
         plan.verify_node.status = "running"

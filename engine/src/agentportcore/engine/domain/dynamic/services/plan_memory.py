@@ -103,7 +103,29 @@ class PlanMemory:
             except Exception:
                 pass
 
-    async def find_similar(
+    async def find_similar(self, run_query: str, *, top_k: int = 5, retry: int = 1, **kwargs) -> list[Any]:
+        """BUG-008: find_similar 追加 pg 健康检查 + retry + 降级 in-memory."""
+        import logging as _logging
+        _logger = _logging.getLogger(__name__)
+        last_exc = None
+        for attempt in range(retry + 1):
+            try:
+                if self._pg is not None and hasattr(self._pg, 'pool'):
+                    pool = self._pg.pool
+                    if pool is not None:
+                        async with pool.acquire() as conn:
+                            await conn.execute('SELECT 1')
+                result = await self._find_similar_impl(run_query, top_k=top_k, **kwargs)
+                return result
+            except Exception as exc:
+                last_exc = exc
+                _logger.debug('find_similar attempt %d failed: %s', attempt + 1, exc)
+                if attempt < retry:
+                    await asyncio.sleep(0.1 * (attempt + 1))
+        _logger.warning('find_similar pgvector exhausted after %d retries, letting _find_similar_impl handle in-memory: %s', retry, last_exc)
+        return await self._find_similar_impl(run_query, top_k=top_k, **kwargs)
+
+    async def _find_similar_impl(
         self,
         query: str,
         *,
@@ -240,10 +262,10 @@ class PlanMemory:
 
     @staticmethod
     def _target_embedding_dim() -> int:
-        """9.4: 从 settings.knowledge_pg_embedding_dim 读取目标维度, 保证与 PG 向量列对齐."""
+        """9.4: 从 settings.memory_pg_embedding_dim 读取目标维度, 保证与 plan_memory_entries.query_embedding 对齐 (全链 vector(1024))."""
         try:
             from agentportcore.engine.config.settings import get_settings
-            dim = get_settings().knowledge_pg_embedding_dim
+            dim = get_settings().memory_pg_embedding_dim
             if dim and dim > 0:
                 return dim
         except Exception:

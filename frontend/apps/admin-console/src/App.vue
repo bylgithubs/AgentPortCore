@@ -65,6 +65,19 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
         <el-menu-item index="/admin/checkpoint-replay">
           <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpointReplayPanel') }}</span>
         </el-menu-item>
+        <!-- Phase 31 V3 Console -->
+        <el-menu-item index="/admin/v3-console">
+          <el-icon><Monitor /></el-icon><span>V3 控制台</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/plan-diff">
+          <el-icon><Document /></el-icon><span>Plan Diff</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/wave-gantt">
+          <el-icon><DataLine /></el-icon><span>Wave Gantt</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/reflection-insights">
+          <el-icon><ChatDotRound /></el-icon><span>反思洞察</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

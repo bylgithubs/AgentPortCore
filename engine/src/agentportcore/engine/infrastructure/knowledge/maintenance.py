@@ -214,7 +214,7 @@ async def compute_freshness_scores(kb_id: str) -> dict[str, Any]:
     async with db_manager.read_session() as db:
         r = await db.execute(
             text(
-                "SELECT id, created_at, updated_at, last_accessed_at "
+                "SELECT id, created_at, updated_at, COALESCE(updated_at, created_at) AS last_accessed_at "
                 "FROM knowledge_chunks "
                 "WHERE kb_id = :kb_id AND is_deleted = FALSE"
             ),

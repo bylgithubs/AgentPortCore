@@ -191,9 +191,13 @@ async def run_batch_replan(req: BatchReplanRequest) -> BatchReplanResponse:
 
 @router.post("/dag-plan/{plan_id}/patch")
 async def apply_dag_plan_patch(plan_id: str, body: dict) -> dict:
-    """Phase 12: 独立 DagPlanPatch 应用端点 —— 对指定 DagPlan 应用增量 Patch."""
-    from agentportcore.engine.domain.entities.dag import DagPlanPatch, DagPlan
+    """Phase 30: 独立 DagPlanPatch 应用端点 —— 通过 DagPlanPatchApplicatorV2 触发完整审计日志."""
+    from agentportcore.engine.config.settings import get_settings
+    from agentportcore.engine.domain.entities.dag import DagPlanPatch
+    from agentportcore.engine.domain.dynamic.services.patch_applicator import DagPlanPatchApplicatorV2
     import time
+
+    run_id = body.get("run_id", f"api-{int(time.time() * 1000):x}")
     patch = DagPlanPatch(
         added_nodes=body.get("added_nodes", []),
         removed_node_ids=body.get("removed_node_ids", []),
@@ -205,16 +209,170 @@ async def apply_dag_plan_patch(plan_id: str, body: dict) -> dict:
         applied=True,
         patch_applied_at=time.time(),
     )
+
+    s = get_settings()
+    applicator = DagPlanPatchApplicatorV2(audit_log=getattr(s, "enable_patch_applicator_v2", True))
+    result = await applicator.apply(
+        dag_plan=None,
+        patch=patch,
+        source="api",
+        run_id=run_id,
+    )
+    audit = getattr(result, "audit_log", None)
     return {
         "plan_id": plan_id,
-        "patch_applied": patch.applied,
-        "patch_reason": patch.patch_reason,
+        "run_id": run_id,
+        "patch_applied": getattr(result, "success", False),
+        "patch_reason": body.get("patch_reason", "api_patch"),
         "added_nodes": len(patch.added_nodes),
         "removed_nodes": len(patch.removed_node_ids),
         "modified_nodes": len(patch.modified_nodes),
         "patch_applied_at": patch.patch_applied_at,
-        "elapsed_ms": 0,
+        "elapsed_ms": getattr(result, "elapsed_ms", 0.0),
+        "audit_id": getattr(audit, "audit_id", None) if audit else None,
+        "after_version": getattr(result, "after_version", 0),
+        "error": getattr(result, "error", "") or "",
     }
+
+
+@router.get("/dag-plan/{plan_id}/audit", response_model=list[dict])
+async def get_dag_plan_audit_log(
+    plan_id: str,
+    run_id: str | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Phase 31: 前端 DagPlanAuditLogPanel 查询审计日志 (支持 run_id 过滤)."""
+    import os
+    db_url = (
+        os.environ.get("AGENTPORTCORE_DATABASE_URL")
+        or os.environ.get("DATABASE_URL", "")
+        or os.environ.get("AGENTPORTCORE_DB_URL", "")
+    ).replace("postgresql+asyncpg://", "postgresql://")
+    if not db_url:
+        return []
+    try:
+        import asyncpg
+        conn = await asyncpg.connect(db_url)
+        try:
+            if run_id:
+                rows = await conn.fetch(
+                    """SELECT audit_id, run_id, before_version, after_version, source,
+                              success, elapsed_ms, patch_reason, error_msg, timestamp
+                       FROM agentportcore.dag_patch_audit
+                       WHERE run_id=$1
+                       ORDER BY timestamp DESC LIMIT $2""",
+                    run_id, min(limit, 500),
+                )
+            else:
+                rows = await conn.fetch(
+                    """SELECT audit_id, run_id, before_version, after_version, source,
+                              success, elapsed_ms, patch_reason, error_msg, timestamp
+                       FROM agentportcore.dag_patch_audit
+                       ORDER BY timestamp DESC LIMIT $1""",
+                    min(limit, 500),
+                )
+            return [
+                {
+                    "audit_id": r["audit_id"],
+                    "run_id": r["run_id"],
+                    "before_version": r["before_version"],
+                    "after_version": r["after_version"],
+                    "source": r["source"],
+                    "success": r["success"],
+                    "elapsed_ms": r["elapsed_ms"],
+                    "patch_reason": r["patch_reason"],
+                    "error_msg": r["error_msg"],
+                    "timestamp": str(r["timestamp"]) if r["timestamp"] else None,
+                }
+                for r in rows
+            ]
+        finally:
+            await conn.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"audit query failed: {exc}")
+
+
+@router.get("/reflection/runs", response_model=list[dict])
+async def list_reflection_runs(
+    limit: int = 30,
+) -> list[dict]:
+    """Phase 31: 前端 ReflectionInsightsPanel 查询 reflection_run_experience."""
+    import os, json
+    db_url = (
+        os.environ.get("AGENTPORTCORE_DATABASE_URL")
+        or os.environ.get("DATABASE_URL", "")
+        or os.environ.get("AGENTPORTCORE_DB_URL", "")
+    ).replace("postgresql+asyncpg://", "postgresql://")
+    if not db_url:
+        return []
+    try:
+        import asyncpg
+        conn = await asyncpg.connect(db_url)
+        try:
+            rows = await conn.fetch(
+                """SELECT run_id, user_query, complexity_level, success,
+                          total_latency_ms, created_at, updated_at
+                   FROM agentportcore.reflection_run_experience
+                   ORDER BY created_at DESC LIMIT $1""",
+                min(limit, 200),
+            )
+            return [
+                {
+                    "run_id": r["run_id"],
+                    "user_query": r["user_query"][:200] if r["user_query"] else "",
+                    "complexity_level": r["complexity_level"],
+                    "success": r["success"],
+                    "total_latency_ms": r["total_latency_ms"],
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            ]
+        finally:
+            await conn.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"reflection runs query failed: {exc}")
+
+
+@router.get("/reflection/runs/{run_id}/waves", response_model=list[dict])
+async def get_reflection_waves(run_id: str) -> list[dict]:
+    """Phase 31: 前端 WaveGanttPanel 查询 wave execution 详情."""
+    import os
+    db_url = (
+        os.environ.get("AGENTPORTCORE_DATABASE_URL")
+        or os.environ.get("DATABASE_URL", "")
+        or os.environ.get("AGENTPORTCORE_DB_URL", "")
+    ).replace("postgresql+asyncpg://", "postgresql://")
+    if not db_url:
+        return []
+    try:
+        import asyncpg
+        conn = await asyncpg.connect(db_url)
+        try:
+            rows = await conn.fetch(
+                """SELECT wave_id, wave_index, iteration, success,
+                          avg_latency_ms, started_at, completed_at
+                   FROM agentportcore.reflection_wave_execution
+                   WHERE run_id=$1
+                   ORDER BY iteration, wave_index""",
+                run_id,
+            )
+            return [
+                {
+                    "wave_id": r["wave_id"],
+                    "wave_index": r["wave_index"],
+                    "iteration": r["iteration"],
+                    "success": r["success"],
+                    "avg_latency_ms": r["avg_latency_ms"],
+                    "started_at": r["started_at"],
+                    "completed_at": r["completed_at"],
+                }
+                for r in rows
+            ]
+        finally:
+            await conn.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"wave query failed: {exc}")
 
 
 @router.post("/dynamic-mode/classify", response_model=DynamicModeDecisionResponse)

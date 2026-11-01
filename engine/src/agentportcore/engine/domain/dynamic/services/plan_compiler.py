@@ -615,3 +615,63 @@ class PlanCompiler:
             optimization_report=optimization,
             compilation_warnings=warnings,
         )
+
+    async def compile_to_pregel(
+        self,
+        dag_plan: Any,
+        *,
+        causal_graph: Any | None = None,
+        execution_strategy: str = "auto",
+        skip_optimization: bool = False,
+    ) -> Any:
+        """Phase 25: DagPlan → LangGraph Pregel StateGraph.
+
+        先调用 compile() 做四校验 + 三优化 (skip_optimization=True 时跳过优化).
+        然后委托 PregelExecutor.compile_to_pregel() 把优化后的 DagPlan 编译为 StateGraph.compile().
+
+        返回 PregelCompiledPlan (Phase 25 新增实体).
+        """
+        from agentportcore.engine.domain.dynamic.services.pregel_executor import PregelExecutor
+
+        t0 = time.time()
+
+        validation = PlanValidationReport()
+        validation.topology_errors = self.topology_validator.validate(dag_plan)
+        validation.capability_errors = self.capability_validator.validate(dag_plan)
+        validation.causal_errors = self.causal_validator.validate(dag_plan)
+        validation.security_errors = self.security_validator.validate(dag_plan)
+
+        if self.strict_mode and not validation.is_valid:
+            raise PlanCompilationError(
+                f"compile_to_pregel 校验失败 ({len(validation.errors)} errors): "
+                + "; ".join(validation.errors[:10])
+            )
+
+        compiled_plan = dag_plan
+
+        if self.optimization_enabled and not skip_optimization:
+            try:
+                compiled_plan, _, _ = self.wave_balancer.balance(dag_plan)
+            except Exception as exc:
+                logger.warning("Phase 25 compile_to_pregel wave_balancer 跳过: %s", exc)
+
+        pregel = PregelExecutor()
+        pregel_plan = await pregel.compile_to_pregel(
+            compiled_plan,
+            causal_graph=causal_graph,
+            execution_strategy=execution_strategy,
+        )
+
+        pregel_plan.pregel_metadata.setdefault("compile_elapsed_ms", 0.0)
+        pregel_plan.pregel_metadata["compile_to_pregel_total_ms"] = (time.time() - t0) * 1000.0
+        pregel_plan.pregel_metadata["validation_pass"] = validation.is_valid
+        pregel_plan.pregel_metadata["validation_errors"] = validation.errors
+
+        logger.info(
+            "Phase 25 compile_to_pregel: mode=%s, node_count=%d, elapsed=%.1fms",
+            pregel_plan.execution_mode,
+            len(getattr(compiled_plan, "nodes", []) or []),
+            (time.time() - t0) * 1000.0,
+        )
+
+        return pregel_plan

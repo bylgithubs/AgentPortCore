@@ -259,13 +259,49 @@ class BatchReplanner:
         settings = _get_settings()
         if not patches:
             return None
-        merged = patches[0]
-        for p in patches[1:]:
-            try:
-                merged = merged.merge_with(p, strategy=settings.batch_replanner_conflict_resolution)
-            except Exception as exc:
-                logger.warning("BatchReplanner merge skipped: %s", exc)
-        return merged
+
+        merged_node_patches: dict[str, dict[str, Any]] = {}
+        all_conflicts: list[dict[str, Any]] = []
+
+        for patch in patches:
+            node_patches = getattr(patch, "node_patches", None) or {}
+            for node_id, node_patch in node_patches.items():
+                if node_id in merged_node_patches:
+                    existing = merged_node_patches[node_id]
+                    for field, value in node_patch.items():
+                        if field in existing and existing[field] != value:
+                            all_conflicts.append({
+                                "node_id": node_id,
+                                "field": field,
+                                "value_a": str(existing[field])[:80],
+                                "value_b": str(value)[:80],
+                            })
+                            existing[field] = value
+                        else:
+                            existing[field] = value
+                else:
+                    merged_node_patches[node_id] = dict(node_patch)
+
+        if all_conflicts:
+            logger.warning("BatchReplanner._merge_patches detected %d field-level conflicts (last-wins applied): %s",
+                           len(all_conflicts), all_conflicts[:3])
+
+        try:
+            from agentportcore.engine.domain.entities.dag_patch import DagPlanPatch
+            return DagPlanPatch(
+                patch_id=f"merged-{abs(hash(tuple(patch.patch_id for patch in patches)))}",
+                target_version=patches[0].target_version,
+                node_patches=merged_node_patches,
+                conflicts=all_conflicts,
+            )
+        except Exception:
+            merged = patches[0]
+            for p in patches[1:]:
+                try:
+                    merged = merged.merge_with(p, strategy=settings.batch_replanner_conflict_resolution)
+                except Exception as exc:
+                    logger.warning("BatchReplanner merge fallback skipped: %s", exc)
+            return merged
 
     def _detect_conflicts(self, patch: Any, dag_plan: Any) -> list[str]:
         """Phase 12: 检测 Patch 与现有 DAG 的冲突.

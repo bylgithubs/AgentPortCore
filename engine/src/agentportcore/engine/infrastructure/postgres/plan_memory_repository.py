@@ -1,4 +1,4 @@
-from __future__ import annotations
+ from __future__ import annotations
 
 import json
 import logging
@@ -68,7 +68,7 @@ class PlanMemoryRepository:
         require_success: bool = True,
     ) -> list[dict[str, Any]]:
         async with self._db.read_session() as sess:
-            vector_str = f"[{','.join(str(x) for x in query_embedding[:384])}]"
+            vector_str = f"[{','.join(str(x) for x in query_embedding)}]"
             sql = text(
                 """
                 SELECT id, user_query, dag_plan_json, complexity_level, plan_type,

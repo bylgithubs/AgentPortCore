@@ -28,12 +28,20 @@ export default defineConfig(function (_a) {
                 output: {
                     manualChunks: function (id) {
                         if (id.includes('node_modules')) {
+                            if (id.includes('@antv/g6') || id.includes('@antv/layout'))
+                                return 'antv-g6';
+                            if (id.includes('/d3-') || id.includes('d3-context-menu'))
+                                return 'd3';
+                            if (id.includes('echarts') || id.includes('zrender'))
+                                return 'echarts';
                             if (id.includes('element-plus') || id.includes('@element-plus'))
                                 return 'element-plus';
-                            if (id.includes('vue-') || id.includes('/pinia'))
+                            if (id.includes('vue-') || id.includes('/pinia') || id.includes('/vue-router'))
                                 return 'vue-vendor';
                             if (id.includes('@agentportcore'))
                                 return 'shared-lib';
+                            if (id.includes('dayjs') || id.includes('lodash') || id.includes('axios'))
+                                return 'utils';
                             return 'vendor';
                         }
                     },

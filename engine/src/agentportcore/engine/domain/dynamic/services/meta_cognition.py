@@ -47,6 +47,8 @@ class MetaCognitionService:
     def __init__(self, logger: logging.Logger | None = None) -> None:
         self._logger = logger or logging.getLogger(__name__)
         self._decision_log: list[MetaCognitionDecision] = []
+        self._consecutive_failures: int = 0
+        self._current_wave: int = -1
 
     async def evaluate_after_wave(
         self,

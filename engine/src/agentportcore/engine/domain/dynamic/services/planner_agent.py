@@ -158,7 +158,107 @@ class PlannerAgent:
         self._batch_replanner = _try_batch_replanner()
         self._graph = self._build_graph() if _HAS_LANGGRAPH else None
         self._supervisor_graph = self._build_supervisor_graph() if _HAS_LANGGRAPH else None
+        # ── Phase 25-30 延迟初始化实例属性 ──
+        self._phase25_pregel_executor = self._try_phase25_pregel_executor()
+        self._phase26_a2a_dispatcher = self._try_phase26_a2a_dispatcher()
+        self._phase27_reflection_db = self._try_phase27_reflection_db()
+        self._phase28_span_builder = self._try_phase28_span_builder()
+        self._phase29_cognitive = self._try_phase29_cognitive()
+        self._phase30_patch_applicator = self._try_phase30_patch_applicator()
 
+    # ── Phase 25: PregelExecutor 延迟初始化 ──
+    @staticmethod
+    def _try_phase25_pregel_executor() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_pregel_execution", False):
+                return None
+            from agentportcore.engine.domain.dynamic.services.pregel_executor import PregelExecutor
+            pe = PregelExecutor()
+            logger.info("Phase 25 PregelExecutor initialized (compile_to_pregel=True)")
+            return pe
+        except Exception as exc:
+            logger.debug("Phase 25 PregelExecutor init skipped: %s", exc)
+            return None
+
+    # ── Phase 26: A2A FederationPlanDispatcherV2 延迟初始化 ──
+    @staticmethod
+    def _try_phase26_a2a_dispatcher() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_a2a_aligned_dispatcher", False):
+                return None
+            logger.info("Phase 26 A2A FederationPlanDispatcherV2 placeholder")
+            return None
+        except Exception as exc:
+            logger.debug("Phase 26 A2A dispatcher init skipped: %s", exc)
+            return None
+
+    # ── Phase 27: ReflectionDatabase 延迟初始化 ──
+    @staticmethod
+    def _try_phase27_reflection_db() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_reflection_database", False):
+                return None
+            from agentportcore.engine.domain.dynamic.services.reflection_database import ReflectionDatabase
+            rd = ReflectionDatabase(enabled=True, run_store_enabled=True, wave_store_enabled=True, vector_backend="pgvector")
+            logger.info("Phase 27 ReflectionDatabase initialized (enabled=True, run_store=True, wave_store=True, pg_backend=%s)", rd._pg_backend_available)
+            return rd
+        except Exception as exc:
+            logger.debug("Phase 27 ReflectionDatabase init skipped: %s", exc)
+            return None
+
+    # ── Phase 28: OTel SixLayerSpanBuilder 延迟初始化 ──
+    @staticmethod
+    def _try_phase28_span_builder() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_otel_full_chain_trace", False):
+                return None
+            from agentportcore.engine.infrastructure.observability.otel_tracer import Phase28SixLayerSpanBuilder
+            sb = Phase28SixLayerSpanBuilder()
+            logger.info("Phase 28 OTel SixLayerSpanBuilder initialized")
+            return sb
+        except Exception as exc:
+            logger.debug("Phase 28 OTel span builder init skipped: %s", exc)
+            return None
+
+    # ── Phase 29: CognitiveReflectionLoop 延迟初始化 ──
+    @staticmethod
+    def _try_phase29_cognitive() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_cognitive_reflection", False):
+                return None
+            from agentportcore.engine.domain.dynamic.services.cognitive_reflection import CognitiveReflectionLoop
+            cr = CognitiveReflectionLoop()
+            logger.info("Phase 29 CognitiveReflectionLoop initialized")
+            return cr
+        except Exception as exc:
+            logger.debug("Phase 29 CognitiveReflection init skipped: %s", exc)
+            return None
+
+    # ── Phase 30: DagPlanPatchApplicatorV2 延迟初始化 ──
+    @staticmethod
+    def _try_phase30_patch_applicator() -> Any | None:
+        try:
+            from agentportcore.engine.config.settings import get_settings as _gs
+            s = _gs()
+            if not getattr(s, "enable_patch_applicator_v2", False):
+                return None
+            from agentportcore.engine.domain.dynamic.services.patch_applicator import DagPlanPatchApplicatorV2
+            pa = DagPlanPatchApplicatorV2()
+            logger.info("Phase 30 DagPlanPatchApplicatorV2 initialized")
+            return pa
+        except Exception as exc:
+            logger.debug("Phase 30 PatchApplicatorV2 init skipped: %s", exc)
+            return None
     def _build_graph(self) -> Any:
         """Phase 6 线性三节点 (保持不变)."""
         try:
@@ -231,6 +331,12 @@ class PlannerAgent:
             max_iterations=getattr(settings, "supervisor_max_iterations", 8) if settings else 8,
         )
 
+        # ── Phase 27/28: 初始化 ReflectionDatabase + OTel Span ──
+        _run_id = ctx.get("run_id", "") if ctx else ""
+        if _run_id:
+            await self._phase27_record_run_start(state, _run_id)
+            await self._phase28_start_run_span(state, _run_id)
+
         if self._supervisor_graph is not None:
             try:
                 result = await self._supervisor_graph.ainvoke(state)
@@ -260,6 +366,157 @@ class PlannerAgent:
         return result
 
 
+    # ── Phase 25: 尝试用 PregelExecutor 执行 DagPlan ──
+    async def _phase25_try_pregel_execute(
+        self,
+        state: Any,
+        plan: Any,
+    ) -> dict[str, Any] | None:
+        if self._phase25_pregel_executor is None or plan is None:
+            return None
+        try:
+            nodes = getattr(plan, "nodes", None) or []
+            if not nodes:
+                return None
+            compiled = await self._phase25_pregel_executor.compile_to_pregel(plan)
+            if compiled is None or getattr(compiled, "execution_mode", "native") != "pregel":
+                return None
+            result = await self._phase25_pregel_executor.execute_compiled(
+                compiled,
+                initial_state={"wave_index": 0},
+                enable_streaming=True,
+            )
+            if getattr(result, "success", False) or getattr(result, "execution_mode", "") == "pregel":
+                node_results = getattr(result, "node_results", []) or []
+                failed = [r for r in node_results if isinstance(r, dict) and r.get("status") in ("failed", "error")]
+                logger.info("Phase 25 PregelExecutor executed %d nodes, %d failed", len(node_results), len(failed))
+                return {
+                    "wave_results": node_results,
+                    "wave_failures": failed,
+                    "next_wave_index": len(getattr(plan, "waves", []) or []),
+                    "execution_mode": "pregel",
+                    "elapsed_ms": getattr(result, "elapsed_ms", 0),
+                }
+            return None
+        except Exception as exc:
+            logger.debug("Phase 25 PregelExecutor execute skipped (fallback to DagExecutorV2): %s", exc)
+            return None
+
+    # ── Phase 27: ReflectionDatabase 集成方法 ──
+    async def _phase27_record_run_start(self, state: Any, run_id: str) -> None:
+        if self._phase27_reflection_db is None or not run_id:
+            return
+        try:
+            await self._phase27_reflection_db.record_run_start(
+                run_id=run_id,
+                user_query=getattr(state, "query", ""),
+                complexity_level=getattr(state, "complexity_level", "L2"),
+                initial_plan=getattr(state, "baseline_plan", None),
+            )
+            logger.info("Phase 27 ReflectionDatabase record_run_start: run=%s, pg_backend=%s", run_id, self._phase27_reflection_db._pg_backend_available)
+        except Exception as exc:
+            logger.debug("Phase 27 ReflectionDatabase record_run_start skipped: %s", exc)
+
+    async def _phase27_record_run_end(self, run_id: str, result: Any = None) -> None:
+        if self._phase27_reflection_db is None or not run_id:
+            return
+        try:
+            success = True
+            final_plan = None
+            total_latency_ms = 0.0
+            if result is not None:
+                if isinstance(result, dict):
+                    success = result.get("success", True) and result.get("supervisor_decision", "") != "ABORT"
+                    final_plan = result.get("final_plan", None)
+                    total_latency_ms = result.get("elapsed_ms", 0.0)
+                else:
+                    success = getattr(result, "supervisor_decision", "") != "ABORT"
+                    final_plan = getattr(result, "final_plan", None)
+            await self._phase27_reflection_db.record_run_end(
+                run_id=run_id, success=success, final_plan=final_plan, total_latency_ms=total_latency_ms,
+            )
+            logger.info("Phase 27 ReflectionDatabase record_run_end: run=%s, success=%s, pg_backend=%s", run_id, success, self._phase27_reflection_db._pg_backend_available)
+        except Exception as exc:
+            logger.debug("Phase 27 ReflectionDatabase record_run_end skipped: %s", exc)
+
+    async def _phase27_record_wave_execution(self, run_id: str, wave_idx: int, iteration: int = 0, node_results: list = None, latency_ms: float = 0.0) -> None:
+        if self._phase27_reflection_db is None or not run_id:
+            return
+        try:
+            results = node_results or []
+            completed = sum(1 for r in results if isinstance(r, dict) and r.get("status") == "completed")
+            failed = sum(1 for r in results if isinstance(r, dict) and r.get("status") in ("failed", "error"))
+            skipped = sum(1 for r in results if isinstance(r, dict) and r.get("status") == "skipped")
+            await self._phase27_reflection_db.record_wave_execution(
+                run_id=run_id, wave_index=wave_idx, iteration=iteration,
+                node_results=results, completed_count=completed, failed_count=failed, skipped_count=skipped,
+                latency_ms=latency_ms,
+            )
+            logger.debug("Phase 27 ReflectionDatabase wave_execution: run=%s, wave=%d, completed=%d, failed=%d", run_id, wave_idx, completed, failed)
+        except Exception as exc:
+            logger.debug("Phase 27 ReflectionDatabase wave_execution skipped: %s", exc)
+
+    # ── Phase 28: OTel 全链路 Span 方法 ──
+    async def _phase28_start_run_span(self, state: Any, run_id: str) -> Any:
+        if self._phase28_span_builder is None:
+            return None
+        try:
+            return await self._phase28_span_builder.start_run_span(run_id=run_id, query=getattr(state, "query", ""))
+        except Exception:
+            return None
+
+    async def _phase28_end_run_span(self, span: Any, run_id: str, run_ctx: Any) -> None:
+        if self._phase28_span_builder is None or span is None:
+            return
+        try:
+            await self._phase28_span_builder.end_run_span(span=span, run_id=run_id, result=run_ctx)
+        except Exception:
+            pass
+
+    # ── Phase 29: CognitiveReflection 触发 ──
+    async def _phase29_trigger_cognitive_reflection(
+        self, run_id: str, current_plan: Any, execution_results: list = None, wave_idx: int = 0
+    ) -> Any | None:
+        if self._phase29_cognitive is None or current_plan is None:
+            return None
+        try:
+            cr = self._phase29_cognitive
+            if hasattr(cr, "trigger_reflection"):
+                reflection_result = await cr.trigger_reflection(
+                    run_id=run_id, plan=current_plan, results=execution_results or [], wave_idx=wave_idx
+                )
+            else:
+                reflection_result = await cr.reflect(
+                    run_id=run_id, plan=current_plan, results=execution_results or [], wave_idx=wave_idx
+                )
+            if reflection_result is not None:
+                suggested_patch = getattr(reflection_result, "suggested_plan_patch", None)
+                if suggested_patch is not None:
+                    logger.info("Phase 29 CognitiveReflection produced suggested_plan_patch for run=%s", run_id)
+                return reflection_result
+        except Exception as exc:
+            logger.debug("Phase 29 CognitiveReflection trigger skipped: %s", exc)
+        return None
+
+    # ── Phase 30: DagPlanPatchApplicatorV2 应用 Patch ──
+    async def _phase30_apply_plan_patch(
+        self, run_id: str, current_plan: Any, patch: Any, *, source: str = "cognitive_reflection"
+    ) -> Any | None:
+        if self._phase30_patch_applicator is None or current_plan is None or patch is None:
+            return None
+        try:
+            result = await self._phase30_patch_applicator.apply(
+            dag_plan=current_plan, patch=patch, run_id=run_id, source=source
+        )
+            if getattr(result, "success", False):
+                logger.info("Phase 30 DagPlanPatchApplicatorV2 applied patch for run=%s", run_id)
+                return getattr(result, "new_plan", current_plan)
+            else:
+                logger.debug("Phase 30 DagPlanPatchApplicatorV2 apply failed: %s", getattr(result, "error", "unknown"))
+                return current_plan
+        except Exception as exc:
+            logger.debug("Phase 30 PatchApplicatorV2 apply skipped: %s", exc)
+            return current_plan
     async def run_supervisor_loop_cancellable(
         self,
         query: str,
@@ -594,6 +851,22 @@ class PlannerAgent:
                     blackboard=bb,
                     ctx=state.ctx,
                 )
+                run_id = getattr(state, "run_id", None)
+                if run_id and self._phase27_reflection_db is not None:
+                    try:
+                        node_results_serializable = []
+                        for n in result.node_results:
+                            node_results_serializable.append({
+                                "node_id": getattr(n, "node_id", str(n)),
+                                "status": getattr(n, "status", "unknown"),
+                                "latency_ms": getattr(n, "latency_ms", 0.0),
+                            })
+                        await self._phase27_record_wave_execution(
+                            run_id=str(run_id), wave_idx=state.current_wave_index,
+                            iteration=state.iteration, node_results=node_results_serializable,
+                        )
+                    except Exception as exc:
+                        logger.debug("Phase 27 wave_execution record skipped: %s", exc)
                 return {
                     "wave_results": result.node_results,
                     "wave_failures": [f for f in result.node_results if getattr(f, "status", "") == "failed"],
@@ -610,6 +883,22 @@ class PlannerAgent:
                     await executor.execute_wave(wave_nodes or [], session=state.session, context=state.ctx)
                 # 更新节点状态
                 failures = [n for n in wave_nodes if getattr(n, "status", "") == "failed"]
+                run_id = getattr(state, "run_id", None)
+                if run_id and self._phase27_reflection_db is not None:
+                    try:
+                        node_results_serializable = []
+                        for n in wave_nodes:
+                            node_results_serializable.append({
+                                "node_id": getattr(n, "node_id", str(n)),
+                                "status": getattr(n, "status", "unknown"),
+                                "latency_ms": getattr(n, "latency_ms", 0.0),
+                            })
+                        await self._phase27_record_wave_execution(
+                            run_id=str(run_id), wave_idx=state.current_wave_index,
+                            iteration=state.iteration, node_results=node_results_serializable,
+                        )
+                    except Exception as exc:
+                        logger.debug("Phase 27 wave_execution record (fallback) skipped: %s", exc)
                 return {
                     "wave_results": wave_nodes,
                     "wave_failures": failures,
@@ -846,6 +1135,12 @@ class PlannerAgent:
             state.iteration, state.replan_count, state.supervisor_decision,
             state.execution_elapsed_ms,
         )
+        blackboard = getattr(state, "blackboard", None)
+        if blackboard is not None and hasattr(blackboard, "shared"):
+            try:
+                blackboard.shared.pop("__session__", None)
+            except Exception:
+                pass
         return {"final_plan": plan}
 
     def _supervisor_gate(self, state: PlannerAgentSupervisorState) -> str:

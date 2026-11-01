@@ -8,11 +8,9 @@ from typing import Any
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 
-_warnings.warn(
+_DEPREC_MSG = (
     "dag_plan_builder.py (v1) is DEPRECATED — use dag_plan_builder_v2.py instead. "
-    "Phase 19 PlanCompiler wraps the v2 builder for production-grade plan validation.",
-    DeprecationWarning,
-    stacklevel=2,
+    "Phase 19 PlanCompiler wraps the v2 builder for production-grade plan validation."
 )
 
 
@@ -35,6 +33,7 @@ class DagPlanBuilder:
     """
 
     def build(self, input_data: Any) -> DagPlan:
+        _warnings.warn(_DEPREC_MSG, DeprecationWarning, stacklevel=2)
         if isinstance(input_data, str):
             input_data = BuildPlanInput(query=input_data, primary_agent="default")
         elif isinstance(input_data, dict):

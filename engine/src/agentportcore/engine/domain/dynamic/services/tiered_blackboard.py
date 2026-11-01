@@ -163,6 +163,12 @@ class TieredBlackboard:
             for k in old_keys:
                 self._tier1.delete(k)
 
+        # BUG-006: wave_private 写入 shared 确保 Replanner 能读到中间结果
+        try:
+            self._tier3_global.update(self._tier2._data)
+        except Exception:
+            pass
+
         self._current_wave = w + 1
         return moved
 

@@ -11,6 +11,10 @@ export { default as MetaCognitionPanel } from './components/MetaCognitionPanel.v
 export { default as RemoteEngineTag } from './components/RemoteEngineTag.vue'
 export { default as ConditionLabel } from './components/ConditionLabel.vue'
 export { default as SupervisorStream } from './components/SupervisorStream.vue'
+export { default as PlanCompilerPanel } from './components/PlanCompilerPanel.vue'
+export { default as SelfReflectionBanner } from './components/SelfReflectionBanner.vue'
+export { default as CapabilityMatchBadge } from './components/CapabilityMatchBadge.vue'
+export { default as PlanTreeView } from './components/PlanTreeView.vue'
 
 export { installErrorHandler } from './errorHandler'
 export {

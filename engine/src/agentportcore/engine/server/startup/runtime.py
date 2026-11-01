@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# ★ Phase 32: SettingsCombo 校验 (延迟到 init_runtime 内执行)
+
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -40,6 +42,32 @@ async def _recover_running_dags() -> None:
 _JANITOR_TASKS: list = []
 
 async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
+    # ★ Phase 32: Settings 组合合法性校验
+    try:
+        from agentportcore.engine.config.settings_priority import validate_settings_combo
+        combo = {
+            "enable_pregel_execution": getattr(settings, "enable_pregel_execution", False),
+            "enable_a2a_standard": getattr(settings, "enable_a2a_standard", False),
+            "enable_reflection_database": getattr(settings, "enable_reflection_database", False),
+            "enable_otel_full_chain": getattr(settings, "enable_otel_full_chain", False),
+            "enable_cognitive_reflection": getattr(settings, "enable_cognitive_reflection", False),
+            "enable_patch_unification": getattr(settings, "enable_patch_unification", False),
+            "enable_v3_console": getattr(settings, "enable_v3_console", False),
+            "enable_supervisor_loop": getattr(settings, "enable_supervisor_loop", False),
+            "enable_batch_replanner": getattr(settings, "enable_batch_replanner", False),
+            "enable_causal_graph": getattr(settings, "enable_causal_graph", False),
+            "enable_federation_plan_dispatch": getattr(settings, "enable_federation_plan_dispatch", False),
+        }
+        warnings = validate_settings_combo(**combo)
+        if warnings:
+            for w in warnings:
+                logger.warning("[Phase 32 SettingsCombo] %s", w)
+        enabled_count = sum(1 for v in combo.values() if v)
+        if enabled_count > 0:
+            logger.info("[Phase 32 SettingsCombo] 组合校验通过 (开启 %d 个开关)", enabled_count)
+    except Exception as exc:
+        logger.debug("Phase 32 SettingsCombo check skipped: %s", exc)
+
     if settings.checkpoint_enabled:
         try:
             from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend

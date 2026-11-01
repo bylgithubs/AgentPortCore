@@ -154,3 +154,14 @@ def get_federation_circuit() -> PerEngineCircuitBreaker:
     if _global_federation_circuit is None:
         _global_federation_circuit = PerEngineCircuitBreaker()
     return _global_federation_circuit
+    def record_success(self) -> None:
+        """BUG-007: fallback 成功也更新 last_success_time, 让熔断器状态正确流转."""
+        self._last_success_time = time.monotonic()
+        if self._state == CircuitState.HALF_OPEN:
+            self._state = CircuitState.CLOSED
+            self._failure_count = 0
+        self._failure_count = max(0, self._failure_count - 1)
+
+    def record_failure(self) -> None:
+        self._last_failure_time = time.monotonic()
+        self._failure_count += 1
