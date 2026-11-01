@@ -34,3 +34,14 @@ async def init_protocol_stack(settings: Settings) -> None:
 
     if settings.agui_enabled:
         logger.info("AG-UI protocol layer enabled (standardizing event streams)")
+
+    if settings.mcp_enabled or settings.a2a_enabled:
+        from agentportcore.engine.protocol.protocol_aligner import get_protocol_aligner
+
+        aligner = get_protocol_aligner()
+        report = aligner.enrich_all()
+        if report.a2a_enriched_count or report.mcp_enriched_count:
+            logger.info(
+                "ProtocolAligner enrich: a2a=%d mcp=%d errors=%d",
+                report.a2a_enriched_count, report.mcp_enriched_count, len(report.errors),
+            )

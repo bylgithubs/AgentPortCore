@@ -356,7 +356,11 @@ class Replanner:
         new_slug: str | None = None
         fallback_candidates = self._get_fallback_candidates(dag_session, failed_node_id, available_candidates=available)
 
-        if self._semantic_port is not None and self._available_agents_provider is not None:
+        # Phase 21 A: CapabilityAwareReplanner 结构化能力精确匹配 —— 优先于 semantic_port
+        if new_slug is None:
+            new_slug = self._try_capability_aware_match(node, available)
+
+        if self._semantic_port is not None and self._available_agents_provider is not None and new_slug is None:
             try:
                 agents = self._available_agents_provider()
                 subtask = {"role": node.agent_slug, "description": _best_desc(node)}
@@ -450,6 +454,41 @@ class Replanner:
                 pass
         generic_pool = ["researcher_agent", "analyst_agent", "writer_agent", "coder_agent", "reviewer_agent"]
         return [s for s in generic_pool if s not in existing_slugs]
+
+    def _try_capability_aware_match(self, node: Any, available_candidates: list[str] | None) -> str | None:
+        """Phase 21 A: CapabilityAwareReplanner 结构化能力精确匹配 —— 优先 semantic_port."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            settings = get_settings()
+            if settings is None or not getattr(settings, "enable_capability_aware_replanner", False):
+                return None
+        except Exception:
+            return None
+
+        required_cap = getattr(node, "required_capability", None) or getattr(node, "task_type", "") or getattr(node, "description", "")
+        if not required_cap:
+            return None
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.capability_aware_replanner import (
+                CapabilityAwareReplanner,
+            )
+            replanner = CapabilityAwareReplanner()
+            results = replanner.find_candidates(
+                required_cap,
+                exclude_slugs={node.agent_slug} if node.agent_slug else None,
+            )
+            if results:
+                slug = results[0].candidate_slug
+                match_type = results[0].match_type
+                self._logger.info(
+                    "Replanner S2: CapabilityAwareReplanner matched slug=%s (type=%s, score=%.3f)",
+                    slug, match_type, results[0].combined_score,
+                )
+                return slug
+        except Exception as exc:
+            self._logger.debug("CapabilityAwareReplanner match skipped: %s", exc)
+        return None
 
     # ── S3: Skip Node + Verify ──────────────────────────────────────
 

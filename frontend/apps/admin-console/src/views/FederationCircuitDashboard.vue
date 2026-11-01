@@ -76,6 +76,45 @@
         <div class="detail-item full"><span class="label">Opened At</span><span class="value">{{ formatTs(detailRow.opened_at) }}</span></div>
       </div>
 
+      <el-divider>Phase 18-24 高级能力 <span v-if="phase24FeaturesLoading" style="font-size:12px;color:#909399;">(loading...)</span></el-divider>
+      <div v-if="phase24Features" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <el-tag :type="phase24Features.phase18_self_reflection?.enabled ? 'success' : 'info'" size="small" effect="plain">
+          P18 SelfReflection
+        </el-tag>
+        <el-tag :type="phase24Features.phase19_plan_compiler?.enabled ? 'success' : 'info'" size="small" effect="plain">
+          P19 PlanCompiler
+        </el-tag>
+        <el-tag :type="phase24Features.phase20_manifest_v2?.enabled ? 'success' : 'info'" size="small" effect="plain">
+          P20 ManifestV2
+        </el-tag>
+        <el-tag :type="phase24Features.phase21_capability_aware?.enabled ? 'success' : 'info'" size="small" effect="plain">
+          P21 CapAware
+        </el-tag>
+        <el-tag :type="phase24Features.phase22_plan_tree?.enabled ? 'success' : 'info'" size="small" effect="plain">
+          P22 PlanTree
+        </el-tag>
+        <el-tag :type="phase24Features.phase23_production_hardening?.dag_chaos ? 'success' : 'info'" size="small" effect="plain">
+          P23 DagChaos
+        </el-tag>
+        <el-tag :type="phase24Features.phase23_production_hardening?.cost_budget_allocator ? 'success' : 'info'" size="small" effect="plain">
+          P23 CostBudget
+        </el-tag>
+      </div>
+
+      <SelfReflectionBanner :report="phase24Features?.phase18_self_reflection || null" />
+
+      <div style="margin-top: 12px;">
+        <PlanCompilerPanel :compiled="phase24Features?.phase19_plan_compiler || null" />
+      </div>
+
+      <div style="margin-top: 12px;">
+        <PlanTreeView :tree="phase24Features?.phase22_plan_tree || null" />
+      </div>
+
+      <div v-if="detailRow" style="margin-top: 8px; font-size: 12px; color: #909399;">
+        CapMatch: <CapabilityMatchBadge :result="phase24Features?.phase21_capability_aware || null" />
+      </div>
+
       <el-divider>DeltaStore 熔断事件历史（最近 50 条）</el-divider>
       <el-table :data="cbTimeline" size="small" v-loading="cbTimelineLoading" max-height="300">
         <el-table-column prop="iteration" label="Iteration" width="100" />
@@ -105,6 +144,10 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { FederationCircuitStateResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
+import PlanCompilerPanel from "@agentportcore/engine-ui-kit/PlanCompilerPanel.vue"
+import SelfReflectionBanner from "@agentportcore/engine-ui-kit/SelfReflectionBanner.vue"
+import CapabilityMatchBadge from "@agentportcore/engine-ui-kit/CapabilityMatchBadge.vue"
+import PlanTreeView from "@agentportcore/engine-ui-kit/PlanTreeView.vue"
 
 const circuits = ref<FederationCircuitStateResponse[]>([])
 const loading = ref(false)
@@ -147,7 +190,8 @@ function formatTs(ts: number | null | undefined | Record<string, unknown>): stri
 let refreshTimer: any = null
 onMounted(() => {
   load()
-  refreshTimer = setInterval(load, 30000)
+  loadPhase24Features()
+  refreshTimer = setInterval(() => { load(); loadPhase24Features(); }, 30000)
 })
 onBeforeUnmount(() => {
   if (refreshTimer) clearInterval(refreshTimer)
@@ -201,6 +245,21 @@ async function openDetail(row: FederationCircuitStateResponse) {
 function showCbJson(row: any) {
   cbJsonText.value = JSON.stringify(row.raw || row, null, 2)
   cbJsonVisible.value = true
+}
+
+const phase24Features = ref<any>(null)
+const phase24FeaturesLoading = ref(false)
+
+async function loadPhase24Features() {
+  phase24FeaturesLoading.value = true
+  try {
+    const res = await engineClient.get<any>('/v1/protocol/phase24/features')
+    phase24Features.value = res.data || res
+  } catch {
+    phase24Features.value = null
+  } finally {
+    phase24FeaturesLoading.value = false
+  }
 }
 
 // React to loop completion

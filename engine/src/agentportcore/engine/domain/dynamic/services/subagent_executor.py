@@ -200,6 +200,29 @@ class SubagentExecutor:
                 latency_ms=(time.monotonic() - start) * 1000,
             )
 
+        # Phase 21 B: DirectHandoffRouter —— Agent→Agent 直接路由绕过 Planner
+        handoff_hint = self._try_direct_handoff(node, parent_run, manifest, effective_depth)
+        if handoff_hint is not None:
+            child_thread_id = (blackboard_snapshot or {}).get("handoff_thread_id") or self.compute_child_thread_id(
+                parent_thread_id=parent_thread_id,
+                node_id=node.node_id + "_handoff",
+            )
+            child_run_id = f"sub_{child_thread_id[:12]}_handoff"
+            result = SubagentExecutionResult(
+                child_run_id=child_run_id,
+                child_thread_id=child_thread_id,
+                output={
+                    "handoff_hint": handoff_hint,
+                    "blackboard_snapshot": blackboard_snapshot or {},
+                },
+                latency_ms=(time.monotonic() - start) * 1000,
+                succeeded=True,
+                status_code=200,
+                request_id=request_id,
+            )
+            self._idempotent_cache[request_id] = result
+            return result
+
         if self.is_nested_subagent(parent_run):
             return SubagentExecutionResult(
                 child_run_id="",
@@ -284,6 +307,15 @@ class SubagentExecutor:
             )
 
             self._idempotent_cache[request_id] = result
+
+            # Phase 22: PlanTree 构建尝试 —— 当 parent_run 携带 sub_plan 时
+            plan_tree_hint = self._try_build_plan_tree(node, parent_run, blackboard_snapshot)
+            if plan_tree_hint is not None:
+                try:
+                    result.output.setdefault("plan_tree", plan_tree_hint)
+                except Exception:
+                    pass
+
             return result
 
         finally:
@@ -292,3 +324,87 @@ class SubagentExecutor:
                 dag_thread_id=resolved_dag,
                 node_id=node.node_id,
             )
+
+    # ── Phase 21 B: DirectHandoffRouter integration ────────────
+
+    def _try_direct_handoff(self, node: Any, parent_run: Any, manifest: Any, depth: int) -> dict | None:
+        """Phase 21 B: DirectHandoffRouter 尝试 Agent→Agent 直接路由 —— 返回 handoff_hint 或 None."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            settings = get_settings()
+            if settings is None or not getattr(settings, "enable_direct_handoff", False):
+                return None
+        except Exception:
+            return None
+
+        agent_slug = getattr(node, "agent_slug", None) or getattr(parent_run, "agent_slug", None)
+        required_cap = (
+            getattr(node, "required_capability", None)
+            or getattr(node, "task_type", "")
+            or getattr(node, "description", "")
+        )
+
+        if not required_cap or depth > 2:
+            return None
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.capability_aware_replanner import (
+                DirectHandoffRequest,
+                DirectHandoffRouter,
+            )
+            request = DirectHandoffRequest(
+                source_agent_slug=agent_slug or "",
+                target_capability=required_cap,
+                context_query=getattr(parent_run, "query", "") or getattr(node, "description", ""),
+                depth_limit=3,
+                exclude_slugs={agent_slug} if agent_slug else None,
+            )
+            router = DirectHandoffRouter()
+            result = router.route(request)
+
+            if result is not None and result.handoff_available and result.direct_target_slug:
+                return {
+                    "source": agent_slug,
+                    "target": result.direct_target_slug,
+                    "confidence": getattr(result, "confidence", 0.8),
+                    "via": "DirectHandoffRouter",
+                    "reason": getattr(result, "handoff_reason", "capability_match"),
+                }
+        except Exception:
+            pass
+        return None
+
+    # ── Phase 22: PlanTree integration ────────────────────────
+
+    def _try_build_plan_tree(self, node: Any, parent_run: Any, blackboard: dict | None) -> dict | None:
+        """Phase 22: 当 parent_run 携带 sub_plan 时构建 PlanTree 视图."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            settings = get_settings()
+            if settings is None or not getattr(settings, "enable_plan_tree", False):
+                return None
+        except Exception:
+            return None
+
+        plan_result = getattr(parent_run, "plan_result", None)
+        if plan_result is None:
+            return None
+
+        try:
+            from agentportcore.engine.domain.entities.plan_tree import PlanTree
+            tree = PlanTree.from_dag_plan(plan_result, max_depth=3)
+            tree.add_sub_plan(
+                parent_node_id=node.node_id,
+                sub_plan_id=f"sub_{node.node_id}",
+                sub_plan_nodes=[],
+            )
+            view = tree.flatten_for_execution()
+            return {
+                "root_node_id": getattr(tree.root, "node_id", ""),
+                "total_waves": len(getattr(view, "waves", []) or []),
+                "max_depth": 3,
+                "sub_plan_count": len([n for n in tree.pre_order() if n.sub_plan_id]),
+            }
+        except Exception:
+            pass
+        return None

@@ -328,6 +328,13 @@ class PlannerAgent:
                 plan_res = await self._plan_node_supervisor(state)
                 state.plan_result = plan_res.get("plan_result")
                 state.final_plan = state.plan_result
+
+                # Phase 19: PlanCompiler 四校验 + 三优化 —— NativePlanner 输出后、执行前的编译层
+                plan_compiler_blocked = self._emit_plan_compiler_validate(state, state.plan_result)
+                if plan_compiler_blocked and state.supervisor_decision != "REPLAN":
+                    state.supervisor_decision = "REPLAN"
+                    state.supervisor_rationale = (state.supervisor_rationale + " | " if state.supervisor_rationale else "") + "PlanCompiler: validation errors, forcing replan"
+
                 # Phase 16: CausalGraph 自动校验 DagPlan —— 拦截无条件循环
                 causal_blocked = self._emit_causal_graph_validate(state, state.plan_result)
                 if causal_blocked and state.supervisor_decision != "REPLAN":
@@ -351,8 +358,26 @@ class PlannerAgent:
             # Phase 13: TieredBlackboard wave_private 自动写入
             self._emit_tiered_blackboard(state, exec_res)
 
+            # Phase 18: Self-Reflection Loop —— 双层反思 (MetaCognition + QualitativeReflector)
+            reflection_override = await self._emit_self_reflection(state, exec_res)
+
             # Step 3: supervise (decision gate)
             sup_res = await self._supervise_node(state)
+
+            # Phase 18: Reflection 覆盖 Supervisor 原始决策
+            if reflection_override is not None and reflection_override.suggested_action != "CONTINUE":
+                sup_res["supervisor_decision"] = reflection_override.suggested_action
+                sup_res["supervisor_rationale"] = (
+                    (sup_res.get("supervisor_rationale", "") + " | " if sup_res.get("supervisor_rationale") else "")
+                    + f"SelfReflection override (confidence={reflection_override.confidence:.2f}): {reflection_override.summary}"
+                )
+                logger.info(
+                    "SelfReflection OVERRIDE: suggested=%s original=%s confidence=%.3f",
+                    reflection_override.suggested_action,
+                    sup_res.get("supervisor_decision", "?"),
+                    reflection_override.confidence,
+                )
+
             state.supervisor_decision = sup_res.get("supervisor_decision")
             state.supervisor_rationale = sup_res.get("supervisor_rationale", "")
             state.suggested_action = sup_res.get("suggested_action")
@@ -384,6 +409,9 @@ class PlannerAgent:
                 })
             if state.supervisor_decision == "CONTINUE":
                 state.execution_elapsed_ms = int((time.time() - state.execution_started_at) * 1000)
+
+        # Phase 23 C: PlanRegressionTest —— 循环结束后、finalize 前做基线对比
+        await self._emit_plan_regression_test(state)
 
         final_res = await self._finalize_node(state)
         state.final_plan = final_res.get("final_plan", state.plan_result)
@@ -543,6 +571,9 @@ class PlannerAgent:
         plan = state.plan_result or state.final_plan
         if plan is None:
             return {"wave_results": [], "wave_failures": [], "next_wave_index": state.current_wave_index}
+
+        # Phase 23 B: CostBudgetAllocator Wave 级预算分配 —— 执行前分配预算, 超分配时降级
+        wave_budget = self._emit_cost_budget_allocate(state, plan)
 
         try:
             from agentportcore.engine.domain.dynamic.services.dag_exec_v2 import DagExecutorV2
@@ -917,3 +948,189 @@ class PlannerAgent:
             return get_settings().native_planner_fallback_to_builder
         except Exception:
             return True
+
+    # ── Phase 19: PlanCompiler 集成 helper ────────────────────
+
+    def _emit_plan_compiler_validate(self, state: Any, dag_plan: Any) -> bool:
+        """Phase 19: PlanCompiler 四校验 —— strict_mode 不满足时返回 True (blocked)."""
+        settings = _get_settings()
+        if settings is None or not getattr(settings, "enable_plan_compiler", False):
+            return False
+        if dag_plan is None:
+            return False
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.plan_compiler import PlanCompiler
+            compiler = PlanCompiler()
+            strict = getattr(settings, "plan_compiler_strict_mode", False)
+            result = compiler.compile(dag_plan, strict_mode=strict)
+
+            report = getattr(result, "validation", None) or result
+            validated = getattr(report, "validated", False)
+            total_errors = getattr(report, "total_errors", 0)
+            total_warnings = getattr(report, "total_warnings", 0)
+
+            if total_warnings > 0:
+                logger.info(
+                    "PlanCompiler warnings: wave_compiled=%d, total_waves=%d, cost=%.6f",
+                    getattr(result, "optimized_waves", 0),
+                    getattr(result, "estimated_total_waves", 0),
+                    getattr(result, "total_cost_usd", 0.0),
+                )
+            if not validated or total_errors > 0:
+                logger.warning(
+                    "PlanCompiler BLOCKED: validated=%s errors=%d warnings=%d",
+                    validated, total_errors, total_warnings,
+                )
+                return True
+            return False
+        except Exception as exc:
+            logger.debug("PlanCompiler validate skipped: %s", exc)
+            return False
+
+    # ── Phase 18: Self-Reflection 集成 helper ──────────────────
+
+    async def _emit_self_reflection(self, state: Any, exec_res: dict) -> Any | None:
+        """Phase 18: SelfReflectionService 双层反思 —— 返回 WaveReflection 或 None."""
+        settings = _get_settings()
+        if settings is None or not getattr(settings, "enable_reflection_loop", False):
+            return None
+
+        completed_ids = []
+        for r in exec_res.get("wave_results", []) or []:
+            if getattr(r, "status", "") in ("completed", "success"):
+                completed_ids.append(getattr(r, "node_id", ""))
+        failed_ids = []
+        for r in exec_res.get("wave_failures", []) or []:
+            failed_ids.append(getattr(r, "node_id", ""))
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.self_reflection import (
+                SelfReflectionService,
+            )
+            service = SelfReflectionService()
+
+            meta_cog_score = 1.0
+            try:
+                from agentportcore.engine.domain.dynamic.services.meta_cognition import (
+                    MetaCognitionService,
+                )
+                mc = MetaCognitionService.instance() if hasattr(MetaCognitionService, "instance") else MetaCognitionService()
+                mc_result = mc.score(state.plan_result, exec_res.get("wave_results", []))
+                meta_cog_score = getattr(mc_result, "overall_score", 1.0) if mc_result else 1.0
+            except Exception as exc:
+                logger.debug("SelfReflection meta_cognition fallback: %s", exc)
+
+            reflection = await service.reflect(
+                query=state.query,
+                complexity_level=state.complexity_level,
+                iteration=state.iteration,
+                max_iterations=state.max_iterations,
+                meta_cog_score=meta_cog_score,
+                wave_index=state.current_wave_index,
+                completed_nodes=completed_ids,
+                failed_nodes=failed_ids,
+                dag_plan=state.plan_result,
+                replan_count=state.replan_count,
+            )
+
+            if reflection is None:
+                return None
+
+            ctx = getattr(state, "ctx", None) or {}
+            if ctx.get("run_id"):
+                service.inject_into_blackboard(reflection, state.blackboard)
+
+            confidence_threshold = getattr(settings, "reflection_confidence_for_override", 0.7)
+            if reflection.should_override_decision(confidence_threshold):
+                return reflection
+            return None
+        except Exception as exc:
+            logger.debug("SelfReflection emit skipped: %s", exc)
+            return None
+
+    # ── Phase 23 B: CostBudgetAllocator 集成 helper ────────────
+
+    def _emit_cost_budget_allocate(self, state: Any, dag_plan: Any) -> Any | None:
+        """Phase 23 B: CostBudgetAllocator Wave 级预算分配."""
+        settings = _get_settings()
+        if settings is None or not getattr(settings, "enable_cost_budget_allocator", False):
+            return None
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.chaos_and_cost import CostBudgetAllocator
+            allocator = CostBudgetAllocator()
+            waves = getattr(dag_plan, "waves", []) or []
+            remaining = max(
+                getattr(settings, "cost_budget_total_tokens", 50000) - sum(
+                    getattr(state, "execution_elapsed_ms", 0) // 10, 0
+                ),
+                1000,
+            )
+            budgets = allocator.allocate(
+                dag_plan,
+                state.iteration,
+                max(len(waves) - state.current_wave_index, 1),
+                remaining,
+            )
+            if budgets:
+                ctx = getattr(state, "ctx", None) or {}
+                ctx["wave_budgets"] = budgets
+                return budgets
+            return None
+        except Exception as exc:
+            logger.debug("CostBudgetAllocator skipped: %s", exc)
+            return None
+
+    # ── Phase 23 C: PlanRegressionTest integration ────────────
+
+    async def _emit_plan_regression_test(self, state: Any) -> None:
+        """Phase 23 C: PlanRegressionTest —— 循环结束后对基线 run 做语义相似度对比.
+
+        行为:
+          1. 自动把当前 run 的 final_plan 注册到 baseline cache (self-register)
+          2. 若 state.baseline_run_id 存在, 则做 baseline 对比
+        """
+        settings = _get_settings()
+        if settings is None or not getattr(settings, "enable_plan_regression_test", False):
+            return
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.chaos_and_cost import PlanRegressionTest
+            tester = PlanRegressionTest()
+
+            # Step 1: 自注册当前 run 的 final_plan 为 baseline
+            ctx = getattr(state, "ctx", None) or {}
+            current_run_id = ctx.get("run_id") or getattr(state, "run_id", None)
+            current_plan = state.final_plan or state.plan_result
+            if current_run_id is not None and current_plan is not None:
+                tester.register_baseline(current_run_id, current_plan)
+
+            run_id = current_run_id
+            baseline_run_id = getattr(state, "baseline_run_id", None)
+            if baseline_run_id is None:
+                return
+
+            result = await tester.compare(
+                baseline_run_id=baseline_run_id,
+                new_planner_config=None,
+            )
+            if result is not None:
+                passed = getattr(result, "passed", True)
+                plan_diff = getattr(result, "plan_diff", None)
+                is_regression = getattr(plan_diff, "is_regression", False) if plan_diff else False
+                final_sim = getattr(plan_diff, "final_output_similarity", 1.0) if plan_diff else 1.0
+
+                logger.info(
+                    "PlanRegressionTest: baseline=%s run=%s passed=%s similarity=%.3f regression=%s",
+                    baseline_run_id, run_id, passed, final_sim, is_regression,
+                )
+                await self._emit_event(ctx, "plan_regression_result", {
+                    "run_id": run_id,
+                    "baseline_run_id": baseline_run_id,
+                    "passed": passed,
+                    "similarity": final_sim,
+                    "is_regression": is_regression,
+                })
+        except Exception as exc:
+            logger.debug("PlanRegressionTest skipped: %s", exc)

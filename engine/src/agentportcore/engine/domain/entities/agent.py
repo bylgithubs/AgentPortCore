@@ -52,6 +52,43 @@ class AgentMetrics:
 
 
 @dataclass
+class PricingTier:
+    """Phase 20: Agent 成本预估结构化契约."""
+    tier: Literal["free", "low", "medium", "high", "premium"] = "low"
+    cost_per_1k_input_tokens: float = 0.001
+    cost_per_1k_output_tokens: float = 0.002
+    avg_latency_ms: float = 2000.0
+    max_latency_ms: float = 15000.0
+
+    @property
+    def estimated_cost_per_run(self, avg_input_tokens: int = 4000, avg_output_tokens: int = 1000) -> float:
+        return (
+            avg_input_tokens / 1000 * self.cost_per_1k_input_tokens
+            + avg_output_tokens / 1000 * self.cost_per_1k_output_tokens
+        )
+
+
+@dataclass
+class CapabilitySpec:
+    """Phase 20: 结构化能力契约 —— AgentManifest V2 核心字段.
+
+    与 Phase 4 capability_graph.py 中的 AgentCapability (value_objects) 互补:
+    - AgentCapability = 自由文本 + 标签 + 元数据 (Phase 4 语义匹配用)
+    - CapabilitySpec = 结构化 + 可机器校验 (Phase 19 PlanCompiler + Phase 21 Replanner 用)
+
+    V1 未声明 CapabilitySpec 时自动 fallback: 从 capabilities 列表抽取 name 字段.
+    """
+    capability_key: str
+    capability_group: str = "general"
+    description: str = ""
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    output_schema: dict[str, Any] = field(default_factory=dict)
+    required_tools: list[str] = field(default_factory=list)
+    confidence_threshold: float = 0.0
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
 class AgentManifest:
     slug: str
     name: str
@@ -86,6 +123,43 @@ class AgentManifest:
 
     scope: Literal["global", "tenant"] = "global"
     required_roles: list[str] = field(default_factory=list)
+
+    # ── Phase 20: AgentManifest V2 结构化契约 ───────────────────
+    capability_specs: list[CapabilitySpec] = field(default_factory=list)
+    pricing_tier: PricingTier | None = None
+    supported_complexity_levels: tuple[str, ...] = ("L1", "L2", "L3")
+    max_latency_ms: float | None = None
+    capability_dependencies: list[str] = field(default_factory=list)
+
+    def get_capability_keys(self) -> set[str]:
+        """Phase 20: 统一获取 Agent 的所有能力 key (V2 优先 → V1 fallback)."""
+        if self.capability_specs:
+            return {c.capability_key for c in self.capability_specs}
+        v1_keys: set[str] = set()
+        for cap in self.capabilities:
+            name = getattr(cap, "name", None) or getattr(cap, "capability_name", None)
+            if name:
+                v1_keys.add(name.lower())
+        return v1_keys
+
+    def matches_capability(self, required_capability: str) -> bool:
+        """Phase 20: 结构化精确匹配 + 大小写不敏感模糊匹配 fallback."""
+        keys = self.get_capability_keys()
+        if required_capability in keys:
+            return True
+        required_lower = required_capability.lower()
+        return any(required_lower in k or k in required_lower for k in keys)
+
+    def effective_pricing_tier(self) -> PricingTier:
+        """Phase 20: 返回定价信息 (manifest 声明 → metrics 推导 → 最低 fallback)."""
+        if self.pricing_tier is not None:
+            return self.pricing_tier
+        if self.metrics.avg_token_cost > 0:
+            tier = PricingTier(tier="low")
+            tier.cost_per_1k_input_tokens = self.metrics.avg_token_cost * 0.8
+            tier.cost_per_1k_output_tokens = self.metrics.avg_token_cost * 0.2
+            return tier
+        return PricingTier(tier="low")
 
     def validate(self) -> list[str]:
         errors: list[str] = []
@@ -125,6 +199,21 @@ class AgentManifest:
                 "is_subagent_capable=False but supported_plan_levels contains 'sequential' "
                 "— sequential plan requires subagent capability"
             )
+
+        # ── Phase 20: AgentManifest V2 校验 ──────────────────────
+        if self.capability_specs:
+            seen_keys: set[str] = set()
+            for i, spec in enumerate(self.capability_specs):
+                if not spec.capability_key:
+                    errors.append(f"capability_specs[{i}].capability_key is required")
+                elif spec.capability_key in seen_keys:
+                    errors.append(f"capability_specs: duplicate capability_key '{spec.capability_key}'")
+                seen_keys.add(spec.capability_key)
+
+        if self.pricing_tier is not None:
+            if self.pricing_tier.estimated_cost_per_run() < 0:
+                errors.append("pricing_tier: negative cost values not allowed")
+
         return errors
 
     def validate_with_registry(self, agent_registry: Any | None = None) -> list[str]:

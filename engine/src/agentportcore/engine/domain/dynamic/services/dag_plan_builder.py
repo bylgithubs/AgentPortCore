@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import warnings as _warnings
+
 from dataclasses import dataclass, field
 from typing import Any
 
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
+
+_warnings.warn(
+    "dag_plan_builder.py (v1) is DEPRECATED — use dag_plan_builder_v2.py instead. "
+    "Phase 19 PlanCompiler wraps the v2 builder for production-grade plan validation.",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 
 @dataclass

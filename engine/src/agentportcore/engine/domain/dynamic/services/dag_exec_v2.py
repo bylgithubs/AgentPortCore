@@ -147,6 +147,10 @@ class DagExecutorV2:
 
         node_map = session.dag_plan.node_map
 
+        # Phase 19: PlanCompiler 优化结果回传 —— 读取 WaveBalancer/CostEstimator 结果
+        wave_optimization = self._extract_compiled_wave_optimization(session)
+        ctx["wave_optimization"] = wave_optimization
+
         # Phase 8 Causal Graph: 显式因果依赖序校验
         causal_violations = self._validate_causal_order(wave_nodes, node_map)
         if causal_violations:
@@ -395,6 +399,13 @@ class DagExecutorV2:
     ) -> None:
         start = time.monotonic()
         node.status = "running"
+
+        # Phase 23 A: DagChaosRunner 故障注入 —— 测试模式下随机失败/延迟
+        chaos_result = self._apply_chaos_injection(node, session, context)
+        if chaos_result is not None:
+            node.status = chaos_result.get("status", "failed")
+            node.error = chaos_result.get("error", "")
+            return
 
         try:
             output: Any = None
@@ -1043,3 +1054,91 @@ class GroupChatExecutor:
             next_wave_ready=next_wave_ready,
             elapsed_ms=(_time.time() - start) * 1000,
         )
+
+    def _extract_compiled_wave_optimization(self, session: Any) -> dict:
+        """Phase 19: 从 DagSession 中提取 PlanCompiler WaveBalancer/CostEstimator 优化结果."""
+        plan = getattr(session, 'dag_plan', None)
+        if plan is None:
+            return {}
+
+        compiled = getattr(plan, 'compiled_plan', None) or getattr(session, 'compiled_plan', None)
+        if compiled is None:
+            return {}
+
+        try:
+            opt_report = getattr(compiled, 'optimization', None) or {}
+            waves_data = getattr(compiled, 'waves', []) or []
+            wave_idx = getattr(self, '_current_wave_index', 0)
+
+            current_opt = {}
+            if opt_report:
+                current_opt = {
+                    'balanced_parallelism': getattr(opt_report, 'balanced_parallelism', None),
+                    'estimated_cost_usd': getattr(opt_report, 'estimated_cost_usd', None),
+                    'estimated_total_latency_ms': getattr(opt_report, 'estimated_total_latency_ms', None),
+                    'latency_reduction_pct': getattr(opt_report, 'latency_reduction_pct', None),
+                }
+
+            if wave_idx < len(waves_data):
+                wave_compiled = waves_data[wave_idx]
+                if wave_compiled:
+                    current_opt['wave_parallelism'] = getattr(wave_compiled, 'parallelism', None)
+                    current_opt['wave_cost_estimate'] = getattr(wave_compiled, 'cost_estimate', None)
+            return current_opt
+        except Exception:
+            return {}
+
+    def _apply_chaos_injection(self, node: Any, session: Any, context: dict) -> dict | None:
+        """Phase 23 A: DagChaosRunner 故障注入 —— 仅在 enable_dag_chaos=True 时生效.
+
+        故障场景来源优先级:
+          1. context['chaos_runner']  (外部已构建, CI/CD 测试专用)
+          2. context['chaos_scenarios']  (dict 列表, 动态注入)
+          3. 空 runner —— 无故障, 直接返回 None
+        """
+        try:
+            from agentportcore.engine.config.settings import get_settings
+            settings = get_settings()
+            if settings is None or not getattr(settings, 'enable_dag_chaos', False):
+                return None
+        except Exception:
+            return None
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.chaos_and_cost import (
+                DagChaosRunner, FaultScenario,
+            )
+
+            existing = context.get('chaos_runner')
+            if existing is not None and isinstance(existing, DagChaosRunner):
+                runner = existing
+            else:
+                runner = DagChaosRunner()
+                scenarios = context.get('chaos_scenarios') or []
+                for sc in scenarios:
+                    if isinstance(sc, FaultScenario):
+                        runner.add_fault(sc)
+                    elif isinstance(sc, dict):
+                        try:
+                            runner.add_fault(FaultScenario(**sc))
+                        except Exception:
+                            pass
+
+            iteration = int(context.get('iteration', 0) or 0)
+            node_id = getattr(node, 'node_id', '') or context.get('node_id', '')
+
+            if runner.should_fail_node(node_id, iteration):
+                return {
+                    'status': 'failed',
+                    'error': f'chaos_injected: DagChaosRunner iteration={iteration}',
+                }
+            delay_ms = runner.get_delay(node_id, iteration)
+            if delay_ms > 0:
+                import asyncio
+                try:
+                    asyncio.sleep(delay_ms / 1000.0)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return None

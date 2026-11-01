@@ -70,7 +70,7 @@ class TestDynamicExecutionModeLLMEndToEnd:
 
     @pytest.mark.asyncio
     async def test_llm_classify_switch_limit_exists(self):
-        with open("src/agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py") as f:
+        with open("engine/src/agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py") as f:
             dm = f.read()
         for pat in ["per_node_limit", "_enforce_limit", "node_mode_switch_count"]:
             assert pat in dm, f"Missing {pat}"

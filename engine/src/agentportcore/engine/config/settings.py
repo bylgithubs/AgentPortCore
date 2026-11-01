@@ -370,6 +370,174 @@ class Settings(BaseSettings):
         description="Phase 17: Run 取消时等待 Wave 边界安全退出（而非硬杀）",
     )
 
+    # ── Phase 18: Self-Reflection Loop ──────────────────────────
+    enable_reflection_loop: bool = Field(
+        default=False,
+        description="Phase 18: 启用 Supervisor 反思循环（默认 False, 需 enable_supervisor_loop=True）",
+    )
+    reflection_trigger_threshold: float = Field(
+        default=0.5, ge=0.0, le=1.0,
+        description="Phase 18: Reflection 触发阈值 —— MetaCognition score 低于此值触发 LLM 语义反思",
+    )
+    reflection_inject_to_adapt: bool = Field(
+        default=True,
+        description="Phase 18: 将反思信号注入 ADAPT 分支 (整体重新规划)",
+    )
+    reflection_inject_to_replan: bool = Field(
+        default=True,
+        description="Phase 18: 将反思信号注入 REPLAN 分支 (局部重规划)",
+    )
+    reflection_confidence_for_override: float = Field(
+        default=0.7, ge=0.5, le=0.99,
+        description="Phase 18: LLM 反思置信度 >= 此值时可覆盖 Supervisor 原始决策",
+    )
+
+    # ── Phase 19: Plan Compiler ──────────────────────────────────
+    enable_plan_compiler: bool = Field(
+        default=False,
+        description="Phase 19: 启用 DagPlan 编译中间层 (四校验 + 三优化, 默认 False)",
+    )
+    plan_compiler_strict_mode: bool = Field(
+        default=False,
+        description="Phase 19: strict_mode=True 时校验失败直接 raise PlanCompilationError",
+    )
+    plan_compiler_optimization_enabled: bool = Field(
+        default=True,
+        description="Phase 19: PlanCompiler 是否启用 WaveBalancer / CostEstimator / LatencyEstimator",
+    )
+    plan_compiler_wave_balance_target: float = Field(
+        default=0.8, ge=0.3, le=0.99,
+        description="Phase 19: WaveBalancer 目标平衡比 (0.8 = wave 内节点数方差 <= 20%)",
+    )
+
+    # ── Phase 20: Agent Manifest V2 ──────────────────────────────
+    agent_manifest_v2_enabled: bool = Field(
+        default=False,
+        description="Phase 20: 启用 AgentManifest V2 结构化契约 (CapabilitySpec + PricingTier, 默认 False)",
+    )
+    agent_manifest_v2_fallback_to_v1: bool = Field(
+        default=True,
+        description="Phase 20: V2 未声明时自动从 V1 capabilities 字段 fallback",
+    )
+    agent_manifest_v2_capability_enforcement: bool = Field(
+        default=False,
+        description="Phase 20: Replanner 是否强制要求 CapabilitySpec 精确匹配 (否则 fallback 语义相似度)",
+    )
+
+    # ── Phase 21: Capability-Aware Replanner + Direct Handoff ──
+    enable_capability_aware_replanner: bool = Field(
+        default=False,
+        description="Phase 21: Replanner S2 追加结构化能力匹配 + 历史成功率加权 (默认 False)",
+    )
+    direct_handoff_enabled: bool = Field(
+        default=False,
+        description="Phase 21: 启用 Agent 运行时绕过 Planner 直接路由 (默认 False)",
+    )
+    direct_handoff_max_depth: int = Field(
+        default=2, ge=1, le=5,
+        description="Phase 21: Direct Handoff 最大链式传递深度",
+    )
+
+    # ── Phase 22: Plan Tree ──────────────────────────────────────
+    enable_plan_tree: bool = Field(
+        default=False,
+        description="Phase 22: 启用 PlanTree 递归子计划嵌套 (统一父子 Plan 执行/持久化/回放, 默认 False)",
+    )
+    plan_tree_max_depth: int = Field(
+        default=3, ge=1, le=6,
+        description="Phase 22: PlanTree 最大嵌套深度 (防递归失控)",
+    )
+    plan_tree_delta_unified_checkpoint: bool = Field(
+        default=True,
+        description="Phase 22: 是否统一父子 Plan 的 DeltaCheckpoint (Phase 17 深化)",
+    )
+    plan_tree_memory_unified_collection: bool = Field(
+        default=True,
+        description="Phase 22: 是否统一父子 Plan 的 PlanMemory 经验收集 (Phase 5 深化)",
+    )
+
+    # ── Phase 23: 生产级加固 ─────────────────────────────────────
+    enable_cost_budget_allocator: bool = Field(
+        default=False,
+        description="Phase 23: 启用 Wave 级动态预算分配 (默认 False, TokenGovernor 总量硬限制保留)",
+    )
+    cost_budget_per_wave_ratio: float = Field(
+        default=0.25, ge=0.05, le=0.5,
+        description="Phase 23: 单 Wave 预算占总预算的比例上限",
+    )
+    chaos_runner_enabled_in_ci: bool = Field(
+        default=False,
+        description="Phase 23: CI/CD 是否自动运行 DagChaosRunner 测试",
+    )
+    plan_regression_test_enabled: bool = Field(
+        default=False,
+        description="Phase 23: 生产部署前是否自动运行 PlanRegressionTest",
+    )
+    plan_regression_similarity_threshold: float = Field(
+        default=0.7, ge=0.5, le=0.95,
+        description="Phase 23: 最终 output 语义相似度低于此阈值时标记为回退",
+    )
+
+    # ── Phase 24: 可观测性 + 协议对齐 ────────────────────────────
+    enable_plan_diff_api: bool = Field(
+        default=False,
+        description="Phase 24: 暴露 PlanDiff API (PlanRegressionTest 结果查询)",
+    )
+    enable_timeline_api: bool = Field(
+        default=False,
+        description="Phase 24: 暴露 Timeline API (Wave 时间线 / Supervisor 决策时间线)",
+    )
+    enable_live_blackboard_inspector: bool = Field(
+        default=False,
+        description="Phase 24: 暴露 TieredBlackboard 实时 Inspector API",
+    )
+    enable_plan_benchmark_harness: bool = Field(
+        default=False,
+        description="Phase 24: 启用 PlanBenchmarkHarness (A/B Planner 对比基准, 仅研发用)",
+    )
+    a2a_protocol_enabled: bool = Field(
+        default=True,
+        description="Phase 24: 启用 A2A 标准协议消息输出 (Agent Task Artifact)",
+    )
+    mcp_auto_register_internal_agents: bool = Field(
+        default=False,
+        description="Phase 24: 将内部 Agent 自动暴露为 MCP Server Tool (默认 False)",
+    )
+    agui_serialization_enabled: bool = Field(
+        default=False,
+        description="Phase 24: 启用 AG-UI 任务序列化 (LangGraph Studio 互操作)",
+    )
+
+
+    # ── Phase 18-24 别名属性 (统一 camelCase 命名风格) ──────────
+    @property
+    def enable_manifest_v2_validation(self) -> bool:
+        return self.agent_manifest_v2_enabled
+
+    @property
+    def enable_direct_handoff(self) -> bool:
+        return self.direct_handoff_enabled
+
+    @property
+    def enable_dag_chaos(self) -> bool:
+        return self.chaos_runner_enabled_in_ci
+
+    @property
+    def enable_plan_regression_test(self) -> bool:
+        return self.plan_regression_test_enabled
+
+    @property
+    def enable_protocol_aligner(self) -> bool:
+        return self.a2a_protocol_enabled
+
+    @property
+    def enable_benchmark_harness(self) -> bool:
+        return self.enable_plan_benchmark_harness
+
+    @property
+    def cost_budget_total_tokens(self) -> int:
+        return 50000
+
     # ── Object Storage ────────────────────────────────────────────────
     object_store_backend: Literal["local", "minio", "s3"] = Field(default="local")
     object_store_endpoint: str = Field(default="localhost:9000")
@@ -464,7 +632,7 @@ class Settings(BaseSettings):
 
     knowledge_default_language: Literal["english", "chinese", "auto"] = Field(default="english")
 
-    knowledge_reranker_backend: Literal["bge_local", "cohere", "none"] = Field(default="bge_local")
+    knowledge_reranker_backend: Literal["bge_local", "cohere", "none"] = Field(default="none")
     knowledge_reranker_fallback_chain: list[str] = Field(default_factory=lambda: ["bge_local", "cohere", "none"])
     knowledge_sparse_retriever_enabled: bool = Field(default=True)
     knowledge_trgm_retriever_enabled: bool = Field(default=True)

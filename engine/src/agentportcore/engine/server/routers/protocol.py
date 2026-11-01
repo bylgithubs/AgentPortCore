@@ -274,3 +274,64 @@ async def mcp_events_stream(run_id: str):
 # ═══════════════════════════════════════════════════════════
 # AG-UI 标准事件流端点
 # ═══════════════════════════════════════════════════════════
+
+
+# ═══════════════════════════════════════════════════════════
+# Phase 18-24 高级能力状态端点
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/phase24/features")
+async def phase24_features_status():
+    """Phase 24: 返回 Phase 18-24 所有高级能力的开关状态.
+
+    用于前端仪表盘展示当前部署启用了哪些高级功能.
+    """
+    from agentportcore.engine.config.settings import get_settings
+    s = get_settings()
+
+    return JSONResponse(content={
+        "phase18_self_reflection": {
+            "enabled": getattr(s, "enable_reflection_loop", False),
+            "confidence_threshold": getattr(s, "reflection_confidence_for_override", 0.7),
+        },
+        "phase19_plan_compiler": {
+            "enabled": getattr(s, "enable_plan_compiler", False),
+            "strict_mode": getattr(s, "plan_compiler_strict_mode", False),
+        },
+        "phase20_manifest_v2": {
+            "enabled": getattr(s, "enable_manifest_v2_validation", False),
+        },
+        "phase21_capability_aware": {
+            "enabled": getattr(s, "enable_capability_aware_replanner", False),
+            "direct_handoff": getattr(s, "enable_direct_handoff", False),
+        },
+        "phase22_plan_tree": {
+            "enabled": getattr(s, "enable_plan_tree", False),
+        },
+        "phase23_production_hardening": {
+            "dag_chaos": getattr(s, "enable_dag_chaos", False),
+            "cost_budget_allocator": getattr(s, "enable_cost_budget_allocator", False),
+            "plan_regression_test": getattr(s, "enable_plan_regression_test", False),
+        },
+        "phase24_protocol_alignment": {
+            "a2a": getattr(s, "a2a_enabled", True),
+            "mcp": getattr(s, "mcp_enabled", True),
+            "benchmark_harness": getattr(s, "enable_benchmark_harness", False),
+        },
+    })
+
+
+@router.get("/phase24/benchmark")
+async def phase24_benchmark(complexity: str = "L2"):
+    """Phase 24: 即时运行 PlanBenchmarkHarness 并返回结果."""
+    from agentportcore.engine.config.settings import get_settings
+    s = get_settings()
+    if not getattr(s, "enable_benchmark_harness", False):
+        return _err("BENCHMARK_DISABLED", "Benchmark harness is disabled via settings.enable_benchmark_harness", status=503)
+
+    from agentportcore.engine.domain.dynamic.services.benchmark_harness import PlanBenchmarkHarness
+    harness = PlanBenchmarkHarness()
+    result = harness.run(user_query="api_benchmark", complexity_level=complexity)
+    import dataclasses
+    return JSONResponse(content=dataclasses.asdict(result))
