@@ -6,13 +6,13 @@
   3. L3/L4 + 多 target → Send 并行 (handoff_tools 通过 tool_acl 裁剪避免 goto 冲突)
   4. L4 critical → 预留 deep_agent (Phase 3 实现)
 """
-from __future__ import annotations
 
 import re
 from typing import Any
 
 from langgraph.types import Command, Send
 from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 from loguru import logger
 
 from agentportcore.engine.agents.state import SwarmState
@@ -157,15 +157,17 @@ def _is_l4(c: str) -> bool:
     return c in ("L4", "critical", "deep", "ultra")
 
 
-async def route_node(state: SwarmState) -> Command:
+async def route_node(state: SwarmState, config: RunnableConfig | None = None) -> Command:
     """复杂度感知路由节点 — 每个 swarm 请求只执行一次, 决定后续 subgraph 执行路径."""
     messages = state.get("messages", [])
+    trace_id = (config or {}).get("metadata", {}).get("thread_id") or (config or {}).get("configurable", {}).get("thread_id", "unknown")
     user_query = _extract_last_user_message(messages)
 
     try:
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
         _route_span = tracer.start_span(
             "swarm_v20.route.route_node",
+            trace_id=trace_id,
             attributes={"query": user_query[:200] if user_query else ""},
         )
     except Exception:

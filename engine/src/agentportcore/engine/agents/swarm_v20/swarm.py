@@ -6,7 +6,6 @@ graph_registry 自动按 (agent_id, context_hash) 缓存.
 Phase 1: MemorySaver checkpointer (单线程内存 checkpoint)
 Phase 4: 切换 AsyncPostgresSaver (psycopg 驱动, 见 build_swarm_graph 注释)
 """
-from __future__ import annotations
 
 import asyncio
 from typing import Any

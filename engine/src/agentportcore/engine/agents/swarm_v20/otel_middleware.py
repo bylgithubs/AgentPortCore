@@ -22,7 +22,6 @@ Usage:
   compiled = await build_swarm_graph()
   compiled_with_otel = attach_otel_listeners(compiled)
 """
-from __future__ import annotations
 
 import time
 from typing import Any
@@ -71,7 +70,10 @@ def attach_otel_listeners(compiled_graph: Any) -> Any:
                 if run_obj.tags:
                     attrs["run.tags"] = ",".join(run_obj.tags[:10])
 
-                span = tracer.start_span(span_name, attributes=attrs)
+                _tid = None
+                if isinstance(config, dict):
+                    _tid = (config.get("metadata") or {}).get("thread_id") or (config.get("configurable") or {}).get("thread_id")
+                span = tracer.start_span(span_name, trace_id=_tid, attributes=attrs)
                 _span_store[str(run_obj.id)] = span
             except Exception as exc:
                 logger.debug(f"[otel] on_start hook error: {exc}")

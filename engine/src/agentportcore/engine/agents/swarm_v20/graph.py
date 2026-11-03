@@ -4,7 +4,6 @@
 底层返回 build_swarm_graph() 编译后的多智能体编排引擎.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

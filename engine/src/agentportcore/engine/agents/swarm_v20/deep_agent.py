@@ -3,7 +3,6 @@
 场景 4: L4 超复杂度深度编排 — 内部 planner → search ↔ reflect → synthesis 自循环.
 返回 CompiledStateGraph, 作为 swarm_v20 的第 7 个 subgraph node.
 """
-from __future__ import annotations
 
 from typing import Any
 

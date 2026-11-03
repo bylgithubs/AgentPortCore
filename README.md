@@ -249,10 +249,22 @@ PUT /v1/parallel-groups/{id}
 
 保存时后端自动触发 `pg_notify`，所有 worker **30 秒内**热更新。
 
-### 向后兼容
+### 路由模式与灰度
 
-- 旧 `MetaAgentRouterV2` / `SwarmRouter` 已标记 `[DEPRECATED]`，保留可运行但每次调用会打 warning
-- `AGENTPORTCORE_SWARM_V20_MODE=off` 时回退到旧架构
+`swarm_v20_mode` 支持四种灰度模式（默认 `on`）：
+
+| 模式 | 行为 | 适用场景 |
+|------|------|----------|
+| `on` | 100% 请求走 SwarmV20Agent | 全量生产（默认值） |
+| `canary` | 按 `thread_id hash % 100 < canary_percent` 百分比分流 | 渐进式放量 |
+| `shadow` | 主路径走旧架构 + 后台 asyncio 异步跑 swarm_v20 做双轨 diff | 预发验证 |
+| `off` | 完全走旧 MetaAgentRouterV2 单 Agent | 极特殊回滚 |
+
+### 旧架构废弃状态
+
+- **旧 `swarm.router.SwarmRouter` v1 已于 2026-11-03 物理删除**（源码文件已删，stub 仅保留 lazy NotImplementedError 防 pkgutil 扫描崩溃）
+- `run_executor` 两条旧路径 `_execute_swarm_run` / `_execute_handoff_plan` 已硬废弃
+- `MetaAgentRouterV2` 不是废弃对象 — 它是 swarm_v20 route_node 内部使用的**复杂度判定核心**（L1/L3/L4），正常保留
 - Alembic `env.py` 已修复 `search_path TO agentportcore, public`，所有 V20 表创建 / stamp 正常
 
 ## 开放协议生态（Layer 3 protocol/）

@@ -8,7 +8,6 @@
 注意: PG LISTEN 需要 psycopg 同步/异步连接, 不能用 HTTP API;
       触发 pg_notify 的方式推荐在 Alembic migration 里加 trigger, 或在后端写 API endpoint 时手动调.
 """
-from __future__ import annotations
 
 import asyncio
 import json

@@ -7,7 +7,6 @@
   - MetaAgentRouterV2 复杂度路由 + Send 并行 + tool_acl 裁剪
   - 所有 Agent 通过 BaseAgent.get_graph() 获取 compiled graph (graph_registry 缓存)
 """
-from __future__ import annotations
 
 from .route import route_node, ALL_AGENT_SLUGS, BLOCK_HANDOFF
 from .swarm import build_swarm_graph, get_agent_instances

@@ -16,12 +16,12 @@ TODO (Phase 26 完整实现):
   - 结果回填: A2A Task 完成后通过 callback 回填 swarm_v20 state
   - OTel 关联: inject_tracecontext_to_a2a() 已在 FederationPlanDispatcherV2 中实现
 """
-from __future__ import annotations
 
 import logging
 from typing import Any
 
 from langchain_core.tools import BaseTool
+from langchain_core.runnables import RunnableConfig
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ def build_federation_dispatch_node(target_slug: str):
         async function, 可传给 swarm.add_node(slug, fn)
     """
 
-    async def _dispatch_node(state: dict, config: dict) -> dict:
+    async def _dispatch_node(state: dict, config: RunnableConfig | None = None) -> dict:
         """LangGraph node: 调度远程 agent via FederationPlanDispatcherV2."""
         from langchain_core.messages import AIMessage
         from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
