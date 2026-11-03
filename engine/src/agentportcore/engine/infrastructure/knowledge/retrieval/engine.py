@@ -64,12 +64,15 @@ def _circuit_call(stage: str, coro_factory: Any) -> Any:
     if not s.knowledge_circuit_breaker_enabled:
         return coro_factory()
 
+    CircuitOpenError_Fallback = Exception
+
     try:
         from agentportcore.engine.infrastructure.knowledge.retrieval.circuit_breaker import (
             CircuitOpenError,
             CircuitState,
             get_circuit_breaker,
         )
+        CircuitOpenError_Fallback = CircuitOpenError
 
         cb_redis = s.redis_url if getattr(s, "knowledge_cb_redis_sync", False) else None
         cb = get_circuit_breaker(
@@ -85,7 +88,7 @@ def _circuit_call(stage: str, coro_factory: Any) -> Any:
         except Exception:
             pass
         return cb.call(coro_factory)
-    except CircuitOpenError:
+    except CircuitOpenError_Fallback:
         logger.warning(f"{stage} circuit open, skipping")
         _sla_incr("knowledge_circuit_breaker_open_total", labels={"stage": stage})
         return None

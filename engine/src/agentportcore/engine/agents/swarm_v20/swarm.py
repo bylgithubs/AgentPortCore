@@ -159,6 +159,7 @@ async def build_swarm_graph(
                 f"added to handoff_targets ({remote_slugs})"
             )
     except Exception as _fed_err:
+        remote_slugs = []
         logger.debug(f"[swarm_v20] Federation scan skipped: {_fed_err}")
 
     subgraphs = await _build_agent_subgraphs(agent_instances, parent_ctx)

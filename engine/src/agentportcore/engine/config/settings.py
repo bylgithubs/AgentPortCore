@@ -1123,7 +1123,10 @@ def get_settings() -> Settings:
 
 import os as _os
 import re as _re
+from logging import getLogger
 from pathlib import Path as _Path
+
+logger = getLogger(__name__)
 
 
 _PYPROJECT_PREFIX = "tool.agentportcore"

@@ -26,6 +26,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agentportcore.engine.agents.base import SubAgentDepthExceeded
+
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentConfigInstance
     from agentportcore.engine.domain.entities.dag import DagNode

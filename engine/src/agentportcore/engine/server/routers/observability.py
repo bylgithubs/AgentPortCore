@@ -218,6 +218,9 @@ async def version_upgrade_notice():
 
 if __name__ == "__main__":
     import uvicorn
+    from fastapi import FastAPI
 
     settings = get_settings()
-    uvicorn.run(app, host=settings.app_host, port=settings.app_port)  # noqa: F821
+    _app = FastAPI()
+    _app.include_router(router)
+    uvicorn.run(_app, host=settings.app_host, port=settings.app_port)

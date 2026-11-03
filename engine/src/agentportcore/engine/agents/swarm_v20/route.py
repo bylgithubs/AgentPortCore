@@ -171,6 +171,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
             attributes={"query": user_query[:200] if user_query else ""},
         )
     except Exception:
+        tracer = None
         _route_span = None
 
     s = get_settings()

@@ -37,6 +37,9 @@ from typing import Any
 
 from loguru import logger
 
+StateGraph = None
+END = None
+
 try:
     from langgraph.graph import END, StateGraph
     _HAS_LANGGRAPH = True

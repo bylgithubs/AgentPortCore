@@ -184,6 +184,7 @@ class GovernanceEngine:
                     risk = sandbox_risk
                     reason_parts.append(sandbox_reason)
 
+        matched_rule: dict | None = None
         for rule in self._param_rules:
             param_name = rule["param"]
             if param_name in args:
@@ -191,6 +192,7 @@ class GovernanceEngine:
                 boosted = self._check_param_rule(param_value, rule)
                 if boosted is not None and boosted > risk:
                     risk = boosted
+                    matched_rule = rule
                     reason_parts.append(f"Param {param_name}={param_value} triggered threshold")
 
         return RiskAssessment(
@@ -199,7 +201,7 @@ class GovernanceEngine:
             reason="; ".join(reason_parts) if reason_parts else "Safe read operation",
             requires_approval=risk >= RiskLevel.L2_APPROVAL,
             requires_review=risk >= RiskLevel.L3_REVIEW,
-            threshold=rule.get("value") if rule.get("param") in args else None,
+            threshold=matched_rule.get("value") if matched_rule and matched_rule.get("param") in args else None,
             metadata={"tool_args_keys": list(args.keys())[:10]},
         )
 

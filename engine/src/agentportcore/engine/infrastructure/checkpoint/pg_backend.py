@@ -23,6 +23,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+BaseCheckpointSaver: Any = object
+
 try:
     from langgraph.checkpoint.base import BaseCheckpointSaver
     _HAS_BASE = True

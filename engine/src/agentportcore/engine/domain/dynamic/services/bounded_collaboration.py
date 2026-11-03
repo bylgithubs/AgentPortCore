@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from agentportcore.engine.agents.base import SubAgentDepthExceeded
+
 
 class CollaborationState(StrEnum):
     INIT = "init"

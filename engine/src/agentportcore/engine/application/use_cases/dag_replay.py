@@ -112,6 +112,11 @@ async def debug_dag_step(
                 config_instance_id=node.get("config_instance_id"),
                 assigned_by=node.get("assigned_by"),
             )
+    else:
+        node_list = getattr(plan, "nodes", [])
+        node = next((n for n in node_list if getattr(n, "node_id", None) == node_id), None)
+        if node is None:
+            return {"error": "NODE_NOT_FOUND", "node_id": node_id}
 
     results: dict[str, Any] = {}
 
