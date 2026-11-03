@@ -4,6 +4,8 @@ from operator import add as _list_add
 from typing import Annotated, NotRequired, TypedDict
 
 from langchain.agents import AgentState
+from langchain_core.messages import AnyMessage
+from langgraph.graph import add_messages
 
 
 def merge_artifacts(existing: list[str] | None, new: list[str] | None) -> list[str]:
@@ -38,14 +40,13 @@ class AgentStatePayload(TypedDict, total=False):
 class SwarmState(TypedDict, total=False):
     """LangGraph Command.PARENT 官方 Handoff 编排专用 State schema.
 
-    继承 langgraph_swarm.SwarmState 的 messages + active_agent 基础字段,
-    追加自定义 list reducer 字段 (completed_agents / subagent_runs / artifacts),
-    overwrite 字段 (complexity_level / plan / parallel_group_id / tool_acl).
-
-    list reducer 用 Annotated[list, operator.add] — Send 并行时自动 merge;
-    overwrite 字段不指定 reducer — 后写覆盖前写.
+    messages 用 Annotated[list[AnyMessage], add_messages] — LangGraph 内置 reducer,
+    Send 并行时自动 merge 多分支 messages, 避免 INVALID_CONCURRENT_GRAPH_UPDATE.
+    自定义 list 字段 (completed_agents / subagent_runs / artifacts) 用 operator.add reducer,
+    同样 Send 并行自动 merge.
+    overwrite 字段 (complexity_level / plan / parallel_group_id / tool_acl) 无 reducer — 后写覆盖前写.
     """
-    messages: list
+    messages: Annotated[list[AnyMessage], add_messages]
     active_agent: NotRequired[str]
     completed_agents: Annotated[list[str], _list_add]
     subagent_runs: Annotated[list[dict], _list_add]

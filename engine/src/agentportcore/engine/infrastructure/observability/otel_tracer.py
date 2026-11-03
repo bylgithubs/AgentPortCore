@@ -170,11 +170,22 @@ class OTelTracer:
     def end_span(self, span: SimpleSpan) -> None:
         span.end()
         if hasattr(span, "_token1"):
-            _current_trace_id.reset(span._token1)
+            try:
+                _current_trace_id.reset(span._token1)
+            except Exception:
+                pass
         if hasattr(span, "_token2"):
-            _current_span_id.reset(span._token2)
+            try:
+                _current_span_id.reset(span._token2)
+            except Exception:
+                pass
         if self._span_stack and self._span_stack[-1] is span:
             self._span_stack.pop()
+
+    def end_span_safe(self, span: SimpleSpan) -> None:
+        """Context-unsafe end — 跳过 ContextVar reset (用于跨 context 回调)."""
+        span.end()
+        self._span_stack = [s for s in self._span_stack if s is not span]
 
     def get_current_trace_id(self) -> str | None:
         return _current_trace_id.get()

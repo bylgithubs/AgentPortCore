@@ -156,6 +156,15 @@ async def route_node(state: SwarmState) -> Command:
     messages = state.get("messages", [])
     user_query = _extract_last_user_message(messages)
 
+    try:
+        from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
+        _route_span = tracer.start_span(
+            "swarm_v20.route.route_node",
+            attributes={"query": user_query[:200] if user_query else ""},
+        )
+    except Exception:
+        _route_span = None
+
     s = get_settings()
     default_agent = s.swarm_default_agent or "chatbot"
     enabled_slugs = await _get_enabled_agent_slugs()
@@ -164,6 +173,12 @@ async def route_node(state: SwarmState) -> Command:
         decision = await meta_router.route(user_query)
     except Exception as e:
         logger.warning(f"[swarm_v20] MetaAgentRouterV2.route failed, fallback to {default_agent}: {e}")
+        if _route_span is not None:
+            _route_span.set_attribute("route.success", False)
+            _route_span.set_attribute("route.error", str(e)[:300])
+            _route_span.set_attribute("route.target", default_agent)
+            _route_span.set_attribute("route.mode", "single")
+            tracer.end_span_safe(_route_span)
         return Command(
             goto=default_agent,
             update={"complexity_level": "L1_fallback", "active_agent": default_agent},
@@ -174,6 +189,12 @@ async def route_node(state: SwarmState) -> Command:
 
     if _is_l4(complexity):
         logger.info(f"[swarm_v20] route → deep_agent (complexity={complexity}, mode=deep)")
+        if _route_span is not None:
+            _route_span.set_attribute("route.success", True)
+            _route_span.set_attribute("route.target", "deep_agent")
+            _route_span.set_attribute("route.mode", "deep")
+            _route_span.set_attribute("route.complexity", complexity)
+            tracer.end_span_safe(_route_span)
         return Command(
             goto="deep_agent",
             update={"complexity_level": complexity, "active_agent": "deep_agent"},
@@ -197,6 +218,12 @@ async def route_node(state: SwarmState) -> Command:
     if complexity in ("L1", "simple") or len(pending) == 1:
         target = pending[0] if pending else default_agent
         logger.info(f"[swarm_v20] route → {target} (complexity={complexity}, mode=single)")
+        if _route_span is not None:
+            _route_span.set_attribute("route.success", True)
+            _route_span.set_attribute("route.target", target)
+            _route_span.set_attribute("route.mode", "single")
+            _route_span.set_attribute("route.complexity", complexity)
+            tracer.end_span_safe(_route_span)
         return Command(
             goto=target,
             update={"complexity_level": complexity, "active_agent": target},
@@ -217,6 +244,12 @@ async def route_node(state: SwarmState) -> Command:
             f"[swarm_v20] route → Send parallel({','.join(pending)}) "
             f"(complexity={complexity}, handoff_tools blocked to avoid goto conflict)"
         )
+        if _route_span is not None:
+            _route_span.set_attribute("route.success", True)
+            _route_span.set_attribute("route.targets", ",".join(pending))
+            _route_span.set_attribute("route.mode", "parallel")
+            _route_span.set_attribute("route.complexity", complexity)
+            tracer.end_span_safe(_route_span)
         return Command(
             goto=send_calls,
             update={
@@ -226,6 +259,12 @@ async def route_node(state: SwarmState) -> Command:
         )
 
     logger.info(f"[swarm_v20] route → {default_agent} (complexity={complexity}, fallback)")
+    if _route_span is not None:
+        _route_span.set_attribute("route.success", True)
+        _route_span.set_attribute("route.target", default_agent)
+        _route_span.set_attribute("route.mode", "single_fallback")
+        _route_span.set_attribute("route.complexity", complexity)
+        tracer.end_span_safe(_route_span)
     return Command(
         goto=default_agent,
         update={"complexity_level": complexity, "active_agent": default_agent},

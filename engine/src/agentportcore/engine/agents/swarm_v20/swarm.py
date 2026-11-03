@@ -15,17 +15,7 @@ from langgraph.graph import StateGraph, START
 from loguru import logger
 
 from agentportcore.engine.agents.state import SwarmState
-
-
-ALL_AGENT_SLUGS: list[str] = [
-    "chatbot",
-    "legal_reviewer",
-    "risk_assessor",
-    "critic",
-    "deep_researcher",
-    "subagent",
-    "deep_agent",
-]
+from agentportcore.engine.agents.swarm_v20.route import ALL_AGENT_SLUGS
 
 
 async def _resolve_checkpointer(database_url: str | None):
@@ -167,4 +157,13 @@ async def build_swarm_graph(
         f"1 explicit edge (START→route), Command.PARENT handoff mode, "
         f"checkpointer={type(checkpointer).__name__}"
     )
+
+    try:
+        from agentportcore.engine.agents.swarm_v20.otel_middleware import attach_otel_listeners
+
+        compiled = attach_otel_listeners(compiled)
+        logger.info("[swarm_v20] OTel listeners attached ✅")
+    except Exception as exc:
+        logger.debug(f"[swarm_v20] OTel listeners skipped: {exc}")
+
     return compiled

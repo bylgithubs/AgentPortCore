@@ -1,4 +1,31 @@
+"""[DEPRECATED] SwarmRouter — 自造轮询 handoff 模式 (V1)
+
+⚠️  此模块已标记 deprecated, 请迁移到 swarm_v20.
+
+旧架构 (本模块):
+  - 自造 while loop 轮询检测 JSON handoff payload
+  - 外部 post_execute 拦截 → 手动切换 agent
+  - 串行 handoff 链无 checkpoint 隔离
+
+新架构 (swarm_v20):
+  - LangGraph Command.PARENT 官方 handoff
+  - 零 wrapper、零 post_execute、零条件边
+  - Send 并行 + AsyncPostgresSaver checkpoint
+  - MetaAgentRouterV2 复杂度感知路由
+
+迁移: 设置 `AGENTPORTCORE_SWARM_V20_MODE=on`, 或直接导入 swarm_v20.build_swarm_graph.
+"""
 from __future__ import annotations
+
+import warnings
+
+warnings.warn(
+    "agentportcore.engine.agents.swarm.router is deprecated. "
+    "Use swarm_v20 (LangGraph Command.PARENT official handoff) instead. "
+    "Set AGENTPORTCORE_SWARM_V20_MODE=on to enable.",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import contextlib
 from dataclasses import dataclass, field

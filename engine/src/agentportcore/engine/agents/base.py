@@ -779,6 +779,22 @@ class BaseAgent:
         resolved = await prepare_runtime_context(ctx, agent_slug=self.id)
         ctx["system_prompt"] = resolved.get("system_prompt", ctx.get("system_prompt", ""))
 
+        if ctx.get("swarm_mode") and ctx.get("handoff_targets"):
+            targets = ctx["handoff_targets"]
+            existing_tools = ctx.setdefault("tools", [])
+            existing_names = {getattr(t, "name", None) for t in existing_tools}
+            for target in targets:
+                handoff_name = f"handoff_to_{target}"
+                if handoff_name not in existing_names:
+                    try:
+                        tool = self.handoff_to(target)
+                        existing_tools.append(tool)
+                    except Exception as e:
+                        logger.warning(f"[swarm_handoff] failed to build handoff_to_{target}: {e}")
+            logger.debug(
+                f"[swarm_handoff] injected {len(targets)} handoff tools → {self.id}"
+            )
+
         context_hash = await _compute_config_hash(ctx)
         return await graph_registry.get_or_create(
             agent_id=self.id,
