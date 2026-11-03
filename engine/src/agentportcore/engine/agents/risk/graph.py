@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from loguru import logger
 
 RISK_PROMPT = """你是一个风险评估智能体，专注于项目风险识别、量化评估、缓解策略建议。
@@ -40,10 +40,10 @@ class RiskAssessorAgent(BaseAgent):
             temperature=ctx["temperature"],
         )
         tools = list(ctx.get("tools") or [])
-        graph = create_react_agent(
+        graph = create_agent(
             model=model,
             tools=tools,
-            prompt=RISK_PROMPT,
+            system_prompt=RISK_PROMPT,
             checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"RiskAssessorAgent graph built (tools={len(tools)})")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from loguru import logger
 
 SUBAGENT_PROMPT = """你是一个SubAgent（子智能体），由主Agent派生来执行特定子任务。
@@ -82,10 +82,10 @@ class SubAgent(BaseAgent):
 
         middlewares = await self.build_middlewares(ctx, is_subagent=True)
 
-        graph = create_react_agent(
+        graph = create_agent(
             model=model,
             tools=tools,
-            prompt=ctx.get("system_prompt", SUBAGENT_PROMPT),
+            system_prompt=ctx.get("system_prompt", SUBAGENT_PROMPT),
             checkpointer=self._get_checkpointer(),
         )
 

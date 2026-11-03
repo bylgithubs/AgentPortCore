@@ -1,3 +1,20 @@
+"""Phase 6 + Phase 11: DagPlanBuilderV2 — LLM 驱动 DAG 拓扑生成 + Wave 分批.
+
+DAG 拓扑分层: 独立节点自动归入同一 wave, 依赖节点按拓扑序排列.
+
+⚠️ 迁移说明 (2026-11):
+  DagPlanBuilderV2 + PlannerAgent 是 Phase 11 DAG 流水线架构.
+  已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
+  swarm_v20 通过 route_node → Send(sub_agents) 自动实现并行/串行调度,
+  不再需要显式的 DAG 拓扑规划.
+
+  本模块保留用于:
+  1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑)
+  2. PlannerAgent + SupervisorLoop 内部使用
+  3. 渐进迁移期间双轨并行 (swarm_v20_mode=shadow)
+
+  新功能开发请优先使用 swarm_v20 架构.
+"""
 from __future__ import annotations
 
 import json as _json

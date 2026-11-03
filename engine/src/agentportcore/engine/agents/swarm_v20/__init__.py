@@ -12,6 +12,7 @@
 from .route import route_node, ALL_AGENT_SLUGS, BLOCK_HANDOFF
 from .swarm import build_swarm_graph, get_agent_instances
 from .checkpoint_cleanup import start_checkpoint_cleanup
+from agentportcore.engine.agents.state import SwarmState
 
 __all__ = [
     "route_node",
@@ -20,4 +21,5 @@ __all__ = [
     "ALL_AGENT_SLUGS",
     "BLOCK_HANDOFF",
     "start_checkpoint_cleanup",
+    "SwarmState",
 ]

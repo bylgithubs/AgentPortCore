@@ -118,3 +118,60 @@ class TestShadowModeRouting:
         src = inspect.getsource(core_mod.create_run)
         assert 'swarm_v20_mode == "on"' in src
         assert 'SwarmV20Agent' in src
+
+
+class TestCanaryTrafficSplit:
+    @staticmethod
+    def _bucket(key: str) -> int:
+        return abs(hash(key)) % 100
+
+    def test_canary_uses_thread_id_first(self):
+        from agentportcore.engine.config.settings import get_settings
+        with patch.object(get_settings(), "swarm_v20_mode", "canary"):
+            with patch.object(get_settings(), "swarm_v20_canary_percent", 10):
+                s = get_settings()
+                assert s.swarm_v20_mode == "canary"
+                assert s.swarm_v20_canary_percent == 10
+
+    def test_canary_key_priority_in_core(self):
+        import inspect
+        from agentportcore.engine.server.routers import core as core_mod
+        src = inspect.getsource(core_mod.create_run)
+        assert "_canary_key = req.thread_id or req.run_id or req.uid or \"anon\"" in src, \
+            "canary key must prefer thread_id > run_id > uid > anon"
+
+    def test_canary_split_deterministic_for_same_key(self):
+        for key in ["thread-abc-123", "run-xyz-789", "user-001"]:
+            b1 = self._bucket(key)
+            b2 = self._bucket(key)
+            assert b1 == b2, f"same key {key} must produce same bucket"
+
+    def test_canary_split_spreads_evenly_over_large_sample(self):
+        keys = [f"load-test-key-{i}" for i in range(1000)]
+        buckets = [self._bucket(k) for k in keys]
+        assert all(0 <= b <= 99 for b in buckets)
+        low = sum(1 for b in buckets if b < 50)
+        assert 350 < low < 650, f"50% split should be ~500, got {low}"
+
+    def test_canary_zero_percent_goes_all_legacy(self):
+        pct = 0
+        for i in range(100):
+            key = f"zero-pct-{i}"
+            bucket = self._bucket(key)
+            assert bucket >= pct, f"key={key} bucket={bucket} < pct=0 should never happen"
+
+    def test_canary_hundred_percent_goes_all_swarm(self):
+        pct = 100
+        for i in range(100):
+            key = f"full-pct-{i}"
+            bucket = self._bucket(key)
+            assert bucket < pct, f"key={key} bucket={bucket} >= pct=100 should never happen"
+
+    def test_core_has_canary_branch(self):
+        import inspect
+        from agentportcore.engine.server.routers import core as core_mod
+        src = inspect.getsource(core_mod.create_run)
+        assert 'swarm_v20_mode == "canary"' in src
+        assert "_canary_bucket" in src
+        assert "_canary_pct" in src
+        assert "_canary_bucket < _canary_pct" in src

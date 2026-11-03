@@ -1,3 +1,15 @@
+"""Alembic Environment — 数据库迁移入口.
+
+Migration revision ID 规范 (v1+):
+  所有新 migration 必须使用 12 位 hex hash 作为 revision ID,
+  格式: `hash_short_desc.py`, 例如: `a1b2c3d4e5f6_add_swarm_table.py`.
+  创建命令: `alembic revision -m "add swarm table"`.
+
+  历史遗留 revision 格式 (不修改, 仅参考):
+  - 7a2086e8e70d — Phase 25 baseline (hash)
+  - v20_swarm_pg — SwarmV20 种子数据 (STRING, 不可变)
+  - 0f6a3b99ce6d — SwarmV21 PG triggers (hash)
+"""
 from logging.config import fileConfig
 import os
 import sys

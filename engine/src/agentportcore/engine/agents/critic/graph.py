@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from loguru import logger
 
 CRITIC_PROMPT = """你是一个批判评审智能体，专注于方案批判性审视、反证搜索、改进建议生成。
@@ -40,10 +40,10 @@ class CriticAgent(BaseAgent):
             temperature=ctx["temperature"],
         )
         tools = list(ctx.get("tools") or [])
-        graph = create_react_agent(
+        graph = create_agent(
             model=model,
             tools=tools,
-            prompt=CRITIC_PROMPT,
+            system_prompt=CRITIC_PROMPT,
             checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"CriticAgent graph built (tools={len(tools)})")

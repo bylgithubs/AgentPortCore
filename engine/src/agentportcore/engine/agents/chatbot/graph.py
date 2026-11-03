@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from agentportcore.engine.agents.middlewares.document_preprocess import DocumentPreprocessMiddleware
+from langchain.agents import create_agent
 from loguru import logger
 
 DEFAULT_PROMPT = """你是AgentPortCore智能助手。严格按以下工具选择表执行，禁止用错工具:
@@ -73,13 +74,11 @@ class ChatbotAgent(BaseAgent):
 
         middlewares = await self.build_middlewares(ctx, is_subagent=False)
 
-        from agentportcore.engine.agents.middlewares.document_preprocess import document_preprocess_hook
-
-        graph = create_react_agent(
+        graph = create_agent(
             model=model,
             tools=tools,
-            prompt=ctx["system_prompt"],
-            pre_model_hook=document_preprocess_hook,
+            system_prompt=ctx["system_prompt"],
+            middleware=[DocumentPreprocessMiddleware()],
             checkpointer=self._get_checkpointer(),
         )
 

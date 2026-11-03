@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 from loguru import logger
 
 LEGAL_PROMPT = """你是一个法律审查智能体，专注于合同审查、合规分析、法律条款解读。
@@ -40,10 +40,10 @@ class LegalReviewerAgent(BaseAgent):
             temperature=ctx["temperature"],
         )
         tools = list(ctx.get("tools") or [])
-        graph = create_react_agent(
+        graph = create_agent(
             model=model,
             tools=tools,
-            prompt=LEGAL_PROMPT,
+            system_prompt=LEGAL_PROMPT,
             checkpointer=self._get_checkpointer(),
         )
         logger.debug(f"LegalReviewerAgent graph built (tools={len(tools)})")

@@ -238,6 +238,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
             update={"complexity_level": complexity, "active_agent": target},
         )
 
+    _send_trace_id = trace_id or state.get("thread_id", f"parallel_{complexity}_{len(pending)}")
     if len(pending) > 1:
         send_calls = [
             Send(
@@ -245,13 +246,14 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
                 {
                     "messages": messages,
                     "tool_acl": BLOCK_HANDOFF,
+                    "_trace_id": _send_trace_id,
                 },
             )
             for slug in pending
         ]
         logger.info(
             f"[swarm_v20] route → Send parallel({','.join(pending)}) "
-            f"(complexity={complexity}, handoff_tools blocked to avoid goto conflict)"
+            f"(complexity={complexity}, handoff_tools blocked to avoid goto conflict, trace_id={_send_trace_id})"
         )
         if _route_span is not None:
             _route_span.set_attribute("route.success", True)
