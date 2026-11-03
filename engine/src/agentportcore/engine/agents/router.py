@@ -131,10 +131,17 @@ class MetaAgentRouterV2:
                 logger.warning(f"agent embedding precompute failed, falling back to heuristic: {exc}")
 
     async def route(self, user_query: str, available_agents: list[dict[str, Any]] | None = None) -> RouteDecision:
-        logger.warning(
-            "[DEPRECATED] MetaAgentRouterV2 is deprecated since v0.32. "
-            "Set AGENTPORTCORE_SWARM_V20_MODE=on to use SwarmV20Agent with PG-driven routing."
+        import traceback as _tb
+        _inside_swarm_v20 = any(
+            "swarm_v20" in f.filename and not f.filename.endswith("agents/router.py")
+            for f in _tb.extract_stack()
         )
+        if not _inside_swarm_v20:
+            logger.debug(
+                "[MetaAgentRouterV2] called outside swarm_v20 route_node — "
+                "MetaAgentRouterV2 is the complexity-judgment core (L1/L3/L4), "
+                "NOT deprecated. The OLD swarm.router.SwarmRouter is permanently deprecated since 2026-11-03."
+            )
         if not self._initialized and not available_agents:
             try:
                 import importlib
@@ -144,6 +151,8 @@ class MetaAgentRouterV2:
                 for finder, mod_name, is_pkg in pkgutil.walk_packages(
                     agents_pkg.__path__, agents_pkg.__name__ + "."
                 ):
+                    if ".swarm." in mod_name:
+                        continue
                     if mod_name.endswith(".graph"):
                         try:
                             importlib.import_module(mod_name)

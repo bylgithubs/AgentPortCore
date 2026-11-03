@@ -199,8 +199,8 @@ class Settings(BaseSettings):
 
     # ── Swarm V20 (LangGraph Command.PARENT Handoff) ──────────────────
     swarm_v20_mode: Literal["off", "shadow", "canary", "on"] = Field(
-        default="off",
-        description="Swarm V20 编排模式: off=旧架构; shadow=双轨对比(不生效); canary=按百分比灰度; on=全量生效",
+        default="on",
+        description="Swarm V20 编排模式: off=旧架构(已废弃); shadow=双轨对比; canary=按百分比灰度; on=全量生效(默认)",
     )
     swarm_v20_canary_percent: int = Field(
         default=10,

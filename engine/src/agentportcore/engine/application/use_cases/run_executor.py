@@ -151,25 +151,31 @@ async def execute_run(run_id: str) -> None:
                     ctx=ctx,
                 )
             elif plan_type and plan_type == "handoff":
-                final_output = await _execute_handoff_plan(
-                    run=run,
-                    run_id=run_id,
-                    messages=messages,
-                    ctx=ctx,
-                    agent_context=agent_context,
+                logger.warning(
+                    f"[run_executor] plan_type=handoff (old SwarmRouter v1) → redirecting to SwarmV20Agent "
+                    f"(DEPRECATED since 2026-11-03)"
                 )
+                run.agent_slug = "SwarmV20Agent"
+                agent_context["plan_type"] = None
+                async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
+                    if event is None:
+                        continue
+                    event_type, payload, thread_id, output_snippet = event
+                    if output_snippet:
+                        final_output = output_snippet
+                    await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
+                    if ctx.is_cancelled():
+                        break
             else:
                 use_swarm = bool(agent_context.get("use_swarm", False))
-                if use_swarm:
-                    final_output = await _execute_swarm_run(
-                        run=run,
-                        run_id=run_id,
-                        messages=messages,
-                        ctx=ctx,
-                        agent_context=agent_context,
+                if use_swarm and run.agent_slug != "SwarmV20Agent":
+                    logger.warning(
+                        f"[run_executor] use_swarm=True on {run.agent_slug} → redirecting to SwarmV20Agent "
+                        f"(old SwarmRouter v1 is DEPRECATED since 2026-11-03)"
                     )
-                else:
-                    async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
+                    run.agent_slug = "SwarmV20Agent"
+                    agent_context["use_swarm"] = False
+                async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
                         if event is None:
                             continue
                         event_type, payload, thread_id, output_snippet = event
@@ -272,94 +278,10 @@ async def _execute_swarm_run(
     ctx,
     agent_context: dict,
 ) -> str:
-    """⚠️ DEPRECATED: 旧 SwarmRouter v1 handoff 路径 (Phase 10).
-
-    仅当 agent_context["use_swarm"]=True 时走此路径.
-    swarm_v20_mode=on 时 core.py 已将 agent_slug 替换为 SwarmV20Agent,
-    由 SwarmV20Agent 走 build_swarm_graph() 独立执行链路, 不再调此函数.
-
-    建议迁移路径:
-    旧: run_executor._execute_swarm_run → swarm.router.swarm_router.run_swarm()
-    新: SwarmV20Agent → build_swarm_graph() → LangGraph Send/Command.PARENT
-    """
-    """Swarm handoff 执行路径.
-
-    使用 SwarmRouter.run_swarm() 支持多 Agent 去中心化 handoff:
-    1. 注册 agent_registry 中所有 is_subagent_capable 的骨架
-    2. 从 run.agent_slug 开始执行
-    3. 检测输出是否为 handoff payload - 是则切换 agent 继续
-    4. 保留完整 messages 上下文
-    """
-    from agentportcore.engine.agents.base import BaseAgent
-    from agentportcore.engine.agents.registry import agent_registry
-    from agentportcore.engine.agents.swarm.router import swarm_router
-
-    max_handoffs = int(agent_context.get("max_handoffs", 5))
-
-    if not swarm_router.list_agents():
-        try:
-            for info in agent_registry.get_all():
-                slug = info.get("id") or info.get("slug")
-                if not slug:
-                    continue
-                cls = agent_registry.get_agent(slug)
-                if cls is not None and isinstance(cls, type) and issubclass(cls, BaseAgent):
-                    instance = cls()
-                    swarm_router.register_agent(instance)
-        except Exception as reg_exc:
-            logger.warning(f"SwarmRouter agent registration failed: {reg_exc}")
-
-    start_agent_id = run.agent_slug
-    if start_agent_id not in swarm_router.list_agents():
-        try:
-            cls = agent_registry.get_agent(start_agent_id)
-            if cls is not None and isinstance(cls, type) and issubclass(cls, BaseAgent):
-                swarm_router.register_agent(cls())
-        except Exception:
-            pass
-
-    await event_bus.publish(
-        run_id,
-        "handoff_start",
-        {"start_agent": start_agent_id, "max_handoffs": max_handoffs},
+    raise NotImplementedError(
+        "[DEPRECATED 2026-11-03] Old SwarmRouter v1 is permanently removed. "
+        "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
-
-    try:
-        result = await swarm_router.run_swarm(
-            start_agent_id=start_agent_id,
-            messages=messages,
-            context=agent_context,
-            max_handoffs=max_handoffs,
-        )
-    except Exception as exc:
-        logger.error(f"Swarm run_swarm failed for run {run_id}: {exc}")
-        await event_bus.publish(run_id, "handoff_failed", {"error": str(exc)[:500]})
-        return ""
-
-    handoff_history = result.get("handoff_history", [])
-    for h in handoff_history:
-        await event_bus.publish(
-            run_id,
-            "handoff_transfer",
-            {
-                "from": h.get("from"),
-                "to": h.get("to"),
-                "reason": h.get("reason", "")[:200],
-            },
-        )
-
-    await event_bus.publish(
-        run_id,
-        "handoff_complete",
-        {
-            "final_agent": result.get("final_agent"),
-            "handoff_count": result.get("handoff_count", 0),
-            "handoff_history": handoff_history,
-        },
-    )
-
-    return str(result.get("output", ""))
-
 
 async def _execute_group_chat_plan(
     *,
@@ -480,19 +402,10 @@ async def _execute_handoff_plan(
     ctx: RunContext,
     agent_context: dict,
 ) -> str:
-    """Handoff 执行路径 (plan_type='handoff').
-
-    委托给 SwarmRouter.run_swarm(), 支持多 Agent 去中心化 handoff.
-    语义上与 use_swarm=True 等价, 但由 MetaRouter 显式决策触发.
-    """
-    return await _execute_swarm_run(
-        run=run,
-        run_id=run_id,
-        messages=messages,
-        ctx=ctx,
-        agent_context=agent_context,
+    raise NotImplementedError(
+        "[DEPRECATED 2026-11-03] Old SwarmRouter v1 is permanently removed. "
+        "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
-
 
 async def _execute_dag_plan(
     *,
