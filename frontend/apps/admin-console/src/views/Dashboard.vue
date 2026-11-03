@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { engineApi, portApi } from '@agentportcore/shared-lib'
+import { engineApi, portApi, type PlatformConfig } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 const { t } = useAppI18n()
@@ -16,13 +16,19 @@ const stats = ref({
   plans_created: 0,
 })
 
+const platformConfig = ref<PlatformConfig | null>(null)
+
 const loading = ref(false)
 
 async function loadStats() {
   loading.value = true
   try {
-    const portData = await Promise.resolve().then(() => (portApi as any).getSystemStatus?.()).catch(() => null)
-    const engineData = await Promise.resolve().then(() => (engineApi as any).listAgents?.()).catch(() => [])
+    const [portData, engineData, cfg] = await Promise.all([
+      Promise.resolve().then(() => (portApi as any).getSystemStatus?.()).catch(() => null),
+      Promise.resolve().then(() => (engineApi as any).listAgents?.()).catch(() => []),
+      engineApi.getConfig().catch(() => null),
+    ])
+    platformConfig.value = cfg
     if (portData) {
       const p = portData as any
       stats.value.total_threads = p.total_threads ?? 0
@@ -48,6 +54,9 @@ const statCards = computed(() => [
   { key: 'total_agents', label: t('dashboard.totalAgents'), icon: '📦', color: '#8e44ad' },
 ])
 
+const swarmModeOn = computed(() => platformConfig.value?.swarm_v20_mode === 'on')
+const routerStrategy = computed(() => platformConfig.value?.router_strategy ?? '—')
+
 const recentActivities = ref<any[]>([])
 async function loadRecent() {
   try {
@@ -62,7 +71,32 @@ onMounted(async () => {
 
 <template>
   <div class="dashboard-page">
-    <el-row :gutter="16">
+    <el-card shadow="hover" class="mode-banner">
+      <div class="banner-content">
+        <div class="banner-item">
+          <span class="banner-label">编排引擎</span>
+          <el-tag :type="swarmModeOn ? 'success' : 'info'" effect="dark" round>
+            {{ swarmModeOn ? 'Swarm V20' : 'Legacy' }}
+          </el-tag>
+        </div>
+        <div class="banner-item">
+          <span class="banner-label">路由策略</span>
+          <el-tag type="warning" effect="plain">{{ routerStrategy }}</el-tag>
+        </div>
+        <div class="banner-item">
+          <span class="banner-label">检查点</span>
+          <el-tag :type="platformConfig?.checkpoint_enabled ? 'success' : 'info'" effect="plain">
+            {{ platformConfig?.checkpoint_enabled ? `${platformConfig?.checkpoint_store ?? 'pg'}` : 'OFF' }}
+          </el-tag>
+        </div>
+        <div class="banner-item">
+          <span class="banner-label">分布式后端</span>
+          <el-tag type="primary" effect="plain">{{ platformConfig?.distributed_backend ?? '—' }}</el-tag>
+        </div>
+      </div>
+    </el-card>
+
+    <el-row :gutter="16" style="margin-top: 16px">
       <el-col v-for="s in statCards" :key="s.key" :xs="24" :sm="12" :md="8" :lg="4">
         <el-card class="stat-card" shadow="hover" v-loading="loading">
           <div class="stat-content">
@@ -110,6 +144,25 @@ onMounted(async () => {
   width: 100%;
   overflow: auto;
   box-sizing: border-box;
+}
+.mode-banner {
+  border-radius: 8px;
+  background: linear-gradient(135deg, #f0f9ff 0%, #faf5ff 100%);
+}
+.banner-content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+.banner-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.banner-label {
+  font-size: 13px;
+  color: #606266;
+  font-weight: 500;
 }
 .stat-card { margin-bottom: 16px; border-radius: 8px; }
 .stat-content { display: flex; align-items: center; gap: 16px; }

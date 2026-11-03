@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     default_llm_provider: str = Field(default="dashscope")
     llm_providers: dict[str, LLMProviderConfig] = Field(default_factory=_default_llm_providers)
     default_llm_fallback_chain: list[str] = Field(default_factory=list)
+    default_llm_model: str = Field(default="deepseek-v4.1-flash", description="默认 LLM model — prepare_runtime_context 动态配置来源")
+    default_llm_temperature: float = Field(default=0.7, ge=0.0, le=2.0, description="默认 temperature — prepare_runtime_context 动态配置来源")
+    default_llm_max_tokens: int = Field(default=4096, ge=64, le=131072, description="默认 max_tokens — prepare_runtime_context 动态配置来源")
 
     @model_validator(mode="after")
     def _inject_provider_api_keys_from_env(self) -> Settings:
@@ -193,6 +196,14 @@ class Settings(BaseSettings):
     router_embedding_weight: float = Field(default=0.6)
     router_keyword_weight: float = Field(default=0.4)
     router_rerank_enabled: bool = Field(default=True)
+
+    # ── Swarm V20 (LangGraph Command.PARENT Handoff) ──────────────────
+    swarm_v20_mode: Literal["off", "shadow", "on"] = Field(
+        default="off",
+        description="Swarm V20 编排模式: off=旧架构; shadow=双轨对比(不生效); on=全量生效",
+    )
+    swarm_system_prompt: str = Field(default="", description="Swarm 编排层 system_prompt — 留空则 route_node 不用额外 prompt")
+    swarm_default_agent: str = Field(default="chatbot", description="复杂度 simple 时默认路由到此 Agent")
 
     # ── Phase 1-5 Incremental Switches ───────────────────────────
     enable_llm_complexity: bool = Field(default=False, description="Phase 1: 启用 LLM 复杂度判定补充（默认 False = 纯启发式）")

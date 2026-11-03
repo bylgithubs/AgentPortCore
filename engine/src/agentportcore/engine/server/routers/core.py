@@ -346,6 +346,13 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
     settings = get_settings()
 
+    if settings.swarm_v20_mode == "on" and agent_slug_for_service != "SwarmV20Agent":
+        logger.info(
+            f"[create_run] swarm_v20_mode=on: overriding {agent_slug_for_service} → SwarmV20Agent"
+        )
+        agent_slug_for_service = "SwarmV20Agent"
+        via = "swarm_v20"
+
     if decision is not None and settings.enable_instance_selector:
         try:
             slugs = [decision.primary_agent] + (decision.sub_agents or [])

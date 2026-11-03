@@ -1,8 +1,33 @@
 import { engineClient } from '../utils/request'
 import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, AgentConfigInstance, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse, KnowledgeBase, KnowledgeFile, KnowledgeIngestTask, KnowledgeCreateRequest, KnowledgeUpdateRequest } from '../types'
 
+export interface PlatformConfig {
+  tenant_mode: string
+  scheduler_mode: string
+  distributed_backend: string
+  router_strategy: string
+  router_embedding_weight: number
+  router_keyword_weight: number
+  swarm_v20_mode: 'on' | 'off'
+  hybrid_search_enabled: boolean
+  checkpoint_enabled: boolean
+  checkpoint_store: string
+  mcp_enabled: boolean
+  a2a_enabled: boolean
+  agui_enabled: boolean
+  llm_replan_enabled: boolean
+  dag_persistence_enabled: boolean
+  agent_market_enabled: boolean
+  max_parallel_runs: number
+  max_concurrent_runs_per_user: number
+  otel_exporter: string
+  dynamic_agent_registration: boolean
+}
+
 export const engineApi = {
   health: () => engineClient.get<EngineHealth>('/health').then(r => r.data),
+
+  getConfig: () => engineClient.get<PlatformConfig>('/v1/config').then(r => r.data),
 
   createRun: (req: RunRequest) =>
     engineClient.post<RunResponse>('/v1/runs', req).then(r => r.data),
@@ -142,6 +167,22 @@ export const engineApi = {
     engineClient.post<any>(`/v1/hitl/approvals/${requestId}/reject`, comment ? { comment } : {}).then(r => r.data),
 
   getMultimodalObjectUrl: (key: string) => `/api/engine/v1/multimodal/object/${encodeURIComponent(key)}`,
+
+  listParallelGroups: () =>
+    engineClient.get<any[]>('/v1/parallel-groups').then(r => r.data),
+
+  updateParallelGroup: (groupid: string, payload: {
+    name?: string; description?: string; strategy?: string;
+    agent_slugs?: string[]; tool_acl?: Record<string, any>;
+    enabled?: boolean; priority?: number;
+  }) => engineClient.put<any>(`/v1/parallel-groups/${groupid}`, payload).then(r => r.data),
+
+  listAgentPrompts: () =>
+    engineClient.get<any[]>('/v1/agent-prompts').then(r => r.data),
+
+  updateAgentPrompt: (promptId: string, payload: {
+    prompt_template?: string; is_active?: boolean; priority?: number;
+  }) => engineClient.put<any>(`/v1/agent-prompts/${promptId}`, payload).then(r => r.data),
 }
 export const flowApi = {
   list: () => engineClient.get<{ flows: any[] }>('/v1/flows').then(r => r.data),

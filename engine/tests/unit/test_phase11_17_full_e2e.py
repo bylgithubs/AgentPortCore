@@ -1,7 +1,12 @@
 """Phase 11-17 完整链路端到端: Settings 灰度 + SupervisorLoop + run_executor + SSE."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_ROOT = _PROJECT_ROOT / "src"
 
 
 class TestPhase11_17SettingsGrayScale:
@@ -31,7 +36,8 @@ class TestPhase11_17SettingsGrayScale:
 
 class TestRunExecutorPhase11Integration:
     def test_phase11_gate_in_run_executor(self):
-        with open("engine/src/agentportcore/engine/application/use_cases/run_executor.py") as f:
+        target = _SRC_ROOT / "agentportcore/engine/application/use_cases/run_executor.py"
+        with open(target) as f:
             content = f.read()
         assert "enable_supervisor_loop" in content
         assert "run_supervisor_loop" in content
@@ -70,11 +76,11 @@ class TestLLMFactoryForAllPhases:
 class TestLLMReferencesInAllServices:
     def test_all_phase_services_reference_llm_factory(self):
         services = [
-            ("planner_agent", "engine/src/agentportcore/engine/domain/dynamic/services/planner_agent.py"),
-            ("dynamic_execution_mode", "engine/src/agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py"),
+            ("planner_agent", "agentportcore/engine/domain/dynamic/services/planner_agent.py"),
+            ("dynamic_execution_mode", "agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py"),
         ]
-        for label, path in services:
-            with open(path) as f:
+        for label, relpath in services:
+            with open(_SRC_ROOT / relpath) as f:
                 content = f.read()
             assert "get_llm_factory" in content, label
 

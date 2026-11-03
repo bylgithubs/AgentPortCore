@@ -313,6 +313,14 @@ def register_builtin_agents() -> None:
         agent_registry.register(LegalReviewerAgent, agent_id="LegalReviewerAgent")
         agent_registry.register(RiskAssessorAgent, agent_id="RiskAssessorAgent")
         agent_registry.register(CriticAgent, agent_id="CriticAgent")
+
+        try:
+            from agentportcore.engine.agents.swarm_v20.graph import SwarmV20Agent
+            agent_registry.register(SwarmV20Agent, agent_id="SwarmV20Agent")
+            logger.info("AgentRegistry: SwarmV20Agent registered")
+        except Exception as exc:
+            logger.warning(f"AgentRegistry: SwarmV20Agent registration skipped: {exc}")
+
         logger.info(
             "AgentRegistry: builtin agents registered "
             "(ChatbotAgent, SubAgent, DeepResearcherAgent, "

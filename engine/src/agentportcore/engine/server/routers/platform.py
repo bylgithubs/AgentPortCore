@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from time import time
 
 from agentportcore.engine.config.settings import get_settings
@@ -13,7 +14,7 @@ from agentportcore.engine.server.schemas import AdminStatsResponse, GraphStatsRe
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 _token_budget_mgr = None
 
@@ -102,6 +103,7 @@ async def get_config():
         "router_strategy": settings.router_strategy,
         "router_embedding_weight": settings.router_embedding_weight,
         "router_keyword_weight": settings.router_keyword_weight,
+        "swarm_v20_mode": settings.swarm_v20_mode,
         "hybrid_search_enabled": True,
         "checkpoint_enabled": settings.checkpoint_enabled,
         "checkpoint_store": settings.checkpoint_store,
@@ -116,6 +118,123 @@ async def get_config():
         "otel_exporter": settings.otel_exporter,
         "dynamic_agent_registration": settings.dynamic_agent_registration,
     }
+
+
+# ═══════════════════════════════════════════════════════════
+# Swarm V20 动态路由配置管理接口
+# ═══════════════════════════════════════════════════════════
+
+
+@router.get("/parallel-groups")
+async def list_parallel_groups():
+    async with db_manager.read_session() as db:
+        rows = (await db.execute(text(
+            "SELECT id, name, description, strategy, agent_slugs, tool_acl, enabled, priority, created_at, updated_at "
+            "FROM agentportcore.parallel_groups_v20 ORDER BY priority DESC, name ASC"
+        ))).mappings().all()
+        return [dict(r) for r in rows]
+
+
+@router.put("/parallel-groups/{group_id}")
+async def update_parallel_group(group_id: str, payload: dict):
+    agent_slugs = payload.get("agent_slugs")
+    tool_acl = payload.get("tool_acl")
+    enabled = payload.get("enabled")
+    priority = payload.get("priority")
+    name = payload.get("name")
+    description = payload.get("description")
+    strategy = payload.get("strategy")
+
+    sets = []
+    params: dict = {"id": group_id}
+    if name is not None:
+        sets.append("name = :name")
+        params["name"] = name
+    if description is not None:
+        sets.append("description = :description")
+        params["description"] = description
+    if strategy is not None:
+        sets.append("strategy = :strategy")
+        params["strategy"] = strategy
+    if agent_slugs is not None:
+        sets.append("agent_slugs = :agent_slugs::jsonb")
+        params["agent_slugs"] = json.dumps(agent_slugs)
+    if tool_acl is not None:
+        sets.append("tool_acl = :tool_acl::jsonb")
+        params["tool_acl"] = json.dumps(tool_acl)
+    if enabled is not None:
+        sets.append("enabled = :enabled")
+        params["enabled"] = enabled
+    if priority is not None:
+        sets.append("priority = :priority")
+        params["priority"] = priority
+
+    if not sets:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    sets.append("updated_at = now()")
+    sql = f"UPDATE agentportcore.parallel_groups_v20 SET {', '.join(sets)} WHERE id = :id RETURNING *"
+
+    async with db_manager.write_session() as db:
+        row = (await db.execute(text(sql), params)).mappings().first()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"parallel_group {group_id} not found")
+
+    try:
+        from agentportcore.engine.agents.swarm_v20.config_hotloader import trigger_pg_notify
+        await trigger_pg_notify()
+    except Exception:
+        pass
+
+    return dict(row)
+
+
+@router.get("/agent-prompts")
+async def list_agent_prompts():
+    async with db_manager.read_session() as db:
+        rows = (await db.execute(text(
+            "SELECT id, agent_slug, prompt_template, is_active, priority, created_at, updated_at "
+            "FROM agentportcore.agent_prompts_v20 ORDER BY agent_slug ASC, priority DESC"
+        ))).mappings().all()
+        return [dict(r) for r in rows]
+
+
+@router.put("/agent-prompts/{prompt_id}")
+async def update_agent_prompt(prompt_id: str, payload: dict):
+    prompt_template = payload.get("prompt_template")
+    is_active = payload.get("is_active")
+    priority = payload.get("priority")
+
+    sets = []
+    params: dict = {"id": prompt_id}
+    if prompt_template is not None:
+        sets.append("prompt_template = :prompt_template")
+        params["prompt_template"] = prompt_template
+    if is_active is not None:
+        sets.append("is_active = :is_active")
+        params["is_active"] = is_active
+    if priority is not None:
+        sets.append("priority = :priority")
+        params["priority"] = priority
+
+    if not sets:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    sets.append("updated_at = now()")
+    sql = f"UPDATE agentportcore.agent_prompts_v20 SET {', '.join(sets)} WHERE id = :id RETURNING *"
+
+    async with db_manager.write_session() as db:
+        row = (await db.execute(text(sql), params)).mappings().first()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"agent_prompt {prompt_id} not found")
+
+    try:
+        from agentportcore.engine.agents.swarm_v20.config_hotloader import trigger_pg_notify
+        await trigger_pg_notify()
+    except Exception:
+        pass
+
+    return dict(row)
 
 
 # ═══════════════════════════════════════════════════════════

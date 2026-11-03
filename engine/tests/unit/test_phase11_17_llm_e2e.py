@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_ROOT = _PROJECT_ROOT / "src"
 
 
 class TestSupervisorLoopLLMEndToEnd:
@@ -70,7 +74,8 @@ class TestDynamicExecutionModeLLMEndToEnd:
 
     @pytest.mark.asyncio
     async def test_llm_classify_switch_limit_exists(self):
-        with open("engine/src/agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py") as f:
+        target = _SRC_ROOT / "agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py"
+        with open(target) as f:
             dm = f.read()
         for pat in ["per_node_limit", "_enforce_limit", "node_mode_switch_count"]:
             assert pat in dm, f"Missing {pat}"

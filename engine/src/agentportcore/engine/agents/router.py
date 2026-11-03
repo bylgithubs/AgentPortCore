@@ -56,6 +56,28 @@ class MetaAgentRouterV2:
         self._agent_embeddings: dict[str, list[float]] = {}
         self._initialized = False
 
+        self._agent_keywords: dict[str, list[str]] = {
+            "LegalReviewerAgent": [
+                "合同", "条款", "审查", "合规", "法律", "法务", "协议",
+                "contract", "legal", "compliance", "agreement", "law",
+            ],
+            "RiskAssessorAgent": [
+                "风险", "评估", "风控", "安全", "quantitative", "assessment",
+                "risk", "威胁", "漏洞", "缓解",
+            ],
+            "CriticAgent": [
+                "批判", "缺点", "问题", "反思", "反证", "争议", "debate",
+                "counterfactual", "批评", "不好", "不足之处",
+            ],
+            "DeepResearcherAgent": [
+                "研究", "调研", "分析报告", "report", "research", "investigate",
+                "深度分析", "多源", "综述", "survey",
+            ],
+            "ChatbotAgent": [
+                "你好", "自我介绍", "简单", "介绍自己", "问候", "hello", "hi",
+            ],
+        }
+
         self._complexity_keywords_l4 = [
             "架构", "系统设计", "分布式", "微服务", "多agent", "多智能体",
             "编排", "orchestration", "全流程", "pipeline", "架构设计",
@@ -109,6 +131,46 @@ class MetaAgentRouterV2:
                 logger.warning(f"agent embedding precompute failed, falling back to heuristic: {exc}")
 
     async def route(self, user_query: str, available_agents: list[dict[str, Any]] | None = None) -> RouteDecision:
+        logger.warning(
+            "[DEPRECATED] MetaAgentRouterV2 is deprecated since v0.32. "
+            "Set AGENTPORTCORE_SWARM_V20_MODE=on to use SwarmV20Agent with PG-driven routing."
+        )
+        if not self._initialized and not available_agents:
+            try:
+                import importlib
+                import pkgutil
+                import agentportcore.engine.agents as agents_pkg
+
+                for finder, mod_name, is_pkg in pkgutil.walk_packages(
+                    agents_pkg.__path__, agents_pkg.__name__ + "."
+                ):
+                    if mod_name.endswith(".graph"):
+                        try:
+                            importlib.import_module(mod_name)
+                        except Exception:
+                            pass
+
+                from agentportcore.engine.agents.base import BaseAgent
+
+                agents = []
+                for cls in BaseAgent.__subclasses__():
+                    try:
+                        inst = cls()
+                        m = {
+                            "id": inst.id,
+                            "name": cls.__name__,
+                            "description": getattr(inst, "description", ""),
+                            "capabilities": list(getattr(inst, "capabilities", [])),
+                            "can_orchestrate": True,
+                        }
+                        agents.append(m)
+                    except Exception as exc:
+                        logger.debug(f"[MetaAgentRouterV2] skip agent {cls.__name__}: {exc}")
+                if agents:
+                    await self.initialize(agents)
+            except Exception as exc:
+                logger.warning(f"[MetaAgentRouterV2] auto-init failed: {exc}")
+
         settings = get_settings()
         strategy = settings.router_strategy
 
@@ -457,6 +519,7 @@ class MetaAgentRouterV2:
             desc = agent.get("description", "").lower()
             name = agent.get("name", "").lower()
             aid = (agent.get("id") or "").lower()
+            agent_id = agent.get("id") or ""
             if name and any(w in query_lower for w in name.split("_")):
                 score += 3.0
             if aid and any(w in query_lower for w in aid.split("_")):
@@ -465,6 +528,11 @@ class MetaAgentRouterV2:
                 desc_words = desc.split()[:8]
                 hit = sum(1 for w in desc_words if w in query_lower)
                 score += hit * 0.5
+
+            for akw in self._agent_keywords.get(agent_id, []):
+                if akw.lower() in query_lower:
+                    score += 4.0
+
             enriched = {**agent, "_score": score}
             scored.append(enriched)
 

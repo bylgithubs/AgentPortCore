@@ -248,10 +248,100 @@ class GraphRegistry:
 graph_registry = GraphRegistry()
 
 
+_pg_prompt_cache: dict[str, Any] = {}
+_pg_acl_cache: dict[str, Any] = {}
+
+
+async def _load_prompt_from_pg(agent_slug: str) -> str | None:
+    """从 agent_prompts_v20 表加载指定 agent 的 system_prompt.
+
+    30s TTL 内存缓存; PG 不可用时返回 None (fallback 模板/DEFAULT).
+    """
+    import time
+
+    cached = _pg_prompt_cache.get(agent_slug)
+    if cached and (time.monotonic() - cached["loaded_at"]) < 30:
+        return cached["prompt"]
+
+    from agentportcore.engine.config.settings import get_settings
+
+    s = get_settings()
+    if not s.database_url:
+        return None
+
+    psycopg_url = s.database_url.replace("postgresql+asyncpg://", "postgresql://")
+    psycopg_url = psycopg_url.replace("postgresql+psycopg://", "postgresql://")
+
+    try:
+        from psycopg import AsyncConnection
+
+        async with await AsyncConnection.connect(psycopg_url) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT system_prompt FROM agentportcore.agent_prompts_v20 "
+                    "WHERE agent_slug = %s AND swarm_enabled = TRUE",
+                    (agent_slug,),
+                )
+                row = await cur.fetchone()
+    except Exception as exc:
+        logger.debug(f"[_load_prompt_from_pg] failed: {exc}")
+        return None
+
+    prompt = row[0] if row else None
+    _pg_prompt_cache[agent_slug] = {"prompt": prompt, "loaded_at": time.monotonic()}
+    return prompt
+
+
+async def _load_tool_acl_from_pg(agent_slug: str) -> dict[str, list[str]]:
+    """从 tool_acl_v20 表加载指定 agent 的 block_tools / allow_tools.
+
+    30s TTL 内存缓存; PG 不可用时返回空 {}.
+    """
+    import time
+
+    cached = _pg_acl_cache.get(agent_slug)
+    if cached and (time.monotonic() - cached["loaded_at"]) < 30:
+        return cached["acl"]
+
+    from agentportcore.engine.config.settings import get_settings
+
+    s = get_settings()
+    if not s.database_url:
+        return {}
+
+    psycopg_url = s.database_url.replace("postgresql+asyncpg://", "postgresql://")
+    psycopg_url = psycopg_url.replace("postgresql+psycopg://", "postgresql://")
+
+    try:
+        from psycopg import AsyncConnection
+
+        async with await AsyncConnection.connect(psycopg_url) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT block_tools, allow_tools FROM agentportcore.tool_acl_v20 "
+                    "WHERE agent_slug = %s",
+                    (agent_slug,),
+                )
+                row = await cur.fetchone()
+    except Exception as exc:
+        logger.debug(f"[_load_tool_acl_from_pg] failed: {exc}")
+        return {}
+
+    acl = {}
+    if row:
+        acl = {
+            "block_tools": row[0] or [],
+            "allow_tools": row[1] or [],
+        }
+    _pg_acl_cache[agent_slug] = {"acl": acl, "loaded_at": time.monotonic()}
+    return acl
+
+
 async def prepare_runtime_context(
     context: dict[str, Any] | Any,
     *,
     is_subagent: bool = False,
+    agent_slug: str | None = None,
 ) -> dict[str, Any]:
     """运行时资源归一化入口 — 融合 AAP prepare_agent_runtime_context 模式 + 强类型 Context.
 
@@ -260,7 +350,7 @@ async def prepare_runtime_context(
       - BaseContext: 转 to_runtime_dict() 后, 再用 configurable 默认值补齐
 
     归一化内容:
-    1. system_prompt — 优先 context 值, 然后模板系统, 最后 DEFAULT
+    1. system_prompt — 优先 context 值, 然后 PG agent_prompts_v20, 然后模板系统, 最后 DEFAULT
     2. model / temperature / max_tokens — 兜底默认值
     3. tools / knowledges / subagents — 归一化为 list
     4. is_subagent / subagent_depth — 注入运行时标记
@@ -270,6 +360,11 @@ async def prepare_runtime_context(
         ctx: dict[str, Any] = context.to_runtime_dict()
     else:
         ctx = dict(context or {})
+
+    if not ctx.get("system_prompt") and agent_slug:
+        _pg_prompt = await _load_prompt_from_pg(agent_slug)
+        if _pg_prompt:
+            ctx["system_prompt"] = _pg_prompt
 
     if not ctx.get("system_prompt"):
         from agentportcore.engine.infrastructure.knowledge.prompt_templates import (
@@ -293,9 +388,12 @@ async def prepare_runtime_context(
 
         ctx["system_prompt"] = DEFAULT_PROMPT
 
-    ctx.setdefault("model", "deepseek-v4.1-flash")
-    ctx.setdefault("temperature", 0.7)
-    ctx.setdefault("max_tokens", 4096)
+    from agentportcore.engine.config.settings import get_settings as _gs
+    _s = _gs()
+
+    ctx.setdefault("model", _s.default_llm_model)
+    ctx.setdefault("temperature", _s.default_llm_temperature)
+    ctx.setdefault("max_tokens", _s.default_llm_max_tokens)
     ctx.setdefault("tools", [])
     ctx.setdefault("knowledges", [])
     ctx.setdefault("mcp_servers", [])
@@ -304,6 +402,16 @@ async def prepare_runtime_context(
     ctx.setdefault("disable_default_tools", False)
     ctx.setdefault("skip_default_domain_tools", False)
     ctx.setdefault("disabled_tools", [])
+
+    if agent_slug:
+        _acl = await _load_tool_acl_from_pg(agent_slug)
+        if _acl.get("block_tools"):
+            existing = set(ctx.get("disabled_tools") or [])
+            existing.update(_acl["block_tools"])
+            ctx["disabled_tools"] = sorted(existing)
+        if _acl.get("allow_tools"):
+            ctx["allow_tools"] = _acl["allow_tools"]
+
     ctx.setdefault("query_intent", "default")
     ctx.setdefault("query_scene_hint", "")
     ctx.setdefault("subagent_depth", 0)
@@ -480,42 +588,30 @@ class BaseAgent:
     def handoff_to(self, target_agent_id: str, *, description: str | None = None) -> Any:
         """为 LangGraph 骨架创建 handoff tool, 实现 node-to-node 任务转交.
 
+        使用 langgraph_swarm.create_handoff_tool 官方实现:
+          返回 Command(goto=target, graph=Command.PARENT, update={messages, active_agent})
+          → LangGraph subgraph 内调用时自动停止 subgraph、路由 parent graph 的 target node.
+
         区别于 as_tool()：handoff 在骨架 LangGraph 内部流转上下文和对话历史,
         as_tool() 是 primary 骨架委派执行 subagent 骨架的 LangGraph.
 
         Args:
-            target_agent_id: 目标骨架 id (需在 agent_registry 中注册)
+            target_agent_id: 目标骨架 id / swarm node 名 (需在 agent_registry 中注册)
             description: handoff 触发条件描述 (给 LLM 看的 doc)
 
         Returns:
-            LangChain StructuredTool, 可直接加入 LangGraph 的 tools 列表
+            LangChain BaseTool, 可直接加入 LangGraph 的 tools 列表
         """
-        from langchain_core.tools import tool as lc_tool
+        from langgraph_swarm import create_handoff_tool
 
-        _target = target_agent_id
         _desc = description or f"当当前 Agent 无法处理请求时, handoff 到 {target_agent_id}"
-
-        @lc_tool
-        def handoff(reason: str = "") -> str:
-            """Handoff 当前对话到另一个专业 Agent — 返回 handoff payload."""
-            try:
-                from agentportcore.engine.agents.registry import agent_registry
-
-                info = agent_registry.get(_target)
-                target_name = info.get("name", _target) if info else _target
-            except Exception:
-                target_name = _target
-
-            payload = json.dumps(
-                {"type": "handoff", "target_agent": _target, "reason": reason},
-                ensure_ascii=False,
-            )
-            logger.info(f"[handoff] {self.id} → {_target} ({target_name}): {reason[:80]}")
-            return payload
-
-        handoff.__name__ = f"handoff_to_{target_agent_id.lower()}"
-        handoff.__doc__ = _desc
-        return handoff
+        tool = create_handoff_tool(
+            agent_name=target_agent_id,
+            name=f"handoff_to_{target_agent_id}",
+            description=_desc,
+        )
+        logger.debug(f"[handoff_tool] {self.id} → {target_agent_id} (langgraph_swarm Command.PARENT)")
+        return tool
 
     def build_handoff_tools(
         self,
@@ -593,9 +689,13 @@ class BaseAgent:
 
         if not is_subagent:
             try:
-                from agentportcore.engine.agents.middlewares.otel_middleware import OTelModelMiddleware
+                from agentportcore.engine.agents.middlewares.otel_middleware import (
+                    OTelModelMiddleware,
+                    OTelToolMiddleware,
+                )
 
                 middlewares.append(OTelModelMiddleware())
+                middlewares.append(OTelToolMiddleware())
             except Exception as exc:
                 logger.debug(f"OTelMiddleware skipped: {exc}")
 
@@ -676,7 +776,7 @@ class BaseAgent:
 
         self._check_subagent_depth(ctx)
 
-        resolved = await prepare_runtime_context(ctx)
+        resolved = await prepare_runtime_context(ctx, agent_slug=self.id)
         ctx["system_prompt"] = resolved.get("system_prompt", ctx.get("system_prompt", ""))
 
         context_hash = await _compute_config_hash(ctx)

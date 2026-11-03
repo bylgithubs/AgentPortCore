@@ -202,6 +202,59 @@ exec_result = await bundle.planning.execute_plan(plan, context)
 | UnifiedReconciler | Lease 过期 + Checkpoint 中断 + Ingest 卡壳 三类场景统一恢复 |
 | 架构铁律 | `architecture_boundary_checker.py` 静态扫描 + CI/CD + pre-commit 三重守护 |
 
+## Swarm V20 — PG 驱动的动态路由体系
+
+SwarmV20Agent 是 AgentPortCore v0.32+ 的**默认推荐编排引擎**，核心设计是"配置即路由"：路由决策不再由硬编码规则 / LLM 判定，而是完全由 PostgreSQL 中的配置表驱动。
+
+### 启用方式
+
+```bash
+export AGENTPORTCORE_SWARM_V20_MODE=on
+# 启动后所有 /v1/runs/create 请求自动路由到 SwarmV20Agent
+```
+
+### 配置驱动的三张核心表
+
+```
+agentportcore.swarm_v20_settings       — 全局调度 / 并行 / 热重载开关
+agentportcore.parallel_groups_v20      — Agent 并行分组 + tool_acl 裁剪
+agentportcore.agent_prompts_v20        — 每个 Agent 的动态 prompt 模板
+```
+
+### 四种路由场景
+
+| 层级 | 场景 | LangGraph 原语 | 判定依据 |
+|------|------|----------------|----------|
+| L1 | 简单对话 | `create_react_agent` 单 Agent | 复杂度判定为 trivial |
+| L2 | 串行子任务 | `Command(goto=..., graph=PARENT)` + `create_handoff_tool` | 任务依赖链 |
+| L3 | 并行 fan-out | `Send()` 动态 fan-out + `tool_acl` 按 group 裁剪 | parallel_groups_v20 启用的组 |
+| L4 | 深度编排 | DeepAgentsOrchestrator 适配器 + deep_agent | complexity_level ≥ deep |
+
+### 热重载管道（PG LISTEN/NOTIFY + Redis Pub/Sub）
+
+```
+PUT /v1/parallel-groups/{id}
+  → db.write_session() 更新 PG 表
+  → trigger_pg_notify() 发送 NOTIFY swarm_v20_config_changed
+  → 所有 worker 的 config_hotloader LISTEN 到
+  → 30s TTL 缓存失效 → 下一次 run 自动生效（无需重启）
+```
+
+### 前端管理面板
+
+管理后台 → Agents 页面，三个 Tab 分别对应：
+- **Agent List** — 注册的所有 Agent
+- **Swarm V20 — Parallel Groups** — 在线编辑 agent_slugs / tool_acl / enabled / priority
+- **Swarm V20 — Agent Prompts** — 在线编辑 prompt_template / is_active
+
+保存时后端自动触发 `pg_notify`，所有 worker **30 秒内**热更新。
+
+### 向后兼容
+
+- 旧 `MetaAgentRouterV2` / `SwarmRouter` 已标记 `[DEPRECATED]`，保留可运行但每次调用会打 warning
+- `AGENTPORTCORE_SWARM_V20_MODE=off` 时回退到旧架构
+- Alembic `env.py` 已修复 `search_path TO agentportcore, public`，所有 V20 表创建 / stamp 正常
+
 ## 开放协议生态（Layer 3 protocol/）
 
 AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框架，以三层协议模型对外暴露能力。**所有协议默认启用**，通过 `.env` 开关控制：
