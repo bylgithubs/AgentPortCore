@@ -25,6 +25,8 @@ ALL_AGENT_SLUGS: list[str] = [
     "deep_researcher", "subagent", "deep_agent",
 ]
 
+_REGISTERED_SWARM_SLUGS: list[str] = ALL_AGENT_SLUGS.copy()
+
 BLOCK_HANDOFF: dict[str, Any] = {
     "block_tools": [f"handoff_to_{s}" for s in ALL_AGENT_SLUGS],
 }
@@ -86,7 +88,7 @@ async def _load_parallel_groups_from_pg() -> list[dict[str, Any]]:
 
 
 async def _get_enabled_agent_slugs() -> list[str]:
-    """从 PG + 默认列表合并可用的 agent slugs."""
+    """从 PG + 默认列表 + Federation 远程注册合并可用的 agent slugs."""
     groups = await _load_parallel_groups_from_pg()
     if groups:
         merged: set[str] = set()
@@ -97,8 +99,12 @@ async def _get_enabled_agent_slugs() -> list[str]:
         if merged:
             merged.add("chatbot")
             merged.add("deep_agent")
-            return sorted(merged)
-    return ALL_AGENT_SLUGS.copy()
+    else:
+        merged = set(ALL_AGENT_SLUGS)
+    for rslug in _REGISTERED_SWARM_SLUGS:
+        if rslug not in ALL_AGENT_SLUGS:
+            merged.add(rslug)
+    return sorted(merged)
 
 
 def _extract_last_user_message(messages: list[Any]) -> str:

@@ -113,7 +113,82 @@ def get_federation_status() -> dict[str, Any]:
         "federation_available": True,
         "remote_agents": remote_slugs,
         "remote_tools_cached": list(_remote_tool_cache.keys()),
-        "note": "FederationPlanDispatcherV2 integration is a minimal scaffold. "
-                "Full Phase 26 mixed local+remote Send dispatch requires "
-                "DagPlan hybrid orchestration (TODO).",
+        "note": "Phase 26 Federation: remote agents are registered as StateGraph nodes "
+                "and can be dispatched via LangGraph Send parallel alongside local agents.",
     }
+
+
+def build_federation_dispatch_node(target_slug: str):
+    """构造一个 async LangGraph node function, 包装 FederationPlanDispatcherV2.dispatch_v2.
+
+    让远程 agent 可以像本地 agent 一样被 LangGraph Send 并行调度.
+    返回的函数签名: async def(node_state, config) -> dict (符合 StateGraph.add_node 要求)
+
+    Args:
+        target_slug: 远程 agent 的 slug
+
+    Returns:
+        async function, 可传给 swarm.add_node(slug, fn)
+    """
+
+    async def _dispatch_node(state: dict, config: dict) -> dict:
+        """LangGraph node: 调度远程 agent via FederationPlanDispatcherV2."""
+        from langchain_core.messages import AIMessage
+        from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
+            FederationPlanDispatcherV2,
+            DagNode,
+        )
+
+        messages = state.get("messages", [])
+        last_user_content = ""
+        for msg in reversed(messages):
+            if isinstance(msg, dict):
+                if msg.get("type") == "human":
+                    last_user_content = msg.get("content", "")
+                    break
+            elif hasattr(msg, "type") and msg.type == "human":
+                last_user_content = msg.content
+                break
+
+        if not last_user_content:
+            last_user_content = "(remote dispatch without user context)"
+
+        plan_id = (
+            f"swarm_v20_federation_{target_slug}_"
+            f"{abs(hash(last_user_content + str(config.get('configurable', {}).get('thread_id', '')))) % 10_000}"
+        )
+
+        try:
+            dispatcher = FederationPlanDispatcherV2()
+            node = DagNode(
+                node_id=f"remote_{target_slug}",
+                agent_slug=target_slug,
+                description=last_user_content,
+                depends_on=[],
+            )
+            result = await dispatcher.dispatch_v2(
+                plan_id=plan_id,
+                source_engine_id="swarm_v20",
+                target_engine_id="auto_discover",
+                nodes=[node],
+            )
+            status_info = (
+                f"[Federation] agent={target_slug}, task={result.task_id}, "
+                f"status={result.status}, plan_id={plan_id}"
+            )
+            logger.info(f"[swarm_v20_federation] {status_info}")
+            return {
+                "messages": [AIMessage(content=status_info)],
+                "completed_agents": [target_slug],
+            }
+        except Exception as exc:
+            err_info = f"[Federation] agent={target_slug} FAILED: {exc}, plan_id={plan_id}"
+            logger.warning(f"[swarm_v20_federation] {err_info}")
+            return {
+                "messages": [AIMessage(content=err_info)],
+                "completed_agents": [target_slug],
+            }
+
+    _dispatch_node.__name__ = f"federation_dispatch_{target_slug}"
+    _dispatch_node.__qualname__ = f"federation_dispatch_{target_slug}"
+    return _dispatch_node

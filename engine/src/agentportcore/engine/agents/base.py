@@ -785,14 +785,28 @@ class BaseAgent:
             existing_names = {getattr(t, "name", None) for t in existing_tools}
             _local_count = 0
             _remote_count = 0
+            _local_slugs: set[str] = set()
+            try:
+                from agentportcore.engine.agents.swarm_v20.swarm import ALL_AGENT_SLUGS
+
+                _local_slugs = set(ALL_AGENT_SLUGS)
+            except Exception:
+                pass
             for target in targets:
                 handoff_name = f"handoff_to_{target}"
                 if handoff_name not in existing_names:
                     _tool = None
-                    try:
-                        _tool = self.handoff_to(target)
-                        _local_count += 1
-                    except Exception as _local_err:
+                    _is_local = target in _local_slugs
+                    if _is_local:
+                        try:
+                            _tool = self.handoff_to(target)
+                            _local_count += 1
+                        except Exception as _local_err:
+                            logger.warning(
+                                f"[swarm_handoff] local handoff_to_{target} failed: {_local_err}"
+                            )
+                            _is_local = False
+                    if not _is_local:
                         try:
                             from agentportcore.engine.agents.swarm_v20.remote_handoff import (
                                 build_remote_handoff_tool,
@@ -805,8 +819,7 @@ class BaseAgent:
                                 )
                         except Exception as _fed_err:
                             logger.warning(
-                                f"[swarm_handoff] handoff_to_{target} failed "
-                                f"(local={_local_err}, federation={_fed_err})"
+                                f"[swarm_handoff] remote handoff_to_{target} failed: {_fed_err}"
                             )
                     if _tool is not None:
                         existing_tools.append(_tool)

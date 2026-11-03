@@ -198,9 +198,15 @@ class Settings(BaseSettings):
     router_rerank_enabled: bool = Field(default=True)
 
     # ── Swarm V20 (LangGraph Command.PARENT Handoff) ──────────────────
-    swarm_v20_mode: Literal["off", "shadow", "on"] = Field(
+    swarm_v20_mode: Literal["off", "shadow", "canary", "on"] = Field(
         default="off",
-        description="Swarm V20 编排模式: off=旧架构; shadow=双轨对比(不生效); on=全量生效",
+        description="Swarm V20 编排模式: off=旧架构; shadow=双轨对比(不生效); canary=按百分比灰度; on=全量生效",
+    )
+    swarm_v20_canary_percent: int = Field(
+        default=10,
+        ge=0,
+        le=100,
+        description="canary 模式下触发 swarm_v20 的流量百分比 (0-100). 基于 thread_id hash 均匀分布.",
     )
     swarm_system_prompt: str = Field(default="", description="Swarm 编排层 system_prompt — 留空则 route_node 不用额外 prompt")
     swarm_default_agent: str = Field(default="chatbot", description="复杂度 simple 时默认路由到此 Agent")

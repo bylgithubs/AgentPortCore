@@ -16,6 +16,12 @@ def merge_artifacts(existing: list[str] | None, new: list[str] | None) -> list[s
     return list(dict.fromkeys(existing + new))
 
 
+def first_str(existing: str | None, new: str | None) -> str:
+    if existing:
+        return existing
+    return new or ""
+
+
 class BaseState(AgentState):
     artifacts: Annotated[list[str], merge_artifacts]
 
@@ -47,7 +53,7 @@ class SwarmState(TypedDict, total=False):
     overwrite 字段 (complexity_level / plan / parallel_group_id / tool_acl) 无 reducer — 后写覆盖前写.
     """
     messages: Annotated[list[AnyMessage], add_messages]
-    active_agent: NotRequired[str]
+    active_agent: Annotated[str, first_str]
     completed_agents: Annotated[list[str], _list_add]
     subagent_runs: Annotated[list[dict], _list_add]
     artifacts: Annotated[list[str], merge_artifacts]

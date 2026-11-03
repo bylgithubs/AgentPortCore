@@ -86,7 +86,11 @@ async def _build_agent_subgraphs(
 
     async def _build_one(slug: str, agent: Any) -> tuple[str, Any]:
         ctx = dict(parent_context)
-        ctx.setdefault("handoff_targets", [s for s in ALL_AGENT_SLUGS if s != slug])
+        _local_targets = [s for s in ALL_AGENT_SLUGS if s != slug]
+        _existing_remote = [
+            t for t in ctx.get("handoff_targets", []) if t not in ALL_AGENT_SLUGS and t != slug
+        ]
+        ctx["handoff_targets"] = _local_targets + _existing_remote
         ctx.setdefault("swarm_mode", True)
         ctx.setdefault("tools", [])
         ctx.setdefault("system_prompt", "")
@@ -139,13 +143,53 @@ async def build_swarm_graph(
     s = get_settings()
 
     agent_instances = get_agent_instances()
-    subgraphs = await _build_agent_subgraphs(agent_instances, parent_context or {})
+
+    parent_ctx = dict(parent_context or {})
+    try:
+        from agentportcore.engine.agents.swarm_v20.remote_handoff import scan_remote_agents
+
+        remote_slugs = scan_remote_agents()
+        if remote_slugs:
+            existing = set(parent_ctx.get("handoff_targets", []))
+            for rslug in remote_slugs:
+                if rslug not in existing and rslug not in ALL_AGENT_SLUGS:
+                    existing.add(rslug)
+            parent_ctx["handoff_targets"] = list(existing)
+            logger.info(
+                f"[swarm_v20] Federation: scanned {len(remote_slugs)} remote agents → "
+                f"added to handoff_targets ({remote_slugs})"
+            )
+    except Exception as _fed_err:
+        logger.debug(f"[swarm_v20] Federation scan skipped: {_fed_err}")
+
+    subgraphs = await _build_agent_subgraphs(agent_instances, parent_ctx)
 
     swarm = StateGraph(SwarmState)
     swarm.add_node("route", route_node)
 
     for slug in ALL_AGENT_SLUGS:
         swarm.add_node(slug, subgraphs[slug])
+
+    _registered_slugs = list(ALL_AGENT_SLUGS)
+    try:
+        if remote_slugs:
+            from agentportcore.engine.agents.swarm_v20.remote_handoff import build_federation_dispatch_node
+
+            for rslug in remote_slugs:
+                if rslug not in _registered_slugs:
+                    _dispatch_fn = build_federation_dispatch_node(rslug)
+                    swarm.add_node(rslug, _dispatch_fn)
+                    _registered_slugs.append(rslug)
+                    logger.info(f"[swarm_v20] Federation: registered dispatch node → {rslug}")
+    except Exception as _reg_err:
+        logger.warning(f"[swarm_v20] Federation node registration failed: {_reg_err}")
+
+    try:
+        import agentportcore.engine.agents.swarm_v20.route as _route_mod
+
+        _route_mod._REGISTERED_SWARM_SLUGS = _registered_slugs
+    except Exception:
+        pass
 
     swarm.add_edge(START, "route")
 

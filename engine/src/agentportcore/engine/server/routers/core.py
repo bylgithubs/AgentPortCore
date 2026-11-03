@@ -353,6 +353,23 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         agent_slug_for_service = "SwarmV20Agent"
         via = "swarm_v20"
 
+    if settings.swarm_v20_mode == "canary" and agent_slug_for_service != "SwarmV20Agent":
+        _canary_key = req.thread_id or req.run_id or req.uid or "anon"
+        _canary_bucket = abs(hash(_canary_key)) % 100
+        _canary_pct = settings.swarm_v20_canary_percent
+        if _canary_bucket < _canary_pct:
+            logger.info(
+                f"[create_run] swarm_v20_mode=canary({_canary_pct}%): "
+                f"bucket={_canary_bucket} < {_canary_pct} → {agent_slug_for_service} → SwarmV20Agent"
+            )
+            agent_slug_for_service = "SwarmV20Agent"
+            via = "swarm_v20_canary"
+        else:
+            logger.info(
+                f"[create_run] swarm_v20_mode=canary({_canary_pct}%): "
+                f"bucket={_canary_bucket} >= {_canary_pct} → keep {agent_slug_for_service}"
+            )
+
     if settings.swarm_v20_mode == "shadow" and agent_slug_for_service != "SwarmV20Agent":
         import asyncio as _asyncio
 
