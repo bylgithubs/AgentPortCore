@@ -783,16 +783,36 @@ class BaseAgent:
             targets = ctx["handoff_targets"]
             existing_tools = ctx.setdefault("tools", [])
             existing_names = {getattr(t, "name", None) for t in existing_tools}
+            _local_count = 0
+            _remote_count = 0
             for target in targets:
                 handoff_name = f"handoff_to_{target}"
                 if handoff_name not in existing_names:
+                    _tool = None
                     try:
-                        tool = self.handoff_to(target)
-                        existing_tools.append(tool)
-                    except Exception as e:
-                        logger.warning(f"[swarm_handoff] failed to build handoff_to_{target}: {e}")
+                        _tool = self.handoff_to(target)
+                        _local_count += 1
+                    except Exception as _local_err:
+                        try:
+                            from agentportcore.engine.agents.swarm_v20.remote_handoff import (
+                                build_remote_handoff_tool,
+                            )
+                            _tool = build_remote_handoff_tool(target)
+                            if _tool is not None:
+                                _remote_count += 1
+                                logger.info(
+                                    f"[swarm_handoff] {target} not local → Federation remote handoff"
+                                )
+                        except Exception as _fed_err:
+                            logger.warning(
+                                f"[swarm_handoff] handoff_to_{target} failed "
+                                f"(local={_local_err}, federation={_fed_err})"
+                            )
+                    if _tool is not None:
+                        existing_tools.append(_tool)
             logger.debug(
-                f"[swarm_handoff] injected {len(targets)} handoff tools → {self.id}"
+                f"[swarm_handoff] injected {_local_count + _remote_count} handoff tools "
+                f"(local={_local_count}, remote={_remote_count}) → {self.id}"
             )
 
         context_hash = await _compute_config_hash(ctx)

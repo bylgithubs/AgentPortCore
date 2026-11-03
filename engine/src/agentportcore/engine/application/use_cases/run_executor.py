@@ -272,6 +272,16 @@ async def _execute_swarm_run(
     ctx,
     agent_context: dict,
 ) -> str:
+    """⚠️ DEPRECATED: 旧 SwarmRouter v1 handoff 路径 (Phase 10).
+
+    仅当 agent_context["use_swarm"]=True 时走此路径.
+    swarm_v20_mode=on 时 core.py 已将 agent_slug 替换为 SwarmV20Agent,
+    由 SwarmV20Agent 走 build_swarm_graph() 独立执行链路, 不再调此函数.
+
+    建议迁移路径:
+    旧: run_executor._execute_swarm_run → swarm.router.swarm_router.run_swarm()
+    新: SwarmV20Agent → build_swarm_graph() → LangGraph Send/Command.PARENT
+    """
     """Swarm handoff 执行路径.
 
     使用 SwarmRouter.run_swarm() 支持多 Agent 去中心化 handoff:

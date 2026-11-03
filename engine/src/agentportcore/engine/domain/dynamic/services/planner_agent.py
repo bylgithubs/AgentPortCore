@@ -11,6 +11,22 @@ Supervisor 决策分支:
   ABORT    → END
 
 enable_supervisor_loop=False 时走 Phase 6 原路径, 完全向后兼容.
+
+⚠️ 迁移说明 (2026-11):
+  PlannerAgent + SubagentExecutor 是 Phase 11 DAG 流水线架构的核心.
+  已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
+  swarm_v20 通过 route_node → Send(sub_agents) 自动实现 DAG 拓扑,
+  不再需要显式的 plan/supervise/replan 循环.
+
+  本模块保留用于:
+  1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑)
+  2. FederationPlanDispatcherV2 远程 Agent 编排 (Phase 26)
+  3. 渐进迁移期间双轨并行 (swarm_v20_mode=shadow)
+
+  新功能开发请优先使用 swarm_v20 架构:
+    - 本地多 Agent 协作: swarm_v20/swarm.py
+    - SubAgent 嵌套: base.py handoff_to() → Command.PARENT
+    - 并行 dispatch: route_node → langgraph.types.Send
 """
 from __future__ import annotations
 

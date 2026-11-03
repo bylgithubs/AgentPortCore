@@ -245,10 +245,17 @@ class MetaAgentRouterV2:
                 **common_kwargs,
             )
         elif complexity == "L3":
+            sub_pool = sub_candidates if sub_candidates else candidates[1:]
+            sub_ids = []
+            for c in sub_pool[:3]:
+                sid = c.get("id") or c.get("name")
+                if sid and sid != primary_id:
+                    sub_ids.append(sid)
             return RouteDecision(
                 primary_agent=primary_id,
                 plan="plan_execute",
                 complexity_level=complexity,
+                sub_agents=sub_ids if sub_ids else None,
                 confidence=confidence,
                 strategy=strategy,
                 **common_kwargs,

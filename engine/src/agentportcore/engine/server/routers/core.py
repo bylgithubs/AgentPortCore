@@ -353,6 +353,38 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         agent_slug_for_service = "SwarmV20Agent"
         via = "swarm_v20"
 
+    if settings.swarm_v20_mode == "shadow" and agent_slug_for_service != "SwarmV20Agent":
+        import asyncio as _asyncio
+
+        async def _shadow_run_swarm(text: str, thread_id: str | None) -> None:
+            try:
+                from langchain_core.messages import HumanMessage
+                from agentportcore.engine.agents.swarm_v20.swarm import build_swarm_graph
+
+                shadow = await build_swarm_graph()
+                shadow_thread = f"shadow_{thread_id}" if thread_id else None
+                result = await shadow.ainvoke(
+                    {"messages": [HumanMessage(content=text)]},
+                    config={"configurable": {"thread_id": shadow_thread}} if shadow_thread else {},
+                )
+                msgs = [str(m.content)[:80] for m in result.get("messages", [])]
+                logger.info(
+                    f"[shadow_swarm] shadow run complete — complexity={result.get('complexity_level')}, "
+                    f"parallel_group={result.get('parallel_group_id')}, msgs={len(result.get('messages', []))}"
+                )
+                logger.debug(f"[shadow_swarm] messages preview: {msgs[:3]}")
+            except Exception as e:
+                logger.warning(f"[shadow_swarm] shadow run failed: {type(e).__name__}: {str(e)[:120]}")
+
+        _shadow_text = text_for_router or (req.message if isinstance(req.message, str) else "")
+        if _shadow_text.strip():
+            _t = req.run_id or req.uid or "anon"
+            _asyncio.create_task(_shadow_run_swarm(_shadow_text, _t))
+            logger.info(
+                f"[create_run] swarm_v20_mode=shadow: spawned background shadow run "
+                f"(primary={agent_slug_for_service}, shadow_thread=shadow_{_t})"
+            )
+
     if decision is not None and settings.enable_instance_selector:
         try:
             slugs = [decision.primary_agent] + (decision.sub_agents or [])
