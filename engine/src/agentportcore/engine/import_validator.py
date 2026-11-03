@@ -40,8 +40,6 @@ def _import_from_target(module_path: str) -> tuple[bool, str | None]:
         return True, None
     except ImportError as e:
         return False, str(e)
-    except ModuleNotFoundError as e:
-        return False, str(e)
 
 
 def _walk_target_files() -> list[Path]:

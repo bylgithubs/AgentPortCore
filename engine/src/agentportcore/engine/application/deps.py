@@ -420,8 +420,8 @@ def get_context_registry():
             return dict(self._registry)
 
     if not hasattr(get_context_registry, "_instance"):
-        get_context_registry._instance = _InMemoryContextRegistry()
-    return get_context_registry._instance
+        object.__setattr__(get_context_registry, "_instance", _InMemoryContextRegistry())
+    return getattr(get_context_registry, "_instance")
 
 
 def get_agent_config_instance_repo():
@@ -430,8 +430,8 @@ def get_agent_config_instance_repo():
     )
 
     if not hasattr(get_agent_config_instance_repo, "_instance"):
-        get_agent_config_instance_repo._instance = InMemoryAgentConfigInstanceRepo()
-    return get_agent_config_instance_repo._instance
+        object.__setattr__(get_agent_config_instance_repo, "_instance", InMemoryAgentConfigInstanceRepo())
+    return getattr(get_agent_config_instance_repo, "_instance")
 
 
 def get_agent_config_service():

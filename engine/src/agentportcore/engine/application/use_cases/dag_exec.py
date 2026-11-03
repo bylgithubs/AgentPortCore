@@ -493,7 +493,7 @@ async def _execute_dag_with_replan_inner(
                 use_llm_replan=use_llm_replan,
             )
 
-        _publish_replan_event(
+        await _publish_replan_event(
             run_id=run_id,
             failed_node=last_failed_id,
             new_plan=_new_plan,

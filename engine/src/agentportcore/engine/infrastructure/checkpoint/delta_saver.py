@@ -8,8 +8,8 @@ from langgraph.checkpoint.base import (
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
-    RunnableConfig,
 )
+from langchain_core.runnables.config import RunnableConfig
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

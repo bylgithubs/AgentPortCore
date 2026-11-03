@@ -22,7 +22,7 @@ START_TIME = time.time()
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> None:
+async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info(
         f"starting AgentPortCore Worker v{__version__} on {settings.app_host}:{settings.app_port} (process_role=worker)"

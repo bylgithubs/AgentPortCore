@@ -1203,9 +1203,9 @@ class GroupChatExecutor:
                 }
             delay_ms = runner.get_delay(node_id, iteration)
             if delay_ms > 0:
-                import asyncio
+                import time as _time
                 try:
-                    asyncio.sleep(delay_ms / 1000.0)
+                    _time.sleep(delay_ms / 1000.0)
                 except Exception:
                     pass
         except Exception:
