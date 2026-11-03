@@ -194,6 +194,12 @@ async def build_swarm_graph(
 
     checkpointer = await _resolve_checkpointer(s.database_url)
 
+    checkpointer_type_name = type(checkpointer).__name__
+    _last_checkpointer_cache.update({
+        "connected": checkpointer_type_name != "MemorySaver",
+        "type": checkpointer_type_name,
+    })
+
     compiled = swarm.compile(checkpointer=checkpointer)
     logger.info(
         f"[swarm_v20] compiled: {len(ALL_AGENT_SLUGS)} agents as subgraphs, "
@@ -209,4 +215,20 @@ async def build_swarm_graph(
     except Exception as exc:
         logger.debug(f"[swarm_v20] OTel listeners skipped: {exc}")
 
+    try:
+        from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import start_checkpoint_cleanup
+
+        cleanup_task = await start_checkpoint_cleanup(checkpointer)
+        if cleanup_task:
+            logger.info("[swarm_v20] checkpoint cleanup background task started ✅")
+    except Exception as exc:
+        logger.debug(f"[swarm_v20] checkpoint cleanup skipped: {exc}")
+
     return compiled
+
+_last_checkpointer_cache: dict[str, Any] = {"connected": False, "type": "none"}
+_active_parallel_groups: set[str] = set()
+
+
+def _last_checkpointer_resolve() -> dict[str, Any]:
+    return dict(_last_checkpointer_cache)

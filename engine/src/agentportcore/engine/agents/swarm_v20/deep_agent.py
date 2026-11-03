@@ -2,6 +2,10 @@
 
 场景 4: L4 超复杂度深度编排 — 内部 planner → search ↔ reflect → synthesis 自循环.
 返回 CompiledStateGraph, 作为 swarm_v20 的第 7 个 subgraph node.
+
+Phase 4 增强:
+  注入本地通用 Agent 作为 deep_agent 的 subagents, 让 deep_agent 能通过 task 工具
+  委派子任务给 chatbot (简单问答) / critic (评审反馈) 等.
 """
 
 from typing import Any
@@ -19,20 +23,72 @@ DEFAULT_DEEP_AGENT_PROMPT = (
 )
 
 
+GENERIC_SUBAGENT_SLUGS = ("chatbot", "critic")
+
+
+def _build_subagent_specs(
+    model: Any,
+    tool_acl: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """把本地通用 Agent 转换成 deepagents SubAgent TypedDict 格式.
+
+    只注入 chatbot / critic — 这两个是通用辅助 Agent,
+    domain 专用 Agent (legal_reviewer / risk_assessor) 由 swarm 层 Send 并行调度,
+    不需要 deep_agent 内部再嵌套.
+
+    数据源: agent_registry 中的 Skeleton (swarm_v20 运行时已注册).
+    如果 agent_registry 为空 (swarm_v20_mode=off 或尚未启动), 优雅返回空列表.
+    """
+    try:
+        from agentportcore.engine.agents.registry import agent_registry
+    except Exception:
+        return []
+
+    specs: list[dict[str, Any]] = []
+
+    try:
+        all_skeletons = agent_registry.get_all()
+    except Exception:
+        return []
+
+    slug_to_skeleton = {s.id: s for s in all_skeletons}
+
+    for slug in GENERIC_SUBAGENT_SLUGS:
+        skel = slug_to_skeleton.get(slug)
+        if skel is None:
+            continue
+
+        system_prompt = getattr(skel, "system_prompt", None) or f"你是 {slug} 子 Agent."
+        tools = getattr(skel, "tools", []) or []
+
+        specs.append(
+            {
+                "name": slug,
+                "model": model,
+                "tools": list(tools),
+                "system_prompt": str(system_prompt),
+            }
+        )
+
+    return specs
+
+
 class DeepAgentBuilder:
     """构建 deep_agent subgraph — 复用项目 LLM 配置.
 
-    Phase 3 (当前): 仅基础 create_deep_agent, 不传 subagents
-    Phase 4 (后续): 注入 SubAgent + AsyncSubAgentMiddleware 实现分布式 Agent 调度
+    Phase 3 (当前): create_deep_agent + 可选 subagents 注入
+    Phase 4 (后续): AsyncSubAgentMiddleware Federation 远程 Agent 调度
     """
 
     def __init__(
         self,
         system_prompt: str | None = None,
         model: Any = None,
+        inject_subagents: bool = True,
     ) -> None:
         self.system_prompt = system_prompt or DEFAULT_DEEP_AGENT_PROMPT
         self._model = model
+        self._inject_subagents = inject_subagents
 
     async def build(self) -> Any:
         """构建 deep_agent CompiledStateGraph.
@@ -49,12 +105,21 @@ class DeepAgentBuilder:
         s = get_settings()
         model = self._model or llm_factory.create_llm(model=s.default_llm_model)
 
+        subagents: list[dict[str, Any]] | None = None
+        if self._inject_subagents:
+            subagents = _build_subagent_specs(model)
+            if subagents:
+                from loguru import logger
+
+                logger.debug(f"[deep_agent] injected {len(subagents)} subagents: {[s['name'] for s in subagents]}")
+
         graph = create_deep_agent(
             model=model,
             system_prompt=self.system_prompt,
             checkpointer=MemorySaver(),
             name="deep_agent",
             debug=False,
+            subagents=subagents or None,
         )
 
         return graph

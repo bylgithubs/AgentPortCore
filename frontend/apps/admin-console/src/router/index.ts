@@ -19,6 +19,7 @@ const Phase31Console = () => import('../views/Phase31Console.vue')
 const PlanDiffPanel = () => import('../views/PlanDiffPanel.vue')
 const WaveGanttPanel = () => import('../views/WaveGanttPanel.vue')
 const ReflectionInsightsPanel = () => import('../views/ReflectionInsightsPanel.vue')
+const SwarmMonitor = () => import('../views/SwarmMonitor.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -43,6 +44,7 @@ const router = createRouter({
     { path: '/admin/plan-diff', name: 'PlanDiff', component: PlanDiffPanel, meta: { title: 'admin.planDiff' } },
     { path: '/admin/wave-gantt', name: 'WaveGantt', component: WaveGanttPanel, meta: { title: 'admin.waveGantt' } },
     { path: '/admin/reflection-insights', name: 'ReflectionInsights', component: ReflectionInsightsPanel, meta: { title: 'admin.reflectionInsights' } },
+    { path: '/admin/swarm-monitor', name: 'SwarmMonitor', component: SwarmMonitor, meta: { title: 'admin.swarmMonitor' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],
 })

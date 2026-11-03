@@ -164,11 +164,24 @@ class PlannerAgentSupervisorState:
 class PlannerAgent:
     """Phase 6 + Phase 11: LangGraph 双模式 Planner.
 
+    ⚠️ DEPRECATED (2026-11-03, Phase 5):
+      PlannerAgent 已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
+      请使用 swarm_v20/swarm.py build_swarm_graph() + base.py handoff_to().
+
+      保留用于: DagPlan 手动执行 (swarm_v20_mode=off), FederationPlanDispatcherV2 (Phase 26).
+
     - 模式 A (默认): PlannerAgentState → 线性三节点 → END (Phase 6 路径)
     - 模式 B (enable_supervisor_loop=True): PlannerAgentSupervisorState → 循环七节点 → END (Phase 11 路径)
     """
 
     def __init__(self) -> None:
+        import warnings
+        warnings.warn(
+            "PlannerAgent is DEPRECATED — use swarm_v20 instead. "
+            "See notes/20261103-2-LangGraph-Command.PARENT官方Handoff多Agent编排终极实施方案.md",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._native = _try_native_planner()
         self._builder = _try_plan_builder()
         self._batch_replanner = _try_batch_replanner()

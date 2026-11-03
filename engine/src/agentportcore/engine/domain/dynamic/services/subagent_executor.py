@@ -1,3 +1,24 @@
+"""SubagentExecutor — DAG node ISOLATED 模式下的子 Agent 执行器.
+
+⚠️ 迁移说明 (2026-11-03, Phase 5):
+  SubagentExecutor 是 Phase 11 DAG 流水线架构的核心组件.
+  已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
+
+  swarm_v20 的 BaseAgent.handoff_to() → langgraph_swarm.create_handoff_tool()
+  内部直接返回 Command(goto=target, graph=Command.PARENT),
+  LangGraph 自动停止当前 subgraph、路由 parent graph 的 target node,
+  不再需要 SubagentExecutor 的 child_thread_id / 独立 Sandbox / 7 项 AAP 设计.
+
+  本模块保留用于:
+  1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑, settings.swarm_v20_mode=off)
+  2. FederationPlanDispatcherV2 远程 Agent 编排 (Phase 26)
+  3. as_tool() 委派模式 (与 handoff_to 互补, 非场景下仍有效)
+
+  新功能开发请优先使用 swarm_v20 架构:
+    - 本地多 Agent 协作: swarm_v20/swarm.py build_swarm_graph()
+    - SubAgent handoff: base.py handoff_to() → Command.PARENT
+    - 并行 dispatch: route_node → langgraph.types.Send
+"""
 from __future__ import annotations
 
 import hashlib
@@ -35,6 +56,13 @@ class _ActiveRun:
 class SubagentExecutor:
     """融合 AAP SubagentRunService → DAG node 在 ISOLATED 模式下的 run_handler.
 
+    ⚠️ DEPRECATED (2026-11-03, Phase 5):
+      SubagentExecutor 已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代.
+      swarm_v20 BaseAgent.handoff_to() → Command(goto=target, graph=Command.PARENT)
+      不再需要 child_thread_id / 独立 Sandbox / 7 项 AAP 隔离设计.
+
+      保留用于: DagPlan 手动执行 (swarm_v20_mode=off), FederationPlanDispatcherV2 (Phase 26).
+
     完整 6 项 AAP 生产设计:
     1. 确定性 child_thread_id = SHA256(parent_thread + node_id + tool_call_id)[:24] → 幂等
     2. 独立 Sandbox + 独立 Conversation → 上下文隔离
@@ -48,6 +76,13 @@ class SubagentExecutor:
     BUSY_TTL_SECONDS = 3600.0
 
     def __init__(self, run_repo: Any | None = None) -> None:
+        import warnings
+        warnings.warn(
+            "SubagentExecutor is DEPRECATED — use swarm_v20 handoff_to() instead. "
+            "See notes/20261103-2-LangGraph-Command.PARENT官方Handoff多Agent编排终极实施方案.md",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._run_repo = run_repo
         self._active: dict[str, _ActiveRun] = {}
         self._idempotent_cache: dict[str, SubagentExecutionResult] = {}

@@ -35,8 +35,12 @@ def scan_remote_agents() -> list[str]:
             agent_market_repository,
         )
 
-        repo = agent_market_repository
-        return [slug for slug, info in repo._agents.items() if getattr(info, "is_remote", False)]
+        records = agent_market_repository.list_all()
+        return [
+            (r.slug or r.agent_id)
+            for r in records
+            if getattr(r, "is_remote", False)
+        ]
     except Exception as e:
         logger.warning(f"[swarm_v20_federation] scan_remote_agents failed: {e}")
         return []
@@ -85,7 +89,7 @@ def build_remote_handoff_tool(target_slug: str, *, remote_endpoint: str | None =
             )
             return (
                 f"[Federation dispatched] agent={target_slug}, "
-                f"task={result.task_id}, status={result.status}, "
+                f"task={result.a2a_task_id}, status={result.task_status}, "
                 f"reason={reason or 'swarm_v20 automatic handoff'}"
             )
 
@@ -192,3 +196,58 @@ def build_federation_dispatch_node(target_slug: str):
     _dispatch_node.__name__ = f"federation_dispatch_{target_slug}"
     _dispatch_node.__qualname__ = f"federation_dispatch_{target_slug}"
     return _dispatch_node
+
+def register_mock_remote_agents(*slugs: str) -> list[str]:
+    """注册 mock 远程 Agent 到 AgentMarketRepository —— 开发/测试用.
+
+    生产环境应通过 /v1/federation/agents 注册真实远程 Agent,
+    此函数用于本地 E2E 验证 swarm_v20 + Send 并行 + Federation 混合调度链路.
+
+    Args:
+        *slugs: 远程 agent 的 slug, 默认注册 ("financial_advisor", "hr_policy_expert")
+
+    Returns:
+        实际注册成功的 slug 列表
+    """
+    if not slugs:
+        slugs = ("financial_advisor", "hr_policy_expert")
+
+    try:
+        from agentportcore.engine.infrastructure.postgres.agent_market_repository import (
+            agent_market_repository,
+            AgentRecord,
+        )
+
+        registered: list[str] = []
+        for slug in slugs:
+            record = AgentRecord(
+                agent_id=f"remote_{slug}",
+                slug=slug,
+                name=f"Remote {slug.replace('_', ' ').title()}",
+                description=f"Mock 远程 Agent — {slug}",
+                capabilities=["consulting", slug],
+                endpoint=f"http://mock-remote-{slug}:8080/a2a",
+                owner="federation-mock",
+                is_remote=True,
+                tags=["mock", "federation", "swarm_v20"],
+            )
+            agent_market_repository.register(record)
+            registered.append(slug)
+            logger.info(f"[swarm_v20_federation] registered mock remote agent → {slug}")
+
+        return registered
+
+    except Exception as e:
+        logger.warning(f"[swarm_v20_federation] register_mock_remote_agents failed: {e}")
+        return []
+
+
+def unregister_remote_agent(slug: str) -> bool:
+    """注销远程 Agent —— 方便测试清理."""
+    try:
+        from agentportcore.engine.infrastructure.postgres.agent_market_repository import (
+            agent_market_repository,
+        )
+        return agent_market_repository.unregister(f"remote_{slug}")
+    except Exception:
+        return False

@@ -59,6 +59,9 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
         <el-menu-item index="/admin/federation-circuit">
           <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuitDashboard') }}</span>
         </el-menu-item>
+        <el-menu-item index="/admin/swarm-monitor">
+          <el-icon><Cpu /></el-icon><span>Swarm V20 监控</span>
+        </el-menu-item>
         <el-menu-item index="/admin/causal-graph">
           <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraphCanvas') }}</span>
         </el-menu-item>

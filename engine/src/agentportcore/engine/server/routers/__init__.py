@@ -10,6 +10,7 @@ from .observability import router as observability_router
 from .platform import router as platform_router
 from .protocol import router as protocol_router
 from .supervisor import router as supervisor_router
+from .swarm_status import router as swarm_status_router
 from .tools import router as tools_router
 
 API_ROUTERS = [
@@ -23,6 +24,7 @@ API_ROUTERS = [
     observability_router,
     advanced_router,
     supervisor_router,
+    swarm_status_router,
 ]
 
 # Phase 26/31: 生产级 API —— 需要开关启用, 不在默认 API_ROUTERS 中
