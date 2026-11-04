@@ -441,3 +441,45 @@ def get_agent_config_service():
         instance_port=get_agent_config_instance_repo(),
         context_registry=get_context_registry(),
     )
+
+
+_DEPS_EXPORT_MAP: dict[str, str] = {
+    "run_repository": "_run_repository",
+    "agent_registry": "_agent_registry",
+    "llm_gateway": "_llm_gateway",
+    "message_repository": "_message_repository",
+    "conversation_repository": "_conversation_repository",
+    "a2a_task_repository": "_a2a_task_repository",
+    "dag_state_repository": "_dag_state_repository",
+    "lease_manager": "_lease_manager",
+    "security_gateway": "_security_gateway",
+    "metrics": "_metrics",
+    "step_tracer": "_step_tracer",
+    "step_span_bridge": "_step_span_bridge",
+    "manifest_repository": "_manifest_repository",
+    "skill_repository": "_skill_repository",
+    "logger": "_logger",
+    "scheduler": "_scheduler",
+    "event_bus": "_event_bus",
+    "embeddings": "_embeddings",
+    "llm_factory": "_llm_factory",
+    "sandbox": "_sandbox",
+    "knowledge_base": "_knowledge_base",
+    "knowledge_acl": "_knowledge_acl",
+    "knowledge_cache": "_knowledge_cache",
+    "db_manager": "_db_manager",
+    "checkpoint_store": "_checkpoint_store",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _DEPS_EXPORT_MAP:
+        if not globals().get("_initialized"):
+            init_deps()
+        val = globals()[_DEPS_EXPORT_MAP[name]]
+        if val is None:
+            raise RuntimeError(
+                f"deps.{name!r} not initialized — call init_deps() first"
+            )
+        return val
+    raise AttributeError(f"module 'deps' has no attribute {name!r}")

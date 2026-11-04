@@ -11,22 +11,24 @@ dependencies = [
     "sse-starlette>=2.2",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.31",
-    # DB
+    # DB (方案3: 统一 psycopg 单驱动, 移除 asyncpg)
     "sqlalchemy[asyncio]>=2.0",
-    "asyncpg>=0.30",
     "psycopg[binary]>=3.2",
     "alembic>=1.14",
     "pgvector>=0.3",
-    # LangGraph (core runtime)
+    # LangGraph PlanAndExecute (方案3核心)
     "langgraph>=1.2",
     "langgraph-checkpoint-postgres>=2.0",
     "langchain>=1.3",
     "langchain-core>=1.6",
     "langchain-openai>=1.0",
     "langchain-community>=0.4",
-    "langchain-ollama>=0.3",
+    # Redis (方案3 Agent Registry 可选加速)
+    "redis>=5.2",
     # MCP
     "mcp>=1.30",
+    # MinIO
+    "minio>=7.2",
     # Utils
     "pydantic>=2.9",
     "pydantic-settings>=2.5",
@@ -38,9 +40,6 @@ dependencies = [
     "typer>=0.16",
     "rich>=13.7",
     "python-dotenv>=1.1",
-    "minio>=7.2",
-    "deepagents==0.7.29",
-    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

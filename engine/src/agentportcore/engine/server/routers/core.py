@@ -402,7 +402,78 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
                 f"(primary={agent_slug_for_service}, shadow_thread=shadow_{_t})"
             )
 
-    if decision is not None and settings.enable_instance_selector:
+    # ── 方案3 PlanAndExecute canary 分流 ────────────────────────────
+    _planner_canary_pct = getattr(settings, "planner_canary_percent", 0)
+    _use_plan_and_execute = False
+    if _planner_canary_pct > 0 and _planner_canary_pct < 100:
+        _canary_key = req.thread_id or req.run_id or req.uid or "anon"
+        _canary_bucket = abs(hash(_canary_key)) % 100
+        if _canary_bucket < _planner_canary_pct:
+            via = "plan_and_execute_canary"
+            _use_plan_and_execute = True
+    elif _planner_canary_pct >= 100:
+        via = "plan_and_execute"
+        _use_plan_and_execute = True
+
+    merged_agent_context = dict(req.agent_context) if req.agent_context else {}
+
+    if _use_plan_and_execute and text_for_router.strip():
+        from agentportcore.engine.planning.unified_planner import run_plan_and_execute
+
+        _pae_thread = req.thread_id or f"pae_{req.run_id or 'anon'}"
+        try:
+            pae_result = await run_plan_and_execute(
+                query=text_for_router,
+                thread_id=_pae_thread,
+                max_iterations=getattr(settings, "planner_max_iterations", 5),
+            )
+        except Exception as pae_exc:
+            logger.warning(f"[PlanAndExecute] failed ({type(pae_exc).__name__}), fallback to legacy: {pae_exc}")
+            _use_plan_and_execute = False
+            via = f"{via}_fallback"
+
+    if _use_plan_and_execute and text_for_router.strip():
+        final_answer = pae_result.get("final_answer", "") or "(PlanAndExecute completed without final answer)"
+        plan = pae_result.get("plan", {})
+        score = pae_result.get("evaluation_score", 0.0)
+        iteration = pae_result.get("iteration", 0)
+
+        merged_plan_type = "plan_and_execute"
+        merged_plan_data = {
+            "planner_source": "PlanAndExecute-v3",
+            "evaluation_score": score,
+            "iteration": iteration,
+            "task_count": len(plan.get("tasks", [])) if isinstance(plan, dict) else 0,
+            "planner_reasoning": plan.get("reasoning", "") if isinstance(plan, dict) else "",
+        }
+
+        if req.metadata and "kb_ids" in req.metadata:
+            merged_agent_context.setdefault("kb_ids", req.metadata["kb_ids"])
+        if req.metadata:
+            for mk, mv in req.metadata.items():
+                if mk != "kb_ids" and mk not in merged_agent_context:
+                    merged_agent_context[mk] = mv
+
+        result = await run_service.create_chat_run(
+            uid=req.uid,
+            agent_slug="PlanAndExecuteAgent",
+            instance_id=req.instance_id,
+            message=final_answer,
+            content_blocks=req.content_blocks,
+            thread_id=req.thread_id,
+            project_id=req.project_id,
+            agent_context=merged_agent_context or None,
+            plan_type=merged_plan_type,
+            plan_data=merged_plan_data,
+        )
+        metrics.incr("runs_created", labels={"agent": "PlanAndExecuteAgent", "via": via})
+        logger.info(
+            f"[PlanAndExecute] done: run_id={result.run_id} score={score} "
+            f"iteration={iteration} via={via}"
+        )
+        return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created)
+
+    if decision is not None and getattr(settings, "enable_instance_selector", True):
         try:
             slugs = [decision.primary_agent] + (decision.sub_agents or [])
             slugs = list(dict.fromkeys(s for s in slugs if s))
@@ -443,7 +514,6 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             f"sub_agents={decision.sub_agents}, need_verify={decision.need_verify}"
         )
 
-    merged_agent_context = dict(req.agent_context) if req.agent_context else {}
     if req.metadata:
         if "kb_ids" in req.metadata:
             merged_agent_context.setdefault("kb_ids", req.metadata["kb_ids"])

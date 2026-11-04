@@ -211,6 +211,30 @@ class Settings(BaseSettings):
     swarm_system_prompt: str = Field(default="", description="Swarm 编排层 system_prompt — 留空则 route_node 不用额外 prompt")
     swarm_default_agent: str = Field(default="chatbot", description="复杂度 simple 时默认路由到此 Agent")
 
+    # ── PlanAndExecute 方案3 (LangGraph PlanAndExecute 官方范式) ────────
+    planner_canary_percent: int = Field(
+        default=0,
+        ge=0,
+        le=100,
+        description="方案3 PlanAndExecute canary 分流百分比 (0=关闭, 1-99=灰度, 100=全量). 基于 thread_id hash 均匀分布.",
+    )
+    planner_max_iterations: int = Field(
+        default=5,
+        ge=1,
+        le=15,
+        description="方案3 PlanAndExecute 最大反思迭代次数 (planner→evaluate→reflect 循环上限).",
+    )
+    planner_reflection_enabled: bool = Field(
+        default=True,
+        description="方案3 分级反思机制开关 (False 时 evaluate 后直接输出不进入 reflect).",
+    )
+    planner_agent_registry_ttl_seconds: int = Field(
+        default=300,
+        ge=60,
+        le=3600,
+        description="方案3 AgentRegistry 内存缓存 TTL 秒数 (超过则从 PG 重新加载).",
+    )
+
     # ── Phase 1-5 Incremental Switches ───────────────────────────
     enable_llm_complexity: bool = Field(default=False, description="Phase 1: 启用 LLM 复杂度判定补充（默认 False = 纯启发式）")
     enable_instance_selector: bool = Field(default=True, description="Phase 2 Layer B: 启用实例级最佳候选选择")
