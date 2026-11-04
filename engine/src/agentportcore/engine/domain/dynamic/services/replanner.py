@@ -591,7 +591,7 @@ class Replanner:
 
         if self._builder is not None:
             try:
-                from agentportcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
+                from agentportcore.engine.domain.value_objects.planner import BuildPlanInput
 
                 li = llm_input or {}
                 primary_agent = li.get("primary_agent") or failed_node.agent_slug

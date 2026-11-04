@@ -8,7 +8,7 @@
   Layer B — QualitativeReflector LLM 语义反思层 (本文件新增)
     低频、单次 LLM 调用、结构化 JSON 输出 — 对当前 Plan/执行状态做语义级诊断
     输出 WaveReflection, 信号回流 SupervisorLoop:
-      - reflection_inject_to_adapt=True → ADAPT 分支 NativeLLMPlanner 重新规划时注入 REFLECTION_HINT
+      - reflection_inject_to_adapt=True → unified_orchestrator ADAPT 分支 reflect_node 时注入 REFLECTION_HINT
       - reflection_inject_to_replan=True → REPLAN 分支 BatchReplanner 注入 reflection_context
 
 反思信号注入 Blackboard.shared 层, Phase 13 TieredBlackboard 自动可见.
@@ -66,7 +66,7 @@ class ReflectionIssue:
 
 @dataclass
 class WaveReflection:
-    """Phase 18: 完整的反思产出 — SupervisorLoop 消费."""
+    """Phase 18: 完整的反思产出 — unified_orchestrator 消费."""
     wave_index: int
     iteration: int
     source: Literal["meta_cognition", "llm_reflect", "hybrid"] = "hybrid"
@@ -119,7 +119,7 @@ Output format:
   "issues": [
     {{"issue_type": "...", "severity": "info|warning|error", "node_id": "...", "agent_slug": "...", "description": "...", "suggested_fix": "..."}}
   ],
-  "reflection_hint_for_adapt": "What NativeLLMPlanner should know when re-planning the whole DAG",
+  "reflection_hint_for_adapt": "What the planner should know when re-planning the whole DAG",
   "reflection_hint_for_replan": "What BatchReplanner should know when doing local re-planning"
 }}"""
 

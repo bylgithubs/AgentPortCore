@@ -274,28 +274,25 @@ class SubagentExecutor:
 
         child_depth = parent_subagent_depth + 1
         try:
-            from agentportcore.engine.agents.base import (
-                BaseAgent,
-                SubAgentDepthExceeded,
-            )
             from agentportcore.engine.agents.registry import agent_registry
-
             agent_slug = getattr(node, "agent_slug", None) or getattr(config_instance, "manifest_slug", None)
             if agent_slug:
-                agent_cls = agent_registry.get_agent(agent_slug)
-                if agent_cls and issubclass(agent_cls, BaseAgent):
-                    agent_cls()._check_subagent_depth({"subagent_depth": child_depth})
-        except SubAgentDepthExceeded as exc:
-            return SubagentExecutionResult(
-                child_run_id="",
-                child_thread_id="",
-                output=None,
-                succeeded=False,
-                error=f"403 forbidden: {exc}",
-                status_code=403,
-                request_id=request_id,
-                latency_ms=(time.monotonic() - start) * 1000,
-            )
+                manifests = getattr(agent_registry, "_manifests", {}) or {}
+                mf = manifests.get(agent_slug)
+                allowed = getattr(mf, "max_subagent_depth", 0) if mf else 0
+                if allowed and child_depth > allowed:
+                    return SubagentExecutionResult(
+                        child_run_id="",
+                        child_thread_id="",
+                        output=None,
+                        succeeded=False,
+                        error=f"403 forbidden: subagent depth {child_depth} exceeds max_subagent_depth={allowed}",
+                        status_code=403,
+                        request_id=request_id,
+                        latency_ms=(time.monotonic() - start) * 1000,
+                    )
+        except Exception:
+            pass
 
         child_thread_id = (blackboard_snapshot or {}).get("handoff_thread_id") or self.compute_child_thread_id(
             parent_thread_id=parent_thread_id,

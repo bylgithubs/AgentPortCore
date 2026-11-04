@@ -1,6 +1,6 @@
 """Phase 19: PlanCompiler — DagPlan 编译中间层.
 
-四校验 + 三优化, 在 SupervisorLoop 执行前做静态+动态校验, 产出 CompiledPlan.
+四校验 + 三优化, 在 unified_orchestrator reflect_node 执行前做静态+动态校验, 产出 CompiledPlan.
 
 四校验 (Validation):
   V1 TopologyValidator    — 无环 + depends_on 可达性 + DagNode 完整性
@@ -85,7 +85,7 @@ class PlanOptimizationReport:
 
 @dataclass
 class CompiledPlan:
-    """Phase 19: PlanCompiler 最终产物 — SupervisorLoop 消费."""
+    """Phase 19: PlanCompiler 最终产物 — unified_orchestrator 消费."""
     original_plan: Any
     optimized_plan: Any
     validation_report: PlanValidationReport

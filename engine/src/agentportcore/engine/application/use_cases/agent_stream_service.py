@@ -125,6 +125,19 @@ class AgentStreamService:
 
         return messages
 
+    async def _resolve_default_agent(self, run: Any, agent_context: dict) -> Any:
+        complexity = None
+        if hasattr(run, "complexity_level") and run.complexity_level is not None:
+            cl = run.complexity_level
+            complexity = cl.value if hasattr(cl, "value") else str(cl)
+        complexity = complexity or str(agent_context.get("complexity_level", "L2"))
+
+        from agentportcore.engine.config_loader import AgentFactory
+        af = AgentFactory()
+        graph = await af.create(complexity=complexity, user_input=str(agent_context.get("query", "")))
+        logger.info(f"[AgentStream] AgentFactory deep_agent used (complexity={complexity})")
+        return graph
+
     async def consume_stream(
         self,
         agent: Any,
@@ -132,7 +145,10 @@ class AgentStreamService:
         run: Any,
         context_dict: dict,
     ) -> AsyncIterator[tuple[AgentEventType, dict, str | None, str | None]]:
-        graph = await agent.get_graph(context=context_dict)
+        if hasattr(agent, "get_graph"):
+            graph = await agent.get_graph(context=context_dict)
+        else:
+            graph = agent
 
         checkpointer = await get_checkpointer()
         store = await get_store()
@@ -181,9 +197,7 @@ class AgentStreamService:
         agent: Any | None = None,
     ) -> AsyncIterator[tuple[AgentEventType | None, dict, str | None, str | None] | None]:
         if agent is None:
-            from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
-
-            agent = ChatbotAgent()
+            agent = await self._resolve_default_agent(run, agent_context)
 
         cancel_task = safe_create_task(ctx.wait_cancelled(), name="agent_stream_cancel")
 
@@ -238,37 +252,32 @@ class AgentStreamService:
         agent: Any | None = None,
     ) -> str:
         if agent is None:
-            from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
-            from agentportcore.engine.agents.registry import agent_registry
-
-            node_slug = getattr(node, "agent_slug", None) or getattr(node, "agent_id", None)
-            if node_slug:
-                try:
-                    cls = agent_registry.get_agent(node_slug)
-                    if cls is not None:
-                        agent = cls()
-                except Exception:
-                    logger.debug(f"run_dag_node: registry lookup failed for {node_slug}, fallback to ChatbotAgent")
-                    agent = ChatbotAgent()
-            else:
-                agent = ChatbotAgent()
+            complexity = str(agent_context.get("complexity_level", "L2"))
+            node_desc = getattr(node, "description", None) or getattr(node, "name", "") or inputs.get("query", "")
+            from agentportcore.engine.config_loader import AgentFactory
+            af = AgentFactory()
+            agent = await af.create(complexity=complexity, user_input=str(node_desc))
 
         ctx: dict[str, Any] = dict(agent_context)
         ctx.setdefault("subagent_depth", 0)
         ctx["subagent_depth"] = int(ctx["subagent_depth"]) + 1
 
-        try:
-            graph = await agent.get_graph(context=ctx)
-        except Exception as exc:
-            from agentportcore.engine.agents.base import SubAgentDepthExceeded
+        if hasattr(agent, "get_graph"):
+            try:
+                graph = await agent.get_graph(context=ctx)
+            except Exception as exc:
+                from agentportcore.engine.agents.base import SubAgentDepthExceeded
 
-            if isinstance(exc, SubAgentDepthExceeded):
-                await dag_state_repository.persist_node_state(
-                    run_id, node.node_id, "failed",
-                    error_message=f"subagent depth exceeded: {exc}",
-                )
-                return f"[ERROR] {exc}"
-            raise
+                if isinstance(exc, SubAgentDepthExceeded):
+                    await dag_state_repository.persist_node_state(
+                        run_id, node.node_id, "failed",
+                        error_message=f"subagent depth exceeded: {exc}",
+                    )
+                    return f"[ERROR] {exc}"
+                raise
+        else:
+            graph = agent
+
         checkpointer = await get_checkpointer()
         store = await get_store()
         dag_config: dict[str, Any] = {

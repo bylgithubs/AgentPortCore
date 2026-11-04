@@ -1228,7 +1228,7 @@ async def dynamic_switches():
         "phase4_runtime_registry": s.enable_runtime_registry,
         "phase5_plan_memory": s.enable_plan_memory,
         "phase5_pgvector": getattr(s, "pgvector_enabled", True),
-        "enable_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
+        "enable_llm_native_planner": getattr(s, "enable_llm_native_planner", False),  # [DEPRECATED 2026-11-05] 永远返回 False
         "enable_llm_conditional": getattr(s, "enable_llm_conditional", False),
         "enable_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
         "replanner_expand_enabled": getattr(s, "replanner_expand_enabled", False),
@@ -1250,7 +1250,7 @@ async def phase_switches():
         "phases": {
             "phase5_plan_memory_quality": getattr(s, "plan_memory_quality_weight_enabled", False),
             "phase5_plan_memory_adaptation": getattr(s, "plan_memory_adaptation_enabled", False),
-            "phase6_llm_native_planner": getattr(s, "enable_llm_native_planner", False),
+            "phase6_llm_native_planner": getattr(s, "enable_llm_native_planner", False),  # [DEPRECATED 2026-11-05] 永远返回 False
             "phase7_llm_conditional": getattr(s, "enable_llm_conditional", False),
             "phase8_dynamic_node_manager": getattr(s, "enable_dynamic_node_manager", False),
             "phase8_replanner_expand": getattr(s, "replanner_expand_enabled", False),

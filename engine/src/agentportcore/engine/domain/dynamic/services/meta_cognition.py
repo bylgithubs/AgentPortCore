@@ -125,7 +125,7 @@ class MetaCognitionService:
             from agentportcore.engine.config.settings import get_settings
             settings = get_settings()
             max_tok = settings.meta_cognition_max_tokens
-            from agentportcore.engine.domain.dynamic.services.llm_native_planner_prompts import META_COGNITION_PROMPT
+            from agentportcore.engine.domain.dynamic.services.llm_shared_prompts import META_COGNITION_PROMPT
         except Exception:
             return MetaCognitionDecision(action="continue", confidence=0.5, reason="llm unavailable")
 

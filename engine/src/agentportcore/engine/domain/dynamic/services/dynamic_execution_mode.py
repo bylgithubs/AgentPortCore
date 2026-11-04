@@ -3,7 +3,7 @@
 输入: 当前节点 + Blackboard 状态 + 执行历史
 输出: (建议 ExecutionMode, 建议理由, 置信度)
 
-触发时机: SupervisorLoop supervise_node 中, 或 Replanner 批处理中.
+触发时机: unified_orchestrator evaluate_node 中, 或 Replanner 批处理中.
 """
 from __future__ import annotations
 

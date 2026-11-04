@@ -68,6 +68,15 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
     except Exception as exc:
         logger.debug("Phase 32 SettingsCombo check skipped: %s", exc)
 
+    try:
+        from agentportcore.engine.config_loader import ConfigDomainLoaderV5
+        cl = ConfigDomainLoaderV5()
+        all_cfg = await cl.load_all()
+        groups = list(all_cfg.keys()) if isinstance(all_cfg, dict) else []
+        logger.info(f"[v20] ConfigDomainLoaderV5 preloaded: {len(groups)} groups ({', '.join(groups[:6])}{'...' if len(groups) > 6 else ''})")
+    except Exception as exc:
+        logger.warning(f"[v20] ConfigDomainLoaderV5 preload skipped: {exc}")
+
     if settings.checkpoint_enabled:
         try:
             from agentportcore.engine.infrastructure.checkpoint.pg_backend import pg_checkpoint_backend
@@ -137,3 +146,24 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
             logger.info("[swarm_v20] PG config hotloader started ✅")
     except Exception as exc:
         logger.warning(f"[swarm_v20] PG config hotloader start failed: {exc}")
+
+    try:
+        from agentportcore.engine.config_loader import PgRedisRelay
+        relay = PgRedisRelay(
+            pg_dsn=getattr(settings, "database_url", ""),
+            redis_url=getattr(settings, "redis_url", "redis://localhost:6379"),
+        )
+        await relay.start()
+        _JANITOR_TASKS.append(relay)
+        logger.info("[v20] PgRedisRelay started ✅ (PG→Redis Pub/Sub 二级失效)")
+    except Exception as exc:
+        logger.warning(f"[v20] PgRedisRelay start skipped: {exc}")
+
+    try:
+        from agentportcore.engine.federation import FederationRegistry
+        reg = FederationRegistry()
+        await reg.start()
+        _JANITOR_TASKS.append(reg)
+        logger.info("[v20] FederationRegistry started ✅")
+    except Exception as exc:
+        logger.warning(f"[v20] FederationRegistry start skipped: {exc}")

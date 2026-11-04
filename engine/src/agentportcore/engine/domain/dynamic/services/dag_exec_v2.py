@@ -955,7 +955,7 @@ class GroupChatExecutor:
     ) -> _WaveStepResult:
         """Phase 11: 单步执行 —— 针对指定 wave_index 的节点.
 
-        返回 _WaveStepResult (Phase 11 新增 dataclass), 供 SupervisorLoop 调用.
+        返回 _WaveStepResult (Phase 11 新增 dataclass), 供 unified_orchestrator 调用.
         自动合并 Tier 1 → Tier 2 (Phase 13).
         """
         import time as _time

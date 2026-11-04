@@ -97,12 +97,16 @@ class BoundedCollaborationOrchestrator:
 
         if current_subagent_depth is not None:
             try:
-                from agentportcore.engine.agents.base import BaseAgent, SubAgentDepthExceeded
                 from agentportcore.engine.agents.registry import agent_registry
-
-                agent_cls = agent_registry.get_agent(agent_slug)
-                if agent_cls and issubclass(agent_cls, BaseAgent):
-                    agent_cls()._check_subagent_depth({"subagent_depth": current_subagent_depth})
+                manifests = getattr(agent_registry, "_manifests", {}) or {}
+                mf = manifests.get(agent_slug)
+                allowed = getattr(mf, "max_subagent_depth", 0) if mf else 0
+                if allowed and current_subagent_depth > allowed:
+                    from agentportcore.engine.agents.base import SubAgentDepthExceeded
+                    self.collaborators.pop()
+                    raise SubAgentDepthExceeded(
+                        f"subagent depth {current_subagent_depth} exceeds max_subagent_depth={allowed}"
+                    )
             except SubAgentDepthExceeded:
                 self.collaborators.pop()
                 raise

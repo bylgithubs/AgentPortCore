@@ -14,7 +14,6 @@ from langchain_core.runnables import RunnableConfig
 from loguru import logger
 
 from agentportcore.engine.config.settings import get_settings
-from agentportcore.engine.planning.agent_registry import AgentRegistry, create_agent_registry
 from agentportcore.engine.planning.llm_gateway import llm_gateway
 from agentportcore.engine.planning.models import TaskPlan
 from agentportcore.engine.planning.prompts import (
@@ -100,8 +99,37 @@ class OrchestratorState(TypedDict, total=False):
     nested_results: Annotated[list[dict[str, Any]], _list_extend]
 
 
-async def _get_agent_registry() -> AgentRegistry:
-    return await create_agent_registry()
+async def _get_agent_factory() -> Any:
+    from agentportcore.engine.config_loader import AgentFactory
+    return AgentFactory()
+
+
+async def _get_agent_caps_for_prompt() -> str:
+    try:
+        from agentportcore.engine.config_loader import ConfigDomainLoaderV5
+        cl = ConfigDomainLoaderV5()
+        all_cfg = await cl.load_all()
+        agent_group = all_cfg.get("agent_template", {}) if isinstance(all_cfg, dict) else {}
+        if not agent_group:
+            agent_group = all_cfg.get("agents", {}) if isinstance(all_cfg, dict) else {}
+        if isinstance(agent_group, dict) and agent_group:
+            lines = []
+            for slug, cfg in list(agent_group.items())[:8]:
+                if isinstance(cfg, dict):
+                    name = cfg.get("name", slug)
+                    desc = cfg.get("description", "") or cfg.get("system_prompt", "")[:80]
+                    caps = cfg.get("capabilities", []) or cfg.get("tools", [])
+                    cap_str = ", ".join(str(c) for c in caps[:5]) if caps else ""
+                    lines.append(f"  - {slug}: {name} (capabilities: {cap_str})")
+                    if desc:
+                        lines.append(f"    → {desc[:200]}")
+                else:
+                    lines.append(f"  - {slug}: {cfg}")
+            if lines:
+                return "\n".join(lines)
+    except Exception as exc:
+        logger.debug(f"[_get_agent_caps_for_prompt] ConfigDomainLoaderV5 unavailable: {exc}")
+    return "  (agent capabilities unavailable — use target_agents from complexity_eval)"
 
 
 def _parse_score(text: str) -> float:
@@ -155,10 +183,6 @@ def _merge_dicts(existing: dict[str, Any], update: dict[str, Any]) -> dict[str, 
     return merged
 
 
-async def _get_agent_registry_fast() -> AgentRegistry:
-    return await create_agent_registry()
-
-
 def _build_task_prompt(task: dict[str, Any], deps: dict[str, Any], query: str) -> str:
     task_desc = task.get("description", "") or task.get("name", "")
     agent_slug = task.get("agent_slug", "")
@@ -190,15 +214,26 @@ async def complexity_eval_node(state: OrchestratorState, config: RunnableConfig 
         }
 
 
+async def _get_agent_factory() -> Any:
+    from agentportcore.engine.config_loader import AgentFactory
+    return AgentFactory()
+
+
+async def _get_complexity_level_from_state(state: OrchestratorState) -> str:
+    return str(state.get("complexity_level", "L1"))
+
+
 async def direct_run_node(state: OrchestratorState, config: RunnableConfig | None = None) -> Command:
     with _tracer_span("direct_run"):
-        ar = await _get_agent_registry()
-        target = state.get("target_agents", [])
-        agent_slug = target[0] if target else await ar.get_primary_slug()
+        complexity = str(state.get("complexity_level", "L1"))
+        af = await _get_agent_factory()
         try:
-            agent_graph = await ar.get_compiled_graph(agent_slug)
+            agent_graph = await af.create(
+                complexity=complexity,
+                user_input=state.get("query", ""),
+            )
         except Exception as exc:
-            logger.error(f"[direct_run] agent {agent_slug} unavailable: {exc}")
+            logger.error(f"[direct_run] AgentFactory.create failed ({complexity}): {exc}")
             return Command(goto=END, update={"final_answer": f"[Agent unavailable: {exc}]"})
 
         messages = list(state.get("conversation_history", [])) + [HumanMessage(content=state.get("query", ""))]
@@ -216,15 +251,14 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
             goto=END,
             update={
                 "final_answer": final_text,
-                "execution_mode": "L1_direct_run",
+                "execution_mode": "L1_direct_run_v20",
             },
         )
 
 
 async def planner_node(state: OrchestratorState) -> dict[str, Any]:
     with _tracer_span("planner", complexity_level=state.get("complexity_level")):
-        ar = await _get_agent_registry()
-        agent_caps = await ar.format_for_prompt()
+        agent_caps = await _get_agent_caps_for_prompt()
         prompt = PLANNER_SYSTEM_PROMPT.format(agent_capabilities=agent_caps)
 
         llm = llm_gateway.get_chat_model(temperature=0.1)
@@ -243,9 +277,21 @@ async def planner_node(state: OrchestratorState) -> dict[str, Any]:
 
 async def planner_simple_node(state: OrchestratorState) -> dict[str, Any]:
     with _tracer_span("planner_simple"):
-        ar = await _get_agent_registry()
         target = state.get("target_agents", [])
-        agents = target[:3] if target else await ar.get_all_slugs()[:3]
+        if target:
+            agents = target[:3]
+        else:
+            try:
+                agent_caps_str = await _get_agent_caps_for_prompt()
+                agents = []
+                for line in agent_caps_str.split("\n"):
+                    if line.strip().startswith("- "):
+                        slug = line.strip()[2:].split(":")[0].strip()
+                        if slug and "(" not in slug:
+                            agents.append(slug)
+                agents = agents[:3] or ["primary"]
+            except Exception:
+                agents = ["primary"]
 
         tasks = []
         for idx, slug in enumerate(agents):
@@ -277,11 +323,15 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
             if not allowed:
                 return {"task_results": {task["task_id"]: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}}
 
+        complexity = str(state.get("complexity_level", "L2"))
         try:
-            ar = await _get_agent_registry_fast()
-            agent_graph = await ar.get_compiled_graph(agent_slug)
+            af = await _get_agent_factory()
+            agent_graph = await af.create(
+                complexity=complexity,
+                user_input=task.get("description", query),
+            )
         except Exception as exc:
-            logger.error(f"[_execute_single_task] get agent graph failed: {exc}")
+            logger.error(f"[_execute_single_task] AgentFactory.create failed ({complexity}/{agent_slug}): {exc}")
             if _HAS_REDIS:
                 await circuit_breaker_record_failure(agent_slug)
             return {"task_results": {task["task_id"]: f"[ERROR] agent unavailable: {exc}"}}
@@ -382,8 +432,7 @@ async def reflect_node(state: OrchestratorState) -> dict[str, Any]:
                 "iteration": iteration + 1,
             }
 
-        ar = await _get_agent_registry_fast()
-        agent_caps = await ar.format_for_prompt()
+        agent_caps = await _get_agent_caps_for_prompt()
         planner_prompt = PLANNER_SYSTEM_PROMPT.format(agent_capabilities=agent_caps)
 
         structured_llm = llm_gateway.structured(llm, TaskPlan)

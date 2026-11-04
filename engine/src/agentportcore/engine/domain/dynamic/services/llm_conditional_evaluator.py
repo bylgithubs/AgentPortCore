@@ -5,9 +5,9 @@ import logging
 from typing import Any
 
 try:
-    from .llm_native_planner_prompts import LLM_CONDITIONAL_PROMPT
+    from .llm_shared_prompts import LLM_CONDITIONAL_PROMPT
 except ImportError:
-    from agentportcore.engine.domain.dynamic.services.llm_native_planner_prompts import LLM_CONDITIONAL_PROMPT
+    from agentportcore.engine.domain.dynamic.services.llm_shared_prompts import LLM_CONDITIONAL_PROMPT
 
 
 class LLMConditionalEvaluator:

@@ -70,35 +70,6 @@ class TestPhaseSwitchesDefaultFalse:
         assert not missing, f"audit missing switches: {missing}"
 
 
-class TestPhase6NativePlannerGate:
-    """Phase 6: Native Planner 开关 gate 行为 + DagPlanBuilderV2 集成."""
-
-    def test_builder_auto_routing_disabled_by_default(self):
-        """开关关闭时 build_with_modes 不调用 PlannerAgent."""
-        _reset_settings()
-        s = get_settings()
-        assert s.enable_llm_native_planner is False
-
-        from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-        with patch(
-            "agentportcore.engine.domain.dynamic.services.planner_agent.PlannerAgent",
-            side_effect=AssertionError("should not be called"),
-        ):
-            builder = DagPlanBuilderV2()
-            from agentportcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
-            plan = builder.build_with_modes(BuildPlanInput(primary_agent="test_agent", query="test query"))
-            assert plan is not None
-            assert len(plan.nodes) >= 1
-
-    def test_builder_has_build_native_plan_method(self):
-        """DagPlanBuilderV2 必须暴露 build_native_plan 异步方法."""
-        from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-        builder = DagPlanBuilderV2()
-        assert hasattr(builder, "build_native_plan")
-        assert callable(builder.build_native_plan)
-
-
-class TestPhase7LLMConditionalGate:
     """Phase 7: LLM Conditional Evaluator 开关 gate."""
 
     def test_llm_conditional_evaluator_imports_cleanly(self):
@@ -237,70 +208,6 @@ class TestNewRESTEndpointsRegistered:
         }
         missing = expected - paths
         assert not missing, f"missing REST endpoints: {missing}"
-
-class TestPhase6PlannerOutputConversion:
-    """Phase 6: NativeLLMPlanner 返回 PlannerOutput → build_native_plan 正确转换."""
-
-    def test_build_native_plan_converts_planner_output_correctly(self):
-        import asyncio
-
-        from agentportcore.engine.domain.value_objects.planner import PlannerOutput, PlannerNode
-        mock_output = PlannerOutput(
-            nodes=[
-                PlannerNode(node_id="root", agent_slug="planner", depends_on=[]),
-                PlannerNode(node_id="sub1", agent_slug="worker_a", depends_on=["root"]),
-                PlannerNode(node_id="sub2", agent_slug="worker_b", depends_on=["root"]),
-                PlannerNode(node_id="final", agent_slug="verifier", depends_on=["sub1", "sub2"]),
-            ],
-            reasoning="4-step linear→fanout→converge pattern",
-            primary_agent="planner",
-            plan_type="dag",
-        )
-
-        from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-        builder = DagPlanBuilderV2()
-
-        with patch(
-            "agentportcore.engine.domain.dynamic.services.planner_agent.PlannerAgent",
-        ) as MockAgent:
-            instance = MagicMock()
-            instance.plan = AsyncMock(return_value=mock_output)
-            MockAgent.return_value = instance
-
-            plan = asyncio.run(builder.build_native_plan(
-                user_query="test query", complexity_level="L3",
-            ))
-
-        assert plan is not None, "build_native_plan should return DagPlan"
-        assert len(plan.nodes) == 4
-        assert plan.planner_source == "native_llm"
-        assert plan.planner_reasoning == "4-step linear→fanout→converge pattern"
-        assert plan.build_strategy == "native_llm_planner"
-        assert len(plan.waves) >= 2
-        node_ids = {n.node_id for n in plan.nodes}
-        assert {"root", "sub1", "sub2", "final"}.issubset(node_ids)
-
-    def test_planner_output_topo_validates_cycles(self):
-        from agentportcore.engine.domain.value_objects.planner import PlannerOutput, PlannerNode
-
-        valid = PlannerOutput(
-            nodes=[
-                PlannerNode(node_id="a", agent_slug="x"),
-                PlannerNode(node_id="b", agent_slug="y", depends_on=["a"]),
-                PlannerNode(node_id="c", agent_slug="z", depends_on=["b"]),
-            ],
-        )
-        assert valid.is_valid_topology() is True
-
-        cyclic = PlannerOutput(
-            nodes=[
-                PlannerNode(node_id="a", agent_slug="x", depends_on=["c"]),
-                PlannerNode(node_id="b", agent_slug="y", depends_on=["a"]),
-                PlannerNode(node_id="c", agent_slug="z", depends_on=["b"]),
-            ],
-        )
-        assert cyclic.is_valid_topology() is False
-
 
 class TestPhase8ReplannerS5Boundary:
     """Phase 8: Replanner S5_EXPAND 触发条件边界测试."""

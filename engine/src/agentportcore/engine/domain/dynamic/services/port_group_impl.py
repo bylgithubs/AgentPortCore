@@ -25,7 +25,6 @@ from agentportcore.engine.domain.dynamic.ports.port_groups import (
 from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
 from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
-from agentportcore.engine.domain.dynamic.services.dag_plan_builder import DagPlanBuilder
 from agentportcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue, eval_engine
 from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
@@ -300,7 +299,7 @@ class LangGraphSaverKV:
 class PlanningPortImpl(PlanningPort):
     def __init__(
         self,
-        plan_builder: DagPlanBuilder | None = None,
+        plan_builder: Any | None = None,
         replanner: Replanner | None = None,
         checkpointer: Any = None,
         complexity_estimator: ComplexityEstimator | None = None,
@@ -309,7 +308,7 @@ class PlanningPortImpl(PlanningPort):
         redis_url: str | None = None,
         postgres_url: str | None = None,
     ) -> None:
-        self._builder = plan_builder or DagPlanBuilder()
+        self._builder = plan_builder  # DagPlanBuilder removed 2026-11-05
         self._replanner = replanner or Replanner()
         self._estimator = complexity_estimator or ComplexityEstimator()
         self._compiled_graphs: dict[str, tuple[Any, Any]] = {}

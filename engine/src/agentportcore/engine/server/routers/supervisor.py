@@ -1,12 +1,13 @@
-"""Phase 11-17 API Router — Supervisor Loop, BatchReplanner, CausalGraph, DeltaCheckpoint endpoints.
+"""Phase 12-22 API Router — BatchReplanner, CausalGraph, DeltaCheckpoint, FederationCircuit endpoints.
 
+Phase 11 SupervisorLoop 已删除 (2026-11-05), 此文件保留的是 Phase 12+ 活跃端点.
 所有端点默认关闭 (settings 开关控制).
-- Supervisor Loop: POST /supervisor-loop — 启动 LangGraph While-Loop 执行
 - BatchReplan: POST /batch-replan — 批量并行重规划
 - Checkpoint Delta: GET/POST /checkpoints/{run_id} — 增量 Checkpoint 读写
 - CausalGraph: GET /causal-graph/{plan_id} — CausalGraph 可视化数据
 - FederationCircuit: GET /federation-circuits — Agent 粒度熔断状态
-- DynamicMode: POST /dynamic-mode/classify — 运行时 ExecutionMode 分类
+- DagPlanPatch: POST /dag-plan/{plan_id}/patch — Phase 30 DagPlanPatch 应用
+- Reflection: GET /reflection/runs — 反思历史查询
 """
 from __future__ import annotations
 
@@ -28,15 +29,6 @@ def _settings() -> Any:
 
 
 # ── Request Models ──────────────────────────────────────────
-class SupervisorLoopRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=8000)
-    complexity_level: str = Field(default="L2")
-    conversation_history: list[dict[str, str]] = Field(default_factory=list)
-    available_agents: list[str] = Field(default_factory=list)
-    baseline_plan_id: str | None = None
-    max_iterations: int | None = None
-    max_replans_per_run: int | None = None
-
 
 class BatchReplanRequest(BaseModel):
     run_id: str
@@ -56,15 +48,6 @@ class DynamicModeClassifyRequest(BaseModel):
 
 
 # ── Response Models ──────────────────────────────────────────
-class SupervisorLoopResponse(BaseModel):
-    run_id: str
-    iteration: int
-    supervisor_decision: str | None
-    supervisor_rationale: str = ""
-    replan_count: int
-    elapsed_ms: float
-    final_plan_nodes: int = 0
-
 
 class BatchReplanResponse(BaseModel):
     run_id: str

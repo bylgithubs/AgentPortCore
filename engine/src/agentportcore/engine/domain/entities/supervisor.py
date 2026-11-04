@@ -6,55 +6,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypedDict
-
-SupervisorDecision = Literal["CONTINUE", "REPLAN", "ADAPT", "FINISH", "ABORT"]
-
-
-class PlannerAgentSupervisorState(TypedDict, total=False):
-    """Phase 11: PlannerAgent While-Loop 完整状态。
-
-    从 Phase 6 PlannerAgentState 扩展，增加 Supervisor 循环迭代字段。
-    LangGraph Pregel 驱动, 每轮迭代推进 current_wave_index.
-    """
-    query: str
-    complexity_level: str
-    conversation_history: list[dict[str, str]]
-    available_agents: list[str]
-    baseline_plan: Any
-    plan_result: Any
-    adapt_result: Any
-    final_plan: Any
-    error: str | None
-
-    iteration: int
-    max_iterations: int
-    current_wave_index: int
-    execution_results: list[Any]
-    failed_nodes: list[Any]
-    replan_count: int
-    supervisor_decision: SupervisorDecision | None
-    supervisor_rationale: str
-    suggested_action: str | None
-    blackboard_snapshot: dict[str, Any] | None
-    execution_started_at: float
-    execution_elapsed_ms: int
-    session: Any
-    blackboard: Any
-    ctx: dict[str, Any]
-
-
-@dataclass
-class WaveStepResult:
-    """Phase 11: DagExecutorV2.execute_wave_step 单步执行结果."""
-    completed: bool = False
-    wave_index: int = 0
-    node_results: list[Any] = field(default_factory=list)
-    blackboard_delta: dict[str, bool] = field(default_factory=dict)
-    meta_cognition_signal: dict[str, Any] | None = None
-    failed_node_ids: list[str] = field(default_factory=list)
-    elapsed_ms: float = 0.0
-
+from typing import Any, Literal
 
 @dataclass
 class NodeFailure:

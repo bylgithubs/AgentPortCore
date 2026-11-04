@@ -259,11 +259,11 @@ class Settings(BaseSettings):
     plan_memory_adaptation_max_new_nodes: int = Field(default=3, ge=1, le=10, description="Phase 5 Deep: Adaptation LLM 最多新增节点数")
 
     # ── Phase 6: LLM Native Planner ────────────────────────────────
-    enable_llm_native_planner: bool = Field(default=False, description="Phase 6: 启用 PlannerAgent 原生 LLM DAG 规划（默认 False 开关）")
-    native_planner_temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="Phase 6: PlannerAgent LLM 温度")
-    native_planner_max_tokens: int = Field(default=4096, ge=512, le=16384, description="Phase 6: PlannerAgent 最大输出 token")
+    enable_llm_native_planner: bool = Field(default=False, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除, 此开关无效果. 新架构用 unified_orchestrator.planner_node + AgentFactory")
+    native_planner_temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除")
+    native_planner_max_tokens: int = Field(default=4096, ge=512, le=16384, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除")
     native_planner_complexity_threshold: str = Field(default="L3", description="Phase 6: 复杂度 >= 此等级才触发原生规划（L2/L3/L4）")
-    native_planner_fallback_to_builder: bool = Field(default=True, description="Phase 6: PlannerAgent 失败时是否 fallback DagPlanBuilderV2")
+    native_planner_fallback_to_builder: bool = Field(default=True, description="[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilderV2 已删除")
 
     # ── Phase 7: LLM Conditional ───────────────────────────────────
     enable_llm_conditional: bool = Field(default=False, description="Phase 7: 启用 LLM 条件分支求值（默认 False 开关）")
@@ -292,7 +292,7 @@ class Settings(BaseSettings):
     # ── Phase 11: Supervisor Loop Planner ───────────────────────
     enable_supervisor_loop: bool = Field(
         default=False,
-        description="Phase 11: 启用 PlannerAgent Supervisor While 循环（默认 False, 需先 enable_llm_native_planner=True）",
+        description="[DEPRECATED 2026-11-05] Phase 11 SupervisorLoop 已删除. 新架构用 unified_orchestrator.reflect_node + evaluate_node",
     )
     supervisor_max_iterations: int = Field(
         default=8, ge=3, le=20,
@@ -314,7 +314,7 @@ class Settings(BaseSettings):
     # ── Phase 12: Batch Replanner ───────────────────────────────
     enable_batch_replanner: bool = Field(
         default=False,
-        description="Phase 12: 启用批量并行 Replanner（默认 False, 需 enable_supervisor_loop=True）",
+        description="Phase 12: 启用批量并行 Replanner（默认 False）. Phase 12 独立于已删除的 Phase 11 SupervisorLoop, 由 dag_exec_v2 直接调用",
     )
     batch_replanner_max_parallel_groups: int = Field(
         default=4, ge=1, le=10,
@@ -414,7 +414,7 @@ class Settings(BaseSettings):
     # ── Phase 18: Self-Reflection Loop ──────────────────────────
     enable_reflection_loop: bool = Field(
         default=False,
-        description="Phase 18: 启用 Supervisor 反思循环（默认 False, 需 enable_supervisor_loop=True）",
+        description="Phase 18: 启用反思循环（默认 False）. 由 unified_orchestrator.reflect_node 驱动, 不再依赖已删除的 enable_supervisor_loop",
     )
     reflection_trigger_threshold: float = Field(
         default=0.5, ge=0.0, le=1.0,

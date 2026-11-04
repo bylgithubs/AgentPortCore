@@ -164,9 +164,10 @@ def validate_settings_combo(**overrides) -> list[str]:
                         f"依赖 {dep} (Phase {meta.get(dep, SettingMeta(phase=0, priority='P0', default=False)).phase}), 但 {dep}=False"
                     )
 
-    # ── 互斥检查: enable_llm_native_planner + enable_pregel_execution 同时开启会导致 Plan 生成两次 ──
-    if overrides.get("enable_llm_native_planner") and overrides.get("enable_pregel_execution"):
-        warnings.append("[P0] enable_llm_native_planner=True 与 enable_pregel_execution=True 同时开启, PregelExecutor.compile_to_pregel 会覆盖 PlannerAgent 的原生 LLM DAG 输出")
+    # ── DEPRECATED 2026-11-05: enable_llm_native_planner (Phase 6 PlannerAgent) 已删除,
+    #     此互斥检查不再有实际意义, 但保留 enable_pregel_execution 自身的校验 ──
+    # if overrides.get("enable_llm_native_planner") and overrides.get("enable_pregel_execution"):
+    #     warnings.append("[P0] enable_llm_native_planner=True 与 enable_pregel_execution=True 同时开启...")
 
     return warnings
 

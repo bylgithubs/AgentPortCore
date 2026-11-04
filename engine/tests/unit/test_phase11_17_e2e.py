@@ -55,21 +55,6 @@ class TestPhase11SettingsSwitches:
             assert hasattr(s, attr), f"Settings missing {attr}"
 
 
-class TestPhase11LLMFactory:
-    def test_llm_factory_available(self):
-        from agentportcore.engine.domain.dynamic.services.planner_agent import _try_supervisor_llm
-        llm = _try_supervisor_llm()
-        assert llm is not None
-        assert hasattr(llm, "ainvoke")
-
-    def test_dynamic_execution_llm_factory(self):
-        from agentportcore.engine.infrastructure.llm_gateway.factory_adapter import get_llm_factory
-        factory = get_llm_factory()
-        assert factory is not None
-        llm = factory.create_llm()
-        assert llm is not None
-
-
 class TestPhase17DeltaCheckpointEndToEnd:
     @pytest.mark.asyncio
     async def test_memory_delta_roundtrip(self):

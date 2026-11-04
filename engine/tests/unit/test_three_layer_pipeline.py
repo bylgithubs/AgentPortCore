@@ -4,17 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import (
-    DagPlanBuilderV2,
-    ExecutionModeAssigner,
-)
+from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 from agentportcore.engine.domain.dynamic.services.capability_graph import (
     AgentCapabilityGraph,
     AgentCapabilitySnapshot,
 )
-from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
-
-
 def _make_plan(n: int = 3) -> DagPlan:
     nodes = [
         DagNode(
@@ -27,7 +21,6 @@ def _make_plan(n: int = 3) -> DagPlan:
     ]
     waves = [[n.node_id] for n in nodes]
     return DagPlan(plan_type="dag", nodes=nodes, waves=waves, complexity_level="L2")
-
 
 def _prime_graph(g: AgentCapabilityGraph) -> None:
     import time
@@ -47,7 +40,6 @@ def _prime_graph(g: AgentCapabilityGraph) -> None:
     g._snapshots["agent-a:a-i1"].last_seen_ts = now
     g._snapshots["agent-b:b-i1"].last_seen_ts = now
     g._snapshots["agent-c:c-i1"].last_seen_ts = now - 300
-
 
 class TestThreeLayerPipeline:
     def test_layer_a_rank_candidates_orders_by_success_rate(self):
@@ -112,58 +104,6 @@ class TestThreeLayerPipeline:
         snaps = g.list_instances("agent-a")
         assert len(snaps) == 1
         assert snaps[0].slug == "agent-a"
-
-    def test_execution_mode_assigner_sets_mode(self):
-        assigner = ExecutionModeAssigner()
-        plan = _make_plan(2)
-        assigner.assign(plan.nodes, {})
-        for n in plan.nodes:
-            assert n.execution_mode is not None
-
-    def test_builder_v2_has_legacy_fallback(self):
-        builder = DagPlanBuilderV2()
-        assert builder._legacy is not None
-        assert builder._mode_assigner is not None
-
-    @pytest.mark.asyncio
-    async def test_build_with_plan_memory_fallback_when_no_memory(self, monkeypatch):
-        builder = DagPlanBuilderV2()
-        plan = _make_plan(3)
-
-        from agentportcore.engine.domain.dynamic.services import plan_memory as pm_mod
-        monkeypatch.setattr(pm_mod, "get_plan_memory", lambda: None)
-
-        result = await builder.build_with_plan_memory(plan, user_query="test")
-        assert result is plan
-
-    @pytest.mark.asyncio
-    async def test_build_with_plan_memory_hit_runs_fine(self, monkeypatch):
-        builder = DagPlanBuilderV2()
-        plan = _make_plan(3)
-
-        fake_entry = MagicMock()
-        fake_entry.user_query = "similar query about coding"
-        fake_entry.dag_plan_json = plan.to_json() if hasattr(plan, "to_json") else plan.model_dump_json() if hasattr(plan, "model_dump_json") else "{}"
-
-        fake_mem = MagicMock()
-        fake_mem.find_similar = AsyncMock(return_value=[fake_entry])
-
-        from agentportcore.engine.domain.dynamic.services import plan_memory as pm_mod
-        monkeypatch.setattr(pm_mod, "get_plan_memory", lambda: fake_mem)
-
-        result = await builder.build_with_plan_memory(plan, user_query="coding task")
-        assert result is not None
-        assert isinstance(result, DagPlan)
-
-    @pytest.mark.asyncio
-    async def test_enrich_plan_with_llm_skips_when_all_disabled(self):
-        builder = DagPlanBuilderV2()
-        plan = _make_plan(2)
-        result = await builder.enrich_plan_with_llm(
-            plan, user_query="test",
-            enable_node_desc=False, enable_node_assign=False,
-        )
-        assert result is plan
 
     def test_rank_candidates_returns_list_of_tuples(self):
         g = AgentCapabilityGraph()

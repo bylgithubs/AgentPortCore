@@ -35,13 +35,14 @@ class TestPhase11_17SettingsGrayScale:
 
 
 class TestRunExecutorPhase11Integration:
-    def test_phase11_gate_in_run_executor(self):
-        target = _SRC_ROOT / "agentportcore/engine/application/use_cases/run_executor.py"
+    def test_reflect_cycle_in_unified_orchestrator(self):
+        target = _SRC_ROOT / "agentportcore/engine/orchestrator/unified_orchestrator.py"
         with open(target) as f:
             content = f.read()
-        assert "enable_supervisor_loop" in content
-        assert "run_supervisor_loop" in content
-        assert "phase11_supervisor_final_plan" in content
+        assert "reflect_node" in content
+        assert "evaluation_score" in content
+        assert "max_iterations" in content
+        assert "needs_reflection" in content
 
 
 class TestSupervisorStreamEndpoint:
@@ -76,7 +77,6 @@ class TestLLMFactoryForAllPhases:
 class TestLLMReferencesInAllServices:
     def test_all_phase_services_reference_llm_factory(self):
         services = [
-            ("planner_agent", "agentportcore/engine/domain/dynamic/services/planner_agent.py"),
             ("dynamic_execution_mode", "agentportcore/engine/domain/dynamic/services/dynamic_execution_mode.py"),
         ]
         for label, relpath in services:

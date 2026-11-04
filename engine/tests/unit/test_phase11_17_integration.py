@@ -7,14 +7,13 @@ from agentportcore.engine.config.settings import Settings, get_settings
 from agentportcore.engine.domain.entities.causal import CausalGraph, CausalEdgeType
 from agentportcore.engine.domain.entities.dag import DagNodePatch, DagPlanPatch, DagPlan, DagNode
 from agentportcore.engine.domain.entities.supervisor import (
-    PlannerAgentSupervisorState, WaveStepResult, BatchReplanRequest, BatchReplanResult,
+    BatchReplanRequest, BatchReplanResult,
 )
 from agentportcore.engine.domain.dynamic.services.tiered_blackboard import TieredBlackboard
 from agentportcore.engine.domain.dynamic.services.federation_circuit_v2 import FederationCircuitBreakerV2
 from agentportcore.engine.infrastructure.checkpoint.delta_store import (
     DeltaCheckpointStore, RunDelta, NodeStatusChange,
 )
-
 
 @pytest.fixture(autouse=True)
 def _enable_all_phases(monkeypatch):
@@ -36,7 +35,6 @@ def _enable_all_phases(monkeypatch):
         pass
     yield
 
-
 class TestSettingsSwitchesIntegrated:
     def test_phase11_17_switches_exist(self):
         s = get_settings()
@@ -47,7 +45,6 @@ class TestSettingsSwitchesIntegrated:
         ]
         for attr in expected:
             assert hasattr(s, attr), f"Settings missing {attr}"
-
 
 class TestCausalGraphDagPlanRoundtrip:
     def test_causal_to_dag_roundtrip(self):
@@ -74,7 +71,6 @@ class TestCausalGraphDagPlanRoundtrip:
         loops = cg.detect_unconditional_loop()
         assert len(loops) >= 2
 
-
 class TestDagPlanPatchIntegrated:
     def test_patch_apply_and_merge(self):
         dag = DagPlan(
@@ -98,7 +94,6 @@ class TestDagPlanPatchIntegrated:
         assert "n1" in merged.modified_nodes
         assert "n3" in merged.modified_nodes
 
-
 class TestFederationCircuitV2Selection:
     def test_get_breaker_v2_selected(self, monkeypatch):
         s = Settings()
@@ -106,7 +101,6 @@ class TestFederationCircuitV2Selection:
         monkeypatch.setattr("agentportcore.engine.config.settings.get_settings", lambda: s)
         breaker = FederationCircuitBreakerV2.get_breaker()
         assert isinstance(breaker, FederationCircuitBreakerV2)
-
 
 class TestTieredBlackboardIntegrated:
     def test_delta_export(self):
@@ -125,7 +119,6 @@ class TestTieredBlackboardIntegrated:
         r2 = tb.get("k2", scope="run")
         assert r1 == "v1", f"expected v1, got {r1}"
         assert r2 == "v2", f"expected v2, got {r2}"
-
 
 class TestDeltaCheckpointIntegrated:
     @pytest.mark.asyncio
@@ -166,16 +159,7 @@ class TestDeltaCheckpointIntegrated:
         latest = store.latest_checkpoint_iteration("run-1")
         assert latest == 3
 
-
 class TestSupervisorEntityIntegrated:
-    def test_supervisor_state_defaults(self):
-        state = PlannerAgentSupervisorState()
-        assert isinstance(state, dict)
-        assert state.get("iteration", 0) == 0
-
-    def test_wave_step_result(self):
-        wr = WaveStepResult(completed=True, wave_index=0, node_results={}, elapsed_ms=100)
-        assert wr.completed is True
 
     def test_batch_replan_request_result(self):
         dag = DagPlan(
@@ -187,7 +171,6 @@ class TestSupervisorEntityIntegrated:
         res = BatchReplanResult(total_nodes_processed=3)
         assert len(req.node_failures) == 2
         assert res.total_nodes_processed == 3
-
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

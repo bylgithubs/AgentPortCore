@@ -134,3 +134,14 @@ class PlannerOutput:
             primary_agent=primary,
             plan_type=dag_plan.plan_type,
         )
+
+
+@dataclass
+class BuildPlanInput:
+    query: str
+    primary_agent: str
+    plan_type: str = "dag"
+    complexity_level: Any = None
+    sub_agents: list[str] = field(default_factory=list)
+    need_verify: bool = False
+    custom_nodes: list[dict[str, Any]] = field(default_factory=list)

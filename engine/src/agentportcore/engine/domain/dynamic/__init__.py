@@ -19,7 +19,7 @@ from agentportcore.engine.domain.dynamic.services.circuit_breaker_store import (
     get_circuit_breaker_store,
 )
 from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityAssessment
-from agentportcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
+from agentportcore.engine.domain.value_objects.planner import BuildPlanInput
 from agentportcore.engine.domain.dynamic.services.evaluation_framework import (
     EvaluationSuite,
     HumanReviewQueue,

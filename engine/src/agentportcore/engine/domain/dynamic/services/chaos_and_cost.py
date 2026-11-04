@@ -346,14 +346,15 @@ class PlanRegressionTest:
             return None, []
 
     def _replan_with_config(self, baseline_plan: Any, config: dict[str, Any] | None) -> Any:
-        """Phase 23 C: 用新配置重新规划 —— 调用 DagPlanBuilderV2."""
+        """Phase 23 C: [DEPRECATED 2026-11-05] DagPlanBuilderV2 已删除, 直接返回 baseline_plan."""
         try:
-            from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-            builder = DagPlanBuilderV2()
             nodes = getattr(baseline_plan, "nodes", []) or []
-            return builder.build_from_nodes(list(nodes)) if nodes else baseline_plan
+            if not nodes:
+                return baseline_plan
+            # TODO: 后续应改用 unified_orchestrator.build_plan_from_query 重新生成
+            return baseline_plan
         except Exception as exc:
-            logger.debug("PlanRegressionTest replan failed: %s", exc)
+            logger.debug("PlanRegressionTest replan skipped: %s", exc)
             return baseline_plan
 
     def _compute_diff(

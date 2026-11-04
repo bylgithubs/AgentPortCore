@@ -47,27 +47,100 @@ Agent能力清单:
 
 
 class ComplexityEvaluator:
-    def __init__(self) -> None:
+    def __init__(self, config_loader: Any | None = None) -> None:
         from agentportcore.engine.planning.llm_gateway import llm_gateway
         self._llm_gateway = llm_gateway
+        self._cl = config_loader
         self._agent_capabilities_cache: str | None = None
+        self._dynamic_thresholds: dict[str, Any] | None = None
         self._prompt = ChatPromptTemplate.from_messages([
             ("system", COMPLEXITY_SYSTEM_PROMPT),
             ("human", "{query}"),
         ])
 
+    async def _load_dynamic_thresholds(self) -> dict[str, Any]:
+        """从 unified_runtime_config.complexity.thresholds 动态加载阈值."""
+        if self._dynamic_thresholds is not None:
+            return self._dynamic_thresholds
+        try:
+            if self._cl is None:
+                from agentportcore.engine.config_loader import ConfigDomainLoaderV5
+                self._cl = ConfigDomainLoaderV5()
+            cfg = await self._cl.load_all()
+            thresholds = cfg.get("complexity", {}).get("thresholds", {})
+            if thresholds:
+                self._dynamic_thresholds = thresholds
+                return thresholds
+        except Exception as exc:
+            logger.debug(f"[ComplexityEvaluator] dynamic thresholds load skipped: {exc}")
+        return {}
+
+    async def evaluate_with_planmemory(
+        self,
+        query: str,
+        query_embedding: list[float] | None = None,
+        pg_pool: Any | None = None,
+    ) -> ComplexityAssessment:
+        """增强版: 先查 PlanMemory Hybrid Search, 辅助复杂度评估."""
+        thresholds = await self._load_dynamic_thresholds()
+
+        plan_memory_cfg = {}
+        try:
+            if self._cl is not None:
+                cfg = await self._cl.load_all()
+                plan_memory_cfg = cfg.get("hybrid_search", {})
+        except Exception:
+            pass
+
+        search_results = []
+        if pg_pool is not None and query_embedding is not None:
+            try:
+                from agentportcore.engine.plan_learning import PlanMemorySearch
+                pms = PlanMemorySearch(pg_pool, hybrid_config=plan_memory_cfg)
+                search_results = await pms.hybrid_search(
+                    query=query,
+                    query_embedding=query_embedding,
+                )
+            except Exception as exc:
+                logger.debug(f"[ComplexityEvaluator] planmemory search skipped: {exc}")
+
+        assessment = await self.evaluate(query)
+
+        if search_results:
+            top = search_results[0]
+            if top.get("success_rate", 0) >= 0.8:
+                assessment.subtask_count = max(1, assessment.subtask_count - 1)
+
+        return assessment
+
     async def _get_agent_capabilities(self) -> str:
         if self._agent_capabilities_cache is not None:
             return self._agent_capabilities_cache
         try:
-            from agentportcore.engine.planning.agent_registry import create_agent_registry
-            ar = await create_agent_registry()
-            caps = await ar.format_for_prompt()
+            from agentportcore.engine.config_loader import ConfigDomainLoaderV5
+            cl = ConfigDomainLoaderV5()
+            all_cfg = await cl.load_all()
+            agent_group = all_cfg.get("agent_template", {}) if isinstance(all_cfg, dict) else {}
+            if not agent_group:
+                agent_group = all_cfg.get("agents", {}) if isinstance(all_cfg, dict) else {}
+            if isinstance(agent_group, dict) and agent_group:
+                lines = []
+                for slug, cfg in list(agent_group.items())[:8]:
+                    if isinstance(cfg, dict):
+                        name = cfg.get("name", slug)
+                        caps = cfg.get("capabilities", []) or cfg.get("tools", [])
+                        cap_str = ", ".join(str(c) for c in caps[:5]) if caps else ""
+                        lines.append(f"  - {slug}: {name} ({cap_str})")
+                    else:
+                        lines.append(f"  - {slug}: {cfg}")
+                caps = "\n".join(lines)
+            else:
+                caps = "  (no agent templates configured)"
             self._agent_capabilities_cache = caps
             return caps
         except Exception as exc:
-            logger.warning(f"[ComplexityEvaluator] agent registry load failed: {exc}")
-            return "(Agent registry unavailable, using defaults)"
+            logger.warning(f"[ComplexityEvaluator] ConfigDomainLoaderV5 load failed: {exc}")
+            return "(Agent config unavailable, using defaults)"
 
     async def evaluate(self, query: str) -> ComplexityAssessment:
         agent_caps = await self._get_agent_capabilities()

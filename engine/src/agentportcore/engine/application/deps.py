@@ -332,18 +332,9 @@ def __getattr__(name: str) -> Any:
 # ──────────────────────────────────────────────────────────────────
 
 def get_dag_plan_builder():
-    """Phase 24: v1 builder 已 deprecated —— 自动升级到 DagPlanBuilderV2.
-
-    保留函数签名向后兼容, 内部直接返回 DagPlanBuilderV2().
-    """
-    import warnings as _warnings
-    _warnings.warn(
-        "get_dag_plan_builder() (v1) is DEPRECATED — returning DagPlanBuilderV2 automatically. "
-        "Please migrate to get_dag_plan_builder_v2() explicitly.",
-        DeprecationWarning, stacklevel=2,
-    )
-    from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-    return DagPlanBuilderV2()
+    """[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilder 已删除, 返回 None.
+    新架构使用 build_plan_from_query (dag_plan.py) 或 unified_orchestrator.planner_node."""
+    return None
 
 
 def make_build_plan_input(
@@ -354,7 +345,7 @@ def make_build_plan_input(
     sub_agents: list[str] | None = None,
     need_verify: bool = False,
 ):
-    from agentportcore.engine.domain.dynamic.services.dag_plan_builder import BuildPlanInput
+    from agentportcore.engine.domain.value_objects.planner import BuildPlanInput
 
     return BuildPlanInput(
         query=query,
@@ -397,9 +388,8 @@ def get_subagent_executor(run_repo=None):
 
 
 def get_dag_plan_builder_v2():
-    from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-
-    return DagPlanBuilderV2()
+    """[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilderV2 已删除, 返回 None."""
+    return None
 
 
 def get_context_registry():

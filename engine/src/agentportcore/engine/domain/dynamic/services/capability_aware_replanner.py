@@ -59,7 +59,6 @@ class CapabilityAwareReplanner:
         if self._registry is None:
             try:
                 from agentportcore.engine.agents.registry import agent_registry
-                self._registry = agent_registry
             except Exception:
                 return {}
         return getattr(self._registry, "_manifests", {}) or {}
@@ -278,7 +277,7 @@ class DirectHandoffRouter:
     """Phase 21 B: 运行时直接路由 — Agent → Agent 绕过 Planner."""
 
     def __init__(self) -> None:
-        self._agent_registry: Any = None
+        pass
 
     def _get_max_depth(self) -> int:
         try:
@@ -322,21 +321,23 @@ class DirectHandoffRouter:
             )
 
         t0 = time.time()
-        target_agent_cls = self._get_agent(request.target_agent_slug)
-        if target_agent_cls is None:
+        factory = self._get_agent_factory()
+        if factory is None:
             return DirectHandoffResult(
                 success=False,
                 target_agent_slug=request.target_agent_slug,
                 depth_used=request.depth,
                 elapsed_ms=(time.time() - t0) * 1000,
-                error=f"target agent '{request.target_agent_slug}' not registered",
+                error="AgentFactory unavailable",
                 fallback_to_planner=True,
-                fallback_reason="target agent not found",
+                fallback_reason="agent factory unavailable",
             )
 
         try:
-            target = target_agent_cls()
-            output = await self._invoke_agent(target, request)
+            graph = await factory.create(complexity="L2", user_input=request.task_description)
+            if graph is None:
+                raise RuntimeError("AgentFactory.create returned None")
+            output = await graph.ainvoke({"messages": request.task_description})
             elapsed_ms = (time.time() - t0) * 1000
             logger.info(
                 "DirectHandoff success: %s → %s, depth=%d, elapsed=%.1f ms",
@@ -365,32 +366,13 @@ class DirectHandoffRouter:
                 fallback_reason=str(exc)[:200],
             )
 
-    def _get_agent(self, slug: str) -> Any | None:
-        if self._agent_registry is None:
-            try:
-                from agentportcore.engine.agents.registry import agent_registry
-                self._agent_registry = agent_registry
-            except Exception:
-                return None
-        return self._agent_registry.get_agent(slug)
+    def _get_agent_factory(self) -> Any | None:
+        try:
+            from agentportcore.engine.config_loader.agent_factory import AgentFactory
+            return AgentFactory()
+        except Exception:
+            return None
 
-    async def _invoke_agent(self, agent: Any, request: DirectHandoffRequest) -> Any:
-        if hasattr(agent, "arun"):
-            try:
-                return await agent.arun(request.task_description, **request.input_payload)
-            except TypeError:
-                return await agent.arun(request.task_description)
-        if hasattr(agent, "run"):
-            try:
-                result = agent.run(request.task_description, **request.input_payload)
-            except TypeError:
-                result = agent.run(request.task_description)
-            if hasattr(result, "__await__"):
-                result = await result
-            return result
-        raise RuntimeError(f"target agent has no run/arun method")
-
-    @staticmethod
     def _get_settings() -> Any | None:
         try:
             from agentportcore.engine.config.settings import get_settings

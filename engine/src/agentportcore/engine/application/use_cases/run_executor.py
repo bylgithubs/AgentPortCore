@@ -431,104 +431,13 @@ async def _execute_dag_plan(
         },
     )
     try:
-        _dag_plan: Any = None
-        try:
-            from agentportcore.engine.config.settings import get_settings as _gs6
-            from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2 as _BP6
-            _s6 = _gs6()
-            _uq6 = plan_data.get("user_query", "")
-            if _s6.enable_llm_native_planner and _uq6:
-                _np = await _BP6().build_native_plan(_uq6, complexity_level=complexity_level)
-                if _np is not None and len(_np.nodes) > 0:
-                    _dag_plan = _np
-                    dag_span.set_attribute("planner_source", "native_llm")
-                    logger.info(
-                        f"[Phase6 NativePlanner] generated DAG: "
-                        f"{len(_dag_plan.nodes)} nodes, waves={len(_dag_plan.waves)}"
-                    )
-        except Exception as _np_exc:
-            logger.debug(f"[Phase6 NativePlanner] skipped, falling back: {_np_exc}")
-
-        if _dag_plan is None:
-            _dag_plan = build_plan_from_query(
-                complexity_level=complexity_level,
-                plan_type=plan_type,
-                primary_agent=primary_agent,
-                sub_agents=sub_agents,
-                need_verify=need_verify,
-            )
-        dag_plan = _dag_plan
-
-        # Phase 11: 启用 SupervisorLoop 时，用 PlannerAgent 替换单次 plan
-        try:
-            from agentportcore.engine.config.settings import get_settings as _gs11
-            _s11 = _gs11()
-            if getattr(_s11, "enable_supervisor_loop", False):
-                from agentportcore.engine.domain.dynamic.services.planner_agent import PlannerAgent
-                _pa11 = PlannerAgent()
-                _uq11 = plan_data.get("user_query", "")
-                if _uq11:
-                    _sv_state = await _pa11.run_supervisor_loop(
-                        query=_uq11,
-                        complexity_level=complexity_level,
-                        baseline_plan=dag_plan,
-                        ctx={"run_id": run_id},
-                    )
-                    if getattr(_sv_state, "final_plan", None) is not None:
-                        dag_plan = _sv_state.final_plan
-                        dag_span.set_attribute("planner_source", "phase11_supervisor_loop")
-                        logger.info(
-                            f"[Phase11 SupervisorLoop] final_plan: "
-                            f"{len(getattr(dag_plan, 'nodes', []) or [])} nodes"
-                        )
-                        try:
-                            await event_bus.publish(run_id, "phase11_supervisor_final_plan", {
-                                "nodes": len(getattr(dag_plan, "nodes", []) or []),
-                                "waves": len(getattr(dag_plan, "waves", []) or []),
-                                "planner_source": "phase11_supervisor_loop",
-                            })
-                        except Exception:
-                            pass
-        except Exception as _pa_exc:
-            logger.debug(f"[Phase11 SupervisorLoop] skipped, using baseline plan: {_pa_exc}")
-
-        try:
-            from agentportcore.engine.config.settings import get_settings as _gs
-            from agentportcore.engine.domain.dynamic.services.dag_plan_builder_v2 import DagPlanBuilderV2
-
-            _s = _gs()
-            _uq = plan_data.get("user_query", "")
-            _ic = plan_data.get("instance_candidates")
-            _cc = plan_data.get("complexity_confidence", 0.5)
-            _cs = plan_data.get("complexity_source", "heuristic")
-
-            if _s.enable_plan_memory and _uq:
-                try:
-                    _mem_plan = await DagPlanBuilderV2().build_with_plan_memory(
-                        dag_plan,
-                        user_query=_uq,
-                    )
-                    if _mem_plan is not None and len(_mem_plan.nodes) > 0:
-                        dag_plan = _mem_plan
-                        logger.info(
-                            f"[PlanMemory] using baseline-plan: "
-                            f"{len(dag_plan.nodes)} nodes, waves={len(dag_plan.waves)}"
-                        )
-                except Exception as _pm_exc:
-                    logger.debug(f"[PlanMemory] refinement skipped: {_pm_exc}")
-
-            if (_s.enable_llm_node_desc or _s.enable_llm_node_assign) and _uq:
-                await DagPlanBuilderV2().enrich_plan_with_llm(
-                    dag_plan, _uq,
-                    complexity_level=complexity_level,
-                    complexity_source=_cs,
-                    complexity_confidence=_cc,
-                    instance_candidates=_ic,
-                    enable_node_desc=_s.enable_llm_node_desc,
-                    enable_node_assign=_s.enable_llm_node_assign,
-                )
-        except Exception as _ex:
-            logger.warning(f"[Layer C] LLM node desc/assign failed, degraded to defaults: {_ex}")
+        dag_plan = build_plan_from_query(
+            complexity_level=complexity_level,
+            plan_type=plan_type,
+            primary_agent=primary_agent,
+            sub_agents=sub_agents,
+            need_verify=need_verify,
+        )
 
         dag_span.set_attribute("node_count", len(dag_plan.nodes))
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
