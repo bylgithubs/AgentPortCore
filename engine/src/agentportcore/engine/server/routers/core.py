@@ -418,7 +418,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
     merged_agent_context = dict(req.agent_context) if req.agent_context else {}
 
     if _use_plan_and_execute and text_for_router.strip():
-        from agentportcore.engine.planning.unified_planner import run_plan_and_execute
+        from agentportcore.engine.orchestrator import run_plan_and_execute
 
         _pae_thread = req.thread_id or f"pae_{req.run_id or 'anon'}"
         try:
@@ -440,7 +440,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
         merged_plan_type = "plan_and_execute"
         merged_plan_data = {
-            "planner_source": "PlanAndExecute-v3",
+            "planner_source": "UnifiedOrchestrator",
             "evaluation_score": score,
             "iteration": iteration,
             "task_count": len(plan.get("tasks", [])) if isinstance(plan, dict) else 0,

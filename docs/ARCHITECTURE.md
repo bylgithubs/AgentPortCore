@@ -322,16 +322,91 @@ class RunApplicationService:
 
 ### 3.7 LangGraph 实际使用方式
 
-当前 LangGraph (v1.2.x) 用于 **Agent runtime 层**：
+当前 LangGraph (v1.2.16) 用于 **完整编排层 + Agent runtime 层**：
 
 | LangGraph 组件 | 用途 |
 |---------------|------|
-| `create_react_agent` | ChatbotAgent / SubAgent 构建 Agent Runtime |
-| `StateGraph` / `CompiledStateGraph` | Agent 图注册中心缓存（GraphRegistry） |
-| `AsyncPostgresSaver` | Run checkpoint 持久化 |
+| `StateGraph` + `Annotated` + reducer | **UnifiedOrchestrator 核心编排图**（8 节点 + 条件边） |
+| `Command(goto=list[Send])` | execute_waves_node 并行任务调度 |
+| `Send` | 动态派生子任务（支持深度嵌套子编排） |
+| `AsyncPostgresSaver` + psycopg AsyncConnection | Checkpoint 持久化（从 `langgraph.checkpoint.postgres.aio` 导入，直构造） |
+| `create_react_agent` | ChatbotAgent / SubAgent Agent Runtime 构建 |
+| `CompiledStateGraph` | GraphRegistry 图注册中心缓存 |
 | `InMemorySaver` / `InMemoryStore` | 开发/测试降级 |
 
-**DAG 编排层（DagPlanBuilder + DagExecutor）当前为自研实现**（Kahn 拓扑排序 + Wave 并行），尚未用 LangGraph StateGraph 替代。LangGraph 提供的 `add_node` / `add_edge` / `add_conditional_edges` 能力可作为候选方案替换自研 DAG，但目前自研版本与 CAS Lease 调度器耦合更紧密。
+**关键 LangGraph v1.2 API 要点**：
+- `Command(goto=list[Send])`：不能直接 `return list[Send]`，必须用 Command 包装
+- `Annotated[dict, _merge_dict]`：多节点并发写入同一 key 的 reducer 声明
+- `Annotated[list, _list_extend]`：列表类型并行追加 reducer
+- `Send` 构造：`Send(node_name, args)` 动态派发到任意节点
+
+### 3.8 UnifiedOrchestrator 统一编排架构 (2026-11-04)
+
+**单一入口，复杂度统一判定委托给 ComplexityEvaluator，内置 4 条路由**：
+
+```
+user_query
+    │
+    ▼
+complexity_eval_node ──► ComplexityEvaluator.evaluate()
+    │                        │
+    │  level=L1              │ level=L2/L3/L4
+    ▼                        ▼
+direct_run_node         ┌── simple_plan_node (L2)
+    │                   ├── planner_node → evaluate_node (L3)
+    │                   └── deep_dispatch_node (L4)
+    │                              │
+    │                              ▼
+    │                     build sub-UnifiedOrchestrator
+    │                     (递归嵌套，最多 N 层)
+    │                              │
+    ▼                              ▼
+  end_node ←──────────────── execute_waves_node → _execute_single_task (并行)
+```
+
+**4 条复杂度路由**：
+
+| 路由 | 触发条件 | 执行路径 |
+|------|----------|----------|
+| L1 direct_run | subtask_count=1, needs_parallel=false | complexity_eval → direct_run → end |
+| L2 simple_plan | subtask_count≤2, needs_parallel=false | complexity_eval → planner_simple → execute_waves → evaluate → end |
+| L3 full_plan | subtask_count≥3 或 needs_parallel=true | complexity_eval → planner → execute_waves（多 wave 并行）→ evaluate → reflect（可选）→ end |
+| L4 deep_dispatch | needs_deep_search=true | complexity_eval → deep_dispatch → **子 UnifiedOrchestrator 递归构建** → execute_waves → evaluate → end |
+
+**OTel 全链路 Span 集成**：
+
+```python
+from contextlib import contextmanager
+
+@contextmanager
+def _tracer_span(name: str, state: dict | None = None):
+    span = tracer.start_span(name)
+    span.set_attribute("thread_id", state.get("thread_id") if state else None)
+    span.set_attribute("complexity_level", state.get("complexity_level") if state else None)
+    try:
+        yield span
+        span.set_status(Status.OK)
+    except Exception as exc:
+        span.set_status(Status.ERROR)
+        span.record_exception(exc)
+        raise
+    finally:
+        span.end()
+```
+
+所有 8 个核心节点均通过 `with _tracer_span(node_name, state):` 包裹，自动处理成功/异常场景。
+
+**SSE 事件流节点名映射**：
+
+| LangGraph 内部节点名 | 前端 Literal enum 事件类型 |
+|----------------------|---------------------------|
+| complexity_eval | complexity |
+| planner / planner_simple | planner |
+| execute_waves | task_start |
+| _execute_single_task / direct_run | task_done |
+| evaluate | evaluate |
+| reflect | reflect |
+| deep_dispatch | deep |
 
 ---
 

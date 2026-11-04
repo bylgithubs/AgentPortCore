@@ -134,12 +134,27 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 - [ ] 我在 domain/ 下 import 了 contracts.observability 等？→ 违规！Core 不能依赖基础设施层
 - [ ] 我在 TYPE_CHECKING 块里放了 services import？→ 仍违规！只允许 Port 协议
 
+## UnifiedOrchestrator 统一编排（2026-11-04 落地）
+
+**LangGraph StateGraph 原生实现的完整编排层**，替代之前的自研 DagExecutor：
+
+| 路由 | 条件 | 路径 |
+|------|------|------|
+| L1 direct_run | 单任务 | complexity_eval → direct_run → end |
+| L2 simple_plan | 2 任务内 | complexity_eval → planner_simple → execute_waves → evaluate |
+| L3 full_plan | 多任务/需并行 | complexity_eval → planner → execute_waves（多 wave 并行）→ evaluate → reflect |
+| L4 deep_dispatch | 需深度检索 | complexity_eval → deep_dispatch → **子 UnifiedOrchestrator 递归嵌套** |
+
+**OTel 全链路**：所有节点通过 `_tracer_span` contextmanager 包裹，自动 span 生命周期管理
+
+**LangGraph v1.2 核心 API**：`Command(goto=list[Send])` + `Annotated[dict, reducer]` 解决并行状态写入
+
 ## 技术栈速查
 
 | 层 | 选型 |
 |---|---|
 | 语言 | Python 3.13+ / TypeScript 5.x |
-| 后端编排 | LangGraph 1.2+ StateGraph（Wave 并行）+ LangChain 0.4+ |
+| 后端编排 | LangGraph 1.2.16 StateGraph（**UnifiedOrchestrator**：L1-L4 路由 + OTel）+ LangChain 1.3 |
 | 前端 | Vue 3.x + Vite + pnpm workspace |
 | 数据库 | ParadeDB pg18 + asyncpg |
 | 质量 | pytest 9 / basedpyright / ruff / architecture_boundary_checker |

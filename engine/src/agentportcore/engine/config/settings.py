@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     database_pool_pre_ping: bool = Field(default=True)
     database_pool_recycle_seconds: int = Field(default=1800)
     database_statement_timeout_ms: int = Field(default=30000)
-    redis_url: str | None = Field(default=None)
+    redis_url: str | None = Field(default="redis://localhost:6379", description="Redis URL — 缓存/熔断/PubSub 失效广播, None/空则禁用")
 
     # ── Blackboard ────────────────────────────────────────────────
     blackboard_max_snapshot_bytes: int = Field(
@@ -705,6 +705,42 @@ class Settings(BaseSettings):
     enable_performance_regression_guard: bool = Field(
         default=False,
         description="Phase 32: 启用性能回归守卫 (P95 latency / cost 超阈值 fail CI)",
+    )
+
+    # ── Unified LangGraph Orchestrator (统一编排方案) ──────────────────
+    # ── UnifiedOrchestrator 编排配置 ──────────────────────────────────────────────
+    unified_orchestrator_mode: Literal["off", "shadow", "canary", "on"] = Field(
+        default="canary",
+        description="UnifiedOrchestrator 统一编排模式: off=旧架构; shadow=双轨对比; canary=按百分比灰度(默认10%); on=全量生效",
+    )
+    unified_orchestrator_canary_percent: int = Field(
+        default=10, ge=0, le=100,
+        description="canary 模式触发 UnifiedOrchestrator 的流量百分比 (0-100). 基于 thread_id hash 均匀分布.",
+    )
+    unified_orchestrator_complexity_llm_enabled: bool = Field(
+        default=True,
+        description="启用 LLM 复杂度评估 (False=纯启发式 fallback)",
+    )
+    deep_agent_max_depth: int = Field(
+        default=3, ge=1, le=6,
+        description="Deep Nested Agent 最大递归深度",
+    )
+    checkpointer_pool_max_size: int = Field(
+        default=8, ge=2, le=32,
+        description="AsyncPostgresSaver 连接池最大连接数",
+    )
+
+    orchestrator_reflect_score_threshold: float = Field(
+        default=7.0, ge=1.0, le=10.0,
+        description="UnifiedOrchestrator reflect 循环终止阈值",
+    )
+    redis_config_cache_ttl: int = Field(
+        default=30, ge=5, le=300,
+        description="Redis 配置热缓存 TTL (秒)",
+    )
+    circuit_breaker_enabled: bool = Field(
+        default=True,
+        description="Agent 粒度熔断机制开关",
     )
 
 

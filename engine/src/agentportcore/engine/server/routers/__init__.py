@@ -7,6 +7,7 @@ from .flows import router as flows_router
 from .knowledge import router as knowledge_router
 from .multimodal import router as multimodal_router
 from .observability import router as observability_router
+from .orchestrator import router as orchestrator_router
 from .platform import router as platform_router
 from .protocol import router as protocol_router
 from .supervisor import router as supervisor_router
@@ -15,6 +16,7 @@ from .tools import router as tools_router
 
 API_ROUTERS = [
     core_router,
+    orchestrator_router,
     agent_config_router,
     tools_router,
     knowledge_router,

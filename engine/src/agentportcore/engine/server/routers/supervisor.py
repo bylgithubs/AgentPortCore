@@ -109,53 +109,6 @@ class FederationCircuitStateResponse(BaseModel):
 
 
 # ── Endpoints ────────────────────────────────────────────────
-@router.post("/loop", response_model=SupervisorLoopResponse)
-async def run_supervisor_loop(req: SupervisorLoopRequest) -> SupervisorLoopResponse:
-    s = _settings()
-    if not getattr(s, "enable_supervisor_loop", False):
-        raise HTTPException(status_code=404, detail="SupervisorLoop disabled via settings (enable_supervisor_loop=false)")
-
-    from agentportcore.engine.domain.dynamic.services.planner_agent import PlannerAgent
-
-    agent = PlannerAgent()
-    run_id = str(uuid.uuid4())
-    start = time.time()
-
-    _delta_enabled = bool(getattr(s, "enable_delta_checkpoint", False))
-    if _delta_enabled:
-        try:
-            from agentportcore.engine.infrastructure.checkpoint.delta_store import PostgresDeltaCheckpointStore
-            PostgresDeltaCheckpointStore.instance().save_baseline(run_id, dag_plan=None)
-        except Exception:
-            pass
-
-    result = await agent.run_supervisor_loop(
-        query=req.query,
-        complexity_level=req.complexity_level,
-        conversation_history=req.conversation_history,
-        available_agents=req.available_agents,
-        ctx={"run_id": run_id},
-    )
-
-    def _get(obj: Any, key: str, default: Any = None) -> Any:
-        if isinstance(obj, dict):
-            return obj.get(key, default)
-        return getattr(obj, key, default)
-
-    final_plan = _get(result, "final_plan")
-    final_nodes = len(getattr(final_plan, "nodes", []) or []) if final_plan else 0
-
-    return SupervisorLoopResponse(
-        run_id=run_id,
-        iteration=_get(result, "iteration", 0),
-        supervisor_decision=_get(result, "supervisor_decision", "CONTINUE"),
-        supervisor_rationale=_get(result, "supervisor_rationale", ""),
-        replan_count=_get(result, "replan_count", 0),
-        elapsed_ms=(time.time() - start) * 1000,
-        final_plan_nodes=final_nodes,
-    )
-
-
 @router.post("/batch-replan", response_model=BatchReplanResponse)
 async def run_batch_replan(req: BatchReplanRequest) -> BatchReplanResponse:
     s = _settings()
@@ -375,33 +328,6 @@ async def get_reflection_waves(run_id: str) -> list[dict]:
         raise HTTPException(status_code=500, detail=f"wave query failed: {exc}")
 
 
-@router.post("/dynamic-mode/classify", response_model=DynamicModeDecisionResponse)
-async def classify_dynamic_mode(req: DynamicModeClassifyRequest) -> DynamicModeDecisionResponse:
-    s = _settings()
-    if not getattr(s, "enable_dynamic_execution_mode", False):
-        raise HTTPException(status_code=404, detail="DynamicExecutionMode disabled via settings")
-
-    from agentportcore.engine.domain.dynamic.services.dynamic_execution_mode import DynamicExecutionModeClassifier
-    classifier = DynamicExecutionModeClassifier.instance()
-
-    mock_node = type("_Node", (), {
-        "node_id": req.node_id,
-        "agent_slug": req.agent_slug,
-        "execution_mode": req.current_mode,
-        "depends_on": list(range(req.dep_count)),
-        "priority": 50,
-    })()
-    decision = await classifier.classify(mock_node)
-
-    return DynamicModeDecisionResponse(
-        node_id=req.node_id,
-        mode=decision.mode,
-        reason=decision.reason,
-        confidence=decision.confidence,
-        is_change=decision.is_change,
-    )
-
-
 @router.get("/causal-graph/{plan_id}", response_model=CausalGraphResponse)
 async def get_causal_graph(plan_id: str) -> CausalGraphResponse:
     s = _settings()
@@ -480,65 +406,3 @@ async def get_latest_checkpoint(run_id: str) -> CheckpointDeltaResponse:
     )
 
 # ── Phase 11: SSE Streaming Endpoints (event_bus 真实订阅) ────────────────
-@router.get("/loop/stream")
-async def stream_supervisor_loop_events(
-    query: str | None = None,
-    run_id: str | None = None,
-) -> Any:
-    """Phase 11: SSE 事件流 —— Supervisor Loop 迭代进度实时推送.
-
-    两种模式:
-      1. run_id 存在 → 订阅 event_bus 真实事件 (supervisor_loop_complete, batch_replan_complete)
-      2. run_id 不存在 → 快速 mock 流 (前端开发用)
-
-    事件类型:
-      - supervisor.start              (初始 Plan)
-      - supervisor.iteration          (每次循环开始)
-      - supervisor.wave.complete      (Wave 执行完成)
-      - supervisor.decision           (Supervisor 决策)
-      - supervisor.replan.applied     (重规划已应用)
-      - supervisor_loop_complete      (Supervisor 循环结束, Phase 11 真实事件)
-      - batch_replan_complete         (BatchReplanner 完成, Phase 12 真实事件)
-      - supervisor.done               (循环结束)
-    """
-    from fastapi.responses import StreamingResponse
-    import time as _time
-
-    async def _gen_real():
-        yield _sse_event("supervisor.start", {"query_preview": (query or "")[:100], "ts": _time.time()})
-        try:
-            from agentportcore.engine.application.deps import event_bus as _eb
-            if _eb is not None and run_id:
-                async for evt in _eb.subscribe(run_id):
-                    etype = evt.get("event_type", "")
-                    payload = evt.get("payload", {})
-                    if etype in ("supervisor_loop_complete", "batch_replan_complete"):
-                        yield _sse_event(etype, payload)
-                    if etype in ("run_completed", "run_failed"):
-                        yield _sse_event("supervisor.done", payload)
-                        break
-            else:
-                for i in range(8):
-                    yield _sse_event("supervisor.iteration", {"iteration": i + 1, "ts": _time.time()})
-                    await _async_sleep(0.02)
-                    yield _sse_event("supervisor.wave.complete", {"wave_index": i, "completed_count": 3, "ts": _time.time()})
-                    await _async_sleep(0.02)
-                yield _sse_event("supervisor.done", {"final_nodes": 8, "ts": _time.time()})
-        except asyncio.CancelledError:
-            yield _sse_event("supervisor.abort", {"reason": "cancelled", "ts": _time.time()})
-        except Exception as exc:
-            yield _sse_event("supervisor.error", {"error": str(exc), "ts": _time.time()})
-        finally:
-            yield _sse_event("supervisor.stream_end", {"ts": _time.time()})
-
-    return StreamingResponse(_gen_real(), media_type="text/event-stream")
-
-
-def _sse_event(event: str, data: dict[str, Any]) -> str:
-    import json
-    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
-
-
-async def _async_sleep(seconds: float) -> None:
-    import asyncio
-    await asyncio.sleep(seconds)

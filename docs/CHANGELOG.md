@@ -8,6 +8,45 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### ✨ 新增 (Phase 7: UnifiedOrchestrator 统一编排 + OTel 全链路 — 2026-11-04)
+
+- **UnifiedOrchestrator 统一编排架构**（`engine/orchestrator/unified_orchestrator.py`）:
+  - 单一 `build_unified_orchestrator()` 入口，内置 8 个 LangGraph StateGraph 节点
+  - **复杂度判定统一委托**: ComplexityEvaluator.evaluate 输出 ComplexityAssessment（level/subtask_count/needs_parallel/needs_reflection/needs_deep_search/target_agents/reasoning）
+  - **4 条复杂度路由**: L1 direct_run / L2 simple_plan / L3 full_plan / L4 deep_dispatch（deep_dispatch_node 通过构建子 UnifiedOrchestrator 实例实现 L4 深度嵌套）
+  - **LangGraph 原生并行调度**: Command(goto=list[Send]) + Annotated[dict, _merge_dict] / Annotated[list, _list_extend] reducer 处理多节点并发状态更新
+  - **AsyncPostgresSaver 自动初始化**: 从 settings.database_url 读取，使用 psycopg AsyncConnection.connect 直构造（修复 from_conn_string 异步生成器 context manager 无法直接实例化的问题）
+  - **向后兼容别名**: 保留 `build_plan_and_execute_graph` / `run_plan_and_execute` 别名，保证 core.py canary 逻辑无感知迁移
+- **OTel 全链路 Span 深度集成**:
+  - `_tracer_span` contextmanager 辅助函数：自动处理 span 开始/结束、异常标记 error 属性、成功标记状态
+  - 所有核心节点均通过 `with _tracer_span(...)` 包裹（complexity_eval_node / direct_run_node / planner_node / planner_simple_node / _execute_single_task / evaluate_node / reflect_node / deep_dispatch_node / execute_waves_node）
+  - 自动注入 `thread_id` / `orchestration_mode` / `complexity_level` 等 Span 属性
+- **SSE 事件流 TYPE_MAP 映射修复**（`server/routers/orchestrator.py`）:
+  - LangGraph 内部节点名 → 前端 Literal enum 事件类型映射表
+  - complexity_eval→complexity / planner→planner / planner_simple→planner / execute_waves→task_start / _execute_single_task→task_done / direct_run→task_done / evaluate→evaluate / reflect→reflect / deep_dispatch→deep
+  - 端点初始状态补全所有 OrchestratorState 必需字段
+  - `req.max_iterations` 改为 `getattr(req, "max_iterations", 5)` 兼容旧版请求模型
+  - FastAPI 路由添加 `await build_unified_orchestrator()` 异步调用
+- **ComplexityEvaluator 统一复杂度判定委托**（`engine/orchestrator/complexity_evaluator.py`）:
+  - 输出 ComplexityAssessment 结构体，包含 level/subtask_count/needs_parallel/needs_reflection/needs_deep_search/target_agents/reasoning 全部字段
+  - 支持启发式快速判定 + LLM 置信度补偿双轨
+- **execute_waves_node 返回类型修复**: 从直接返回 `list[Send]` 改为 `Command(goto=sends)`，适配新版 LangGraph API 要求
+- **StateGraph reducer 并行合并修复**:
+  - task_results 字段添加 `Annotated[dict, _merge_dict]` reducer
+  - nested_results 字段添加 `Annotated[list, _list_extend]` reducer
+  - 解决多节点并发写入 InvalidUpdateError（"Can receive only one value per step"）
+- **E2E 集成测试覆盖全部 4 条复杂度路径**（L1 / L2 / L3 / L4）
+- **213 单元测试零回归**
+
+### 🐛 Bug Fix (Phase 7)
+
+- **Orchestrator SSE event 类型 Literal validation 失败**: LangGraph 内部节点名（如 `complexity_eval`）直接作为 SSE event type 发送 → 前端 Pydantic Literal enum 校验失败 → 引入 `_TYPE_MAP` 映射层
+- **AsyncPostgresSaver 导入路径错误**: `langgraph.checkpoint.postgres` → `langgraph.checkpoint.postgres.aio`
+- **AsyncPostgresSaver 构造方式错误**: `from_conn_string` 返回异步生成器 context manager → 改为通过 psycopg AsyncConnection.connect 直接构造实例
+- **execute_waves_node InvalidUpdateError**: `Expected dict, got [Send(...)]` → 改为 `Command(goto=sends)`
+- **execute_waves_node 多节点并发 InvalidUpdateError**: 添加 Annotated reducer
+- **OrchestratorRunRequest 缺少 max_iterations 属性**: 使用 getattr 安全访问
+
 ### ✨ 新增 (Phase 4/5/6: Dynamic Orchestration Stack)
 
 - **复杂度判定双轨分层判定器** ():

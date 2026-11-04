@@ -401,69 +401,23 @@ class MetaAgentRouterV2:
         except Exception:
             return 0.3
 
-    async def _llm_complexity_judge(self, query: str) -> tuple[str, float]:
-        """轻量 LLM call 获取 (level, confidence). Token ≈ 200."""
-        from agentportcore.engine.application.deps import llm_gateway
-
-        prompt = COMPLEXITY_PROMPT_TEMPLATE.format(query=query[:800])
-        try:
-            text = await llm_gateway.invoke_text(prompt, temperature=0.1)
-            json_str = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            parsed = _json.loads(json_str)
-            level = parsed.get("level", "L1")
-            conf = float(parsed.get("confidence", 0.6))
-            reason = parsed.get("reason", "")
-            logger.debug(f"[complexity] llm judge: {level} (conf={conf}, reason={reason})")
-            return level, conf
-        except Exception as exc:
-            logger.warning(f"[complexity] llm judge failed: {exc}, falling back to heuristic")
-            return "L1", 0.5
-
     async def _fused_complexity_judge(self, query: str) -> tuple[str, float, str]:
-        """融合启发式 + 可选 LLM 判定。
+        """统一复杂度判定 — 委托给 complexity_evaluator (LLM驱动).
 
-        返回 (level, confidence, source), source ∈ {"heuristic", "hybrid", "llm"}.
-        触发 LLM 条件: enable_llm_complexity=True AND (h_conf < HIGH_THRESHOLD OR h_level ∈ L3/L4).
-        纯 "llm" 源触发: LLM 置信度 ≥ 0.85 且与启发式分歧较大 (≥1 level 差).
+        返回 (level, confidence, source), source ∈ {"llm", "heuristic"}.
         """
-        settings = get_settings()
-        h_level, h_conf = await self._estimate_complexity_v2(query)
-
-        if not settings.enable_llm_complexity:
-            self._emit_complexity_metrics("heuristic_disabled")
-            return h_level, round(h_conf, 4), "heuristic"
-
-        if h_conf >= HEURISTIC_HIGH_THRESHOLD:
-            self._emit_complexity_metrics("heuristic_high_confidence")
+        try:
+            from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
+            ev = ComplexityEvaluator()
+            assessment = await ev.evaluate(query)
+            conf = 0.85 if assessment.reasoning else 0.6
+            self._emit_complexity_metrics("unified_evaluator")
+            return assessment.level, conf, "llm"
+        except Exception as exc:
+            logger.warning(f"[MetaAgentRouterV2] unified evaluator failed, heuristic fallback: {exc}")
+            self._emit_complexity_metrics("heuristic_fallback")
+            h_level, h_conf = await self._estimate_complexity_v2(query)
             return h_level, h_conf, "heuristic"
-
-        if h_conf < HEURISTIC_LOW_THRESHOLD or h_level in ("L3", "L4"):
-            llm_level, llm_conf = await self._llm_complexity_judge(query)
-            fused_conf = round(h_conf * 0.4 + llm_conf * 0.6, 4)
-            if h_level == llm_level:
-                fused_conf = round(min(fused_conf + 0.15, 0.98), 4)
-                self._emit_complexity_metrics("hybrid_agree")
-                return llm_level, fused_conf, "hybrid"
-
-            _level_rank = {"L1": 1, "L2": 2, "L3": 3, "L4": 4}
-            _gap = abs(_level_rank.get(h_level, 0) - _level_rank.get(llm_level, 0))
-            if llm_conf >= 0.85 and _gap >= 1:
-                logger.debug(
-                    f"[complexity] level disagreement: heuristic={h_level}, llm={llm_level}, "
-                    f"conf={h_conf}/{llm_conf}, gap={_gap} → pure llm"
-                )
-                self._emit_complexity_metrics("llm_override")
-                return llm_level, round(llm_conf, 4), "llm"
-
-            logger.debug(
-                f"[complexity] level disagreement: heuristic={h_level}, llm={llm_level}, "
-                f"conf={h_conf}/{llm_conf} → using llm (hybrid)"
-            )
-            self._emit_complexity_metrics("hybrid_disagree")
-            return llm_level, fused_conf, "hybrid"
-
-        self._emit_complexity_metrics("heuristic_default")
-        return h_level, round(h_conf, 4), "heuristic"
 
     @staticmethod
     def _emit_complexity_metrics(reason: str) -> None:

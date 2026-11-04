@@ -70,5 +70,69 @@ class LLMGateway:
 
         return ChatOpenAI(**kwargs)
 
+    def structured(self, llm: Any, schema: type, *, force_json_object: bool = True) -> Any:
+        if force_json_object:
+            llm_with_json = llm.bind(response_format={"type": "json_object"})
+            return _StructuredFallback(llm_with_json, schema)
+        try:
+            return llm.with_structured_output(schema)
+        except Exception as exc:
+            logger.warning(f"[LLMGateway] with_structured_output failed, fallback JSON+parse: {exc}")
+            llm_with_json = llm.bind(response_format={"type": "json_object"})
+            return _StructuredFallback(llm_with_json, schema)
+
+
+class _StructuredFallback:
+    def __init__(self, llm: Any, schema: type) -> None:
+        self._llm = llm
+        self._schema = schema
+
+    def _as_runnable(self) -> Any:
+        from langchain_core.runnables import RunnableLambda
+        return RunnableLambda(self._ainvoke_wrapper)
+
+    def __or__(self, other: Any) -> Any:
+        return self._as_runnable() | other
+
+    def __ror__(self, other: Any) -> Any:
+        return other | self._as_runnable()
+
+    async def _ainvoke_wrapper(self, *args: Any, **kwargs: Any) -> Any:
+        return await self.ainvoke(*args, **kwargs)
+
+    def _parse(self, text: str) -> Any:
+        import json
+        text = text.strip()
+        if text.startswith("```"):
+            lines = text.split("\n")
+            lines = lines[1:] if lines[0].startswith("```") else lines
+            lines = lines[:-1] if lines[-1].strip() == "```" else lines
+            text = "\n".join(lines).strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+        try:
+            obj = json.loads(text)
+        except Exception:
+            import re
+            m = re.search(r"\{[\s\S]*\}", text)
+            if m:
+                try:
+                    obj = json.loads(m.group(0))
+                except Exception:
+                    obj = {}
+            else:
+                obj = {}
+        return self._schema.model_validate(obj)
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+        result = await self._llm.ainvoke(*args, **kwargs)
+        text = result.content if hasattr(result, "content") else str(result)
+        return self._parse(text)
+
+    def invoke(self, *args: Any, **kwargs: Any) -> Any:
+        result = self._llm.invoke(*args, **kwargs)
+        text = result.content if hasattr(result, "content") else str(result)
+        return self._parse(text)
+
 
 llm_gateway = LLMGateway()

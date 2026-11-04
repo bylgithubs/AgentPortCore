@@ -41,9 +41,27 @@ class AgentRegistry:
         self._compiled: dict[str, Any] = {}
         self._initialized = True
         self._fallback_classes: dict[str, type] = self._discover_baseagent_subclasses()
+        self._alias_map: dict[str, str] = {
+            "researcher": "DeepResearcherAgent",
+            "ResearcherAgent": "DeepResearcherAgent",
+            "deep_researcher": "DeepResearcherAgent",
+            "critic": "CriticAgent",
+            "risk_assessor": "RiskAssessorAgent",
+            "legal": "LegalReviewerAgent",
+            "chatbot": "ChatbotAgent",
+        }
 
     def _discover_baseagent_subclasses(self) -> dict[str, type]:
+        import importlib
+        import pkgutil
+        import agentportcore.engine.agents as agents_pkg
         from agentportcore.engine.agents.base import BaseAgent
+
+        for _importer, modname, _ispkg in pkgutil.walk_packages(agents_pkg.__path__, prefix="agentportcore.engine.agents."):
+            try:
+                importlib.import_module(modname)
+            except Exception:
+                pass
 
         result: dict[str, type] = {}
         for cls in BaseAgent.__subclasses__():
@@ -178,7 +196,15 @@ class AgentRegistry:
                 lines.append(f"    → {item['description']}")
         return "\n".join(lines)
 
+    def _resolve_alias(self, slug: str) -> str:
+        if slug in self._fallback_classes:
+            return slug
+        if slug in self._alias_map:
+            return self._alias_map[slug]
+        return slug
+
     async def get_compiled_graph(self, agent_slug: str) -> Any:
+        agent_slug = self._resolve_alias(agent_slug)
         if agent_slug in self._compiled:
             return self._compiled[agent_slug]
 
@@ -196,8 +222,8 @@ class AgentRegistry:
             )
 
         instance = cls()
-        graph = await instance.get_graph({"is_subagent": True, "subagent_depth": 1})
-        self._compiled[agent_slug] = graph
+        instance = cls()
+        graph = await instance.get_graph({"is_subagent": False, "subagent_depth": 0})
         logger.debug(f"[AgentRegistry] compiled graph for {agent_slug}")
         return graph
 

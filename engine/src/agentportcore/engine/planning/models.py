@@ -31,7 +31,7 @@ class TaskPlan(BaseModel):
     synthesis_task_id: str = Field(description="综合/最终任务的 task_id")
     reasoning: str = Field(
         min_length=2,
-        max_length=300,
+        max_length=1000,
         description="规划逻辑说明 (<300字), 帮助后续反思和调试",
     )
 

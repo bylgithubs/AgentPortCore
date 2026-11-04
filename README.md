@@ -1,7 +1,7 @@
 # AgentPortCore
 
 > 分布式多 Agent 编排平台 — **契约优先的双核心六边形架构（CFDCHA），短名 DCHA**。
-> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，LangGraph 1.2 StateGraph 驱动动态域 Wave 级并行执行，PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
+> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，LangGraph 1.2.16 StateGraph 驱动完整编排层（UnifiedOrchestrator L1-L4 复杂度路由 + Wave 级并行 + OTel 全链路 Span），PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
 
 ### 架构命名
 

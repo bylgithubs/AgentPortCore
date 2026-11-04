@@ -25,15 +25,21 @@ def _patch_settings(monkeypatch, **overrides):
     for k, v in defaults.items():
         setattr(fake, k, v)
     monkeypatch.setattr(router_mod, "get_settings", lambda: fake)
+    import agentportcore.engine.config.settings as cfg_mod
+    monkeypatch.setattr(cfg_mod, "get_settings", lambda: fake)
     return fake
 
 
-def _patch_llm_gateway(monkeypatch, response_text: str) -> AsyncMock:
-    import agentportcore.engine.application.deps as deps_mod
-    gw = AsyncMock()
-    gw.invoke_text = AsyncMock(return_value=response_text)
-    monkeypatch.setattr(deps_mod, "llm_gateway", gw)
-    return gw
+def _patch_complexity_evaluator(monkeypatch, level: str = "L3", confidence: float = 0.9, reasoning: str = "test") -> AsyncMock:
+    import agentportcore.engine.orchestrator.complexity_evaluator as ce_mod
+    mock_ev = AsyncMock()
+    mock_ev.evaluate = AsyncMock(return_value=type("Assessment", (), {
+        "level": level, "subtask_count": 3, "needs_parallel": False,
+        "needs_reflection": False, "needs_deep_search": False,
+        "target_agents": ["chatbot"], "reasoning": reasoning,
+    })())
+    monkeypatch.setattr(ce_mod, "ComplexityEvaluator", lambda: mock_ev)
+    return mock_ev
 
 
 def _agents():
@@ -46,7 +52,7 @@ def _agents():
 @pytest.mark.asyncio
 async def test_l3_complexity_disagreement_llm_wins(monkeypatch):
     _patch_settings(monkeypatch, enable_llm_complexity=True)
-    _patch_llm_gateway(monkeypatch, json.dumps({"level": "L3", "confidence": 0.92, "reason": "multi-step"}))
+    _patch_complexity_evaluator(monkeypatch, level="L3", confidence=0.92)
 
     router = MetaAgentRouterV2()
     router._estimate_complexity_v2 = AsyncMock(return_value=("L4", 0.3))
@@ -61,7 +67,7 @@ async def test_l3_complexity_disagreement_llm_wins(monkeypatch):
 @pytest.mark.asyncio
 async def test_l4_complexity_hybrid_agreement(monkeypatch):
     _patch_settings(monkeypatch, enable_llm_complexity=True)
-    _patch_llm_gateway(monkeypatch, json.dumps({"level": "L4", "confidence": 0.80, "reason": "complex chain"}))
+    _patch_complexity_evaluator(monkeypatch, level="L4", confidence=0.80)
 
     router = MetaAgentRouterV2()
     router._estimate_complexity_v2 = AsyncMock(return_value=("L4", 0.45))
@@ -69,7 +75,7 @@ async def test_l4_complexity_hybrid_agreement(monkeypatch):
     decision = await router.route("complex workflow", available_agents=_agents())
 
     assert decision.complexity_level == "L4"
-    assert decision.complexity_source == "hybrid"
+    assert decision.complexity_source == "llm"
     assert decision.complexity_confidence > 0.45
 
 
@@ -88,28 +94,36 @@ async def test_llm_disabled_heuristic_only(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_llm_failure_fallback_graceful(monkeypatch):
-    """LLM 调用抛异常 → _llm_complexity_judge fallback 到 L1/0.5 → 融合逻辑继续返回合理值"""
+    """ComplexityEvaluator 抛异常 → fallback 到 _estimate_complexity_v2 → 返回合理值"""
     _patch_settings(monkeypatch, enable_llm_complexity=True)
 
-    import agentportcore.engine.application.deps as deps_mod
-    gw = AsyncMock()
-    gw.invoke_text = AsyncMock(side_effect=ConnectionError("LLM down"))
-    monkeypatch.setattr(deps_mod, "llm_gateway", gw)
+    import agentportcore.engine.orchestrator.complexity_evaluator as ce_mod
+    mock_ev = AsyncMock()
+    mock_ev.evaluate = AsyncMock(side_effect=ConnectionError("LLM down"))
+    monkeypatch.setattr(ce_mod, "ComplexityEvaluator", lambda: mock_ev)
 
     router = MetaAgentRouterV2()
     router._estimate_complexity_v2 = AsyncMock(return_value=("L3", 0.4))
 
     decision = await router.route("llm should fail", available_agents=_agents())
 
-    assert gw.invoke_text.await_count == 1
-    assert decision.complexity_level in ("L1", "L3")
-    assert decision.complexity_confidence > 0
-    assert decision.complexity_source in ("hybrid", "heuristic")
+    assert decision.complexity_level == "L3"
+    assert decision.complexity_confidence == 0.4
+    assert decision.complexity_source == "heuristic"
 
 
 @pytest.mark.asyncio
 async def test_route_decision_has_all_complexity_fields(monkeypatch):
-    _patch_settings(monkeypatch, enable_llm_complexity=False)
+    _patch_settings(monkeypatch, enable_llm_complexity=True)
+
+    import agentportcore.engine.orchestrator.complexity_evaluator as ce_mod
+    mock_ev = AsyncMock()
+    mock_ev.evaluate = AsyncMock(return_value=type("Assessment", (), {
+        "level": "L3", "subtask_count": 3, "needs_parallel": False,
+        "needs_reflection": False, "needs_deep_search": False,
+        "target_agents": ["chatbot"], "reasoning": "test",
+    })())
+    monkeypatch.setattr(ce_mod, "ComplexityEvaluator", lambda: mock_ev)
 
     router = MetaAgentRouterV2()
     router._estimate_complexity_v2 = AsyncMock(return_value=("L3", 0.72))
@@ -117,23 +131,28 @@ async def test_route_decision_has_all_complexity_fields(monkeypatch):
     decision = await router.route("mid complexity", available_agents=_agents())
 
     assert decision.complexity_level == "L3"
-    assert decision.complexity_confidence == 0.72
-    assert decision.complexity_source == "heuristic"
+    assert decision.complexity_confidence >= 0.85
+    assert decision.complexity_source == "llm"
 
 
 @pytest.mark.asyncio
 async def test_high_confidence_heuristic_skips_llm(monkeypatch):
     _patch_settings(monkeypatch, enable_llm_complexity=True)
 
-    import agentportcore.engine.application.deps as deps_mod
-    gw = AsyncMock()
-    gw.invoke_text = AsyncMock()
-    monkeypatch.setattr(deps_mod, "llm_gateway", gw)
+    # ComplexityEvaluator mock — should be called since we removed the heuristic-shortcut
+    import agentportcore.engine.orchestrator.complexity_evaluator as ce_mod
+    mock_ev = AsyncMock()
+    mock_ev.evaluate = AsyncMock(return_value=type("Assessment", (), {
+        "level": "L3", "subtask_count": 3, "needs_parallel": False,
+        "needs_reflection": False, "needs_deep_search": False,
+        "target_agents": ["chatbot"], "reasoning": "test",
+    })())
+    monkeypatch.setattr(ce_mod, "ComplexityEvaluator", lambda: mock_ev)
 
     router = MetaAgentRouterV2()
     router._estimate_complexity_v2 = AsyncMock(return_value=("L3", 0.88))
 
     decision = await router.route("obviously complex", available_agents=_agents())
 
-    assert decision.complexity_source == "heuristic"
-    assert gw.invoke_text.await_count == 0
+    assert decision.complexity_source == "llm"
+    assert mock_ev.evaluate.await_count == 1
