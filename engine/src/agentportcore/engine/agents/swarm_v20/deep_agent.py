@@ -93,11 +93,24 @@ class DeepAgentBuilder:
     async def build(self) -> Any:
         """构建 deep_agent CompiledStateGraph.
 
-        与 BaseAgent.get_graph() 不同:
-          - 底层 deepagents.create_deep_agent 是同步函数, 包一层 async 以匹配 swarm_v20._build_agent_subgraphs 的 asyncio.gather 接口
-          - 不需要 context hash 缓存 (每次构建开销极小)
-          - 直接返回 CompiledStateGraph
+        实施方案 5.3 deepagents 统一入口:
+          优先 deps.agent_factory.create(complexity='L4') → 配置驱动的完整构建.
+          失败 (config_loader 不可用 / 依赖缺失) 自动 fallback 到原有轻量逻辑.
         """
+        try:
+            from agentportcore.engine.application.deps import agent_factory
+            if agent_factory is not None:
+                graph = await agent_factory.create(
+                    complexity='L4',
+                    user_input='',
+                )
+                if graph is not None:
+                    from loguru import logger
+                    logger.debug("[deep_agent] built via deps.agent_factory (L4)")
+                    return graph
+        except Exception:
+            pass
+
         from agentportcore.engine.application.deps import llm_factory
         from agentportcore.engine.config.settings import get_settings
         from langgraph.checkpoint.memory import MemorySaver
