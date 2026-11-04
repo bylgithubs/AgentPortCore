@@ -8,6 +8,8 @@ from agentportcore.engine.config_loader.pg_redis_relay import (
     PgRedisRelay,
     WorkerCacheInvalidator,
 )
+from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+from agentportcore.engine.config_loader.plan_learning import PlanLearningMiddleware
 
 __all__ = [
     "ConfigDomainLoader",
@@ -16,4 +18,6 @@ __all__ = [
     "AgentFactory",
     "PgRedisRelay",
     "WorkerCacheInvalidator",
+    "PlanMemoryRetriever",
+    "PlanLearningMiddleware",
 ]

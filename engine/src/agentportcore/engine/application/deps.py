@@ -75,6 +75,13 @@ _knowledge_cache: Any = None
 _db_manager: Any = None
 _checkpoint_store: Any = None
 
+_config_loader: Any = None
+_plan_learning: Any = None
+_agent_factory: Any = None
+_fed_router: Any = None
+_time_travel: Any = None
+_plan_memory_retriever: Any = None
+
 
 def init_deps() -> None:
     global _initialized
@@ -85,6 +92,7 @@ def init_deps() -> None:
     global _manifest_repository, _skill_repository, _logger, _scheduler, _event_bus
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
     global _checkpoint_store
+    global _config_loader, _plan_learning, _agent_factory, _fed_router, _time_travel, _plan_memory_retriever
 
     if _initialized:
         return
@@ -124,6 +132,13 @@ def init_deps() -> None:
         from agentportcore.engine.infrastructure.postgres.skill_repository_adapter import PostgresSkillRepository
         from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
         from loguru import logger
+
+        from agentportcore.engine.config_loader.loader import ConfigDomainLoaderV5, LoaderConfig
+        from agentportcore.engine.config_loader.agent_factory import AgentFactory
+        from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+        from agentportcore.engine.config_loader.plan_learning import PlanLearningMiddleware
+        from agentportcore.engine.federation.remote import FederationRouter
+        from agentportcore.engine.orchestrator.time_travel import TimeTravelService
 
         class _SettingsRuntimeConfigAdapter:
             def __init__(self) -> None:
@@ -244,9 +259,62 @@ def init_deps() -> None:
 
             _checkpoint_store = NullCheckpointStore()
 
+        try:
+            _loader_cfg = LoaderConfig()
+            _config_loader = ConfigDomainLoaderV5(cfg=_loader_cfg)
+            logger.info("[实施方案5.1] ConfigDomainLoaderV5 instantiated (pg_pool延迟)")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.1] ConfigDomainLoaderV5 init skipped: {exc}")
+            _config_loader = None
+
+        try:
+            _plan_learning = PlanLearningMiddleware(pg_pool=None)
+            logger.info("[实施方案5.4] PlanLearningMiddleware instantiated")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.4] PlanLearningMiddleware init skipped: {exc}")
+            _plan_learning = None
+
+        try:
+            _plan_memory_retriever = PlanMemoryRetriever(
+                pg_pool=None, config_loader=_config_loader,
+            )
+            logger.info("[实施方案5.2] PlanMemoryRetriever instantiated")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.2] PlanMemoryRetriever init skipped: {exc}")
+            _plan_memory_retriever = None
+
+        try:
+            _fed_router = FederationRouter()
+            logger.info("[实施方案5.8] FederationRouter instantiated")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.8] FederationRouter init skipped: {exc}")
+            _fed_router = None
+
+        try:
+            _time_travel = TimeTravelService()
+            logger.info("[实施方案5.5] TimeTravelService instantiated")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.5] TimeTravelService init skipped: {exc}")
+            _time_travel = None
+
+        try:
+            _agent_factory = AgentFactory(
+                config_loader=_config_loader,
+                plan_learning=_plan_learning,
+                llm_factory=_llm_factory,
+                pg_pool=None,
+                checkpointer=getattr(_checkpoint_store, "saver", None),
+            )
+            logger.info("[实施方案5.3] AgentFactory instantiated ✅")
+        except Exception as exc:
+            logger.debug(f"[实施方案5.3] AgentFactory init skipped: {exc}")
+            _agent_factory = None
+
         _initialized = True
         logger.info(
-            "Application deps initialized: 22 ports wired (repositories, gateways, adapters, schedulers, event_bus, checkpoint_store)"
+            "Application deps initialized: 22 ports wired + 6 实施方案模块 "
+            "(ConfigDomainLoaderV5, PlanMemoryRetriever, PlanLearningMiddleware, "
+            "AgentFactory, FederationRouter, TimeTravelService)"
         )
 
 
@@ -259,6 +327,7 @@ def reset_deps() -> None:
     global _manifest_repository, _skill_repository, _logger, _scheduler, _event_bus
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
     global _checkpoint_store
+    global _config_loader, _plan_learning, _agent_factory, _fed_router, _time_travel, _plan_memory_retriever
     _run_repository = None
     _agent_registry = None
     _llm_gateway = None
@@ -284,46 +353,30 @@ def reset_deps() -> None:
     _embeddings = None
     _db_manager = None
     _checkpoint_store = None
+    _config_loader = None
+    _agent_factory = None
+    _time_travel = None
+    _plan_memory_retriever = None
+
+    _plan_learning_ref = _plan_learning
+    _fed_router_ref = _fed_router
+    _plan_learning = None
+    _fed_router = None
+
+    import asyncio
+    try:
+        if _plan_learning_ref is not None:
+            asyncio.get_event_loop().create_task(_plan_learning_ref.stop())
+    except Exception:
+        pass
+    try:
+        if _fed_router_ref is not None:
+            asyncio.get_event_loop().create_task(_fed_router_ref.close_all())
+    except Exception:
+        pass
+
     _initialized = False
 
-
-def __getattr__(name: str) -> Any:
-    if not _initialized:
-        init_deps()
-
-    mapping = {
-        "run_repository": _run_repository,
-        "agent_registry": _agent_registry,
-        "llm_gateway": _llm_gateway,
-        "llm_factory": _llm_factory,
-        "sandbox": _sandbox,
-        "knowledge_base": _knowledge_base,
-        "knowledge_acl": _knowledge_acl,
-        "knowledge_cache": _knowledge_cache,
-        "message_repository": _message_repository,
-        "conversation_repository": _conversation_repository,
-        "a2a_task_repository": _a2a_task_repository,
-        "dag_state_repository": _dag_state_repository,
-        "lease_manager": _lease_manager,
-        "security_gateway": _security_gateway,
-        "metrics": _metrics,
-        "step_tracer": _step_tracer,
-        "step_span_bridge": _step_span_bridge,
-        "manifest_repository": _manifest_repository,
-        "skill_repository": _skill_repository,
-        "logger": _logger,
-        "scheduler": _scheduler,
-        "event_bus": _event_bus,
-        "embeddings": _embeddings,
-        "db_manager": _db_manager,
-        "checkpoint_store": _checkpoint_store,
-        "StreamEvent": StreamEvent,
-    }
-    if name in mapping and mapping[name] is not None:
-        return mapping[name]
-    raise AttributeError(
-        f"module 'agentportcore.application.deps' has no attribute {name!r} — did you call init_deps()?"
-    )
 
 # ──────────────────────────────────────────────────────────────────
 # Domain Service Factory — 集中管理对 domain.dynamic.services 的延迟 import。
@@ -459,6 +512,12 @@ _DEPS_EXPORT_MAP: dict[str, str] = {
     "knowledge_cache": "_knowledge_cache",
     "db_manager": "_db_manager",
     "checkpoint_store": "_checkpoint_store",
+    "config_loader": "_config_loader",
+    "agent_factory": "_agent_factory",
+    "plan_memory_retriever": "_plan_memory_retriever",
+    "plan_learning": "_plan_learning",
+    "fed_router": "_fed_router",
+    "time_travel": "_time_travel",
 }
 
 

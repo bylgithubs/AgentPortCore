@@ -165,7 +165,7 @@ class AgentFactory:
 
         if key == "PlanValid":
             try:
-                from deepagents.middleware import PlanValidMiddleware
+                from agentportcore.engine.config_loader.middlewares import PlanValidMiddleware
                 return PlanValidMiddleware()
             except Exception as exc:
                 logger.debug(f"[AgentFactory] PlanValidMiddleware skipped: {exc}")
@@ -181,7 +181,7 @@ class AgentFactory:
 
         if key == "PII":
             try:
-                from deepagents.middleware import PIISanitizerMiddleware
+                from agentportcore.engine.config_loader.middlewares import PIISanitizerMiddleware
                 return PIISanitizerMiddleware()
             except Exception as exc:
                 logger.debug(f"[AgentFactory] PIISanitizerMiddleware skipped: {exc}")
@@ -189,19 +189,20 @@ class AgentFactory:
 
         if key == "CostGuard":
             try:
-                from deepagents.middleware import CostGuardMiddleware
+                from agentportcore.engine.config_loader.middlewares import CostGuardMiddleware
                 token_cfg = cfg.get("token", {})
                 budget = token_cfg.get("cost_budget", {})
                 soft_limit = budget.get("soft_limit_usd", 50) if isinstance(budget, dict) else 50
-                return CostGuardMiddleware(budget=soft_limit * 100000)
+                hard_limit = budget.get("hard_limit_usd", 200) if isinstance(budget, dict) else 200
+                return CostGuardMiddleware(soft_limit_usd=soft_limit, hard_limit_usd=hard_limit)
             except Exception as exc:
                 logger.debug(f"[AgentFactory] CostGuardMiddleware skipped: {exc}")
                 return None
 
         if key == "TimeTravel":
             try:
-                from deepagents.middleware import TimeTravelMiddleware
-                return TimeTravelMiddleware(saver=self.checkpointer)
+                from agentportcore.engine.config_loader.middlewares import TimeTravelMiddleware
+                return TimeTravelMiddleware()
             except Exception as exc:
                 logger.debug(f"[AgentFactory] TimeTravelMiddleware skipped: {exc}")
                 return None
