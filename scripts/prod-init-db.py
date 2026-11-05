@@ -240,31 +240,161 @@ def _verify_schema(dsn: str) -> None:
             has_vec = cur.fetchone()[0]
             print(f"  pgvector extension: {'✅ installed' if has_vec else '⚠️  not installed (Vector cols degraded to FLOAT ARRAY)'}")
 
+            cur.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto')")
+            has_crypto = cur.fetchone()[0]
+            print(f"  pgcrypto extension: {'✅ installed' if has_crypto else '❌ MISSING (encryption will fail)'}")
+
+            EXPECTED_RLS_TABLES = {
+                "agent_template_v20", "audit_log", "plan_feedback_v20",
+                "plan_memory_archive_v20", "skill_usage_v20", "skills_config_v20",
+                "task_progress", "tool_result_index", "unified_config",
+            }
+            cur.execute("""
+                SELECT c.relname FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = %s AND c.relkind = 'r' AND c.relrowsecurity = true
+            """, (target_schema,))
+            rls_tables = {r[0] for r in cur.fetchall()}
+            rls_missing = EXPECTED_RLS_TABLES - rls_tables
+            if rls_missing:
+                print(f"  ❌ RLS MISSING on {len(rls_missing)} tables: {sorted(rls_missing)}")
+            else:
+                print(f"  ✅ RLS enabled on all {len(EXPECTED_RLS_TABLES)} expected tables")
+
+            cur.execute("""
+                SELECT c.relname FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = %s AND c.relkind = 'r' AND c.relforcerowsecurity = true
+            """, (target_schema,))
+            force_rls_count = len(cur.fetchall())
+            print(f"  ✅ FORCE RLS (owner also subject to RLS): {force_rls_count} tables")
+
+            cur.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            is_sup, is_bypass = cur.fetchone()
+            if is_sup or is_bypass:
+                print(f"  ⚠️  Current user is superuser={is_sup} bypassrls={is_bypass} — RLS BYPASSED for this connection!")
+                print(f"  ⚠️  Production apps must use a non-privileged user (e.g. agentportcore_app)")
+            else:
+                print(f"  ✅ Current user is non-privileged — RLS isolation active")
+
+            cur.execute("""
+                SELECT c.relname, t.tgname FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = %s AND NOT t.tgisinternal
+                ORDER BY c.relname, t.tgname
+            """, (target_schema,))
+            triggers = cur.fetchall()
+            trig_pairs = {(t[0], t[1]) for t in triggers}
+            expected_triggers = {
+                ("unified_config", "trig_uc_change"),
+                ("unified_runtime_config", "trig_urc_change"),
+            }
+            trig_missing = expected_triggers - trig_pairs
+            if trig_missing:
+                print(f"  ❌ Triggers MISSING: {sorted(trig_missing)}")
+            else:
+                print(f"  ✅ Config change triggers present ({len(triggers)} total triggers)")
+
+            cur.execute("SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'trigger_config_change')")
+            has_trigger_fn = cur.fetchone()[0]
+            print(f"  trigger_config_change function: {'✅ exists' if has_trigger_fn else '❌ MISSING'}")
+
+            cur.execute("""
+                SELECT indexname FROM pg_indexes
+                WHERE schemaname = %s AND indexdef LIKE '%%hnsw%%'
+            """, (target_schema,))
+            hnsw_indexes = [r[0] for r in cur.fetchall()]
+            if hnsw_indexes:
+                print(f"  ✅ HNSW vector indexes: {len(hnsw_indexes)} (e.g. {hnsw_indexes[0]})")
+            else:
+                print("  ⚠️  No HNSW vector indexes found")
+
+            cur.execute("SELECT COUNT(*) FROM unified_runtime_config")
+            urc_count = cur.fetchone()[0]
+            if urc_count >= 20:
+                print(f"  ✅ unified_runtime_config seed data: {urc_count} rows")
+            else:
+                print(f"  ⚠️  unified_runtime_config seed data: {urc_count} rows (expected >= 20)")
+
+            cur.execute("SELECT COUNT(*) FROM unified_config")
+            uc_count = cur.fetchone()[0]
+            if uc_count >= 4:
+                print(f"  ✅ unified_config seed data: {uc_count} rows")
+            else:
+                print(f"  ⚠️  unified_config seed data: {uc_count} rows (expected >= 4)")
+
 
 def _persist_app_key(dsn: str) -> None:
-    """Persist pgcrypto app.key via ALTER SYSTEM (requires superuser).
+    """Validate pgcrypto app.key availability.
 
-    Reads PG_APP_KEY env var; if set, persists to postgresql.auto.conf
-    and reloads config so all future connections inherit it.
+    app.key is a custom session variable (not a built-in GUC), so it cannot be
+    persisted via ALTER SYSTEM. Instead, each connection SETs app.key via
+    connection options (env.py / pg_redis_relay.py already do this).
+
+    This function validates that:
+      - PG_APP_KEY is set (warns if missing, pgcrypto falls back to 'agentportcore_default')
+      - SET app.key works on a fresh connection
     """
     app_key = os.environ.get("PG_APP_KEY")
     if not app_key:
-        print("\n[app.key] PG_APP_KEY not set — skipping ALTER SYSTEM persist")
+        print("\n[app.key] PG_APP_KEY not set — pgcrypto will use fallback key 'agentportcore_default'")
+        print("[app.key] For production: set PG_APP_KEY env var for stronger encryption")
         return
     try:
         import psycopg
 
-        with psycopg.connect(dsn) as conn:
-            conn.autocommit = True
-            with conn.cursor() as cur:
-                cur.execute("ALTER SYSTEM SET app.key = %s", (app_key,))
-                cur.execute("SELECT pg_reload_conf()")
-                cur.execute("SHOW app.key")
-                result = cur.fetchone()
-                print(f"\n[app.key] persisted via ALTER SYSTEM, current value: {result[0] if result else 'N/A'}")
+        with psycopg.connect(dsn, options=f"-c app.key={app_key}") as conn, conn.cursor() as cur:
+            cur.execute("SHOW app.key")
+            result = cur.fetchone()
+            print(f"\n[app.key] validated via connection options, value: {result[0] if result else 'N/A'}")
+            print("[app.key] Note: app.key is session-scoped (SET per connection), ALTER SYSTEM not supported for custom GUCs")
     except Exception as exc:
-        print(f"\n[app.key] ALTER SYSTEM failed (need superuser): {exc}", file=sys.stderr)
+        print(f"\n[app.key] validation failed: {exc}", file=sys.stderr)
         print("[app.key] fallback: connections will continue to SET app.key per-session")
+
+
+def _ensure_app_user(dsn: str, schema: str) -> None:
+    """Create least-privilege app user (agentportcore_app) for production.
+
+    The migration/owner user (agentportcore) is superuser and bypasses RLS.
+    Production applications MUST connect as agentportcore_app (no superuser,
+    no BYPASSRLS) so RLS multi-tenant isolation actually takes effect.
+    """
+    import psycopg
+
+    app_user = os.environ.get("PG_APP_USER", "agentportcore_app")
+    app_pass = os.environ.get("PG_APP_PASSWORD", "agentportcore_app")
+
+    with psycopg.connect(dsn, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (app_user,))
+        if cur.fetchone():
+            print(f"\n[app-user] role '{app_user}' already exists, refreshing privileges")
+        else:
+            cur.execute(f"CREATE ROLE {app_user} LOGIN PASSWORD %s", (app_pass,))
+            print(f"\n[app-user] created role '{app_user}'")
+
+        cur.execute(f"GRANT USAGE ON SCHEMA {schema} TO {app_user}")
+        cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {app_user}")
+        cur.execute(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {app_user}")
+        cur.execute(f"""
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {schema}
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {app_user}
+        """)
+        cur.execute(f"""
+            ALTER DEFAULT PRIVILEGES IN SCHEMA {schema}
+            GRANT USAGE, SELECT ON SEQUENCES TO {app_user}
+        """)
+
+        cur.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = %s", (app_user,))
+        sup, bypass = cur.fetchone()
+        if sup or bypass:
+            print(f"  ⚠️  '{app_user}' has superuser={sup} bypassrls={bypass} — RLS will NOT isolate tenants!")
+            print(f"  ⚠️  Run: ALTER ROLE {app_user} NOSUPERUSER NOBYPASSRLS;")
+        else:
+            print(f"  ✅ '{app_user}' is non-privileged (superuser=False, bypassrls=False) — RLS isolation active")
+
+        print(f"  Connect string: postgresql://{app_user}:<password>@host:5432/db?options=-c%20search_path%3D{schema}")
 
 
 def main() -> None:
@@ -310,6 +440,7 @@ def main() -> None:
     _alembic_upgrade(args.target, dsn)
 
     _persist_app_key(dsn)
+    _ensure_app_user(dsn, target_schema)
 
     if args.verify:
         _print_header("Verifying schema integrity...")

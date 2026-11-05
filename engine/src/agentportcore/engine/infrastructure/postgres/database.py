@@ -192,11 +192,17 @@ class DatabaseManager:
             except Exception:
                 pass
 
+            app_tenant_id = _os.environ.get("PG_APP_TENANT_ID", "global")
+            app_key = _os.environ.get("PG_APP_KEY", "")
+
             @event.listens_for(self._engine.sync_engine, "connect")
-            def _set_statement_timeout(dbapi_connection, connection_record):
+            def _set_session_security(dbapi_connection, connection_record):
                 try:
                     cursor = dbapi_connection.cursor()
                     cursor.execute(f"SET statement_timeout = {statement_timeout_ms}")
+                    cursor.execute(f"SET app.tenant_id = '{app_tenant_id}'")
+                    if app_key:
+                        cursor.execute(f"SET app.key = '{app_key}'")
                     cursor.close()
                 except Exception:
                     pass
