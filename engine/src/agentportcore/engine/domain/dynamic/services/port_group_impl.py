@@ -24,7 +24,7 @@ from agentportcore.engine.domain.dynamic.ports.port_groups import (
 )
 from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
-from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
+from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
 from agentportcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue, eval_engine
 from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
@@ -302,7 +302,7 @@ class PlanningPortImpl(PlanningPort):
         plan_builder: Any | None = None,
         replanner: Replanner | None = None,
         checkpointer: Any = None,
-        complexity_estimator: ComplexityEstimator | None = None,
+        complexity_estimator: ComplexityEvaluator | None = None,
         plan_store_backend: Any = None,
         state_store_backend: Any = None,
         redis_url: str | None = None,
@@ -310,7 +310,7 @@ class PlanningPortImpl(PlanningPort):
     ) -> None:
         self._builder = plan_builder  # DagPlanBuilder removed 2026-11-05
         self._replanner = replanner or Replanner()
-        self._estimator = complexity_estimator or ComplexityEstimator()
+        self._estimator = complexity_estimator or ComplexityEvaluator()
         self._compiled_graphs: dict[str, tuple[Any, Any]] = {}
         self._plan_store = _wrap_kv_backend(plan_store_backend)
         self._state_store = _wrap_kv_backend(state_store_backend)
@@ -393,17 +393,40 @@ class PlanningPortImpl(PlanningPort):
 
     async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any:
         from agentportcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel
+        from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 
-        assessment = self._estimator.assess(intent)
-        level = assessment.level if hasattr(assessment, "level") else ComplexityLevel.L2_MODERATE
+        assessment = await self._estimator.evaluate(intent)
+        level_raw = getattr(assessment, "level", None)
+        level_str = str(level_raw) if level_raw else "L2"
+        level = ComplexityLevel(level_str) if level_str in ("L1", "L2", "L3", "L4") else ComplexityLevel.L2_MODERATE
 
-        dag_plan = self._builder.build(
-            BuildPlanInput(
-                query=intent,
-                primary_agent=(available_agents[0]["slug"] if available_agents else "primary"),
-                complexity_level=level,
+        if self._builder is not None:
+            dag_plan = self._builder.build(
+                BuildPlanInput(
+                    query=intent,
+                    primary_agent=(available_agents[0]["slug"] if available_agents else "primary"),
+                    complexity_level=level,
+                )
             )
-        )
+        else:
+            agents = [a["slug"] for a in available_agents] if available_agents else ["primary"]
+            nodes = [
+                DagNode(
+                    node_id=f"n{i}",
+                    agent_slug=slug,
+                    description=f"Step {i+1}: {slug}",
+                    depends_on=[f"n{i-1}"] if i > 0 else [],
+                )
+                for i, slug in enumerate(agents)
+            ]
+            waves = [[n.node_id] for n in nodes]
+            dag_plan = DagPlan(
+                nodes=nodes,
+                waves=waves,
+                complexity_level=str(level.value),
+                estimated_total_waves=len(waves),
+            )
+
         compiled = _build_wave_parallel_state_graph(dag_plan, checkpointer=self._checkpointer)
         self._compiled_graphs[intent] = (dag_plan, compiled)
         return dag_plan
@@ -1140,10 +1163,10 @@ class SemanticPortImpl(SemanticPort):
 
     def __init__(
         self,
-        complexity_estimator: ComplexityEstimator | None = None,
+        complexity_estimator: ComplexityEvaluator | None = None,
         federation_router: FederationRouter | None = None,
     ) -> None:
-        self._estimator = complexity_estimator or ComplexityEstimator()
+        self._estimator = complexity_estimator or ComplexityEvaluator()
         self._federation = federation_router or FederationRouter()
 
     async def classify_intent(self, user_input: str) -> str:
@@ -1157,9 +1180,11 @@ class SemanticPortImpl(SemanticPort):
         return "general"
 
     async def decompose(self, user_input: str) -> list[dict[str, Any]]:
-        assessment = self._estimator.assess(user_input)
-        level_raw = assessment.level if hasattr(assessment, "level") else "L2"
-        level = str(level_raw).split("_")[0]
+        assessment = await self._estimator.evaluate(user_input)
+        level_raw = getattr(assessment, "level", None)
+        level = str(level_raw) if level_raw else "L2"
+        if level not in ("L1", "L2", "L3", "L4"):
+            level = "L2"
         templates = self.SUBTASK_TEMPLATES.get(level, self.SUBTASK_TEMPLATES["L2"])
 
         subtasks: list[dict[str, Any]] = []

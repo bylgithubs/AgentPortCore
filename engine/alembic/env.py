@@ -58,14 +58,22 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    app_key = os.environ.get("PG_APP_KEY", "")
+    tenant = os.environ.get("PG_DEFAULT_TENANT", "global")
+    pg_options = f"-c app.key={app_key} -c app.tenant_id={tenant}" if app_key else f"-c app.tenant_id={tenant}"
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args={"options": pg_options},
     )
     with connectable.connect() as connection:
         connection.execute(text("CREATE SCHEMA IF NOT EXISTS agentportcore"))
         connection.execute(text("SET search_path TO agentportcore, public"))
+        if app_key:
+            connection.execute(text(f"SET app.key = '{app_key}'"))
+        connection.execute(text(f"SET app.tenant_id = '{tenant}'"))
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

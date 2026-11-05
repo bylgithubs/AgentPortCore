@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentportcore-worker
+  namespace: multiagent
+  labels:
+    app: agentportcore-worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: agentportcore-worker
+  template:
+    metadata:
+      labels:
+        app: agentportcore-worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8123"
+    spec:
+      containers:
+      - name: worker
+        image: agentportcore:latest
+        ports:
+        - containerPort: 8123
+          name: langgraph-api
+        - containerPort: 8000
+          name: fastapi-custom
+        env:
+        - name: PG_DSN
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: pg-dsn
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: redis-url
+        - name: PG_APP_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: pg-app-key
+        - name: PG_DEFAULT_TENANT
+          value: "global"
+        - name: LANGSMITH_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: langsmith-api-key
+              optional: true
+        - name: LOG_LEVEL
+          value: "INFO"
+        resources:
+          requests:
+            cpu: "4"
+            memory: "16Gi"
+          limits:
+            cpu: "8"
+            memory: "32Gi"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8123
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8123
+          initialDelaySeconds: 15
+          periodSeconds: 5
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agentportcore-worker-hpa
+  namespace: multiagent
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agentportcore-worker
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Pods
+    pods:
+      metric:
+        name: langgraph_concurrency
+      target:
+        type: AverageValue
+        averageValue: "50"

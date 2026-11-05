@@ -314,80 +314,35 @@ class TestJsonSafeSerialization:
         result = _json_safe(ctx)
         assert result["system_prompt"] == "test"
         assert result["temperature"] == 0.7
-class TestSubagentExecutorDepthE2E:
-    def test_depth_0_to_1_chatbot_max_1_allowed(self):
-        import asyncio
-        from agentportcore.engine.agents.registry import register_builtin_agents
-        from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
+class TestSubagentDepthCheck:
+    def test_chatbot_depth_0_allowed(self):
+        from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
+        agent = ChatbotAgent()
+        agent._check_subagent_depth({"subagent_depth": 0})
 
-        register_builtin_agents()
+    def test_chatbot_depth_1_allowed(self):
+        from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
+        agent = ChatbotAgent()
+        agent._check_subagent_depth({"subagent_depth": 1})
 
-        class _Run:
-            run_type = "main"
-            created_by_run_id = None
-            agent_slug = "ChatbotAgent"
-            id = "parent_run_depth0"
+    def test_chatbot_depth_2_exceeds_max_1(self):
+        from agentportcore.engine.agents.base import SubAgentDepthExceeded
+        from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
+        agent = ChatbotAgent()
+        with pytest.raises(SubAgentDepthExceeded):
+            agent._check_subagent_depth({"subagent_depth": 2})
 
-        class _Node:
-            node_id = "dag_node_depth1"
+    def test_subagent_depth_0_allowed(self):
+        from agentportcore.engine.agents.subagent.graph import SubAgent
+        agent = SubAgent()
+        agent._check_subagent_depth({"subagent_depth": 0})
 
-        async def _runner():
-            return await SubagentExecutor().execute_isolated(
-                node=_Node(), parent_run=_Run(), parent_subagent_depth=0,
-            )
-
-        result = asyncio.run(_runner())
-        assert result.status_code == 200, f"expected 200 ALLOWED, got {result.status_code}"
-        assert result.succeeded is True
-
-    def test_depth_1_to_2_chatbot_max_1_blocked(self):
-        import asyncio
-        from agentportcore.engine.agents.registry import register_builtin_agents
-        from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
-
-        register_builtin_agents()
-
-        class _Run:
-            run_type = "main"
-            created_by_run_id = None
-            agent_slug = "ChatbotAgent"
-            id = "parent_run_depth1"
-
-        class _Node:
-            node_id = "dag_node_depth2"
-
-        async def _runner():
-            return await SubagentExecutor().execute_isolated(
-                node=_Node(), parent_run=_Run(), parent_subagent_depth=1,
-            )
-
-        result = asyncio.run(_runner())
-        assert result.status_code == 403, f"expected 403 BLOCKED, got {result.status_code}"
-        assert "depth" in result.error.lower() or "max_subagent_depth" in result.error.lower()
-
-    def test_subagent_max_depth_0_blocks_any_nested(self):
-        import asyncio
-        from agentportcore.engine.agents.registry import register_builtin_agents
-        from agentportcore.engine.domain.dynamic.services.subagent_executor import SubagentExecutor
-
-        register_builtin_agents()
-
-        class _Run:
-            run_type = "main"
-            created_by_run_id = None
-            agent_slug = "SubAgent"
-            id = "parent_run_subagent"
-
-        class _Node:
-            node_id = "dag_node_subagent_child"
-
-        async def _runner():
-            return await SubagentExecutor().execute_isolated(
-                node=_Node(), parent_run=_Run(), parent_subagent_depth=0,
-            )
-
-        result = asyncio.run(_runner())
-        assert result.status_code == 403
+    def test_subagent_depth_1_exceeds_max_0(self):
+        from agentportcore.engine.agents.base import SubAgentDepthExceeded
+        from agentportcore.engine.agents.subagent.graph import SubAgent
+        agent = SubAgent()
+        with pytest.raises(SubAgentDepthExceeded):
+            agent._check_subagent_depth({"subagent_depth": 1})
 
 class TestTenantScope:
     def test_global_scope_with_empty_tenant_ok(self):

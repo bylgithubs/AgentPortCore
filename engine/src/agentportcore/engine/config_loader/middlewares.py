@@ -123,6 +123,83 @@ class CostGuardMiddleware(AgentMiddleware):
         return self._total_usd
 
 
+class RubricMiddleware(AgentMiddleware):
+    """实施方案5.7.2 RubricMiddleware — rubric自动注入 + 结果打分.
+
+    按 task complex_level 自动匹配 rubric 模板, deepagents 官方 rubric API 薄封装.
+    """
+
+    RUBRIC_MAP: dict[str, list[str]] = {
+        "L1": ["accuracy", "completeness"],
+        "L2": ["accuracy", "completeness", "format"],
+        "L3": ["accuracy", "completeness", "format", "efficiency"],
+        "L4": ["accuracy", "completeness", "format", "efficiency", "reasoning_depth"],
+    }
+
+    def __init__(self, rubric_map: dict[str, list[str]] | None = None) -> None:
+        self.rubric_map = rubric_map or self.RUBRIC_MAP
+        self._scores: list[float] = []
+
+    def _match_complex_level(self, level: str | None) -> list[str]:
+        if not level:
+            return self.rubric_map["L1"]
+        level_up = level.upper()
+        if level_up.startswith("L4"):
+            return self.rubric_map["L4"]
+        if level_up.startswith("L3"):
+            return self.rubric_map["L3"]
+        if level_up.startswith("L2"):
+            return self.rubric_map["L2"]
+        return self.rubric_map["L1"]
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        state = getattr(request, "state", None)
+        rubric_names: list[str] = self.rubric_map["L1"]
+
+        if state is not None:
+            if isinstance(state, dict):
+                level = state.get("complexity_level") or state.get("complex_level")
+            else:
+                level = getattr(state, "complexity_level", None) or getattr(state, "complex_level", None)
+            rubric_names = self._match_complex_level(str(level) if level else None)
+
+        rubric_str = ", ".join(rubric_names)
+        try:
+            messages = getattr(request, "messages", None)
+            if messages:
+                for msg in messages:
+                    if getattr(msg, "type", "") == "system":
+                        original = getattr(msg, "content", "") or ""
+                        if isinstance(original, str) and "[Rubric]" not in original:
+                            msg.content = original + f"\n\n[Rubric] 评估维度: {rubric_str}"
+                        break
+        except Exception as exc:
+            logger.debug(f"[RubricMiddleware] rubric inject skipped: {exc}")
+
+        response = await handler(request)
+
+        try:
+            content = getattr(response, "content", None)
+            if isinstance(content, str):
+                import re
+
+                scores = re.findall(r"(\d+(?:\.\d+)?)\s*/\s*10", content)
+                if scores:
+                    avg = sum(float(s) for s in scores) / len(scores)
+                    self._scores.append(avg)
+                    logger.debug(f"[RubricMiddleware] rubric avg={avg:.2f} from {len(scores)} scores")
+        except Exception as exc:
+            logger.debug(f"[RubricMiddleware] score parse skipped: {exc}")
+
+        return response
+
+    @property
+    def average_score(self) -> float | None:
+        if not self._scores:
+            return None
+        return sum(self._scores) / len(self._scores)
+
+
 class PlanValidMiddleware(AgentMiddleware):
     """实施方案5.7 PlanValidMiddleware — 计划合理性验证.
 

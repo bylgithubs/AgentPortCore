@@ -33,6 +33,8 @@ def upgrade() -> None:
     conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_cron"))
 
     _create_plan_memory_v20(conn)
+    _create_plan_memory_v20_decrypted_view(conn)
+    _create_plan_decay_function(conn)
     _create_plan_feedback_v20(conn)
     _create_skill_usage_v20(conn)
     _create_agent_template_v20(conn)
@@ -93,6 +95,34 @@ def _create_plan_memory_v20(conn) -> None:
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS planmem_tenant_complexity
         ON plan_memory_v20(tenant_id, complexity)
+    """))
+
+
+def _create_plan_memory_v20_decrypted_view(conn) -> None:
+    conn.execute(text("""
+        CREATE OR REPLACE VIEW plan_memory_v20_decrypted AS
+        SELECT id, tenant_id, user_input, embedding, plan_tsv, complexity,
+               success_rate, feedback_count, created_at, updated_at
+        FROM plan_memory_v20
+    """))
+
+
+def _create_plan_decay_function(conn) -> None:
+    conn.execute(text("""
+        CREATE OR REPLACE FUNCTION plan_decay(
+            p_success_rate NUMERIC,
+            p_created_at TIMESTAMPTZ,
+            p_half_life_hours INTEGER DEFAULT 720
+        ) RETURNS NUMERIC AS $$
+        DECLARE
+            age_hours NUMERIC;
+            decay_factor NUMERIC;
+        BEGIN
+            age_hours := EXTRACT(EPOCH FROM (NOW() - p_created_at)) / 3600.0;
+            decay_factor := EXP(-age_hours / p_half_life_hours * LN(2));
+            RETURN (p_success_rate * decay_factor)::NUMERIC(5,4);
+        END;
+        $$ LANGUAGE plpgsql IMMUTABLE;
     """))
 
 

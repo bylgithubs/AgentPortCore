@@ -52,7 +52,12 @@ class PlanMemory:
         self._learning: Any = None
         try:
             from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
-            self._retriever = PlanMemoryRetriever(pg_pool=None, config_loader=None)
+            try:
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
+                pg_pool = db_manager.pg_pool
+            except Exception:
+                pg_pool = None
+            self._retriever = PlanMemoryRetriever(pg_pool=pg_pool, config_loader=None)
         except Exception:
             pass
         try:
@@ -100,20 +105,13 @@ class PlanMemory:
         if len(self._entries) > self._max:
             self._entries = self._entries[-self._max:]
 
-        if self._pg is not None:
+        if self._retriever is not None:
             try:
-                await self._pg.store(
-                    user_query=entry.user_query,
-                    query_embedding=entry.query_embedding,
-                    dag_plan_json=entry.dag_plan_json,
-                    complexity_level=entry.complexity_level,
-                    plan_type=entry.plan_type,
-                    primary_agent=entry.primary_agent,
-                    sub_agents=entry.sub_agents,
-                    success=entry.success,
-                    total_latency_ms=entry.total_latency_ms,
-                    wave_count=entry.wave_count,
-                    node_count=entry.node_count,
+                await self._retriever.store(
+                    user_input=entry.user_query[:2000],
+                    embedding=entry.query_embedding,
+                    complexity=entry.complexity_level,
+                    success_rate=1.0 if entry.success else 0.0,
                 )
             except Exception:
                 pass

@@ -133,7 +133,7 @@ ALLOWED_APP_DOMAIN_TOP = (
 RULES: list[dict] = [
     {
         "name": "adapter_no_domain_services",
-        "description": "Adapter/Agents 层不能直接 import domain.services 老顶层路径（domain.stable.services / domain.dynamic.services 是 shim 转发层，允许访问；精细禁止由 adapter_no_dynamic_service_reexport / adapter_no_stable_service_reexport 控制）",
+        "description": "Adapter/Agents 层不能直接 import domain.services 内部实现 — 必须通过 Port 协议 / deps 工厂访问",
         "violates_paths": [
             "agentportcore.engine.server.",
             "agentportcore.engine.interfaces.",
@@ -143,16 +143,20 @@ RULES: list[dict] = [
         ],
         "forbidden_imports": [
             "agentportcore.engine.domain.services.",
+            "agentportcore.engine.domain.stable.services.",
+            "agentportcore.engine.domain.dynamic.services.",
         ],
     },
     {
         "name": "application_no_domain_services",
-        "description": "Application 层不能 import domain.services 老顶层路径（domain.stable.services / domain.dynamic.services 是 shim 转发层，允许访问；精细禁止由 application_no_dynamic_service_reexport / application_no_stable_service_reexport 控制）",
+        "description": "Application 层不能直接 import domain.services 内部实现 — 必须通过 Port 协议 / deps 工厂访问",
         "violates_paths": [
             "agentportcore.engine.application.",
         ],
         "forbidden_imports": [
             "agentportcore.engine.domain.services.",
+            "agentportcore.engine.domain.stable.services.",
+            "agentportcore.engine.domain.dynamic.services.",
         ],
     },
     {

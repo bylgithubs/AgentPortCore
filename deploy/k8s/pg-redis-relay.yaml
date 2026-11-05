@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pg-redis-relay
+  namespace: multiagent
+  labels:
+    app: pg-redis-relay
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pg-redis-relay
+  template:
+    metadata:
+      labels:
+        app: pg-redis-relay
+    spec:
+      containers:
+      - name: relay
+        image: agentportcore:latest
+        command: ["python", "-m", "agentportcore.engine.config_loader"]
+        env:
+        - name: PG_DSN
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: pg-dsn
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: agentportcore-secrets
+              key: redis-url
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "256Mi"
+---
+apiVersion: v1
+kind: PodDisruptionBudget
+metadata:
+  name: pg-redis-relay-pdb
+  namespace: multiagent
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: pg-redis-relay

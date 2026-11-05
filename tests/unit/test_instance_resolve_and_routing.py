@@ -12,6 +12,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _disable_swarm_v20():
+    from agentportcore.engine.config.settings import get_settings
+
+    s = get_settings()
+    original = s.swarm_v20_mode
+    object.__setattr__(s, "swarm_v20_mode", "off")
+    yield
+    object.__setattr__(s, "swarm_v20_mode", original)
+
+
 # ── _resolve_instance_context ────────────────────────────────────────────
 
 

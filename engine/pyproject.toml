@@ -11,9 +11,10 @@ dependencies = [
     "sse-starlette>=2.2",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.31",
-    # DB (方案3: 统一 psycopg 单驱动, 移除 asyncpg)
+    # DB (双驱动: asyncpg 给 LangGraph/PgRedisRelay/PlanMemory; psycopg 给 SQLAlchemy/Alembic 同步迁移)
     "sqlalchemy[asyncio]>=2.0",
     "psycopg[binary]>=3.2",
+    "asyncpg>=0.29",
     "alembic>=1.14",
     "pgvector>=0.3",
     # LangGraph PlanAndExecute (方案3核心)
