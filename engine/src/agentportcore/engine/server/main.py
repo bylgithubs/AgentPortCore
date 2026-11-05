@@ -158,6 +158,51 @@ if _settings.rate_limit_enabled:
 app.add_middleware(TenantContextMiddleware)
 
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    req_id = getattr(request.state, "request_id", None)
+    logger.exception(f"Unhandled exception on {request.method} {request.url.path}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={
+            "code": "INTERNAL_ERROR",
+            "message": "Internal server error",
+            "request_id": req_id,
+        },
+    )
+
+
+from fastapi.exceptions import RequestValidationError as _RequestValidationError
+from starlette.exceptions import HTTPException as _HTTPException
+
+
+@app.exception_handler(_RequestValidationError)
+async def validation_exception_handler(request: Request, exc: _RequestValidationError) -> JSONResponse:
+    req_id = getattr(request.state, "request_id", None)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "code": "VALIDATION_ERROR",
+            "message": "Request validation failed",
+            "detail": exc.errors(),
+            "request_id": req_id,
+        },
+    )
+
+
+@app.exception_handler(_HTTPException)
+async def http_exception_handler(request: Request, exc: _HTTPException) -> JSONResponse:
+    req_id = getattr(request.state, "request_id", None)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "code": f"HTTP_{exc.status_code}",
+            "message": exc.detail if isinstance(exc.detail, str) else "HTTP error",
+            "request_id": req_id,
+        },
+    )
+
+
 _HEALTH_CACHE_TTL = 30.0
 _health_cache: dict | None = None
 _health_cache_ts: float = 0.0
