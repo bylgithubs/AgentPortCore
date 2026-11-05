@@ -10,13 +10,24 @@ app.key。任何直接连接数据库的代码都必须设置这两个变量，�
 """
 from __future__ import annotations
 
+import logging
 import os
+import warnings
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def _security_options() -> dict[str, str]:
     tenant_id = os.environ.get("PG_APP_TENANT_ID", "global")
     app_key = os.environ.get("PG_APP_KEY", "")
+    if not app_key:
+        msg = (
+            "PG_APP_KEY not set — pgcrypto encrypted columns will be NULL. "
+            "Set PG_APP_KEY for production data encryption."
+        )
+        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+        logger.warning(msg)
     return {"tenant_id": tenant_id, "app_key": app_key}
 
 

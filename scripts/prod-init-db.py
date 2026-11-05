@@ -333,13 +333,15 @@ def _persist_app_key(dsn: str) -> None:
     connection options (env.py / pg_redis_relay.py already do this).
 
     This function validates that:
-      - PG_APP_KEY is set (warns if missing, pgcrypto falls back to 'agentportcore_default')
+      - PG_APP_KEY is set (STRONGLY WARN if missing — encrypted columns return NULL)
       - SET app.key works on a fresh connection
     """
     app_key = os.environ.get("PG_APP_KEY")
     if not app_key:
-        print("\n[app.key] PG_APP_KEY not set — pgcrypto will use fallback key 'agentportcore_default'")
-        print("[app.key] For production: set PG_APP_KEY env var for stronger encryption")
+        print("\n[app.key] ⚠️  PG_APP_KEY NOT SET — CRITICAL SECURITY WARNING")
+        print("[app.key] ⚠️  pgcrypto encrypted columns (user_input_enc, embedding_enc) will be NULL")
+        print("[app.key] ⚠️  No hardcoded fallback key is used (removed in v26 for security)")
+        print("[app.key] ⚠️  Production MUST set PG_APP_KEY env var for data encryption")
         return
     try:
         import psycopg
@@ -347,7 +349,7 @@ def _persist_app_key(dsn: str) -> None:
         with psycopg.connect(dsn, options=f"-c app.key={app_key}") as conn, conn.cursor() as cur:
             cur.execute("SHOW app.key")
             result = cur.fetchone()
-            print(f"\n[app.key] validated via connection options, value: {result[0] if result else 'N/A'}")
+            print(f"\n[app.key] ✅ validated via connection options, value length: {len(result[0]) if result else 0} chars")
             print("[app.key] Note: app.key is session-scoped (SET per connection), ALTER SYSTEM not supported for custom GUCs")
     except Exception as exc:
         print(f"\n[app.key] validation failed: {exc}", file=sys.stderr)
