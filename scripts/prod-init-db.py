@@ -219,6 +219,32 @@ def _verify_schema(dsn: str) -> None:
             print(f"  pgvector extension: {'✅ installed' if has_vec else '⚠️  not installed (Vector cols degraded to FLOAT ARRAY)'}")
 
 
+def _persist_app_key(dsn: str) -> None:
+    """Persist pgcrypto app.key via ALTER SYSTEM (requires superuser).
+
+    Reads PG_APP_KEY env var; if set, persists to postgresql.auto.conf
+    and reloads config so all future connections inherit it.
+    """
+    app_key = os.environ.get("PG_APP_KEY")
+    if not app_key:
+        print("\n[app.key] PG_APP_KEY not set — skipping ALTER SYSTEM persist")
+        return
+    try:
+        import psycopg
+
+        with psycopg.connect(dsn) as conn:
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute("ALTER SYSTEM SET app.key = %s", (app_key,))
+                cur.execute("SELECT pg_reload_conf()")
+                cur.execute("SHOW app.key")
+                result = cur.fetchone()
+                print(f"\n[app.key] persisted via ALTER SYSTEM, current value: {result[0] if result else 'N/A'}")
+    except Exception as exc:
+        print(f"\n[app.key] ALTER SYSTEM failed (need superuser): {exc}", file=sys.stderr)
+        print("[app.key] fallback: connections will continue to SET app.key per-session")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prod DB init / blue-green switch")
     _dsn_group = parser.add_mutually_exclusive_group()
@@ -259,6 +285,8 @@ def main() -> None:
 
     _print_header(f"Running alembic upgrade → {args.target}")
     _alembic_upgrade(args.target, dsn)
+
+    _persist_app_key(dsn)
 
     if args.verify:
         _print_header("Verifying schema integrity...")

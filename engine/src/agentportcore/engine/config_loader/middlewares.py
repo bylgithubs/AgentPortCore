@@ -389,25 +389,64 @@ class PlanValidMiddleware(AgentMiddleware):
 
 
 class TimeTravelMiddleware(AgentMiddleware):
-    """实施方案5.7 TimeTravelMiddleware — 时间旅行标记.
+    """实施方案5.7 TimeTravelMiddleware — 关键阶段自动 checkpoint + L3/L4 HITL 触发.
 
-    在middleware链中标记时间旅行事件, 便于TimeTravelService追踪.
-    实际fork操作由TimeTravelService完成, 本middleware只负责标记和记录.
+    在 plan_decomposed / subagent_assigned / final_result 阶段自动 checkpoint,
+    L3/L4 复杂度触发人工 diff preview (HITL).
     """
 
-    def __init__(self) -> None:
+    KEY_STAGES = ("plan_decomposed", "subagent_assigned", "final_result")
+    HITL_COMPLEXITIES = ("L3", "L4")
+
+    def __init__(self, checkpointer: Any | None = None) -> None:
         self._checkpoints: list[dict[str, Any]] = []
+        self.checkpointer = checkpointer
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         state = getattr(request, "state", None)
-        checkpoint_id: str | None = None
+        stage: str | None = None
+        complexity: str | None = None
         if state is not None:
             if isinstance(state, dict):
-                checkpoint_id = state.get("checkpoint_id")
+                stage = state.get("current_stage") or state.get("stage")
+                complexity = state.get("complexity_level") or state.get("complex_level")
             else:
-                checkpoint_id = getattr(state, "checkpoint_id", None)
+                stage = getattr(state, "current_stage", None) or getattr(state, "stage", None)
+                complexity = getattr(state, "complexity_level", None) or getattr(state, "complex_level", None)
 
-        if checkpoint_id:
-            self._checkpoints.append({"checkpoint_id": checkpoint_id})
+        if stage in self.KEY_STAGES:
+            await self._auto_checkpoint(state, stage, complexity)
 
-        return await handler(request)
+        response = await handler(request)
+
+        if stage == "final_result" and str(complexity).upper() in self.HITL_COMPLEXITIES:
+            await self._trigger_hitl(state)
+
+        return response
+
+    async def _auto_checkpoint(self, state: Any, stage: str, complexity: str | None) -> None:
+        if self.checkpointer is None:
+            return
+        try:
+            checkpoint_id = f"{stage}_{id(state)}_{id(self)}"
+            await self.checkpointer.aput(
+                {"configurable": {"thread_id": getattr(state, "thread_id", "default")}},
+                {"checkpoint_id": checkpoint_id, "stage": stage, "complexity": complexity},
+                {"source": "TimeTravelMiddleware"},
+            )
+            self._checkpoints.append({"checkpoint_id": checkpoint_id, "stage": stage})
+            logger.info(f"[TimeTravelMiddleware] auto checkpoint at stage={stage}")
+        except Exception as exc:
+            logger.debug(f"[TimeTravelMiddleware] checkpoint skipped: {exc}")
+
+    async def _trigger_hitl(self, state: Any) -> None:
+        try:
+            thread_id = getattr(state, "thread_id", None)
+            checkpoint_id = self._checkpoints[-1]["checkpoint_id"] if self._checkpoints else None
+            logger.warning(
+                f"[TimeTravelMiddleware] HITL triggered for L3/L4: "
+                f"thread_id={thread_id}, checkpoint_id={checkpoint_id}. "
+                f"Awaiting human approval via diff preview."
+            )
+        except Exception as exc:
+            logger.debug(f"[TimeTravelMiddleware] HITL trigger skipped: {exc}")

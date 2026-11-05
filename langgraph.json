@@ -9,5 +9,26 @@
   "version": "v2",
   "config": {
     "log_level": "INFO"
+  },
+  "checkpointer": {
+    "kind": "postgres",
+    "conn_url": "${PG_DSN}",
+    "table_name": "langgraph_checkpoints"
+  },
+  "store": {
+    "kind": "postgres",
+    "conn_url": "${PG_DSN}",
+    "table_name": "langgraph_store"
+  },
+  "scale": {
+    "min_replicas": 3,
+    "max_replicas": 10,
+    "target_concurrency_per_replica": 50,
+    "health_check_path": "/healthz"
+  },
+  "metadata": {
+    "project": "AgentPortCore",
+    "version": "1.0",
+    "owner": "platform-team"
   }
 }

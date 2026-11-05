@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -21,6 +24,7 @@ class AuditEntry:
     timestamp: float = 0.0
     client_ip: str | None = None
     is_security_event: bool = False
+    chain_hash: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -35,6 +39,7 @@ class AuditEntry:
             "timestamp": self.timestamp,
             "client_ip": self.client_ip,
             "is_security_event": self.is_security_event,
+            "chain_hash": self.chain_hash,
         }
 
 
@@ -52,6 +57,25 @@ class AuditLogger:
         self._initialized = True
         self._entries: list[AuditEntry] = []
         self._max_entries = 10000
+        self._pg_pool: Any = None
+        self._last_hash: str = "genesis"
+
+    def set_pg_pool(self, pg_pool: Any) -> None:
+        self._pg_pool = pg_pool
+
+    def _compute_chain_hash(self, entry: AuditEntry) -> str:
+        payload = json.dumps({
+            "entry_id": entry.entry_id,
+            "actor_id": entry.actor_id,
+            "action": entry.action,
+            "resource_type": entry.resource_type,
+            "resource_id": entry.resource_id,
+            "timestamp": entry.timestamp,
+            "prev_hash": self._last_hash,
+        }, sort_keys=True)
+        h = hashlib.sha256(payload.encode()).hexdigest()
+        self._last_hash = h
+        return h
 
     def log(
         self,
@@ -78,16 +102,64 @@ class AuditLogger:
             client_ip=client_ip,
             is_security_event=is_security_event,
         )
+        entry.chain_hash = self._compute_chain_hash(entry)
+
         self._entries.append(entry)
         if len(self._entries) > self._max_entries:
             self._entries = self._entries[-self._max_entries :]
 
+        self._persist_to_pg(entry)
+
         log_level = "WARNING" if is_security_event else "DEBUG"
         getattr(logger, log_level.lower())(
             f"audit: actor={actor_id} action={action} "
-            f"resource={resource_type}:{resource_id} security={is_security_event}"
+            f"resource={resource_type}:{resource_id} security={is_security_event} "
+            f"hash={entry.chain_hash[:12]}"
         )
         return entry
+
+    def _persist_to_pg(self, entry: AuditEntry) -> None:
+        if self._pg_pool is None:
+            return
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.ensure_future(self._persist_async(entry))
+            else:
+                asyncio.run(self._persist_async(entry))
+        except RuntimeError:
+            pass
+        except Exception as exc:
+            logger.debug(f"[AuditLogger] persist failed: {exc}")
+
+    async def _persist_async(self, entry: AuditEntry) -> None:
+        if self._pg_pool is None:
+            return
+        try:
+            async with self._pg_pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO audit_log_v20 (
+                        entry_id, actor_id, action, resource_type, resource_id,
+                        before_json, after_json, metadata_json, timestamp,
+                        client_ip, is_security_event, chain_hash
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    """,
+                    entry.entry_id,
+                    entry.actor_id,
+                    entry.action,
+                    entry.resource_type,
+                    entry.resource_id,
+                    json.dumps(entry.before_json) if entry.before_json else None,
+                    json.dumps(entry.after_json) if entry.after_json else None,
+                    json.dumps(entry.metadata) if entry.metadata else None,
+                    entry.timestamp,
+                    entry.client_ip,
+                    entry.is_security_event,
+                    entry.chain_hash,
+                )
+        except Exception as exc:
+            logger.debug(f"[AuditLogger] pg persist error: {exc}")
 
     def list(
         self,
@@ -110,6 +182,41 @@ class AuditLogger:
 
     def security_events(self, limit: int = 50) -> list[AuditEntry]:
         return self.list(is_security_event=True, limit=limit)
+
+    async def verify_chain(self, limit: int = 100) -> dict[str, Any]:
+        if self._pg_pool is None:
+            return {"verified": False, "reason": "no pg pool"}
+        try:
+            async with self._pg_pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT entry_id, timestamp, chain_hash
+                    FROM audit_log_v20
+                    ORDER BY timestamp DESC
+                    LIMIT $1
+                    """,
+                    limit,
+                )
+            entries = list(reversed(rows))
+            prev_hash = "genesis"
+            broken = 0
+            for row in entries:
+                payload = json.dumps({
+                    "entry_id": row["entry_id"],
+                    "timestamp": row["timestamp"],
+                    "prev_hash": prev_hash,
+                }, sort_keys=True)
+                expected = hashlib.sha256(payload.encode()).hexdigest()
+                if row["chain_hash"] != expected:
+                    broken += 1
+                prev_hash = row["chain_hash"]
+            return {
+                "verified": broken == 0,
+                "checked": len(entries),
+                "broken_links": broken,
+            }
+        except Exception as exc:
+            return {"verified": False, "reason": str(exc)}
 
 
 audit_logger = AuditLogger()

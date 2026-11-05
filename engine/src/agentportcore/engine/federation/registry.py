@@ -122,6 +122,10 @@ class FederationRegistry:
                 info["health"] = "offline"
         return result
 
+    async def list_online(self) -> list[dict[str, Any]]:
+        """异步包装 get_online_agents, 供 AgentFactory._resolve_subagents 调用."""
+        return self.get_online_agents()
+
     def get_agent(self, slug: str) -> dict[str, Any] | None:
         return self._agents.get(slug)
 

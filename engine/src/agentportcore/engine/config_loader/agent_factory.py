@@ -39,6 +39,7 @@ class AgentFactory:
         pg_pool: Any | None = None,
         checkpointer: Any | None = None,
         store: Any | None = None,
+        federation_router: Any | None = None,
     ) -> None:
         self.config_loader = config_loader
         self.plan_learning = plan_learning
@@ -46,6 +47,7 @@ class AgentFactory:
         self.pg_pool = pg_pool
         self.checkpointer = checkpointer
         self._store = store
+        self.federation_router = federation_router
 
     @property
     def store(self) -> Any | None:
@@ -280,7 +282,7 @@ class AgentFactory:
         if key == "TimeTravel":
             try:
                 from agentportcore.engine.config_loader.middlewares import TimeTravelMiddleware
-                return TimeTravelMiddleware()
+                return TimeTravelMiddleware(checkpointer=self.checkpointer)
             except Exception as exc:
                 logger.debug(f"[AgentFactory] TimeTravelMiddleware skipped: {exc}")
                 return None
@@ -302,14 +304,61 @@ class AgentFactory:
         if chatbot_cfg == "always" or complexity in ("L2", "L3", "L4"):
             subagents.append({"name": "chatbot", "description": "通用问答子Agent"})
 
-        lr_cfg = activation_cfg.get("legal_reviewer", "")
-        if complexity in ("L3", "L4"):
+        lr_cfg = activation_cfg.get("legal_reviewer", "complexity_ge_l3")
+        if lr_cfg == "always" or (lr_cfg in ("complexity_ge_l3", "") and complexity in ("L3", "L4")):
             subagents.append({"name": "legal_reviewer", "description": "合规审查子Agent"})
 
-        if fuzzy_turns >= 2 or complexity == "L4":
+        dr_cfg = activation_cfg.get("deep_researcher", "fuzzy_ge_2_or_l4")
+        if (
+            dr_cfg == "always"
+            or (dr_cfg in ("fuzzy_ge_2_or_l4", "") and (fuzzy_turns >= 2 or complexity == "L4"))
+        ):
             subagents.append({"name": "deep_researcher", "description": "深度研究子Agent"})
 
+        if self.federation_router is not None:
+            try:
+                remote_agents = await self.federation_router.list_online() if hasattr(
+                    self.federation_router, "list_online"
+                ) else []
+                for ra in remote_agents:
+                    slug = ra.get("slug")
+                    if not slug:
+                        continue
+                    cond = ra.get("activation_condition", "always")
+                    should_activate = self._eval_federation_condition(cond, complexity, fuzzy_turns)
+                    if should_activate:
+                        subagents.append({
+                            "name": f"federation_{slug}",
+                            "description": ra.get("description", f"远程 Federation Agent: {slug}"),
+                            "remote": True,
+                            "slug": slug,
+                        })
+            except Exception as exc:
+                logger.debug(f"[AgentFactory] federation subagent resolve skipped: {exc}")
+
         return subagents if subagents else None
+
+    @staticmethod
+    def _eval_federation_condition(cond: str, complexity: str, fuzzy_turns: int) -> bool:
+        cond_clean = (cond or "").strip().lower()
+        if not cond_clean or cond_clean == "always":
+            return True
+        if cond_clean == "never" or cond_clean == "off":
+            return False
+        if cond_clean.startswith("complexity>="):
+            try:
+                level = cond_clean.split(">=")[1].strip().upper()
+                order = {"L1": 1, "L2": 2, "L3": 3, "L4": 4}
+                return order.get(complexity, 0) >= order.get(level, 99)
+            except Exception:
+                return True
+        if cond_clean.startswith("fuzzy_turns>="):
+            try:
+                threshold = int(cond_clean.split(">=")[1].strip())
+                return fuzzy_turns >= threshold
+            except Exception:
+                return True
+        return True
 
     async def _resolve_skills(
         self, user_input: str, complexity: str, cfg: dict
