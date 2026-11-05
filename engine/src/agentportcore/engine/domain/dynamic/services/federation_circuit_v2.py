@@ -99,6 +99,51 @@ class FederationCircuitBreakerV2:
             return False
         return data.state == "OPEN"
 
+    def allow(self, engine_id: str) -> bool:
+        """同步兼容 v1 接口 — 仅检查是否 OPEN."""
+        return not self.is_open(engine_id)
+
+    def consume_token(self, engine_id: str, tokens: int = 1) -> bool:
+        """同步兼容 v1 接口 — v2 无令牌桶, 直接返回 allow()."""
+        return self.allow(engine_id)
+
+    def diagnostics(self) -> dict[str, Any]:
+        """同步兼容 v1 diagnostics()."""
+        return {
+            "enabled": True,
+            "engines": self.all_states(),
+            "v2": True,
+        }
+
+    def state_of(self, engine_id: str) -> CircuitState:
+        return self.get_state(engine_id)
+
+    def record_success_sync(self, engine_id: str) -> None:
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(self.record_success(engine_id))
+                return
+        except Exception:
+            pass
+        try:
+            asyncio.run(self.record_success(engine_id))
+        except Exception:
+            pass
+
+    def record_failure_sync(self, engine_id: str) -> None:
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(self.record_failure(engine_id))
+                return
+        except Exception:
+            pass
+        try:
+            asyncio.run(self.record_failure(engine_id))
+        except Exception:
+            pass
+
     def get_state(self, engine_id: str, agent_slug: str | None = None) -> CircuitState:
         key = self._key(engine_id, agent_slug)
         fallback_key = self._key(engine_id, None)

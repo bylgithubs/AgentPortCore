@@ -15,8 +15,17 @@ from agentportcore.engine.infrastructure.observability.otel_tracer import (
     setup_langsmith,
     tracer,
 )
+from agentportcore.engine.infrastructure.observability.langsmith_engine import (
+    EXPERIMENT_DATASET,
+    accuracy_evaluator,
+    ab_compare,
+    ensure_dataset,
+    latency_evaluator,
+    run_regression,
+)
 
 __all__ = [
+    "EXPERIMENT_DATASET",
     "LatencyTracker",
     "MetricsCollector",
     "OTelTracer",
@@ -24,9 +33,14 @@ __all__ = [
     "RunTraceContext",
     "SimpleSpan",
     "TokenCounter",
+    "ab_compare",
+    "accuracy_evaluator",
+    "ensure_dataset",
     "extract_tracecontext_from_a2a",
     "inject_tracecontext_to_a2a",
+    "latency_evaluator",
     "metrics",
+    "run_regression",
     "setup_langfuse",
     "setup_langsmith",
     "tracer",

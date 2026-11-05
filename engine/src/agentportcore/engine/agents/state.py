@@ -5,6 +5,7 @@ from typing import Annotated, NotRequired, TypedDict
 
 from langchain.agents import AgentState
 from langchain_core.messages import AnyMessage
+from langgraph.channels import DeltaChannel
 from langgraph.graph import add_messages
 
 
@@ -23,7 +24,7 @@ def first_str(existing: str | None, new: str | None) -> str:
 
 
 class BaseState(AgentState):
-    artifacts: Annotated[list[str], merge_artifacts]
+    artifacts: Annotated[list[str], DeltaChannel(reducer=merge_artifacts, snapshot_frequency=2000)]
 
 
 class ComplexityAwareState(BaseState):
@@ -44,19 +45,19 @@ class AgentStatePayload(TypedDict, total=False):
 
 
 class SwarmState(TypedDict, total=False):
-    """LangGraph Command.PARENT 官方 Handoff 编排专用 State schema.
+    """LangGraph Command.PARENT 官方 Handoff 编排专用 State schema + DeltaChannel.
 
-    messages 用 Annotated[list[AnyMessage], add_messages] — LangGraph 内置 reducer,
-    Send 并行时自动 merge 多分支 messages, 避免 INVALID_CONCURRENT_GRAPH_UPDATE.
-    自定义 list 字段 (completed_agents / subagent_runs / artifacts) 用 operator.add reducer,
-    同样 Send 并行自动 merge.
+    messages / completed_agents / subagent_runs / artifacts 四个增量写入字段
+    用 DeltaChannel(reducer=..., snapshot_frequency=2000) — 相比默认 TopicChannel
+    每 2000 次更新才生成一次快照, checkpoint 体积显著减小, 适合 Send 并行多分支 merge 场景.
+
     overwrite 字段 (complexity_level / plan / parallel_group_id / tool_acl) 无 reducer — 后写覆盖前写.
     """
-    messages: Annotated[list[AnyMessage], add_messages]
+    messages: Annotated[list[AnyMessage], DeltaChannel(reducer=add_messages, snapshot_frequency=1000)]
     active_agent: Annotated[str, first_str]
-    completed_agents: Annotated[list[str], _list_add]
-    subagent_runs: Annotated[list[dict], _list_add]
-    artifacts: Annotated[list[str], merge_artifacts]
+    completed_agents: Annotated[list[str], DeltaChannel(reducer=_list_add, snapshot_frequency=2000)]
+    subagent_runs: Annotated[list[dict], DeltaChannel(reducer=_list_add, snapshot_frequency=2000)]
+    artifacts: Annotated[list[str], DeltaChannel(reducer=merge_artifacts, snapshot_frequency=2000)]
     complexity_level: NotRequired[str]
     plan: NotRequired[dict]
     parallel_group_id: NotRequired[str]

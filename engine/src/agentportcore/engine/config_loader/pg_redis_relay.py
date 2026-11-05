@@ -23,7 +23,7 @@ class PgRedisRelay:
     配置变更传播 ≤1s
     """
 
-    PG_CHANNELS = ["config_change", "relay_heartbeat", "plan_memory_updated"]
+    PG_CHANNELS = ["config_change", "relay_heartbeat", "plan_memory_updated", "swarm_v20_config_changed"]
     REDIS_PUB_CHANNEL = "config_change"
 
     def __init__(self, pg_dsn: str, redis_url: str) -> None:

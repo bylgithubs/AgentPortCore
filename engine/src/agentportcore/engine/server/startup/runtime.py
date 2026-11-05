@@ -138,14 +138,14 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
         logger.warning(f"P2P router start failed: {exc}")
 
     try:
-        from agentportcore.engine.agents.swarm_v20.config_hotloader import start_pg_hotloader
+        from agentportcore.engine.config_loader import start_pg_hotloader
 
         hotloader_task = await start_pg_hotloader(settings.database_url)
         if hotloader_task:
             _JANITOR_TASKS.append(hotloader_task)
-            logger.info("[swarm_v20] PG config hotloader started ✅")
+            logger.info("[ConfigLoader] hotloader started ✅")
     except Exception as exc:
-        logger.warning(f"[swarm_v20] PG config hotloader start failed: {exc}")
+        logger.warning(f"[ConfigLoader] hotloader start failed: {exc}")
 
     try:
         from agentportcore.engine.config_loader import PgRedisRelay

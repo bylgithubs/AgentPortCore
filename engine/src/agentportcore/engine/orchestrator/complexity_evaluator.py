@@ -95,11 +95,13 @@ class ComplexityEvaluator:
         search_results = []
         if pg_pool is not None and query_embedding is not None:
             try:
-                from agentportcore.engine.plan_learning import PlanMemorySearch
-                pms = PlanMemorySearch(pg_pool, hybrid_config=plan_memory_cfg)
-                search_results = await pms.hybrid_search(
+                from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+
+                retriever = PlanMemoryRetriever(pg_pool=pg_pool, config_loader=self._cl)
+                search_results = await retriever.retrieve(
                     query=query,
                     query_embedding=query_embedding,
+                    tenant_id="global",
                 )
             except Exception as exc:
                 logger.debug(f"[ComplexityEvaluator] planmemory search skipped: {exc}")

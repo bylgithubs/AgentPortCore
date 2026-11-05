@@ -2,7 +2,7 @@
 
 三张表 (parallel_groups_v20 / agent_prompts_v20 / tool_acl_v20) 的 INSERT/UPDATE/DELETE
 自动触发 pg_notify('swarm_v20_config_changed', table_name::text)
-→ config_hotloader 收到 NOTIFY → graph_registry.invalidate_all() 热重载.
+→ PgRedisRelay LISTEN → Redis Pub/Sub → ConfigDomainLoaderV5 L1 缓存失效 (实施方案 5.2).
 
 Revision ID: 0f6a3b99ce6d
 Revises: v20_swarm_pg

@@ -6,6 +6,7 @@ from contextlib import contextmanager as _cm
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langgraph.channels import DeltaChannel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -79,7 +80,7 @@ def _list_extend(existing: list[Any] | None, new: list[Any] | None) -> list[Any]
 
 class OrchestratorState(TypedDict, total=False):
     query: str
-    conversation_history: Annotated[list[AnyMessage], add_messages]
+    conversation_history: Annotated[list[AnyMessage], DeltaChannel(reducer=add_messages, snapshot_frequency=1000)]
     complexity_level: Literal["L1", "L2", "L3", "L4"]
     subtask_count: int
     needs_parallel: bool
@@ -89,14 +90,14 @@ class OrchestratorState(TypedDict, total=False):
     complexity_reasoning: str
     execution_mode: str
     plan: dict[str, Any]
-    task_results: Annotated[dict[str, Any], _merge_dict]
+    task_results: Annotated[dict[str, Any], DeltaChannel(reducer=_merge_dict, snapshot_frequency=2000)]
     dependency_results: dict[str, Any]
     iteration: int
     max_iterations: int
     evaluation_score: float
     evaluation_feedback: str
     final_answer: str
-    nested_results: Annotated[list[dict[str, Any]], _list_extend]
+    nested_results: Annotated[list[dict[str, Any]], DeltaChannel(reducer=_list_extend, snapshot_frequency=2000)]
 
 
 async def _get_agent_factory() -> Any:

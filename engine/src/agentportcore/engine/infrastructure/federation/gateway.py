@@ -79,17 +79,10 @@ class FederationGateway:
         self._calls_total += 1
 
         engine_id = self._extract_engine_id(agent_id, context)
-        cb = self._get_circuit_breaker()
-        if cb is not None and not cb.allow(engine_id):
+        cb = self._get_v2_circuit_breaker()
+        if cb is not None and cb.is_open(engine_id):
             self._calls_failed += 1
             return {"success": False, "error": f"circuit breaker OPEN for engine={engine_id}", "agent_id": agent_id}
-
-        try:
-            if cb is not None and not cb.consume_token(engine_id):
-                self._calls_failed += 1
-                return {"success": False, "error": f"rate limited by token bucket for engine={engine_id}", "agent_id": agent_id}
-        except Exception:
-            pass
 
         invoke_ctx: dict[str, Any] = dict(context or {})
         if dag_provenance:
@@ -102,17 +95,27 @@ class FederationGateway:
             )
             if result.get("success"):
                 if cb is not None:
-                    cb.record_success(engine_id)
+                    await cb.record_success(engine_id)
             else:
                 self._calls_failed += 1
                 if cb is not None:
-                    cb.record_failure(engine_id)
+                    await cb.record_failure(engine_id)
             return result
         except Exception as exc:
             self._calls_failed += 1
             if cb is not None:
-                cb.record_failure(engine_id)
+                await cb.record_failure(engine_id)
             return {"success": False, "error": str(exc), "agent_id": agent_id}
+
+    @staticmethod
+    def _get_v2_circuit_breaker() -> Any | None:
+        try:
+            from agentportcore.engine.domain.dynamic.services.federation_circuit_v2 import (
+                FederationCircuitBreakerV2,
+            )
+            return FederationCircuitBreakerV2.instance()
+        except Exception:
+            return None
 
 
     @staticmethod
@@ -127,15 +130,7 @@ class FederationGateway:
                 return parts[1]
         return "default"
 
-    @staticmethod
-    def _get_circuit_breaker() -> Any | None:
-        try:
-            from agentportcore.engine.domain.dynamic.services.federation_circuit import get_federation_circuit
-            return get_federation_circuit()
-        except Exception:
-            return None
-
-    # ── Phase 14: FederationCircuit v2 支持 ────────────────────
+    # ── Phase 14: FederationCircuit V2 async 集成 ──────────────
 
     async def invoke_health_probe(
         self, engine_id: str, *, timeout_ms: int = 2_000,

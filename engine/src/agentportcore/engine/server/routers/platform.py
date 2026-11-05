@@ -181,7 +181,7 @@ async def update_parallel_group(group_id: str, payload: dict):
             raise HTTPException(status_code=404, detail=f"parallel_group {group_id} not found")
 
     try:
-        from agentportcore.engine.agents.swarm_v20.config_hotloader import trigger_pg_notify
+        from agentportcore.engine.config_loader import trigger_pg_notify
         await trigger_pg_notify()
     except Exception:
         pass
@@ -229,7 +229,7 @@ async def update_agent_prompt(prompt_id: str, payload: dict):
             raise HTTPException(status_code=404, detail=f"agent_prompt {prompt_id} not found")
 
     try:
-        from agentportcore.engine.agents.swarm_v20.config_hotloader import trigger_pg_notify
+        from agentportcore.engine.config_loader import trigger_pg_notify
         await trigger_pg_notify()
     except Exception:
         pass

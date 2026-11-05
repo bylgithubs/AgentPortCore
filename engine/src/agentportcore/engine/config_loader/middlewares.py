@@ -201,31 +201,106 @@ class RubricMiddleware(AgentMiddleware):
 
 
 class PlanValidMiddleware(AgentMiddleware):
-    """实施方案5.7 PlanValidMiddleware — 计划合理性验证.
+    """实施方案5.7.1 PlanValidMiddleware — 规划合理性验证 + 危险模式拦截 + 自指环检测.
 
-    在agent step之间检查当前state中的计划/任务结构是否合法:
-      - subtask不能循环依赖
-      - steps数在1-20之间
-      - 不能有重复step_id
-
-    只记录警告, 不阻断(避免过度干预).
+    awrap_model_call 双阶段:
+      - handler 前 (before_model): 拦截 state.plan / request.messages 中的危险模式
+        → unified_config security.dangerous_actions.blocked_patterns 配置化 (v20 seed)
+      - handler 后 (after_model): 自指环 + 自指 + step_count 范围校验
     """
 
     MAX_STEPS = 20
     MIN_STEPS = 1
+    DEFAULT_BLOCKED = [
+        "DROP TABLE", "DELETE FROM", "shutdown", "exec_shell",
+        "rm -rf", "os.system", "subprocess", "--password",
+    ]
 
-    def __init__(self, strict: bool = False) -> None:
+    def __init__(self, strict: bool = False, config_loader: Any | None = None) -> None:
         self.strict = strict
+        self.cl = config_loader
         self.violations: list[str] = []
+        self._blocked_patterns: list[str] | None = None
+
+    def _load_blocked_patterns(self) -> list[str]:
+        if self._blocked_patterns is not None:
+            return self._blocked_patterns
+        patterns: list[str] = []
+        try:
+            if self.cl is not None:
+                cfg = getattr(self.cl, "_cached_result", None) or {}
+                sec = cfg.get("security", {})
+                dangerous = sec.get("dangerous_actions", {})
+                patterns = dangerous.get("blocked_patterns", []) or []
+            if not patterns:
+                patterns = self.DEFAULT_BLOCKED
+        except Exception:
+            patterns = self.DEFAULT_BLOCKED
+        self._blocked_patterns = list(patterns)
+        return self._blocked_patterns
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        state = getattr(request, "state", None)
+
+        if state is not None:
+            halted = self._check_dangerous_patterns(state, request)
+            if halted:
+                if self.strict:
+                    raise RuntimeError(f"PlanValidMiddleware halted: {halted}")
+                logger.warning(f"[PlanValidMiddleware] dangerous pattern blocked: {halted}")
+
         response = await handler(request)
 
-        state = getattr(request, "state", None)
         if state is not None:
             self._validate_state(state)
 
         return response
+
+    def _check_dangerous_patterns(self, state: Any, request: Any) -> str | None:
+        blocked = self._load_blocked_patterns()
+        if not blocked:
+            return None
+
+        texts: list[str] = []
+        try:
+            if isinstance(state, dict):
+                plan = state.get("plan", [])
+                if isinstance(plan, str):
+                    texts.append(plan)
+                elif isinstance(plan, list):
+                    for step in plan:
+                        if isinstance(step, dict):
+                            for v in step.values():
+                                if isinstance(v, str):
+                                    texts.append(v)
+                                elif isinstance(v, list):
+                                    for item in v:
+                                        if isinstance(item, str):
+                                            texts.append(item)
+        except Exception:
+            pass
+
+        try:
+            messages = getattr(request, "messages", None)
+            if messages:
+                for msg in messages[-3:]:
+                    content = getattr(msg, "content", None)
+                    if isinstance(content, str):
+                        texts.append(content)
+                    elif isinstance(content, list):
+                        for block in content:
+                            if isinstance(block, dict) and "text" in block:
+                                texts.append(block["text"])
+        except Exception:
+            pass
+
+        combined = "\n".join(texts)
+        lower = combined.lower()
+        for pat in blocked:
+            if pat.lower() in lower:
+                self.violations.append(f"dangerous:{pat}")
+                return f"dangerous_pattern:{pat}"
+        return None
 
     def _validate_state(self, state: Any) -> None:
         violations: list[str] = []
@@ -237,10 +312,72 @@ class PlanValidMiddleware(AgentMiddleware):
             elif step_count > self.MAX_STEPS:
                 violations.append(f"step_count={step_count} > {self.MAX_STEPS}")
 
+        cycle = self._detect_self_loop(state)
+        if cycle:
+            violations.append(f"self_loop:{cycle}")
+
         if violations:
             self.violations.extend(violations)
             for v in violations:
                 logger.warning(f"[PlanValidMiddleware] violation: {v}")
+
+    def _detect_self_loop(self, state: Any) -> str | None:
+        plan: list[dict] | None = None
+        try:
+            if isinstance(state, dict):
+                plan = state.get("plan")
+            else:
+                plan = getattr(state, "plan", None)
+        except Exception:
+            return None
+        if not isinstance(plan, list) or not plan:
+            return None
+
+        ids: set[str] = set()
+        deps: dict[str, list[str]] = {}
+        for step in plan:
+            if not isinstance(step, dict):
+                continue
+            sid = str(step.get("id", ""))
+            ids.add(sid)
+            d = step.get("depends_on")
+            if isinstance(d, str):
+                deps[sid] = [d] if d else []
+            elif isinstance(d, list):
+                deps[sid] = [str(x) for x in d if x]
+            else:
+                deps[sid] = []
+
+        for sid, dep_list in deps.items():
+            for dep in dep_list:
+                if dep == sid:
+                    return f"self_dependency:{sid}"
+
+        visited: dict[str, int] = {}
+        def _dfs(node: str, path: list[str]) -> str | None:
+            state_flag = visited.get(node, 0)
+            if state_flag == 1:
+                cycle_start = path.index(node)
+                return " -> ".join(path[cycle_start:] + [node])
+            if state_flag == 2:
+                return None
+            visited[node] = 1
+            path.append(node)
+            for dep in deps.get(node, []):
+                if dep in ids:
+                    result = _dfs(dep, path)
+                    if result:
+                        return result
+            path.pop()
+            visited[node] = 2
+            return None
+
+        for sid in ids:
+            if visited.get(sid, 0) == 0:
+                result = _dfs(sid, [])
+                if result:
+                    return result
+        return None
 
     def _extract_step_count(self, state: Any) -> int | None:
         try:

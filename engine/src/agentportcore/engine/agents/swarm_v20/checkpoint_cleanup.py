@@ -22,8 +22,9 @@
   - swarm_v20_checkpoint_delete_hours: int (默认 168, delete 阈值, 7 天)
 
 ⚠️ 注意:
-  DeltaChannel 场景下 keep_latest 不能删除 ancestor checkpoint 与 _DeltaSnapshot 间的 writes,
-  否则 delta channel 会静默重建为空. 本项目暂不使用 DeltaChannel, 安全.
+  SwarmState / OrchestratorState 均已启用 DeltaChannel (messages / completed_agents / subagent_runs / artifacts / conversation_history / task_results / nested_results 字段).
+  DeltaChannel checkpoint 由 AsyncPostgresSaver 自动处理 _DeltaSnapshot (含 reducer snapshot + base + writes),
+  keep_latest 仅保留最新 checkpoint, async delete 走 SQL CASCADE, 不会留下孤儿 writes, 安全.
 
 Usage:
   from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import start_checkpoint_cleanup

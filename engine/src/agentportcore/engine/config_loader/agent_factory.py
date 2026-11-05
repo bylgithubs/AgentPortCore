@@ -19,7 +19,8 @@ class AgentFactory:
       - middleware=PG.middleware_chain[complexity]
       - subagents=conditional_activation(PG.subagent_activation_config)
       - skills=PlanLearning推荐 or PG.skills_config
-      - checkpointer=LangGraph checkpoint saver
+      - checkpointer=AsyncPostgresSaver (实施方案 3.1 checkpoint)
+      - store=PostgresStore (实施方案 3.7 StateStore /memory/* 路由)
 
     注: create_deep_agent 实际签名无 max_iterations/hooks/stream_mode,
         max_iterations 通过 model tier 间接控制, hooks 已合并到 middleware.
@@ -37,12 +38,87 @@ class AgentFactory:
         llm_factory: Any | None = None,
         pg_pool: Any | None = None,
         checkpointer: Any | None = None,
+        store: Any | None = None,
     ) -> None:
         self.config_loader = config_loader
         self.plan_learning = plan_learning
         self.llm_factory = llm_factory
         self.pg_pool = pg_pool
         self.checkpointer = checkpointer
+        self._store = store
+
+    @property
+    def store(self) -> Any | None:
+        if self._store is not None:
+            return self._store
+        if self.pg_pool is None:
+            return None
+        try:
+            from langgraph.store.postgres import PostgresStore
+
+            return PostgresStore(conn=self.pg_pool, index="plan_memory")
+        except Exception as exc:
+            logger.debug(f"[AgentFactory] PostgresStore init skipped: {exc}")
+            return None
+
+    def _build_backend(self) -> Any | None:
+        """实施方案 8.3: deepagents CompositeBackend 路由.
+
+        default = FilesystemBackend (virtual_mode 虚拟沙箱, max_file_size_mb=10)
+        routes["sandbox"] = LocalShellBackend (timeout=settings 配置)
+        routes["state"] = StateBackend (LangGraph state 持久化)
+        routes["store"] = StoreBackend (PostgresStore 代理, namespace=lambda rt: ("agentportcore",))
+        """
+        try:
+            from pathlib import Path
+
+            from deepagents.backends import (
+                CompositeBackend,
+                FilesystemBackend,
+                LocalShellBackend,
+                StateBackend,
+                StoreBackend,
+            )
+
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+
+            ws_dir = settings.sandbox_workspace_dir or str(
+                Path.cwd() / "workspaces" / "local_sandbox"
+            )
+
+            fs_backend = FilesystemBackend(
+                root_dir=ws_dir,
+                virtual_mode=True,
+                max_file_size_mb=10,
+            )
+
+            shell_backend = LocalShellBackend(
+                root_dir=ws_dir,
+                virtual_mode=True,
+                timeout=settings.verifier_max_sandbox_timeout_seconds,
+                max_output_bytes=200_000,
+            )
+
+            routes: dict[str, Any] = {
+                "sandbox": shell_backend,
+                "state": StateBackend(),
+            }
+
+            if self.store is not None:
+                try:
+                    routes["store"] = StoreBackend(
+                        namespace=lambda rt: ("agentportcore",),
+                        store=self.store,
+                    )
+                except Exception:
+                    pass
+
+            return CompositeBackend(default=fs_backend, routes=routes)
+        except Exception as exc:
+            logger.debug(f"[AgentFactory] CompositeBackend init skipped: {exc}")
+            return None
 
     async def create(
         self,
@@ -79,15 +155,17 @@ class AgentFactory:
         )
 
         graph = create_deep_agent(
-            model=model,
-            system_prompt=system_prompt,
-            middleware=middleware_chain if middleware_chain else (),
-            subagents=subagents or None,
-            skills=skills or None,
-            checkpointer=self.checkpointer if self.checkpointer is not None else False,
-            name=f"deep_agent_{complexity}",
-            debug=False,
-        )
+        model=model,
+        system_prompt=system_prompt,
+        middleware=middleware_chain if middleware_chain else (),
+        subagents=subagents or None,
+        skills=skills or None,
+        checkpointer=self.checkpointer if self.checkpointer is not None else False,
+        store=self.store,
+        backend=self._build_backend(),
+        name=f"deep_agent_{complexity}",
+        debug=False,
+    )
 
         if self.plan_learning is not None:
             _register_hook_middleware(graph, self.plan_learning)
