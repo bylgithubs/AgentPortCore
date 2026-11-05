@@ -184,6 +184,7 @@ def _verify_schema(dsn: str) -> None:
         "run_approval_requests", "run_blackboard_entries", "run_evaluations", "run_events",
         "run_webhook_deliveries", "run_webhook_subscriptions", "sandbox_command_history",
         "sandbox_runs", "sandbox_sessions", "sessions", "tenants", "users",
+        "audit_log", "task_progress", "tool_result_index",
     }
 
     target_schema = _detect_target_schema(dsn)
