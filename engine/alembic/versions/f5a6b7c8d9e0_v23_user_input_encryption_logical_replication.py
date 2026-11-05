@@ -84,35 +84,6 @@ def upgrade() -> None:
         FROM plan_memory_v20;
     """))
 
-    try:
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS planmem_bq_hnsw
-            ON plan_memory_v20_decrypted
-            USING hnsw ((binary_quantize(embedding)::halfvec) halfvec_cosine_ops)
-            WITH (m=16, ef_construction=200);
-        """))
-    except Exception:
-        pass
-
-    try:
-        conn.execute(text("""
-            SELECT pg_create_logical_replication_slot('agentplan_wal_slot', 'pgoutput')
-            WHERE NOT EXISTS (
-                SELECT 1 FROM pg_replication_slots WHERE slot_name = 'agentplan_wal_slot'
-            );
-        """))
-    except Exception:
-        pass
-
-    try:
-        conn.execute(text("DROP PUBLICATION IF EXISTS agentplan_wal;"))
-        conn.execute(text("""
-            CREATE PUBLICATION agentplan_wal
-            FOR TABLE langgraph_checkpoints, plan_memory_v20, plan_feedback_v20;
-        """))
-    except Exception:
-        pass
-
     conn.execute(text("""
         CREATE TABLE IF NOT EXISTS audit_log_v20 (
             entry_id TEXT PRIMARY KEY,
@@ -139,25 +110,9 @@ def upgrade() -> None:
         WHERE is_security_event = TRUE;
     """))
 
-    conn.execute(text("""
-        DO $$
-        BEGIN
-            PERFORM cron.schedule(
-                'audit_log_cleanup_90d',
-                '0 3 * * *',
-                $$DELETE FROM audit_log_v20 WHERE timestamp < EXTRACT(EPOCH FROM (NOW() - INTERVAL '90 days'))$$
-            );
-        EXCEPTION WHEN OTHERS THEN
-            NULL;
-        END
-        $$;
-    """))
-
 
 def downgrade() -> None:
     conn = op.get_bind()
-
-    conn.execute(text("DROP PUBLICATION IF EXISTS agentplan_wal;"))
 
     try:
         conn.execute(text("SELECT pg_drop_replication_slot('agentplan_wal_slot')"))

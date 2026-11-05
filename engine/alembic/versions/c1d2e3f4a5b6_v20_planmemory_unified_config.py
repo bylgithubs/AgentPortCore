@@ -30,7 +30,6 @@ def upgrade() -> None:
 
     conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
-    conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_cron"))
 
     _create_plan_memory_v20(conn)
     _create_plan_memory_v20_decrypted_view(conn)
@@ -47,8 +46,6 @@ def upgrade() -> None:
     _create_unified_runtime_config(conn)
 
     _create_triggers(conn)
-
-    _create_pg_cron_jobs(conn)
 
     _insert_default_data(conn)
 
@@ -463,11 +460,11 @@ def _insert_default_data(conn) -> None:
     """))
 
     conn.execute(text("""
-        INSERT INTO unified_config (config_group, config_key, config_value, version) VALUES
-            ('security', 'agent_secrets', '{"encryption": "pgp_sym_encrypt", "key_ref": "current_setting(app.key)"}', 1),
-            ('security', 'tenant_credentials', '{"storage": "pgcrypto+RLS", "rotation_days": 90}', 1),
-            ('security', 'hitl_config', '{"auto_approve_low_risk": true, "review_complexity_above": "L3"}', 1),
-            ('security', 'dangerous_actions', '{"blocked_patterns": ["DROP TABLE", "DELETE FROM", "shutdown", "exec_shell"]}', 1)
+        INSERT INTO unified_config (config_group, config_key, config_value, version, tenant_id) VALUES
+            ('security', 'agent_secrets', '{"encryption": "pgp_sym_encrypt", "key_ref": "current_setting(app.key)"}', 1, 'global'),
+            ('security', 'tenant_credentials', '{"storage": "pgcrypto+RLS", "rotation_days": 90}', 1, 'global'),
+            ('security', 'hitl_config', '{"auto_approve_low_risk": true, "review_complexity_above": "L3"}', 1, 'global'),
+            ('security', 'dangerous_actions', '{"blocked_patterns": ["DROP TABLE", "DELETE FROM", "shutdown", "exec_shell"]}', 1, 'global')
         ON CONFLICT (config_group, config_key, tenant_id) DO NOTHING
     """))
 
@@ -496,8 +493,6 @@ def _create_rls_policies(conn) -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
-
-    conn.execute(text("SELECT cron.unschedule(jobname) FROM cron.job"))
 
     for table in [
         "plan_memory_v20_p1", "plan_memory_v20_p2", "plan_memory_v20_p3",

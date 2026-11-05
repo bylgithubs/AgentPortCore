@@ -151,7 +151,7 @@ def _execute_wipe(dsn: str, tables: list[str], enums: list[str], schema: str) ->
 
 def _alembic_upgrade(target: str, dsn: str) -> None:
     project_root = Path(__file__).resolve().parent.parent
-    cfg_path = Path(__file__).resolve().parent.parent / "alembic.ini"
+    cfg_path = project_root / "engine" / "alembic.ini"
     sync_dsn = dsn.replace("postgresql://", "postgresql+psycopg://").replace("postgresql+asyncpg://", "postgresql+psycopg://")
 
     cmd = [
@@ -161,7 +161,7 @@ def _alembic_upgrade(target: str, dsn: str) -> None:
         "upgrade", target,
     ]
     print(f"\n  $ {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=str(project_root))
+    result = subprocess.run(cmd, cwd=str(project_root / "engine"))
     if result.returncode != 0:
         print(f"\n❌ alembic upgrade failed (exit {result.returncode})", file=sys.stderr)
         sys.exit(result.returncode)
@@ -173,18 +173,19 @@ def _verify_schema(dsn: str) -> None:
     from psycopg.sql import SQL, Identifier
 
     EXPECTED_TABLES = {
-        "a2a_tasks", "agent_checkpoints", "agent_config_instances", "agent_manifests",
-        "agent_market_stats", "agent_memory_entries", "agent_procedural_entries",
-        "agent_run_steps", "agent_runs", "agent_skills", "agent_stats",
-        "conversations", "knowledge_base_acls", "knowledge_bases", "knowledge_benchmarks",
-        "knowledge_chunk_versions", "knowledge_chunks", "knowledge_evaluation_runs",
-        "knowledge_file_versions", "knowledge_files", "knowledge_graph_entities",
-        "knowledge_graph_relations", "knowledge_ingest_tasks", "knowledge_prompt_templates",
-        "knowledge_reindex_tasks", "messages", "plan_steps", "plans", "projects",
-        "run_approval_requests", "run_blackboard_entries", "run_evaluations", "run_events",
-        "run_webhook_deliveries", "run_webhook_subscriptions", "sandbox_command_history",
-        "sandbox_runs", "sandbox_sessions", "sessions", "tenants", "users",
-        "audit_log", "task_progress", "tool_result_index",
+        "agent_capabilities", "agent_prompts_v20", "agent_template_v20",
+        "audit_log", "audit_log_v20", "circuit_breaker_state_v20",
+        "parallel_groups_v20", "plan_feedback_v20", "plan_memory_archive_v20",
+        "plan_memory_v20",
+        "plan_memory_v20_p0", "plan_memory_v20_p1", "plan_memory_v20_p2",
+        "plan_memory_v20_p3", "plan_memory_v20_p4", "plan_memory_v20_p5",
+        "plan_memory_v20_p6", "plan_memory_v20_p7", "plan_memory_v20_p8",
+        "plan_memory_v20_p9", "plan_memory_v20_p10", "plan_memory_v20_p11",
+        "plan_memory_v20_p12", "plan_memory_v20_p13", "plan_memory_v20_p14",
+        "plan_memory_v20_p15",
+        "rate_limit_state_v20", "skill_usage_v20", "skills_config_v20",
+        "task_progress", "tool_acl_v20", "tool_result_index",
+        "unified_config", "unified_runtime_config",
     }
 
     target_schema = _detect_target_schema(dsn)

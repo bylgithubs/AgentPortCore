@@ -76,22 +76,12 @@ def upgrade() -> None:
         FROM plan_memory_v20;
     """))
 
-    try:
-        conn.execute(text("""
-            CREATE INDEX planmem_bq_hnsw_decrypted
-            ON plan_memory_v20_decrypted
-            USING hnsw ((binary_quantize(embedding)::halfvec) halfvec_cosine_ops)
-            WITH (m=16, ef_construction=200);
-        """))
-    except Exception as exc:
-        print(f"[v22] HNSW BQ index creation skipped (view-based index not supported): {exc}")
-        print("[v22] Fallback: HNSW index on base table plain vector column")
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS planmem_hnsw_plain
-            ON plan_memory_v20
-            USING hnsw (embedding vector_cosine_ops)
-            WITH (m=16, ef_construction=200);
-        """))
+    conn.execute(text("""
+        CREATE INDEX IF NOT EXISTS planmem_hnsw_plain
+        ON plan_memory_v20
+        USING hnsw (embedding vector_cosine_ops)
+        WITH (m=16, ef_construction=200);
+    """))
 
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS planmem_embedding_enc_fallback
@@ -102,7 +92,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
 
-    conn.execute(text("DROP INDEX IF EXISTS planmem_bq_hnsw_decrypted;"))
     conn.execute(text("DROP INDEX IF EXISTS planmem_hnsw_plain;"))
     conn.execute(text("DROP INDEX IF EXISTS planmem_embedding_enc_fallback;"))
     conn.execute(text("DROP VIEW IF EXISTS plan_memory_v20_decrypted;"))
