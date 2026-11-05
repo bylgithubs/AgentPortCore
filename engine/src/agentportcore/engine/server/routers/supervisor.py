@@ -187,8 +187,8 @@ async def get_dag_plan_audit_log(
     if not db_url:
         return []
     try:
-        import asyncpg
-        conn = await asyncpg.connect(db_url)
+        from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+        conn = await asyncpg_connect(db_url)
         try:
             if run_id:
                 rows = await conn.fetch(
@@ -242,8 +242,8 @@ async def list_reflection_runs(
     if not db_url:
         return []
     try:
-        import asyncpg
-        conn = await asyncpg.connect(db_url)
+        from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+        conn = await asyncpg_connect(db_url)
         try:
             rows = await conn.fetch(
                 """SELECT run_id, user_query, complexity_level, success,
@@ -282,8 +282,8 @@ async def get_reflection_waves(run_id: str) -> list[dict]:
     if not db_url:
         return []
     try:
-        import asyncpg
-        conn = await asyncpg.connect(db_url)
+        from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+        conn = await asyncpg_connect(db_url)
         try:
             rows = await conn.fetch(
                 """SELECT wave_id, wave_index, iteration, success,

@@ -57,7 +57,8 @@ class PlanPostgresRepository:
     def _get_conn(self) -> Connection | None:
         if self._conn is None or self._conn.closed:
             try:
-                self._conn = psycopg.connect(self._dsn)
+                from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+                self._conn = psycopg_connect(self._dsn)
                 self._conn.autocommit = True
                 self._conn.row_factory = dict_row
             except Exception as exc:

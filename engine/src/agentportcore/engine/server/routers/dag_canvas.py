@@ -220,8 +220,8 @@ async def _assemble_supervisor_timeline(run_id: str) -> dict[str, Any] | None:
             or os.environ.get("AGENTPORTCORE_DB_URL", "")
         ).replace("postgresql+asyncpg://", "postgresql://")
         if db_url:
-            import asyncpg
-            conn = await asyncpg.connect(db_url)
+            from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+            conn = await asyncpg_connect(db_url)
             try:
                 rows = await conn.fetch(
                     """SELECT wave_index, iteration, node_statuses, avg_latency_ms, success
@@ -291,8 +291,8 @@ async def _assemble_plan_diff(run_id: str) -> dict[str, Any] | None:
             or os.environ.get("AGENTPORTCORE_DB_URL", "")
         ).replace("postgresql+asyncpg://", "postgresql://")
         if db_url:
-            import asyncpg
-            conn = await asyncpg.connect(db_url)
+            from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+            conn = await asyncpg_connect(db_url)
             try:
                 rows = await conn.fetch(
                     """SELECT audit_id, run_id, before_version, after_version, source,
@@ -354,8 +354,8 @@ async def _assemble_wave_gantt(run_id: str) -> dict[str, Any] | None:
             or os.environ.get("AGENTPORTCORE_DB_URL", "")
         ).replace("postgresql+asyncpg://", "postgresql://")
         if db_url:
-            import asyncpg
-            conn = await asyncpg.connect(db_url)
+            from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+            conn = await asyncpg_connect(db_url)
             try:
                 rows = await conn.fetch(
                     """SELECT wave_id, run_id, wave_index, iteration, node_statuses,
@@ -412,8 +412,8 @@ async def _assemble_reflection_insights(run_id: str) -> dict[str, Any] | None:
             or os.environ.get("AGENTPORTCORE_DB_URL", "")
         ).replace("postgresql+asyncpg://", "postgresql://")
         if db_url:
-            import asyncpg
-            conn = await asyncpg.connect(db_url)
+            from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+            conn = await asyncpg_connect(db_url)
             try:
                 row = await conn.fetchrow(
                     """SELECT run_id, success, total_latency_ms, initial_plan_json, final_plan_json,

@@ -246,9 +246,9 @@ class AsyncioTaskScheduler:
         while self._running:
             try:
                 db_url = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
-                import asyncpg
+                from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
 
-                conn = await asyncpg.connect(db_url)
+                conn = await asyncpg_connect(db_url)
                 self._pg_connection = conn
                 reconnect_attempt = 0
                 await conn.add_listener("new_run", self._on_pg_notify)

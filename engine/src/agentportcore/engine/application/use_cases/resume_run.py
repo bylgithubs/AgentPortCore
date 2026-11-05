@@ -52,10 +52,10 @@ class RunResumeUseCase:
 
             settings = get_settings()
             db_url = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
-            import psycopg
+            from agentportcore.engine.infrastructure.postgres.connection import psycopg_async_connect
 
             conn_str = db_url + "&connect_timeout=10"
-            async with await psycopg.AsyncConnection.connect(conn_str) as conn:
+            async with await psycopg_async_connect(conn_str) as conn:
                 saver = AsyncPostgresSaver(conn)
                 return await saver.aget_tuple(config={"configurable": {"thread_id": str(checkpoint_thread_id)}})
         except Exception:

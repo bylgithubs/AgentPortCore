@@ -196,8 +196,8 @@ class ReflectionDatabase:
         if self._pg_pool is not None:
             return self._pg_pool
         try:
-            import asyncpg
-            self._pg_pool = await asyncpg.connect(self._pg_db_url)
+            from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+            self._pg_pool = await asyncpg_connect(self._pg_db_url)
             return self._pg_pool
         except Exception as exc:
             logger.debug("ReflectionDatabase PG connect failed: %s", exc)
