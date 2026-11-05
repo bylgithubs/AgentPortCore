@@ -7,9 +7,8 @@ Create Date: 2026-11-04 15:00:00.000000
 实施方案第四章完整落地:
   - 7张 Normalized 热数据表 (PlanMemory Domain + Skills Domain + Runtime State)
   - 2张 JSONB 统一配置表 (unified_config / unified_runtime_config)
-  - pgvector HNSW 分区索引 + Binary Quantization
+  - pgvector HNSW 分区索引
   - pgcrypto 加密 + View明文索引
-  - pg_cron 定时任务 (PlanLearning主动学习 + planmaintenance归档)
   - LISTEN/NOTIFY 配置变更广播触发器
   - RLS 行级安全策略
 """
@@ -345,90 +344,6 @@ def _create_triggers(conn) -> None:
     """))
 
 
-def _create_pg_cron_jobs(conn) -> None:
-    conn.execute(text("""
-        SELECT cron.unschedule('plan_learning_update')
-        WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'plan_learning_update')
-    """))
-    conn.execute(text("""
-        SELECT cron.schedule('plan_learning_update', '0 * * * *', $$
-            UPDATE plan_memory_v20 p
-            SET success_rate = sub.new_rate,
-                feedback_count = sub.cnt,
-                updated_at = NOW()
-            FROM (
-                SELECT plan_id,
-                       AVG(feedback_score) AS new_rate,
-                       COUNT(*) AS cnt
-                FROM plan_feedback_v20
-                WHERE created_at > NOW() - INTERVAL '24 hours'
-                GROUP BY plan_id
-            ) sub
-            WHERE p.id = sub.plan_id
-        $$)
-    """))
-
-    conn.execute(text("""
-        SELECT cron.unschedule('agent_template_update')
-        WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'agent_template_update')
-    """))
-    conn.execute(text("""
-        SELECT cron.schedule('agent_template_update', '0 */6 * * *', $$
-            UPDATE agent_template_v20 a
-            SET success_rate = sub.new_rate,
-                usage_count = a.usage_count + sub.cnt,
-                updated_at = NOW()
-            FROM (
-                SELECT task_type, agent_used,
-                       AVG(feedback_score) AS new_rate,
-                       COUNT(*) AS cnt
-                FROM plan_feedback_v20
-                WHERE created_at > NOW() - INTERVAL '7 days'
-                GROUP BY task_type, agent_used
-            ) sub
-            WHERE a.task_type = sub.task_type
-              AND a.agent_slug = sub.agent_used
-        $$)
-    """))
-
-    conn.execute(text("""
-        SELECT cron.unschedule('planmaintenance_archive')
-        WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'planmaintenance_archive')
-    """))
-    conn.execute(text("""
-        SELECT cron.schedule('planmaintenance_archive', '0 2 * * *', $$
-            WITH archived AS (
-                INSERT INTO plan_memory_archive_v20
-                    (id, tenant_id, embedding_enc, complexity,
-                     success_rate, feedback_count, created_at, updated_at)
-                SELECT id, tenant_id, embedding_enc, complexity,
-                       success_rate, feedback_count, created_at, updated_at
-                FROM plan_memory_v20
-                WHERE success_rate < 0.3
-                  AND updated_at < NOW() - INTERVAL '180 days'
-                RETURNING id
-            )
-            DELETE FROM plan_memory_v20 WHERE id IN (SELECT id FROM archived);
-
-            UPDATE unified_runtime_config SET version = version + 1
-            WHERE config_key = 'planmaintenance';
-        $$)
-    """))
-
-    conn.execute(text("""
-        SELECT cron.unschedule('relay_heartbeat')
-        WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'relay_heartbeat')
-    """))
-    conn.execute(text("""
-        SELECT cron.schedule('relay_heartbeat', '* * * * *', $$
-            SELECT pg_notify('relay_heartbeat', json_build_object(
-                'ts', extract(epoch from now()),
-                'pg_node', current_setting('server_name', true)
-            )::text);
-        $$)
-    """))
-
-
 def _insert_default_data(conn) -> None:
     conn.execute(text("""
         INSERT INTO unified_runtime_config (config_group, config_key, config_value, version) VALUES
@@ -444,13 +359,13 @@ def _insert_default_data(conn) -> None:
             ('collab', 'handoff_chain', '{"max_length": 5, "block_cycles": true}', 1),
             ('collab', 'conflict_policy', '{"deadlock_detection_rounds": 2, "auto_resolve_threshold": 0.8}', 1),
             ('scale', 'server_scale', '{"max_concurrent_tasks": 50, "max_checkpoint_nodes": 100}', 1),
-            ('scale', 'replication', '{"enabled": true, "slot_name": "agentplan_wal", "standby_count": 1}', 1),
+            ('scale', 'replication', '{"enabled": false, "slot_name": "agentplan_wal", "standby_count": 0}', 1),
             ('token', 'model_router', '{"L1": "mini", "L2": "small", "L3": "pro", "L4": "pro_reasoning"}', 1),
             ('token', 'cost_budget', '{"soft_limit_usd": 50, "hard_limit_usd": 100, "alert_threshold_pct": 80}', 1),
             ('token', 'model_retry', '{"deep_agent_max_retries": 3, "subagent_max_retries": 3}', 1),
-            ('planmemory', 'vector_search_config', '{"binary_quantization": true, "bq_rerank_top_n": 100, "hnsw_m": 16, "hnsw_ef_construction": 200}', 1),
+            ('planmemory', 'vector_search_config', '{"binary_quantization": false, "hnsw_m": 16, "hnsw_ef_construction": 200}', 1),
             ('planmemory', 'plan_decay', '{"half_life_hours": 720, "decay_function": "exp"}', 1),
-            ('planmemory', 'planmaintenance', '{"archive_after_days": 180, "min_feedback_for_archive": 0, "pg_cron_schedule": "0 2 * * *"}', 1),
+            ('planmemory', 'planmaintenance', '{"archive_after_days": 180, "min_feedback_for_archive": 0, "apscheduler_cron": "0 2 * * *"}', 1),
             ('timetravel', 'hitl_time_travel', '{"enabled": true, "auto_fork_on_failure": true}', 1),
             ('complexity', 'thresholds', '{"L1": {"max_iterations": 5, "model_tier": "mini"}, "L2": {"max_iterations": 7, "model_tier": "small"}, "L3": {"max_iterations": 9, "model_tier": "pro"}, "L4": {"max_iterations": 12, "model_tier": "pro_reasoning"}}', 1),
             ('hybrid_search', 'config', '{"rrf_k": 60, "dense_weight": 0.5, "sparse_weight": 0.5, "top_n": 10}', 1),

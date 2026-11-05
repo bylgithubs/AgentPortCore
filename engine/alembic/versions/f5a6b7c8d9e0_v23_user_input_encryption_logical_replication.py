@@ -1,15 +1,14 @@
-"""Phase 23: pgcrypto user_input 全量加密 + PG Logical Replication 只读副本.
+"""Phase 23: pgcrypto user_input 全量加密.
 
 Revision ID: f5a6b7c8d9e0
 Revises: e4f5a6b7c8d9
 Create Date: 2026-11-05 10:00:00.000000
 
-实施方案安全+规模完整落地:
+实施方案安全完整落地:
   - ALTER plan_memory_v20 ADD user_input_enc BYTEA (pgp_sym_encrypt 加密)
   - 回填现有明文 user_input → pgp_sym_encrypt
   - CREATE VIEW plan_memory_v20_decrypted 增加 user_input 解密列
-  - HNSW Binary Quantization index on View (保留)
-  - CREATE PUBLICATION agentplan_wal FOR TABLE langgraph_checkpoints, plan_memory_v20
+  - HNSW 标准向量索引 on base table
   - app.key setting fallback 机制 (agentportcore_default)
 
 注: 保持明文 user_input 列兼容，user_input_enc 为新增加密列。
@@ -113,11 +112,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
-
-    try:
-        conn.execute(text("SELECT pg_drop_replication_slot('agentplan_wal_slot')"))
-    except Exception:
-        pass
 
     conn.execute(text("DROP VIEW IF EXISTS plan_memory_v20_decrypted;"))
 

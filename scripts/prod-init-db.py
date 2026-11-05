@@ -16,7 +16,7 @@
     然后 subprocess 调 alembic CLI。
   - schema 自感知:
     PostgreSQL 默认 search_path = "$user", public → "$user" 展开为连接用户名。
-    init-postgres.sql 为 agentportcore 数据库创建 agentportcore schema,
+    _ensure_business_schema 在 _wipe_and_prepare 阶段创建 agentportcore schema,
     Alembic 自动把表建到该 schema 而非 public。_detect_target_schema 从
     search_path 动态解析第一个存在的业务 schema, 不硬编码 public。
 
@@ -81,7 +81,7 @@ def _resolve_dsn(args_dsn: str | None, args_dsn_env: str | None, args_dsn_file: 
 def _detect_target_schema(dsn: str) -> str:
     """从 PostgreSQL search_path 动态解析 Alembic 建表的目标 schema。
 
-    PostgreSQL 默认 search_path = "$user", public。init-postgres.sql
+    PostgreSQL 默认 search_path = "$user", public。_ensure_business_schema()
     为 agentportcore 数据库创建同名 schema → "$user" 展开后 schema 存在,
     Alembic 自动在该 schema 建表; 否则回退到 public。
     """
@@ -147,6 +147,26 @@ def _execute_wipe(dsn: str, tables: list[str], enums: list[str], schema: str) ->
         for e in enums:
             cur.execute(SQL("DROP TYPE IF EXISTS {}.{} CASCADE").format(Identifier(schema), Identifier(e)))
             print(f"  DROP TYPE   {schema}.{e}")
+
+
+def _ensure_business_schema(dsn: str, schema: str) -> None:
+    """确保业务 schema 存在（首次部署时 alembic 建表需要）。
+
+    替代已废弃的 init-postgres.sql 中的 CREATE SCHEMA 逻辑。
+    schema 已存在则无操作。
+    """
+    import psycopg
+    from psycopg.sql import SQL, Identifier
+
+    with psycopg.connect(dsn, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = %s)",
+            (schema,),
+        )
+        exists = cur.fetchone()[0]
+        if not exists:
+            cur.execute(SQL("CREATE SCHEMA {}").format(Identifier(schema)))
+            print(f"  CREATE SCHEMA {schema}")
 
 
 def _alembic_upgrade(target: str, dsn: str) -> None:
@@ -284,6 +304,7 @@ def main() -> None:
 
     _print_header("Executing wipe...")
     _execute_wipe(dsn, tables, enums, target_schema)
+    _ensure_business_schema(dsn, target_schema)
 
     _print_header(f"Running alembic upgrade → {args.target}")
     _alembic_upgrade(args.target, dsn)

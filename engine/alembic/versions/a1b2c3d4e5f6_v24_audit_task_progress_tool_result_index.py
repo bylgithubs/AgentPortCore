@@ -11,7 +11,6 @@ Create Date: 2026-11-06 09:00:00.000000
 
 配套:
   - 3张表 RLS 行级安全策略（对齐现有 app.tenant_id 模式）
-  - pg_cron 定时清理过期 tool_result_index
   - unified_runtime_config seed 数据（灾备/灰度/租户限流）
 """
 from __future__ import annotations
@@ -32,7 +31,6 @@ def upgrade() -> None:
     _create_task_progress(conn)
     _create_tool_result_index(conn)
     _create_rls_policies(conn)
-    _create_pg_cron_jobs(conn)
     _insert_seed_config(conn)
 
 
@@ -164,10 +162,6 @@ def _create_rls_policies(conn) -> None:
                 OR tenant_id = 'global'
             )
     """))
-
-
-def _create_pg_cron_jobs(conn) -> None:
-    pass
 
 
 def _insert_seed_config(conn) -> None:

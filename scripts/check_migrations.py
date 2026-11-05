@@ -162,7 +162,7 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
         admin.execute(f"CREATE DATABASE {db_name}")
         admin.close()
 
-        # Re-create agentportcore schema (init-postgres.sql only runs on docker-entrypoint-initdb.d first start)
+        # Re-create agentportcore schema (schema created by prod-init-db.py _ensure_business_schema)
         _init_conn = psycopg.connect(_psycopg_dsn)
         _init_conn.autocommit = True
         _init_cur = _init_conn.cursor()

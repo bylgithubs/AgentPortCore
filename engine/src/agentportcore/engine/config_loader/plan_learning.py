@@ -18,7 +18,7 @@ class PlanLearningMiddleware:
       - onComplete → _complete_feedback: 批量入队, run_flush_loop 每5s批量写PG
       - _on_error → 记录 error_type 到 feedback
 
-    PG侧由 pg_cron 定时任务聚合更新 plan_memory.success_rate.
+    PG侧由应用层 APScheduler 定时任务聚合更新 plan_memory.success_rate.
     """
 
     FLUSH_INTERVAL = 5.0
