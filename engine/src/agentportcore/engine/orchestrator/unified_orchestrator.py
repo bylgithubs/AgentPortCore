@@ -15,6 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from loguru import logger
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.orchestrator.clarify import QueryClarityDetector
 from agentportcore.engine.planning.llm_gateway import llm_gateway
 from agentportcore.engine.planning.models import TaskPlan
 from agentportcore.engine.planning.prompts import (
@@ -22,6 +23,7 @@ from agentportcore.engine.planning.prompts import (
     PLANNER_SYSTEM_PROMPT,
     REFLECTION_PROMPT,
 )
+from agentportcore.engine.planning.validator import PlanValidator
 
 try:
     from agentportcore.engine.infrastructure.cache.redis_cache import (
@@ -98,6 +100,15 @@ class OrchestratorState(TypedDict, total=False):
     evaluation_feedback: str
     final_answer: str
     nested_results: Annotated[list[dict[str, Any]], DeltaChannel(reducer=_list_extend, snapshot_frequency=2000)]
+    clarity_level: str
+    clarity_score: float
+    clarification_questions: list[str]
+    clarification_applied: bool
+    validation_passed: bool
+    validation_summary: str
+    plan_auto_fixed: bool
+    plan_hashes: list[str]
+    score_history: list[float]
 
 
 async def _get_agent_factory() -> Any:
@@ -215,6 +226,33 @@ async def complexity_eval_node(state: OrchestratorState, config: RunnableConfig 
         }
 
 
+async def clarify_node(state: OrchestratorState, config: RunnableConfig | None = None) -> dict[str, Any]:
+    with _tracer_span("clarify_node", query_preview=state.get("query", "")[:80]):
+        query = state.get("query", "")
+        detector = QueryClarityDetector()
+        assessment = await detector.detect_async(query)
+        logger.info(f"[clarify] clarity={assessment.level}, score={assessment.score:.2f}, query_len={len(query)}")
+
+        update: dict[str, Any] = {
+            "clarity_level": assessment.level,
+            "clarity_score": assessment.score,
+            "clarification_applied": False,
+        }
+
+        if assessment.level == "too_vague":
+            update["clarification_questions"] = assessment.suggested_questions or ["请详细描述你的需求"]
+            logger.warning(f"[clarify] TOO_VAGUE → blocking with {len(update['clarification_questions'])} questions")
+            update["final_answer"] = "⚠️ 需求描述不够清晰，建议补充以下信息后重试：\n" + "\n".join(
+                f"  {i+1}. {q}" for i, q in enumerate(update["clarification_questions"])
+            )
+        elif assessment.level == "ambiguous" and assessment.clarified_query and assessment.clarified_query != query:
+            update["query"] = assessment.clarified_query
+            update["clarification_applied"] = True
+            logger.info(f"[clarify] auto-applied clarified query: {assessment.clarified_query[:100]}")
+
+        return update
+
+
 async def _get_agent_factory() -> Any:
     from agentportcore.engine.config_loader import AgentFactory
     return AgentFactory()
@@ -312,6 +350,50 @@ async def planner_simple_node(state: OrchestratorState) -> dict[str, Any]:
         return {"plan": plan, "execution_mode": "L2_simple_plan"}
 
 
+async def plan_validator_node(state: OrchestratorState, config: RunnableConfig | None = None) -> dict[str, Any]:
+    with _tracer_span("plan_validator", plan_preview=str(state.get("plan", {}))[:100]):
+        plan_data = state.get("plan")
+        query = state.get("query", "")
+        validator = PlanValidator()
+
+        try:
+            result = await validator.validate(plan_data, query=query)
+        except Exception as exc:
+            logger.error(f"[plan_validator] unexpected error: {exc}, default to pass")
+            return {"validation_passed": True, "validation_summary": f"validator_error: {exc}"}
+
+        update: dict[str, Any] = {
+            "validation_passed": result.is_valid,
+            "validation_summary": result.summary if not result.is_valid else "",
+            "plan_auto_fixed": result.auto_fixed,
+        }
+
+        if result.auto_fixed and result.replacement_plan is not None:
+            update["plan"] = result.replacement_plan
+            logger.warning(f"[plan_validator] auto-fixed plan: {result.summary}")
+
+        if not result.is_valid:
+            logger.error(
+                f"[plan_validator] BLOCKED: reason={result.failure_reason}, "
+                f"agent_missing={result.agent_check.missing}, "
+                f"cycle={result.dep_conflict.cycle_detected}, "
+                f"coverage={result.coverage.coverage_score:.2f}"
+            )
+            update["final_answer"] = (
+                f"⚠️ 规划校验未通过，已自动阻断执行。\n"
+                f"原因: {result.failure_reason}\n"
+                f"详情: {result.summary}\n\n"
+                f"建议: 请尝试重新描述需求，或调整Agent配置后重试。"
+            )
+        else:
+            logger.info(
+                f"[plan_validator] PASSED: tasks={len(plan_data.get('tasks', []))}, "
+                f"auto_fixed={result.auto_fixed}"
+            )
+
+        return update
+
+
 async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
     with _tracer_span("_execute_single_task", task_id=state.get("task", {}).get("task_id"), agent=state.get("task", {}).get("agent_slug")):
         task = state["task"]
@@ -360,6 +442,31 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
 
 async def evaluate_node(state: OrchestratorState) -> dict[str, Any]:
     with _tracer_span("evaluate", iteration=state.get("iteration", 0)):
+        task_results = state.get("task_results", {})
+        if task_results:
+            total = len(task_results)
+            errors = sum(
+                1 for v in task_results.values()
+                if isinstance(v, str) and (v.startswith("[ERROR]") or v.startswith("[SKIPPED]"))
+            )
+            failure_rate = errors / total if total > 0 else 0.0
+            if failure_rate > 0.5:
+                logger.warning(
+                    f"[evaluate] HIGH_FAILURE_RATE: {errors}/{total} tasks failed "
+                    f"({failure_rate:.0%}), forcing replan"
+                )
+                return {
+                    "evaluation_score": 3.0,
+                    "evaluation_feedback": (
+                        f"{errors}/{total} 任务执行失败，需重新规划。失败详情:\n"
+                        + "\n".join(
+                            f"  - {k}: {v[:120]}" for k, v in task_results.items()
+                            if isinstance(v, str) and v.startswith("[ERROR]")
+                        )
+                    ),
+                    "needs_reflection": True,
+                }
+
         llm = llm_gateway.get_chat_model(temperature=0.0)
         plan_data = state.get("plan")
         if plan_data:
@@ -388,9 +495,26 @@ async def evaluate_node(state: OrchestratorState) -> dict[str, Any]:
         ])
 
         score = _parse_score(response.content)
+
+        score_history = list(state.get("score_history", []))
+        score_history.append(score)
+        score_history = score_history[-10:]
+
+        plan_hashes = list(state.get("plan_hashes", []))
+        plan_data = state.get("plan")
+        if plan_data:
+            import hashlib
+            plan_hash = hashlib.md5(
+                json.dumps(plan_data, sort_keys=True, default=str).encode()
+            ).hexdigest()[:12]
+            plan_hashes.append(plan_hash)
+            plan_hashes = plan_hashes[-10:]
+
         return {
             "evaluation_score": score,
             "evaluation_feedback": response.content,
+            "score_history": score_history,
+            "plan_hashes": plan_hashes,
         }
 
 
@@ -402,6 +526,44 @@ async def reflect_node(state: OrchestratorState) -> dict[str, Any]:
         iteration = state.get("iteration", 0)
         max_iter = state.get("max_iterations", 5)
         score = state.get("evaluation_score", 0.0)
+
+        score_history = state.get("score_history", [])
+        plan_hashes = state.get("plan_hashes", [])
+
+        if iteration >= 2 and score_history:
+            recent = score_history[-3:]
+            if len(recent) >= 2:
+                improvement = recent[-1] - recent[0]
+                if improvement < 1.0 and len(score_history) >= 3:
+                    logger.warning(
+                        f"[reflect] OSCILLATION_DETECTED: scores={score_history}, "
+                        f"improvement={improvement:.2f} < 1.0 → auto-abort"
+                    )
+                    final_answer = state.get("final_answer", "")
+                    if not final_answer:
+                        plan_data = state.get("plan")
+                        if plan_data:
+                            synth_id = plan_data.get("synthesis_task_id", "")
+                            final_answer = state.get("task_results", {}).get(synth_id, "")
+                    if final_answer:
+                        return {
+                            "final_answer": f"⚠️ 重规划震荡超限，已终止迭代。\n"
+                            f"最近分数: {score_history}，无实质改善。\n\n"
+                            f"以下是当前最佳结果：\n\n{final_answer}",
+                        }
+                    return {
+                        "final_answer": "⚠️ 重规划震荡超限，无法生成满意结果。请尝试简化需求或调整Agent配置后重试。",
+                    }
+
+        if iteration >= 3 and len(plan_hashes) >= 3:
+            recent_hashes = plan_hashes[-4:]
+            if len(recent_hashes) != len(set(recent_hashes)):
+                logger.warning(
+                    f"[reflect] REVERSE_OSCILLATION: plan returned to previous, hashes={plan_hashes[-4:]}"
+                )
+                return {
+                    "final_answer": "⚠️ 重规划出现循环（反复回到同一方案），已终止。请尝试重新描述需求后重试。",
+                }
 
         if iteration >= max_iter:
             logger.warning(f"[reflect] max iterations reached ({max_iter}), forcing END")
@@ -523,9 +685,11 @@ async def build_unified_orchestrator() -> Any:
     sg = StateGraph(OrchestratorState)
 
     sg.add_node("complexity_eval", complexity_eval_node)
+    sg.add_node("clarify", clarify_node)
     sg.add_node("direct_run", direct_run_node)
     sg.add_node("planner", planner_node)
     sg.add_node("planner_simple", planner_simple_node)
+    sg.add_node("plan_validator", plan_validator_node)
     sg.add_node("execute_waves", execute_waves_node)
     sg.add_node("_execute_single_task", _execute_single_task)
     sg.add_node("evaluate", evaluate_node)
@@ -533,8 +697,15 @@ async def build_unified_orchestrator() -> Any:
     sg.add_node("deep_dispatch", deep_dispatch_node)
 
     sg.add_edge(START, "complexity_eval")
+    sg.add_edge("complexity_eval", "clarify")
 
-    def _route_after_complexity(state: OrchestratorState) -> str:
+    def _route_after_clarify(state: OrchestratorState) -> str:
+        clarity = state.get("clarity_level", "clear")
+        if clarity == "too_vague":
+            return END
+        return _route_complexity(state)
+
+    def _route_complexity(state: OrchestratorState) -> str:
         level = state.get("complexity_level", "L2")
         needs_deep = state.get("needs_deep_search", False)
         if needs_deep:
@@ -545,12 +716,21 @@ async def build_unified_orchestrator() -> Any:
             return "planner_simple"
         return "planner"
 
-    sg.add_conditional_edges("complexity_eval", _route_after_complexity)
+    sg.add_conditional_edges("clarify", _route_after_clarify)
     sg.add_edge("deep_dispatch", END)
     sg.add_edge("direct_run", END)
 
-    sg.add_edge("planner_simple", "execute_waves")
-    sg.add_edge("planner", "execute_waves")
+    sg.add_edge("planner_simple", "plan_validator")
+    sg.add_edge("planner", "plan_validator")
+
+    def _route_after_validator(state: OrchestratorState) -> str:
+        passed = state.get("validation_passed", True)
+        if not passed:
+            return END
+        return "execute_waves"
+
+    sg.add_conditional_edges("plan_validator", _route_after_validator)
+
     sg.add_edge("_execute_single_task", "evaluate")
 
     def _route_after_evaluate(state: OrchestratorState) -> str:
@@ -571,7 +751,7 @@ async def build_unified_orchestrator() -> Any:
         return "reflect"
 
     sg.add_conditional_edges("evaluate", _route_after_evaluate)
-    sg.add_edge("reflect", "execute_waves")
+    sg.add_edge("reflect", "plan_validator")
 
     sg.add_edge("evaluate", END)
 
