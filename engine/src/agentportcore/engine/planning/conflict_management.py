@@ -44,6 +44,17 @@ class ConflictManager:
     def __init__(self, arbitration_priority: dict[str, int] | None = None) -> None:
         self._arbitration_priority = arbitration_priority or {}
 
+    @staticmethod
+    def _task_id(t: dict[str, Any]) -> str:
+        return str(t.get("task_id") or t.get("id") or "")
+
+    @staticmethod
+    def _task_deps(t: dict[str, Any]) -> list[str]:
+        deps = t.get("requires")
+        if deps is None:
+            deps = t.get("depends_on")
+        return [str(d) for d in (deps or [])]
+
     def detect_all(self, plan: dict[str, Any]) -> list[Conflict]:
         """检测所有4类冲突."""
         conflicts: list[Conflict] = []
@@ -74,8 +85,8 @@ class ConflictManager:
         for t in tasks:
             if not isinstance(t, dict):
                 continue
-            tid = t.get("id", "")
-            graph[tid] = t.get("depends_on", []) or []
+            tid = self._task_id(t)
+            graph[tid] = self._task_deps(t)
 
         cycles: list[list[str]] = []
         visited: set[str] = set()
@@ -128,6 +139,7 @@ class ConflictManager:
         for i, t1 in enumerate(tasks):
             if not isinstance(t1, dict):
                 continue
+            tid1 = self._task_id(t1)
             desc1 = str(t1.get("description", "")).lower()
             goals1 = {k for k in goal_keywords if k in desc1}
             if not goals1:
@@ -135,12 +147,13 @@ class ConflictManager:
             for j, t2 in enumerate(tasks):
                 if j <= i or not isinstance(t2, dict):
                     continue
+                tid2 = self._task_id(t2)
                 desc2 = str(t2.get("description", "")).lower()
-                if "delete" in goals1 and "create" in desc2 or "drop" in goals1 and "create" in desc2:
+                if ("delete" in goals1 and "create" in desc2) or ("drop" in goals1 and "create" in desc2):
                     conflicts.append(Conflict(
                         conflict_type="goal_conflict",
-                        description=f"task '{t1.get('id')}' and '{t2.get('id')}' have conflicting goals",
-                        involved_tasks=[t1.get("id", ""), t2.get("id", "")],
+                        description=f"task '{tid1}' and '{tid2}' have conflicting goals",
+                        involved_tasks=[tid1, tid2],
                         severity="high",
                     ))
         return conflicts
@@ -151,19 +164,22 @@ class ConflictManager:
         for i, t1 in enumerate(tasks):
             if not isinstance(t1, dict):
                 continue
+            tid1 = self._task_id(t1)
             outs1 = t1.get("outputs") or ([t1.get("output")] if t1.get("output") else [])
             if not outs1:
                 continue
             for j, t2 in enumerate(tasks):
                 if j <= i or not isinstance(t2, dict):
                     continue
+                tid2 = self._task_id(t2)
                 outs2 = t2.get("outputs") or ([t2.get("output")] if t2.get("output") else [])
                 common = set(map(str, outs1)) & set(map(str, outs2))
-                if common and t1.get("id") not in (t2.get("depends_on", []) or []):
+                deps2 = self._task_deps(t2)
+                if common and tid1 not in deps2:
                     conflicts.append(Conflict(
                         conflict_type="data_conflict",
-                        description=f"tasks '{t1.get('id')}' and '{t2.get('id')}' produce overlapping outputs without dependency: {common}",
-                        involved_tasks=[t1.get("id", ""), t2.get("id", "")],
+                        description=f"tasks '{tid1}' and '{tid2}' produce overlapping outputs without dependency: {common}",
+                        involved_tasks=[tid1, tid2],
                         severity="medium",
                     ))
         return conflicts

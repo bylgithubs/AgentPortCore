@@ -216,3 +216,151 @@ def fire_and_forget_alert(**kwargs) -> None:
             asyncio.run(send_alert(**kwargs))
     except RuntimeError:
         pass
+
+
+# ── 全链路根因辅助定位 (实施方案 monitoring.alerting.root_cause_assisted) ──
+
+_ERROR_CATEGORY_RECOMMENDATIONS: dict[ErrorCategory, str] = {
+    ErrorCategory.TOOL_FAILURE: (
+        "建议: 1) 检查工具注册与参数 schema 是否匹配; "
+        "2) 查看工具执行日志确认超时/异常; "
+        "3) 触发 failure_prediction.preemptive_action=pre_switch_alternate_tool."
+    ),
+    ErrorCategory.AGENT_EXCEPTION: (
+        "建议: 1) 检查 LLM 模型状态与 Token 预算; "
+        "2) 查看 LangGraph 节点报错与循环次数; "
+        "3) 确认 planner 输出格式是否通过 quality_gate."
+    ),
+    ErrorCategory.DATA_ERROR: (
+        "建议: 1) 校验上游数据完整性与 schema; "
+        "2) 检查 knowledge_chunks 索引是否有效; "
+        "3) 触发 pre_validate_upstream 预防性动作."
+    ),
+    ErrorCategory.EXTERNAL_DEPENDENCY: (
+        "建议: 1) 检查 PG/Redis/外部 API 连通性; "
+        "2) 查看 SplitBrainProtector 是否检测到脑裂; "
+        "3) 触发 pre_use_cached_or_degrade 降级."
+    ),
+}
+
+
+@dataclass
+class RootCauseResult:
+    """根因分析结果."""
+    category: ErrorCategory
+    confidence: float
+    root_cause: str
+    recommendation: str
+    related_checkpoints: list[str]
+    trace_id: str | None
+
+
+class RootCauseAnalyzer:
+    """全链路根因辅助定位 — 错误四分类 + checkpoint/Trace 关联 + 修复建议.
+
+    依据:
+      - error_categories: 工具/Agent/数据/外部依赖 四分类
+      - checkpoint_id / trace_id: 关联执行上下文
+      - 历史同类错误频次: 提升置信度
+    """
+
+    def __init__(self) -> None:
+        self._error_history: dict[str, list[float]] = {}
+        self._max_history = 100
+
+    def record_error(self, error_key: str) -> None:
+        """记录错误历史, 用于频次加权."""
+        now = time.time()
+        history = self._error_history.setdefault(error_key, [])
+        history.append(now)
+        if len(history) > self._max_history:
+            history.pop(0)
+
+    def analyze(
+        self,
+        *,
+        error_message: str,
+        error_type: str | None = None,
+        checkpoint_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> RootCauseResult:
+        """分析根因.
+
+        Args:
+            error_message: 错误消息
+            error_type: 异常类型名
+            checkpoint_id: 关联的 checkpoint ID
+            trace_id: 关联的 trace ID
+
+        Returns:
+            RootCauseResult
+        """
+        category = classify_error(error_message, error_type)
+        error_key = f"{category.value}:{error_type or 'unknown'}"
+        self.record_error(error_key)
+
+        recent = self._error_history.get(error_key, [])
+        recent_count = len([t for t in recent if time.time() - t < 300])
+        confidence = min(0.95, 0.6 + recent_count * 0.05)
+
+        recommendation = _ERROR_CATEGORY_RECOMMENDATIONS.get(category, "请检查系统日志与监控指标.")
+        root_cause = (
+            f"错误分类为 [{category.value}], "
+            f"近 5 分钟同类错误 {recent_count} 次. "
+            f"建议: {recommendation}"
+        )
+
+        related = [checkpoint_id] if checkpoint_id else []
+
+        return RootCauseResult(
+            category=category,
+            confidence=round(confidence, 2),
+            root_cause=root_cause,
+            recommendation=recommendation,
+            related_checkpoints=related,
+            trace_id=trace_id,
+        )
+
+    async def analyze_and_alert(
+        self,
+        *,
+        title: str,
+        error_message: str,
+        error_type: str | None = None,
+        checkpoint_id: str | None = None,
+        trace_id: str | None = None,
+        extra: dict | None = None,
+    ) -> bool:
+        """分析根因并发送告警 (含根因定位信息)."""
+        result = self.analyze(
+            error_message=error_message,
+            error_type=error_type,
+            checkpoint_id=checkpoint_id,
+            trace_id=trace_id,
+        )
+        alert_extra = dict(extra or {})
+        alert_extra["root_cause"] = result.root_cause
+        alert_extra["root_cause_confidence"] = result.confidence
+        alert_extra["error_category"] = result.category.value
+        if result.related_checkpoints:
+            alert_extra["related_checkpoints"] = result.related_checkpoints
+        if result.trace_id:
+            alert_extra["trace_id"] = result.trace_id
+
+        return await send_alert(
+            title=title,
+            message=error_message,
+            category=AlertCategory.WORKER_FAILURE,
+            severity=AlertSeverity.ERROR,
+            extra=alert_extra,
+        )
+
+
+_root_cause_analyzer: RootCauseAnalyzer | None = None
+
+
+def get_root_cause_analyzer() -> RootCauseAnalyzer:
+    global _root_cause_analyzer
+    if _root_cause_analyzer is None:
+        _root_cause_analyzer = RootCauseAnalyzer()
+    return _root_cause_analyzer

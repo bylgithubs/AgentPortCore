@@ -39,7 +39,10 @@ class FailurePredictor:
     }
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self._config = config or {}
+        merged = dict(self.DEFAULT_CONFIG)
+        if config:
+            merged.update(config)
+        self._config = merged
         self._tool_stats: dict[str, dict[str, Any]] = {}
         self._agent_stats: dict[str, dict[str, Any]] = {}
 
@@ -145,6 +148,113 @@ class FailurePredictor:
             "signals": {k: round(v, 4) for k, v in signals.items()},
             "preemptive_action": preemptive_action,
         }
+
+    async def execute_preemptive_action(
+        self,
+        action: str,
+        *,
+        tool_name: str | None = None,
+        agent_slug: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """执行预防性动作 — 主动异常预测闭环 (实施方案 failure_prediction.preemptive_actions).
+
+        动作映射:
+          - pre_switch_alternate_tool: 工具失败风险 → 切换到备用工具
+          - pre_reassign_to_least_loaded: Agent 过载 → 重新分配到负载最低的 Agent
+          - pre_validate_upstream: 数据质量风险 → 上游数据预校验
+          - pre_use_cached_or_degrade: 依赖降级 → 使用缓存或降级
+
+        Args:
+            action: 动作名称
+            tool_name: 相关工具名
+            agent_slug: 相关 Agent
+            context: 额外上下文 (alternate_tools, agent_loads, cached_result 等)
+
+        Returns:
+            {"executed": bool, "action": str, "detail": str, "fallback": Any}
+        """
+        context = context or {}
+
+        if action == "pre_switch_alternate_tool":
+            alternates = context.get("alternate_tools") or []
+            if alternates:
+                chosen = alternates[0]
+                logger.info(f"[failure_prediction] switch tool: {tool_name} -> {chosen}")
+                return {"executed": True, "action": action,
+                        "detail": f"switched to alternate tool: {chosen}",
+                        "fallback": chosen}
+            return {"executed": False, "action": action,
+                    "detail": "no alternate tool available", "fallback": None}
+
+        if action == "pre_reassign_to_least_loaded":
+            agent_loads = context.get("agent_loads") or {}
+            if agent_loads:
+                least_loaded = min(agent_loads, key=lambda a: agent_loads[a])
+                logger.info(f"[failure_prediction] reassign: {agent_slug} -> {least_loaded}")
+                return {"executed": True, "action": action,
+                        "detail": f"reassigned to least loaded agent: {least_loaded}",
+                        "fallback": least_loaded}
+            return {"executed": False, "action": action,
+                    "detail": "no agent load info", "fallback": None}
+
+        if action == "pre_validate_upstream":
+            upstream_data = context.get("upstream_data")
+            if upstream_data is not None:
+                valid = bool(upstream_data)
+                logger.info(f"[failure_prediction] upstream validate: valid={valid}")
+                return {"executed": True, "action": action,
+                        "detail": f"upstream data validation: {'passed' if valid else 'failed'}",
+                        "fallback": valid}
+            return {"executed": False, "action": action,
+                    "detail": "no upstream data to validate", "fallback": None}
+
+        if action == "pre_use_cached_or_degrade":
+            cached = context.get("cached_result")
+            if cached is not None:
+                logger.info(f"[failure_prediction] using cached result")
+                return {"executed": True, "action": action,
+                        "detail": "using cached result", "fallback": cached}
+            degrade_mode = context.get("degrade_mode", "basic")
+            logger.info(f"[failure_prediction] degrading to mode: {degrade_mode}")
+            return {"executed": True, "action": action,
+                    "detail": f"degraded to mode: {degrade_mode}", "fallback": degrade_mode}
+
+        return {"executed": False, "action": action,
+                "detail": f"unknown action: {action}", "fallback": None}
+
+    async def assess_and_preempt(
+        self,
+        *,
+        tool_name: str | None = None,
+        agent_slug: str | None = None,
+        data_quality_score: float = 1.0,
+        dependency_status: str = "healthy",
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """评估风险并在高风险时自动执行预防性动作 (闭环入口).
+
+        Returns:
+            {
+                "risk": {...},           # assess_risk 结果
+                "preemptive": {...},     # execute_preemptive_action 结果 (高风险时)
+            }
+        """
+        risk = self.assess_risk(
+            tool_name=tool_name,
+            agent_slug=agent_slug,
+            data_quality_score=data_quality_score,
+            dependency_status=dependency_status,
+        )
+        result: dict[str, Any] = {"risk": risk, "preemptive": None}
+        if risk["high_risk"] and risk["preemptive_action"]:
+            result["preemptive"] = await self.execute_preemptive_action(
+                risk["preemptive_action"],
+                tool_name=tool_name,
+                agent_slug=agent_slug,
+                context=context,
+            )
+        return result
 
 
 _failure_predictor: FailurePredictor | None = None

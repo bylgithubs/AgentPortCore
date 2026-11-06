@@ -551,6 +551,71 @@ async def plan_validator_node(state: OrchestratorState, config: RunnableConfig |
             )
 
         try:
+            from agentportcore.engine.planning.conflict_management import get_conflict_manager
+            cm = get_conflict_manager()
+            all_conflicts = cm.detect_all(plan_to_validate)
+            non_resource = [c for c in all_conflicts if c.conflict_type != "resource_contention"]
+            if non_resource:
+                resolution_details = []
+                for c in non_resource:
+                    res = cm.resolve(c)
+                    resolution_details.append(f"{c.conflict_type}:{res.strategy}")
+                    if res.strategy == "replan":
+                        update["validation_passed"] = False
+                        update["validation_summary"] = (
+                            f"conflict_requires_replan: {c.conflict_type} - {c.description}"
+                        )
+                        update["final_answer"] = (
+                            f"⚠️ 检测到需重规划的冲突: {c.description}\n"
+                            f"建议: 请重新描述需求以避免冲突后重试。"
+                        )
+                        return update
+                    if res.strategy == "serialize":
+                        _serialize_conflict_tasks(plan_to_validate, c)
+                update["conflict_details"] = resolution_details
+                logger.info(f"[plan_validator] conflict_manager: {len(non_resource)} conflicts resolved via {resolution_details}")
+        except Exception as _exc:
+            logger.debug(f"[plan_validator] conflict_manager skipped: {_exc}")
+
+        try:
+            from agentportcore.engine.planning.task_decomposition import (
+                TaskDecomposer,
+                DataFlowValidator,
+            )
+            decomposer = TaskDecomposer()
+            dec_result = decomposer.validate(plan_to_validate)
+            if not dec_result.valid:
+                update["validation_summary"] = f"decomposition_invalid: {'; '.join(dec_result.violations[:3])}"
+                logger.warning(f"[plan_validator] task decomposition issues: {dec_result.violations}")
+            if dec_result.implicit_dependencies:
+                for dep in dec_result.implicit_dependencies[:5]:
+                    _add_implicit_dependency(plan_to_validate, dep)
+                update["implicit_dependencies_added"] = len(dec_result.implicit_dependencies)
+                logger.info(f"[plan_validator] added {len(dec_result.implicit_dependencies)} implicit dependencies")
+            df_validator = DataFlowValidator()
+            df_ok, df_issues = df_validator.validate(plan_to_validate)
+            if not df_ok:
+                logger.debug(f"[plan_validator] data flow issues: {df_issues}")
+        except Exception as _exc:
+            logger.debug(f"[plan_validator] task_decomposition skipped: {_exc}")
+
+        try:
+            from agentportcore.engine.planning.business_rule_watcher import get_business_rule_watcher
+            watcher = get_business_rule_watcher()
+            run_id = state.get("run_id", "")
+            if run_id and watcher.is_run_affected(run_id):
+                logger.warning(f"[plan_validator] run={run_id} affected by business rule change, forcing replan")
+                update["validation_passed"] = False
+                update["validation_summary"] = "business_rule_changed"
+                update["final_answer"] = (
+                    "⚠️ 检测到业务规则已变更，需重新规划。\n建议: 请重新提交需求以基于最新规则规划。"
+                )
+                watcher.clear_run(run_id)
+                return update
+        except Exception as _exc:
+            logger.debug(f"[plan_validator] business_rule_watcher skipped: {_exc}")
+
+        try:
             from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
             cm = ConstraintModeler()
             constraint_context: dict[str, Any] = {
@@ -751,7 +816,13 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
         max_iterations=state.get("max_iterations", 5),
     )
 
-    llm = llm_gateway.get_chat_model(temperature=0.0)
+    from agentportcore.engine.planning.model_router import ModelRouter
+    router = ModelRouter()
+    route_cfg = await router.route(state.get("complexity_level", "L2"))
+    llm = llm_gateway.get_chat_model(
+        model=route_cfg.get("model"),
+        temperature=0.0,
+    )
     plan_data = state.get("plan")
     if plan_data:
         plan = TaskPlan(**plan_data)
@@ -781,6 +852,25 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
     if not qg_passed:
         penalty = min(2.0, len(qg_reasons) * 0.5)
         score = max(0.0, score - penalty)
+
+    try:
+        from agentportcore.engine.planning.confidence_gate import get_confidence_gate
+        cg = get_confidence_gate()
+        confidence_score, confidence_passed = cg.evaluate(
+            plan_data or {},
+            constraint_satisfaction_rate=1.0 if qg_passed else 0.5,
+            executability_score=min(1.0, score / 10.0),
+        )
+        update["confidence_score"] = confidence_score
+        if not confidence_passed:
+            need_replan, degrade = cg.should_replan(state.get("iteration", 0), confidence_passed)
+            if degrade:
+                logger.warning(f"[validate] confidence gate degraded to sequential: score={confidence_score:.2f}")
+            elif need_replan:
+                logger.warning(f"[validate] confidence gate not passed, will replan: score={confidence_score:.2f}")
+                score = min(score, 4.0)
+    except Exception as _exc:
+        logger.debug(f"[validate] confidence_gate skipped: {_exc}")
 
     score_history = list(state.get("score_history", []))
     score_history.append(score)
@@ -891,7 +981,10 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             update["final_answer"] = "⚠️ 重规划出现循环（反复回到同一方案），已终止。请尝试重新描述需求后重试。"
             return Command(goto=END, update=update)
 
-    reflect_llm = llm_gateway.get_chat_model(temperature=0.3)
+    reflect_llm = llm_gateway.get_chat_model(
+        model=route_cfg.get("model"),
+        temperature=0.3,
+    )
     if score >= 5.0:
         reflection_prompt = REFLECTION_PROMPT.format(
             plan_json=TaskPlan(**plan_data).model_dump_json(indent=2) if plan_data else "{}",
@@ -984,6 +1077,35 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
         logger.warning(f"[execute_waves] {len(conflicts)} resource conflicts, serializing: {conflict_warnings}")
         _serialize_conflicting_tasks(plan_dict, conflicts)
 
+    try:
+        from agentportcore.engine.planning.tool_health import get_tool_health_checker, get_schema_watcher
+        health_checker = get_tool_health_checker()
+        schema_watcher = get_schema_watcher()
+        healthy_tools: set[str] = set()
+        for task in plan_dict.get("tasks", []):
+            if not isinstance(task, dict):
+                continue
+            tool = task.get("tool") or task.get("agent_slug") or task.get("agent") or ""
+            if tool:
+                if not health_checker.get_health_status(tool):
+                    logger.warning(f"[execute_waves] tool={tool} unhealthy, marking task for skip")
+                    task["skip_reason"] = "tool_unhealthy"
+                else:
+                    healthy_tools.add(tool)
+        if healthy_tools:
+            for task in plan_dict.get("tasks", []):
+                if not isinstance(task, dict):
+                    continue
+                tid = task.get("task_id", "")
+                tool = task.get("tool") or task.get("agent_slug") or task.get("agent") or ""
+                if tool and tid:
+                    changed = await schema_watcher.refresh_if_mismatch(tid, [tool])
+                    if changed:
+                        logger.warning(f"[execute_waves] schema changed for task={tid}, triggering replan")
+                        return Command(goto="plan", update={"needs_replan": True, "replan_reason": "tool_schema_changed"})
+    except Exception as _exc:
+        logger.debug(f"[execute_waves] tool_health/schema check skipped: {_exc}")
+
     thread_id = ""
     if config and config.get("configurable", {}).get("thread_id"):
         thread_id = config["configurable"]["thread_id"]
@@ -1016,6 +1138,12 @@ def _serialize_conflicting_tasks(plan: dict[str, Any], conflicts: list[dict[str,
     """
     task_map = {t["task_id"]: t for t in plan.get("tasks", [])}
 
+    def _deps(t: dict[str, Any]) -> list[str]:
+        d = t.get("requires")
+        if d is None:
+            d = t.get("depends_on")
+        return list(d or [])
+
     def has_path(src: str, dst: str, visited: set[str] | None = None) -> bool:
         if visited is None:
             visited = set()
@@ -1027,7 +1155,7 @@ def _serialize_conflicting_tasks(plan: dict[str, Any], conflicts: list[dict[str,
         task = task_map.get(src)
         if not task:
             return False
-        return any(has_path(dep, dst, visited) for dep in task.get("depends_on", []) or [])
+        return any(has_path(dep, dst, visited) for dep in _deps(task))
 
     for c in conflicts:
         task_a = task_map.get(c["task_a"])
@@ -1036,10 +1164,59 @@ def _serialize_conflicting_tasks(plan: dict[str, Any], conflicts: list[dict[str,
             continue
         if has_path(c["task_b"], c["task_a"]):
             continue
-        deps_b = task_b.get("depends_on", []) or []
+        deps_b = _deps(task_b)
         if c["task_a"] not in deps_b:
             deps_b.append(c["task_a"])
-            task_b["depends_on"] = deps_b
+            if "requires" in task_b:
+                task_b["requires"] = deps_b
+            else:
+                task_b["depends_on"] = deps_b
+
+
+def _serialize_conflict_tasks(plan: dict[str, Any], conflict: Any) -> None:
+    """ConflictManager 序列化 — 将冲突涉及任务串行化."""
+    involved = getattr(conflict, "involved_tasks", [])
+    if len(involved) < 2:
+        return
+    task_map = {t["task_id"]: t for t in plan.get("tasks", [])}
+    for i in range(len(involved) - 1):
+        src, dst = involved[i], involved[i + 1]
+        t_src = task_map.get(src)
+        t_dst = task_map.get(dst)
+        if not t_src or not t_dst:
+            continue
+        deps = t_dst.get("requires")
+        if deps is None:
+            deps = t_dst.get("depends_on")
+        deps = list(deps or [])
+        if src not in deps:
+            deps.append(src)
+            if "requires" in t_dst:
+                t_dst["requires"] = deps
+            else:
+                t_dst["depends_on"] = deps
+
+
+def _add_implicit_dependency(plan: dict[str, Any], dep: dict[str, Any]) -> None:
+    """补全隐式依赖 — 将 from 任务加入 to 任务的依赖列表."""
+    task_map = {t["task_id"]: t for t in plan.get("tasks", [])}
+    from_id = dep.get("from")
+    to_id = dep.get("to")
+    if not from_id or not to_id:
+        return
+    t_to = task_map.get(to_id)
+    if not t_to:
+        return
+    deps = t_to.get("requires")
+    if deps is None:
+        deps = t_to.get("depends_on")
+    deps = list(deps or [])
+    if from_id not in deps:
+        deps.append(from_id)
+        if "requires" in t_to:
+            t_to["requires"] = deps
+        else:
+            t_to["depends_on"] = deps
 
 
 def build_plan_and_execute_graph() -> Any:

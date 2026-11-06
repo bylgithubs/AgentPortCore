@@ -5,7 +5,7 @@ Revises: v21_multiagent_runtime_defaults
 Create Date: 2026-11-06 21:00:00.000000
 
 为 preflight / tool_health / checkpoint_retention / data_retention /
-config_canary 配置组初始化默认 JSONB 值.
+config_canary / resilience 配置组初始化默认 JSONB 值.
 所有配置通过 ON CONFLICT DO NOTHING 幂等写入, 不覆盖已有值.
 """
 from __future__ import annotations
@@ -56,7 +56,9 @@ def upgrade() -> None:
             ('config_canary', 'error_rate_threshold', '0.1', 1),
             ('config_canary', 'min_samples', '10', 1),
             ('config_canary', 'rollback_cooldown_seconds', '60', 1),
-            ('config_canary', 'window_seconds', '300', 1)
+            ('config_canary', 'window_seconds', '300', 1),
+            ('resilience', 'failure_prediction',
+             '{"enabled": true, "signal_sources": ["tool_health_history", "agent_latency_trend", "data_quality_score", "dependency_status"], "prediction_window_seconds": 30, "high_risk_threshold": 0.7, "prediction_accuracy_min": 0.85}', 1)
         ON CONFLICT (config_group, config_key) DO NOTHING
     """))
 
@@ -67,6 +69,6 @@ def downgrade() -> None:
         DELETE FROM unified_runtime_config
         WHERE config_group IN (
             'preflight', 'tool_health', 'checkpoint_retention',
-            'data_retention', 'config_canary'
+            'data_retention', 'config_canary', 'resilience'
         )
     """))

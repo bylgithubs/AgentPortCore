@@ -37,6 +37,17 @@ class TaskDecomposer:
             self._config.get("hierarchical_convergence", {}).get("max_expansion_per_level", 4)
         )
 
+    @staticmethod
+    def _task_id(t: dict[str, Any]) -> str:
+        return str(t.get("task_id") or t.get("id") or "")
+
+    @staticmethod
+    def _task_deps(t: dict[str, Any]) -> list[str]:
+        deps = t.get("requires")
+        if deps is None:
+            deps = t.get("depends_on")
+        return [str(d) for d in (deps or [])]
+
     def validate(self, plan: dict[str, Any]) -> DecompositionValidationResult:
         tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
         violations: list[str] = []
@@ -44,17 +55,18 @@ class TaskDecomposer:
         for task in tasks:
             if not isinstance(task, dict):
                 continue
+            tid = self._task_id(task)
             actions = task.get("atomic_actions") or task.get("sub_actions") or []
             if len(actions) > self._max_atomic:
                 violations.append(
-                    f"task '{task.get('id', 'unknown')}' has {len(actions)} atomic actions > max {self._max_atomic}"
+                    f"task '{tid}' has {len(actions)} atomic actions > max {self._max_atomic}"
                 )
 
             if self._boundary_check:
                 desc = str(task.get("description", ""))
                 if not desc or len(desc.strip()) < 3:
                     violations.append(
-                        f"task '{task.get('id', 'unknown')}' boundary unclear: empty description"
+                        f"task '{tid}' boundary unclear: empty description"
                     )
 
         implicit_deps: list[dict[str, Any]] = []
@@ -79,16 +91,16 @@ class TaskDecomposer:
         for t in tasks:
             if not isinstance(t, dict):
                 continue
-            tid = t.get("id", "")
+            tid = self._task_id(t)
             outputs = t.get("outputs") or [t.get("output")] if t.get("outputs") or t.get("output") else []
             task_outputs[tid] = [str(o) for o in outputs if o]
 
         for t in tasks:
             if not isinstance(t, dict):
                 continue
-            tid = t.get("id", "")
+            tid = self._task_id(t)
             inputs = t.get("inputs") or [t.get("input")] if t.get("inputs") or t.get("input") else []
-            explicit_deps = set(t.get("depends_on", []) or [])
+            explicit_deps = set(self._task_deps(t))
             for inp in inputs:
                 inp_str = str(inp)
                 for other_tid, outputs in task_outputs.items():
@@ -105,19 +117,21 @@ class TaskDecomposer:
         for i, t1 in enumerate(tasks):
             if not isinstance(t1, dict):
                 continue
+            tid1 = self._task_id(t1)
             resources1 = set(t1.get("resources", []) or [])
             for j, t2 in enumerate(tasks):
                 if j <= i or not isinstance(t2, dict):
                     continue
+                tid2 = self._task_id(t2)
                 resources2 = set(t2.get("resources", []) or [])
                 common = resources1 & resources2
                 if common:
-                    t1_deps = set(t1.get("depends_on", []) or [])
-                    t2_deps = set(t2.get("depends_on", []) or [])
-                    if t1.get("id") not in t2_deps and t2.get("id") not in t1_deps:
+                    t1_deps = set(self._task_deps(t1))
+                    t2_deps = set(self._task_deps(t2))
+                    if tid1 not in t2_deps and tid2 not in t1_deps:
                         overlaps.append({
-                            "task_a": t1.get("id"),
-                            "task_b": t2.get("id"),
+                            "task_a": tid1,
+                            "task_b": tid2,
                             "shared_resources": list(common),
                         })
         return overlaps
@@ -148,19 +162,32 @@ class LongChainSegmenter:
         if not tasks:
             return []
 
-        task_map: dict[str, dict[str, Any]] = {
-            t.get("id"): t for t in tasks if isinstance(t, dict) and t.get("id")
-        }
+        task_map: dict[str, dict[str, Any]] = {}
         in_degree: dict[str, int] = {}
-        for tid, t in task_map.items():
-            in_degree[tid] = len(t.get("depends_on", []) or [])
+        for t in tasks:
+            if not isinstance(t, dict):
+                continue
+            tid = t.get("task_id") or t.get("id")
+            if not tid:
+                continue
+            task_map[str(tid)] = t
+            deps = t.get("requires")
+            if deps is None:
+                deps = t.get("depends_on")
+            in_degree[str(tid)] = len(deps or [])
 
         segments: list[ChainSegment] = []
         current: list[str] = []
         visited: set[str] = set()
 
         def _all_deps_done(tid: str) -> bool:
-            return all(dep in visited for dep in task_map[tid].get("depends_on", []) or [])
+            t = task_map.get(tid)
+            if not t:
+                return True
+            deps = t.get("requires")
+            if deps is None:
+                deps = t.get("depends_on")
+            return all(str(dep) in visited for dep in (deps or []))
 
         remaining = set(task_map.keys())
         while remaining:
@@ -196,21 +223,28 @@ class DataFlowValidator:
 
     def validate(self, plan: dict[str, Any]) -> tuple[bool, list[str]]:
         tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
-        task_map: dict[str, dict[str, Any]] = {
-            t.get("id"): t for t in tasks if isinstance(t, dict) and t.get("id")
-        }
+        task_map: dict[str, dict[str, Any]] = {}
+        for t in tasks:
+            if not isinstance(t, dict):
+                continue
+            tid = t.get("task_id") or t.get("id")
+            if tid:
+                task_map[str(tid)] = t
         issues: list[str] = []
 
         for t in tasks:
             if not isinstance(t, dict):
                 continue
-            tid = t.get("id", "")
+            tid = str(t.get("task_id") or t.get("id") or "")
             inputs = t.get("inputs") or ([t.get("input")] if t.get("input") else [])
             if not inputs:
                 continue
             upstream_outputs: set[str] = set()
-            for dep_id in t.get("depends_on", []) or []:
-                dep = task_map.get(dep_id)
+            deps = t.get("requires")
+            if deps is None:
+                deps = t.get("depends_on")
+            for dep_id in (deps or []):
+                dep = task_map.get(str(dep_id))
                 if dep:
                     outs = dep.get("outputs") or ([dep.get("output")] if dep.get("output") else [])
                     upstream_outputs.update(str(o) for o in outs if o)

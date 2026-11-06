@@ -195,6 +195,57 @@ async def set_rls_user(uid: str) -> None:
         await db.execute(text("SELECT set_config('app.current_user', :uid, true)"), {"uid": uid})
 
 
+TENANT_SCHEMA_PREFIX = "tenant_"
+
+
+async def ensure_tenant_schema(tenant_id: str) -> str:
+    """为租户创建独立 schema (实施方案 multi_tenant_isolation.schema_rls).
+
+    每个租户拥有独立 schema (tenant_schema_prefix + tenant_id), 实现数据物理隔离.
+    返回 schema 名称.
+    """
+    schema_name = f"{TENANT_SCHEMA_PREFIX}{tenant_id}"
+    async with db_manager.session() as db:
+        try:
+            await db.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
+            await db.commit()
+            logger.info(f"[tenant_schema] ensured schema={schema_name}")
+        except Exception as exc:
+            logger.debug(f"[tenant_schema] create schema skipped: {exc}")
+    return schema_name
+
+
+async def set_tenant_context(tenant_id: str, uid: str | None = None) -> None:
+    """设置租户上下文 — schema + RLS 用户 (实施方案 multi_tenant_isolation).
+
+    - schema: 设置 search_path 到租户独立 schema (物理隔离)
+    - RLS: 设置 app.current_user (逻辑隔离)
+    """
+    schema_name = f"{TENANT_SCHEMA_PREFIX}{tenant_id}"
+    async with db_manager.session() as db:
+        try:
+            await db.execute(
+                text("SELECT set_config('app.current_tenant', :tenant, true)"),
+                {"tenant": tenant_id},
+            )
+            await db.execute(
+                text(f'SET search_path TO "{schema_name}", public'),
+            )
+            if uid:
+                await db.execute(
+                    text("SELECT set_config('app.current_user', :uid, true)"),
+                    {"uid": uid},
+                )
+            await db.commit()
+        except Exception as exc:
+            logger.debug(f"[tenant_context] set context skipped: {exc}")
+
+
+def get_tenant_schema(tenant_id: str) -> str:
+    """获取租户 schema 名称."""
+    return f"{TENANT_SCHEMA_PREFIX}{tenant_id}"
+
+
 class PostgresSecurityGateway(SecurityGatewayPort):
     async def verify_project_access(self, uid: str, project_id: int | None) -> SecurityResult:
         return await verify_project_access(uid, project_id)

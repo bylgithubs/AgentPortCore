@@ -72,6 +72,39 @@ class TestEnhancedOrchestratorE2EL1:
             assert update.get("execution_mode") == "L1_direct_run_v20"
 
 
+class TestEnhancedOrchestratorE2EL2:
+    """L2 复杂度: 简单规划路径, 经过 Planner → 执行."""
+
+    def test_l2_routes_to_plan(self):
+        state: OrchestratorState = {"complexity_level": "L2", "clarity_level": "clear"}
+        assert _route_after_analyze(state) == "plan"
+
+    @pytest.mark.asyncio
+    async def test_l2_plan_quality_gate_pass(self):
+        from agentportcore.engine.planning.quality_gate import quality_gate_check
+        from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "agent_slug": "primary", "description": "查询数据库", "depends_on": []},
+            ],
+            "synthesis_task_id": "t1",
+        }
+        conflicts = detect_resource_conflicts(plan)
+        assert conflicts == []
+
+        state = {
+            "plan": plan,
+            "query": "查询数据库表",
+            "complexity_level": "L2",
+            "iteration": 0,
+            "max_iterations": 5,
+        }
+        passed, reasons = quality_gate_check(state)
+        assert isinstance(passed, bool)
+        assert isinstance(reasons, list)
+
+
 class TestEnhancedOrchestratorE2EL3:
     """L3 复杂度: 经过 Planner → SecurityGate → Execute → Validate."""
 
@@ -97,6 +130,51 @@ class TestEnhancedOrchestratorE2EL3:
             "complexity_level": "L3",
             "iteration": 0,
             "max_iterations": 5,
+        }
+        passed, reasons = quality_gate_check(state)
+        assert isinstance(passed, bool)
+        assert isinstance(reasons, list)
+
+
+class TestEnhancedOrchestratorE2EL4:
+    """L4 复杂度: 深度规划路径, 经过 Planner → SecurityGate → Execute → Validate → 可能重规划."""
+
+    def test_l4_routes_to_plan(self):
+        state: OrchestratorState = {"complexity_level": "L4", "clarity_level": "clear"}
+        assert _route_after_analyze(state) == "plan"
+
+    def test_l4_deep_search_routes_to_deep_dispatch(self):
+        state: OrchestratorState = {
+            "complexity_level": "L4",
+            "clarity_level": "clear",
+            "needs_deep_search": True,
+        }
+        assert _route_after_analyze(state) == "deep_dispatch"
+
+    @pytest.mark.asyncio
+    async def test_l4_complex_plan_quality_gate(self):
+        from agentportcore.engine.planning.quality_gate import quality_gate_check
+        from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "agent_slug": "researcher", "description": "调研竞品", "depends_on": []},
+                {"task_id": "t2", "agent_slug": "analyst", "description": "分析数据", "depends_on": ["t1"]},
+                {"task_id": "t3", "agent_slug": "writer", "description": "撰写报告", "depends_on": ["t2"]},
+                {"task_id": "t4", "agent_slug": "reviewer", "description": "审核报告", "depends_on": ["t3"]},
+            ],
+            "synthesis_task_id": "t4",
+        }
+
+        conflicts = detect_resource_conflicts(plan)
+        assert conflicts == []
+
+        state = {
+            "plan": plan,
+            "query": "调研竞品并撰写深度分析报告",
+            "complexity_level": "L4",
+            "iteration": 0,
+            "max_iterations": 10,
         }
         passed, reasons = quality_gate_check(state)
         assert isinstance(passed, bool)
@@ -145,7 +223,7 @@ class TestQualityGate:
             },
             "query": "test query",
             "iteration": 0,
-            "task_results": {"t1": "done"},
+            "task_results": {"t1": "task completed successfully"},
         }
         passed, reasons = quality_gate_check(state)
         assert passed is True

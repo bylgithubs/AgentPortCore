@@ -64,6 +64,114 @@ class ConstraintModeler:
         self._degrade_order = self._config.get("degrade_order", self.DEFAULT_DEGRADE_ORDER)
         self._conflict_strategy = self._config.get("constraint_conflict_strategy", "degrade")
         self._satisfaction_target = float(self._config.get("constraint_satisfaction_rate_target", 0.95))
+        self._branch_merge_strategy = self._config.get("branch_merge_strategy", "all_required")
+
+    MERGE_STRATEGIES = {"all_required", "majority", "first_success", "priority"}
+
+    def merge_branch_results(
+        self,
+        branch_results: dict[str, dict[str, Any]],
+        *,
+        strategy: str | None = None,
+        priority_order: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """多分支结果合并 (实施方案 constraint_modeling.branch_merge_strategy).
+
+        合并策略:
+          - all_required: 所有分支必须成功, 任一失败则整体失败
+          - majority: 多数分支成功即可, 合并成功分支结果
+          - first_success: 取第一个成功的分支结果
+          - priority: 按 priority_order 优先级取第一个成功的分支
+
+        Args:
+            branch_results: {branch_id: {"success": bool, "result": Any, "error": str}}
+            strategy: 合并策略, None 则使用配置中的 branch_merge_strategy
+            priority_order: priority 策略下的分支优先级 (从高到低)
+
+        Returns:
+            {
+                "merged": bool,           # 是否合并成功
+                "strategy": str,          # 使用的策略
+                "result": Any,            # 合并后的结果
+                "failed_branches": list,  # 失败的分支列表
+                "message": str,
+            }
+        """
+        strategy = strategy or self._branch_merge_strategy
+        if strategy not in self.MERGE_STRATEGIES:
+            strategy = "all_required"
+
+        if not branch_results:
+            return {"merged": False, "strategy": strategy, "result": None,
+                    "failed_branches": [], "message": "no branch results"}
+
+        success_branches = [bid for bid, r in branch_results.items() if r.get("success")]
+        failed_branches = [bid for bid, r in branch_results.items() if not r.get("success")]
+        total = len(branch_results)
+
+        if strategy == "all_required":
+            if failed_branches:
+                return {"merged": False, "strategy": strategy, "result": None,
+                        "failed_branches": failed_branches,
+                        "message": f"all_required: {len(failed_branches)}/{total} branches failed"}
+            merged = self._concat_results([branch_results[bid].get("result") for bid in branch_results])
+            return {"merged": True, "strategy": strategy, "result": merged,
+                    "failed_branches": [], "message": "all branches succeeded"}
+
+        if strategy == "majority":
+            if len(success_branches) * 2 <= total:
+                return {"merged": False, "strategy": strategy, "result": None,
+                        "failed_branches": failed_branches,
+                        "message": f"majority: only {len(success_branches)}/{total} succeeded"}
+            merged = self._concat_results([branch_results[bid].get("result") for bid in success_branches])
+            return {"merged": True, "strategy": strategy, "result": merged,
+                    "failed_branches": failed_branches,
+                    "message": f"majority: {len(success_branches)}/{total} succeeded"}
+
+        if strategy == "first_success":
+            for bid, r in branch_results.items():
+                if r.get("success"):
+                    return {"merged": True, "strategy": strategy, "result": r.get("result"),
+                            "failed_branches": failed_branches,
+                            "message": f"first_success: branch={bid}"}
+            return {"merged": False, "strategy": strategy, "result": None,
+                    "failed_branches": failed_branches, "message": "first_success: no successful branch"}
+
+        if strategy == "priority":
+            order = priority_order or list(branch_results.keys())
+            for bid in order:
+                r = branch_results.get(bid)
+                if r and r.get("success"):
+                    return {"merged": True, "strategy": strategy, "result": r.get("result"),
+                            "failed_branches": failed_branches,
+                            "message": f"priority: branch={bid}"}
+            return {"merged": False, "strategy": strategy, "result": None,
+                    "failed_branches": failed_branches, "message": "priority: no successful branch"}
+
+        return {"merged": False, "strategy": strategy, "result": None,
+                "failed_branches": failed_branches, "message": f"unknown strategy: {strategy}"}
+
+    @staticmethod
+    def _concat_results(results: list[Any]) -> Any:
+        """合并多个分支结果 — 字符串拼接 / dict 合并 / list 扩展."""
+        if not results:
+            return None
+        non_none = [r for r in results if r is not None]
+        if not non_none:
+            return None
+        if all(isinstance(r, str) for r in non_none):
+            return "\n\n---\n\n".join(non_none)
+        if all(isinstance(r, dict) for r in non_none):
+            merged: dict[str, Any] = {}
+            for r in non_none:
+                merged.update(r)
+            return merged
+        if all(isinstance(r, list) for r in non_none):
+            merged_list: list[Any] = []
+            for r in non_none:
+                merged_list.extend(r)
+            return merged_list
+        return non_none
 
     async def validate(self, plan: dict[str, Any], context: dict[str, Any] | None = None) -> ConstraintValidationResult:
         """对 plan 进行5类约束检查.

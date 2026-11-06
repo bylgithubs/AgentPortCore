@@ -72,6 +72,54 @@ class TestSecurityGate:
         assert "13800138000" not in tasks[0]["description"]
         assert "test@example.com" not in tasks[1]["description"]
 
+    @pytest.mark.asyncio
+    async def test_human_review_skips_when_no_high_risk(self):
+        from agentportcore.engine.orchestrator.security_gate import human_review_node
+        state: SecurityGateState = {"high_risk_tasks": []}
+        result = await human_review_node(state)
+        assert result["needs_human_review"] is False
+        assert result["human_approved"] is True
+
+    @pytest.mark.asyncio
+    async def test_human_review_approved(self):
+        from agentportcore.engine.orchestrator.security_gate import human_review_node
+        state: SecurityGateState = {
+            "high_risk_tasks": ["t1"],
+            "plan": {"tasks": [{"task_id": "t1"}], "synthesis_task_id": "t1"},
+        }
+        with patch("agentportcore.engine.orchestrator.security_gate.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {"approved": True}
+            result = await human_review_node(state)
+        assert result["needs_human_review"] is True
+        assert result["human_approved"] is True
+        assert result["blocked"] is False
+
+    @pytest.mark.asyncio
+    async def test_human_review_rejected(self):
+        from agentportcore.engine.orchestrator.security_gate import human_review_node
+        state: SecurityGateState = {
+            "high_risk_tasks": ["t1"],
+            "plan": {"tasks": [{"task_id": "t1"}], "synthesis_task_id": "t1"},
+        }
+        with patch("agentportcore.engine.orchestrator.security_gate.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {"approved": False}
+            result = await human_review_node(state)
+        assert result["human_approved"] is False
+        assert result["blocked"] is True
+        assert result["block_reason"] == "human_rejected"
+
+    @pytest.mark.asyncio
+    async def test_human_review_string_response(self):
+        from agentportcore.engine.orchestrator.security_gate import human_review_node
+        state: SecurityGateState = {
+            "high_risk_tasks": ["t1"],
+            "plan": {"tasks": [{"task_id": "t1"}], "synthesis_task_id": "t1"},
+        }
+        with patch("agentportcore.engine.orchestrator.security_gate.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = "yes"
+            result = await human_review_node(state)
+        assert result["human_approved"] is True
+
 
 class TestExecutionService:
     def test_sanitize_pii_phone(self):
@@ -906,3 +954,271 @@ class TestTaskDecomposition:
         result = td.validate(plan)
         assert result.valid is False
         assert any("boundary" in v for v in result.violations)
+
+
+class TestConfidenceGate:
+    def test_evaluate_passes_high_confidence(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate(min_confidence=0.85)
+        plan = {"tasks": [{"task_id": "t1"}, {"task_id": "t2"}]}
+        score, passed = gate.evaluate(
+            plan,
+            constraint_satisfaction_rate=1.0,
+            executability_score=1.0,
+        )
+        assert passed is True
+        assert score >= 0.85
+
+    def test_evaluate_fails_low_confidence(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate(min_confidence=0.85)
+        plan = {"tasks": [{"task_id": "t1"}]}
+        score, passed = gate.evaluate(
+            plan,
+            constraint_satisfaction_rate=0.3,
+            executability_score=0.3,
+        )
+        assert passed is False
+
+    def test_should_replan_within_max_rounds(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate(max_replan_rounds=2)
+        need_replan, degrade = gate.should_replan(replan_rounds=0, passed=False)
+        assert need_replan is True
+        assert degrade is False
+
+    def test_should_degrade_after_max_rounds(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate(max_replan_rounds=2)
+        need_replan, degrade = gate.should_replan(replan_rounds=2, passed=False)
+        assert need_replan is False
+        assert degrade is True
+
+    def test_no_replan_when_passed(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate()
+        need_replan, degrade = gate.should_replan(replan_rounds=0, passed=True)
+        assert need_replan is False
+        assert degrade is False
+
+    def test_empty_plan_zero_coverage(self):
+        from agentportcore.engine.planning.confidence_gate import ConfidenceGate
+        gate = ConfidenceGate()
+        score, passed = gate.evaluate({})
+        assert score < 1.0
+
+
+class TestConflictManager:
+    def test_detect_circular_dependency(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager
+        cm = ConflictManager()
+        plan = {"tasks": [
+            {"task_id": "t1", "requires": ["t2"]},
+            {"task_id": "t2", "requires": ["t1"]},
+        ]}
+        conflicts = cm.detect_all(plan)
+        circular = [c for c in conflicts if c.conflict_type == "circular_dependency"]
+        assert len(circular) > 0
+
+    def test_detect_goal_conflict(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager
+        cm = ConflictManager()
+        plan = {"tasks": [
+            {"task_id": "t1", "description": "delete the user table"},
+            {"task_id": "t2", "description": "create new records in user table"},
+        ]}
+        conflicts = cm.detect_all(plan)
+        goals = [c for c in conflicts if c.conflict_type == "goal_conflict"]
+        assert len(goals) > 0
+
+    def test_detect_data_conflict(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager
+        cm = ConflictManager()
+        plan = {"tasks": [
+            {"task_id": "t1", "outputs": ["result.csv"]},
+            {"task_id": "t2", "outputs": ["result.csv"]},
+        ]}
+        conflicts = cm.detect_all(plan)
+        data = [c for c in conflicts if c.conflict_type == "data_conflict"]
+        assert len(data) > 0
+
+    def test_resolve_circular_returns_replan(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager, Conflict
+        cm = ConflictManager()
+        conflict = Conflict(
+            conflict_type="circular_dependency",
+            description="cycle",
+            involved_tasks=["t1", "t2"],
+        )
+        res = cm.resolve(conflict)
+        assert res.strategy == "replan"
+        assert res.resolved is True
+
+    def test_resolve_resource_contention_returns_serialize(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager, Conflict
+        cm = ConflictManager()
+        conflict = Conflict(
+            conflict_type="resource_contention",
+            description="write-write",
+            involved_tasks=["t1", "t2"],
+        )
+        res = cm.resolve(conflict)
+        assert res.strategy == "serialize"
+
+    def test_no_conflict_clean_plan(self):
+        from agentportcore.engine.planning.conflict_management import ConflictManager
+        cm = ConflictManager()
+        plan = {"tasks": [
+            {"task_id": "t1", "requires": [], "description": "read data"},
+            {"task_id": "t2", "requires": ["t1"], "description": "process data"},
+        ]}
+        conflicts = cm.detect_all(plan)
+        assert len(conflicts) == 0
+
+
+class TestBusinessRuleWatcher:
+    def test_register_and_check_no_change(self):
+        from agentportcore.engine.planning.business_rule_watcher import BusinessRuleWatcher
+        w = BusinessRuleWatcher()
+        w.register_rule("rule_a", 1)
+        changed, msg = w.check_and_notify("rule_a", 1)
+        assert changed is False
+
+    def test_check_version_change(self):
+        from agentportcore.engine.planning.business_rule_watcher import BusinessRuleWatcher
+        w = BusinessRuleWatcher()
+        w.register_rule("rule_a", 1)
+        changed, msg = w.check_and_notify("rule_a", 2)
+        assert changed is True
+        assert "1" in msg and "2" in msg
+
+    def test_mark_and_check_run_affected(self):
+        from agentportcore.engine.planning.business_rule_watcher import BusinessRuleWatcher
+        w = BusinessRuleWatcher()
+        w.mark_run_affected("run_123")
+        assert w.is_run_affected("run_123") is True
+        w.clear_run("run_123")
+        assert w.is_run_affected("run_123") is False
+
+    def test_get_stale_rules(self):
+        from agentportcore.engine.planning.business_rule_watcher import BusinessRuleWatcher
+        w = BusinessRuleWatcher()
+        w.VERSION_CHECK_INTERVAL = 0
+        w.register_rule("rule_a", 1)
+        import time
+        time.sleep(0.01)
+        stale = w.get_stale_rules()
+        assert "rule_a" in stale
+
+
+class TestToolHealthChecker:
+    def test_health_status_default_healthy(self):
+        from agentportcore.engine.planning.tool_health import ToolHealthChecker
+        checker = ToolHealthChecker(config={"enabled": True})
+        assert checker.get_health_status("unknown_tool") is True
+
+    def test_record_failure_marks_unhealthy(self):
+        from agentportcore.engine.planning.tool_health import ToolHealthChecker
+        checker = ToolHealthChecker(config={
+            "enabled": True,
+            "unhealthy_threshold_failures": 2,
+        })
+        checker._record_failure("tool_a")
+        checker._record_failure("tool_a")
+        assert checker.get_health_status("tool_a") is False
+
+    def test_record_success_restores_health(self):
+        from agentportcore.engine.planning.tool_health import ToolHealthChecker
+        checker = ToolHealthChecker(config={
+            "enabled": True,
+            "unhealthy_threshold_failures": 1,
+            "healthy_threshold_successes": 1,
+        })
+        checker._record_failure("tool_a")
+        assert checker.get_health_status("tool_a") is False
+        checker._record_success("tool_a")
+        assert checker.get_health_status("tool_a") is True
+
+    def test_get_stats(self):
+        from agentportcore.engine.planning.tool_health import ToolHealthChecker
+        checker = ToolHealthChecker(config={"enabled": True})
+        stats = checker.get_stats()
+        assert "total_tools" in stats
+        assert "unhealthy_count" in stats
+
+
+class TestToolSchemaWatcher:
+    def test_refresh_no_change_first_time(self):
+        from agentportcore.engine.planning.tool_health import ToolSchemaWatcher
+        watcher = ToolSchemaWatcher()
+        tool = MagicMock()
+        tool.args_schema = {"type": "object"}
+        with patch("agentportcore.engine.interfaces.tool_registry.tool_registry") as mock_reg:
+            mock_reg.get.return_value = tool
+            result = asyncio.run(watcher.refresh_if_mismatch("task_1", ["tool_a"]))
+        assert result is False
+
+    def test_refresh_detects_change(self):
+        from agentportcore.engine.planning.tool_health import ToolSchemaWatcher
+        watcher = ToolSchemaWatcher()
+        tool_v1 = MagicMock()
+        tool_v1.args_schema = {"type": "object", "v": 1}
+        tool_v2 = MagicMock()
+        tool_v2.args_schema = {"type": "object", "v": 2}
+        with patch("agentportcore.engine.interfaces.tool_registry.tool_registry") as mock_reg:
+            mock_reg.get.return_value = tool_v1
+            asyncio.run(watcher.refresh_if_mismatch("task_1", ["tool_a"]))
+            mock_reg.get.return_value = tool_v2
+            result = asyncio.run(watcher.refresh_if_mismatch("task_1", ["tool_a"]))
+        assert result is True
+        assert watcher.is_affected("task_1") is True
+
+    def test_clear_affected(self):
+        from agentportcore.engine.planning.tool_health import ToolSchemaWatcher
+        watcher = ToolSchemaWatcher()
+        watcher._affected_tasks.add("task_1")
+        watcher.clear_affected("task_1")
+        assert watcher.is_affected("task_1") is False
+
+
+class TestSharedCheckpointer:
+    @pytest.mark.asyncio
+    async def test_singleton_returns_same_instance(self):
+        import agentportcore.engine.infrastructure.checkpoint.shared_checkpointer as sc
+        sc._shared_saver = None
+        sc._shared_pool = None
+        with patch("agentportcore.engine.config.settings.get_settings") as mock_get:
+            mock_settings = MagicMock()
+            mock_settings.database_url = None
+            mock_get.return_value = mock_settings
+            first = await sc.get_shared_checkpointer()
+            second = await sc.get_shared_checkpointer()
+        assert first is second
+        info = sc.get_checkpointer_info()
+        assert "Saver" in info["type"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_initialization_once(self):
+        import agentportcore.engine.infrastructure.checkpoint.shared_checkpointer as sc
+        sc._shared_saver = None
+        sc._shared_pool = None
+        with patch("agentportcore.engine.config.settings.get_settings") as mock_get:
+            mock_settings = MagicMock()
+            mock_settings.database_url = None
+            mock_get.return_value = mock_settings
+            results = await asyncio.gather(*[sc.get_shared_checkpointer() for _ in range(5)])
+        assert all(r is results[0] for r in results)
+
+    @pytest.mark.asyncio
+    async def test_fallback_memory_when_no_db(self):
+        import agentportcore.engine.infrastructure.checkpoint.shared_checkpointer as sc
+        sc._shared_saver = None
+        sc._shared_pool = None
+        with patch("agentportcore.engine.config.settings.get_settings") as mock_get:
+            mock_settings = MagicMock()
+            mock_settings.database_url = None
+            mock_get.return_value = mock_settings
+            saver = await sc.get_shared_checkpointer()
+        assert saver is not None
+        from langgraph.checkpoint.memory import MemorySaver
+        assert isinstance(saver, MemorySaver)

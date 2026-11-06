@@ -141,3 +141,161 @@ def get_split_brain_protector() -> SplitBrainProtector:
     if _protector_instance is None:
         _protector_instance = SplitBrainProtector()
     return _protector_instance
+
+
+class TaskClaimManager:
+    """分布式任务认领 — Worker 通过 pg_advisory_lock 认领任务 (实施方案 distributed).
+
+    机制:
+      - task_claim_ttl_seconds: 任务认领 TTL, 超时后其他 Worker 可接管
+      - claim_task: 尝试认领任务, 返回 (claimed, fencing_token)
+      - renew_claim: 续约任务认领 (长任务心跳)
+      - release_claim: 释放任务认领
+      - reclaim_expired: 回收超时任务供其他 Worker 认领
+    """
+
+    def __init__(self, claim_ttl_seconds: int = 300) -> None:
+        self._claim_ttl = claim_ttl_seconds
+        self._claims: dict[str, dict[str, Any]] = {}
+
+    async def claim_task(self, task_id: str, worker_id: str) -> tuple[bool, str]:
+        """认领任务. 返回 (claimed, fencing_token)."""
+        lock_key = f"task_claim:{task_id}"
+        async with pg_advisory_lock(lock_key, timeout_seconds=1.0) as acquired:
+            if not acquired:
+                return False, ""
+            now = time.time()
+            existing = self._claims.get(task_id)
+            if existing:
+                age = now - float(existing["claimed_at"])
+                if age < self._claim_ttl and existing["worker_id"] != worker_id:
+                    return False, ""
+            token = uuid.uuid4().hex
+            self._claims[task_id] = {
+                "worker_id": worker_id,
+                "token": token,
+                "claimed_at": now,
+                "last_renew": now,
+            }
+            logger.info(f"[TaskClaim] task={task_id} claimed by worker={worker_id}")
+            return True, token
+
+    def renew_claim(self, task_id: str, token: str) -> bool:
+        """续约任务认领 (心跳)."""
+        claim = self._claims.get(task_id)
+        if not claim or claim["token"] != token:
+            return False
+        claim["last_renew"] = time.time()
+        return True
+
+    def release_claim(self, task_id: str, token: str) -> bool:
+        """释放任务认领."""
+        claim = self._claims.get(task_id)
+        if not claim or claim["token"] != token:
+            return False
+        del self._claims[task_id]
+        return True
+
+    def reclaim_expired(self) -> list[str]:
+        """回收超时任务, 返回可重新认领的 task_id 列表."""
+        now = time.time()
+        expired = [
+            tid for tid, c in self._claims.items()
+            if now - float(c["last_renew"]) >= self._claim_ttl
+        ]
+        for tid in expired:
+            del self._claims[tid]
+        if expired:
+            logger.info(f"[TaskClaim] reclaimed {len(expired)} expired tasks: {expired}")
+        return expired
+
+
+class DeadlockDetector:
+    """死锁检测 — 锁等待超时检测 + 自动回退到串行执行 (实施方案 deadlock_detection).
+
+    机制:
+      - lock_timeout_seconds: 单锁获取超时阈值
+      - max_retry_attempts: 最大重试次数
+      - fallback_to_serial: 死锁时回退到串行执行
+    """
+
+    def __init__(
+        self,
+        lock_timeout_seconds: float = 10.0,
+        max_retry_attempts: int = 3,
+        fallback_to_serial: bool = True,
+    ) -> None:
+        self._lock_timeout = lock_timeout_seconds
+        self._max_retry = max_retry_attempts
+        self._fallback_serial = fallback_to_serial
+        self._lock_wait_start: dict[str, float] = {}
+        self._retry_counts: dict[str, int] = {}
+
+    def on_lock_acquire_start(self, lock_key: str) -> None:
+        """记录锁获取开始时间."""
+        self._lock_wait_start[lock_key] = time.time()
+
+    def on_lock_acquire_end(self, lock_key: str, acquired: bool) -> dict[str, Any]:
+        """锁获取结束, 检测是否超时/死锁.
+
+        Returns:
+            {"deadlock": bool, "fallback_serial": bool, "retry": bool, "attempt": int}
+        """
+        start = self._lock_wait_start.pop(lock_key, None)
+        if start is None:
+            return {"deadlock": False, "fallback_serial": False, "retry": False, "attempt": 0}
+
+        elapsed = time.time() - start
+        attempts = self._retry_counts.get(lock_key, 0)
+
+        if acquired:
+            self._retry_counts[lock_key] = 0
+            return {"deadlock": False, "fallback_serial": False, "retry": False, "attempt": attempts}
+
+        if elapsed >= self._lock_timeout:
+            attempts += 1
+            self._retry_counts[lock_key] = attempts
+            if attempts >= self._max_retry:
+                logger.warning(f"[DeadlockDetector] deadlock detected for {lock_key}, "
+                               f"attempts={attempts}, fallback_serial={self._fallback_serial}")
+                self._retry_counts[lock_key] = 0
+                return {"deadlock": True, "fallback_serial": self._fallback_serial,
+                        "retry": False, "attempt": attempts}
+            logger.debug(f"[DeadlockDetector] lock timeout for {lock_key}, "
+                         f"retry {attempts}/{self._max_retry}")
+            return {"deadlock": False, "fallback_serial": False, "retry": True, "attempt": attempts}
+
+        return {"deadlock": False, "fallback_serial": False, "retry": False, "attempt": attempts}
+
+
+_claim_manager: TaskClaimManager | None = None
+_deadlock_detector: DeadlockDetector | None = None
+
+
+def get_task_claim_manager(claim_ttl_seconds: int = 300) -> TaskClaimManager:
+    global _claim_manager
+    if _claim_manager is None:
+        _claim_manager = TaskClaimManager(claim_ttl_seconds)
+    return _claim_manager
+
+
+def get_deadlock_detector(
+    lock_timeout_seconds: float = 10.0,
+    max_retry_attempts: int = 3,
+    fallback_to_serial: bool = True,
+) -> DeadlockDetector:
+    global _deadlock_detector
+    if _deadlock_detector is None:
+        _deadlock_detector = DeadlockDetector(lock_timeout_seconds, max_retry_attempts, fallback_to_serial)
+    return _deadlock_detector
+
+
+__all__ = [
+    "pg_advisory_lock",
+    "SplitBrainProtector",
+    "get_split_brain_protector",
+    "TaskClaimManager",
+    "DeadlockDetector",
+    "get_task_claim_manager",
+    "get_deadlock_detector",
+]
