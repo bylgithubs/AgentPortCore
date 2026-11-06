@@ -10,6 +10,53 @@ from loguru import logger
 logger = logging.getLogger(__name__)
 
 
+def _load_plan_memory_config() -> dict[str, Any]:
+    """从 PG unified_runtime_config.plan_memory 加载配置, 失败回退默认值."""
+    cfg: dict[str, Any] = {
+        "enabled": True,
+        "reuse_threshold": 0.85,
+        "candidate_limit": 50,
+        "min_similarity": 0.55,
+        "top_k": 5,
+        "embedding_cache": {"enabled": True, "ttl_seconds": 3600.0},
+    }
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'plan_memory'"
+                )
+                for row in cur.fetchall():
+                    key, value = row[0], row[1]
+                    if key == "reuse_threshold" and isinstance(value, (int, float)):
+                        cfg["min_similarity"] = float(value)
+                    elif key == "candidate_limit" and isinstance(value, int):
+                        cfg["top_k"] = value
+                    elif isinstance(value, dict):
+                        cfg[key] = value
+                    else:
+                        cfg[key] = value
+                emb_cache = cfg.get("embedding_cache", {})
+                if isinstance(emb_cache, dict):
+                    ttl = emb_cache.get("ttl_seconds")
+                    if isinstance(ttl, (int, float)):
+                        cfg["embedding_cache_ttl"] = float(ttl)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return cfg
+
+
 class PlanMemoryService:
     """PlanMemoryService — 检索器薄封装 (实施方案5.2/5.4).
 
@@ -44,6 +91,28 @@ class PlanMemoryService:
         self.top_k = top_k
         self._embed_cache: dict[str, tuple[Any, float]] = {}
         self._redis = redis_client
+
+    @classmethod
+    def from_config(
+        cls,
+        retriever: Any,
+        plan_learning: Any | None = None,
+        embedder: Callable[[str], Any] | None = None,
+        redis_client: Any | None = None,
+    ) -> "PlanMemoryService":
+        """从 PG unified_runtime_config.plan_memory 加载配置创建实例.
+
+        配置加载失败时回退到默认值 (min_similarity=0.55, top_k=5).
+        """
+        cfg = _load_plan_memory_config()
+        return cls(
+            retriever=retriever,
+            plan_learning=plan_learning,
+            embedder=embedder,
+            min_similarity=cfg.get("min_similarity", 0.55),
+            top_k=cfg.get("top_k", 5),
+            redis_client=redis_client,
+        )
 
     async def search(
         self,

@@ -14,13 +14,65 @@ from agentportcore.engine.planning.execution_service import ExecutionService
 logger = logging.getLogger(__name__)
 
 
-_DANGEROUS_TASK_PATTERNS: list[re.Pattern] = [
+_DEFAULT_DANGEROUS_TASK_PATTERNS: list[re.Pattern] = [
     re.compile(r"\b(delete|drop|remove|truncate)\b.*(database|table|collection|schema)", re.IGNORECASE),
     re.compile(r"\b(grant|revoke)\b.*(privilege|permission|role)", re.IGNORECASE),
     re.compile(r"\b(modify|alter|change)\b.*(production|prod|live)\b", re.IGNORECASE),
     re.compile(r"\b(copy|exfiltrate|dump)\b.*(user|customer|credit|ssn|passport)", re.IGNORECASE),
     re.compile(r"\b(shutdown|reboot|restart)\b.*(service|server|cluster|system)", re.IGNORECASE),
 ]
+
+_DEFAULT_HIGH_RISK_ACTIONS: list[str] = [
+    "delete", "drop", "remove", "truncate",
+    "grant", "revoke",
+    "modify", "alter", "change",
+    "copy", "exfiltrate", "dump",
+    "shutdown", "reboot", "restart",
+]
+
+
+def _load_security_config() -> dict[str, Any]:
+    """从 PG unified_runtime_config.security 加载安全配置, 失败回退默认值."""
+    cfg: dict[str, Any] = {"high_risk_actions": list(_DEFAULT_HIGH_RISK_ACTIONS)}
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'security'"
+                )
+                for row in cur.fetchall():
+                    key, value = row[0], row[1]
+                    if key == "high_risk_actions" and isinstance(value, list):
+                        cfg["high_risk_actions"] = value
+                    elif isinstance(value, dict):
+                        cfg[key] = value
+                    else:
+                        cfg[key] = value
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return cfg
+
+
+def _build_dangerous_patterns(high_risk_actions: list[str]) -> list[re.Pattern]:
+    """将高危动作关键词列表编译为正则模式."""
+    if not high_risk_actions:
+        return list(_DEFAULT_DANGEROUS_TASK_PATTERNS)
+    patterns: list[re.Pattern] = []
+    for action in high_risk_actions:
+        if isinstance(action, str) and action.strip():
+            patterns.append(re.compile(rf"\b{re.escape(action.strip())}\b", re.IGNORECASE))
+    return patterns if patterns else list(_DEFAULT_DANGEROUS_TASK_PATTERNS)
 
 
 class SecurityGateState(TypedDict, total=False):
@@ -39,8 +91,19 @@ class SecurityGateState(TypedDict, total=False):
     security_log: list[dict[str, Any]]
 
 
-def _detect_high_risk_tasks(plan: dict[str, Any]) -> list[str]:
-    """检测高危任务 — 返回匹配危险模式的 task_id 列表."""
+def _detect_high_risk_tasks(
+    plan: dict[str, Any],
+    patterns: list[re.Pattern] | None = None,
+) -> list[str]:
+    """检测高危任务 — 返回匹配危险模式的 task_id 列表.
+
+    Args:
+        plan: 任务计划
+        patterns: 可选, 高危模式列表 (None 则从 PG 加载)
+    """
+    if patterns is None:
+        sec_cfg = _load_security_config()
+        patterns = _build_dangerous_patterns(sec_cfg.get("high_risk_actions", []))
     tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     high_risk: list[str] = []
     for task in tasks:
@@ -48,7 +111,7 @@ def _detect_high_risk_tasks(plan: dict[str, Any]) -> list[str]:
             continue
         task_id = task.get("task_id", "")
         description = task.get("description", "")
-        for pattern in _DANGEROUS_TASK_PATTERNS:
+        for pattern in patterns:
             if pattern.search(description):
                 high_risk.append(task_id)
                 break

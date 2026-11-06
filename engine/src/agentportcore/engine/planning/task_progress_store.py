@@ -33,13 +33,15 @@ class TaskProgressStore:
         if self._store is not None:
             return self._store
         try:
-            from langgraph.store.memory import InMemoryStore
-            return InMemoryStore()
+            from agentportcore.engine.planning.store_factory import create_store
+
+            self._store = create_store()
+            return self._store
         except Exception:
             return None
 
     def _namespace(self, thread_id: str) -> tuple[str, ...]:
-        return self.NAMESPACE_PREFIX + (thread_id,)
+        return (*self.NAMESPACE_PREFIX, thread_id)
 
     async def save_task_progress(
         self,
@@ -86,17 +88,26 @@ class TaskProgressStore:
             logger.warning(f"[TaskProgressStore] get failed: {exc}")
             return None
 
+    async def _list_items(self, store: Any, namespace: tuple[str, ...]) -> list[Any]:
+        """列举 namespace 下所有 item — 兼容 InMemoryStore(alist) 和 PostgresStore(asearch)."""
+        if hasattr(store, "alist"):
+            items = []
+            async for item in store.alist(namespace=namespace):
+                items.append(item)
+            return items
+        if hasattr(store, "asearch"):
+            return await store.asearch(namespace, limit=1000)
+        return []
+
     async def get_completed_tasks(self, thread_id: str) -> list[str]:
         """获取已完成任务 ID 列表 (断点续跑时跳过)."""
         store = self.store
         if store is None:
             return []
         try:
-            items = await store.alist(
-                namespace=self._namespace(thread_id),
-            )
+            items = await self._list_items(store, self._namespace(thread_id))
             completed = []
-            async for item in items:
+            for item in items:
                 val = item.value
                 if isinstance(val, dict) and val.get("status") == "completed":
                     completed.append(val.get("task_id", ""))
@@ -112,10 +123,8 @@ class TaskProgressStore:
             return {}
         results: dict[str, Any] = {}
         try:
-            items = await store.alist(
-                namespace=self._namespace(thread_id),
-            )
-            async for item in items:
+            items = await self._list_items(store, self._namespace(thread_id))
+            for item in items:
                 val = item.value
                 if isinstance(val, dict):
                     tid = val.get("task_id")
@@ -131,8 +140,8 @@ class TaskProgressStore:
         if store is None:
             return
         try:
-            items = await store.alist(namespace=self._namespace(thread_id))
-            async for item in items:
+            items = await self._list_items(store, self._namespace(thread_id))
+            for item in items:
                 await store.adelete(namespace=self._namespace(thread_id), key=item.key)
         except Exception as exc:
             logger.warning(f"[TaskProgressStore] clear failed: {exc}")

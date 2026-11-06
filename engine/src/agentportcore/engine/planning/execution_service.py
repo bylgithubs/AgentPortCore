@@ -14,7 +14,7 @@ from loguru import logger
 logger = logging.getLogger(__name__)
 
 
-_PII_PATTERNS: list[tuple[re.Pattern, str]] = [
+_DEFAULT_PII_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\b1[3-9]\d{9}\b"), "[PHONE]"),
     (re.compile(r"\b\d{17}[\dXx]\b"), "[ID_CARD]"),
     (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
@@ -22,6 +22,98 @@ _PII_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(?i)sk-[A-Za-z0-9]{16,}"), "[API_KEY]"),
     (re.compile(r"(?i)(password|passwd|pwd|secret|token)['\"\\s:=]+['\"][^'\"]{3,}['\"]"), "\\1[REDACTED]"),
 ]
+
+_DEFAULT_PII_REPLACEMENTS: dict[str, str] = {
+    "phone": "[PHONE]",
+    "id_card": "[ID_CARD]",
+    "email": "[EMAIL]",
+    "ip": "[IP]",
+    "api_key": "[API_KEY]",
+    "bank_card": "[BANK_CARD]",
+    "password": "[REDACTED]",
+}
+
+
+def _load_pii_patterns() -> list[tuple[re.Pattern, str]]:
+    """从 PG unified_runtime_config.security.pii_patterns 加载 PII 模式, 失败回退默认值."""
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT config_value FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'security' AND config_key = 'pii_patterns'"
+                )
+                row = cur.fetchone()
+                if row and isinstance(row[0], dict) and row[0]:
+                    patterns: list[tuple[re.Pattern, str]] = []
+                    for name, regex in row[0].items():
+                        if not isinstance(regex, str) or not regex:
+                            continue
+                        replacement = _DEFAULT_PII_REPLACEMENTS.get(name, f"[{name.upper()}]")
+                        try:
+                            patterns.append((re.compile(regex, re.IGNORECASE), replacement))
+                        except re.error:
+                            continue
+                    if patterns:
+                        return patterns
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return list(_DEFAULT_PII_PATTERNS)
+
+
+def _load_tool_execution_config() -> dict[str, Any]:
+    """从 PG unified_runtime_config.tool_execution 加载配置, 失败回退默认值."""
+    cfg: dict[str, Any] = {
+        "max_concurrent": 10,
+        "result_cache_enabled": True,
+        "result_max_chars": 8000,
+        "large_result_threshold_bytes": 1048576,
+        "rate_limit": {"enabled": True, "default_qps": 10},
+        "circuit_breaker": {"failure_threshold": 5, "cool_down_seconds": 60},
+        "retry": {
+            "max_attempts": 3,
+            "base_delay_seconds": 1,
+            "max_delay_seconds": 30,
+            "jitter": True,
+        },
+        "pii_sanitization": True,
+    }
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'tool_execution'"
+                )
+                for row in cur.fetchall():
+                    key, value = row[0], row[1]
+                    if isinstance(value, dict):
+                        cfg[key] = value
+                    else:
+                        cfg[key] = value
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return cfg
 
 
 class ExecutionService:
@@ -44,8 +136,33 @@ class ExecutionService:
     HEARTBEAT_TTL = 60
     MAX_STEPS_PER_SEGMENT = 8
 
-    def __init__(self, agent_factory: Any | None = None) -> None:
+    def __init__(
+        self,
+        agent_factory: Any | None = None,
+        result_max_chars: int | None = None,
+        retry_config: dict[str, Any] | None = None,
+    ) -> None:
         self._agent_factory = agent_factory
+        self._result_max_chars = result_max_chars if result_max_chars is not None else self.RESULT_MAX_CHARS
+        self._retry_config = retry_config or {
+            "max_attempts": 3,
+            "base_delay_seconds": 1,
+            "max_delay_seconds": 30,
+            "jitter": True,
+        }
+
+    @classmethod
+    def from_config(cls, agent_factory: Any | None = None) -> "ExecutionService":
+        """从 PG unified_runtime_config.tool_execution 加载配置创建实例.
+
+        配置加载失败时回退到默认值.
+        """
+        cfg = _load_tool_execution_config()
+        return cls(
+            agent_factory=agent_factory,
+            result_max_chars=cfg.get("result_max_chars", cls.RESULT_MAX_CHARS),
+            retry_config=cfg.get("retry"),
+        )
 
     async def _get_agent_factory(self) -> Any:
         if self._agent_factory is not None:
@@ -259,7 +376,7 @@ class ExecutionService:
 
         final_text = self._extract_text(result)
         final_text = self.sanitize_pii(final_text)
-        final_text = self.summarize_large_result(final_text, max_chars=self.RESULT_MAX_CHARS)
+        final_text = self.summarize_large_result(final_text, max_chars=self._result_max_chars)
 
         result_dict = {task_id: final_text}
         if has_redis:
@@ -272,11 +389,16 @@ class ExecutionService:
 
     @staticmethod
     def sanitize_pii(text: str) -> str:
-        """PII 脱敏 — 手机号/身份证/邮箱/IP/密钥/密码."""
+        """PII 脱敏 — 手机号/身份证/邮箱/IP/密钥/密码.
+
+        模式从 PG unified_runtime_config.security.pii_patterns 加载,
+        加载失败回退硬编码默认值.
+        """
         if not isinstance(text, str) or not text:
             return text
+        patterns = _load_pii_patterns()
         result = text
-        for pattern, replacement in _PII_PATTERNS:
+        for pattern, replacement in patterns:
             result = pattern.sub(replacement, result)
         return result
 

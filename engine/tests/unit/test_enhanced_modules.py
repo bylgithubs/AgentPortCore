@@ -138,19 +138,24 @@ class TestExecutionService:
 
 
 class TestTaskProgressStore:
+    @staticmethod
+    def _make_store() -> TaskProgressStore:
+        from langgraph.store.memory import InMemoryStore
+        return TaskProgressStore(store=InMemoryStore())
+
     @pytest.mark.asyncio
     async def test_get_completed_tasks_empty(self):
-        store = TaskProgressStore()
+        store = self._make_store()
         assert await store.get_completed_tasks("thread_1") == []
 
     @pytest.mark.asyncio
     async def test_get_task_progress_not_found(self):
-        store = TaskProgressStore()
+        store = self._make_store()
         assert await store.get_task_progress("thread_1", "t1") is None
 
     @pytest.mark.asyncio
     async def test_list_task_results_empty(self):
-        store = TaskProgressStore()
+        store = self._make_store()
         assert await store.list_task_results("thread_1") == {}
 
 
@@ -268,3 +273,285 @@ class TestCanary:
         stats = c.get_stats()
         assert stats["total"] == 0
         assert stats["error_rate"] == 0.0
+
+
+class TestResourceConflictSerialization:
+    """资源冲突串行化 — 冲突任务自动添加依赖避免并行写."""
+
+    def test_serialize_write_write_conflict(self):
+        from agentportcore.engine.orchestrator.unified_orchestrator import _serialize_conflicting_tasks
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users", "depends_on": []},
+                {"task_id": "t2", "description": "delete from table users", "depends_on": []},
+            ]
+        }
+        conflicts = [
+            {"task_a": "t1", "task_b": "t2", "resource": "table:users", "type": "write-write"}
+        ]
+        _serialize_conflicting_tasks(plan, conflicts)
+        deps_t2 = plan["tasks"][1]["depends_on"]
+        assert "t1" in deps_t2
+
+    def test_serialize_skips_existing_dependency(self):
+        from agentportcore.engine.orchestrator.unified_orchestrator import _serialize_conflicting_tasks
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users", "depends_on": []},
+                {"task_id": "t2", "description": "delete from table users", "depends_on": ["t1"]},
+            ]
+        }
+        conflicts = [
+            {"task_a": "t1", "task_b": "t2", "resource": "table:users", "type": "write-write"}
+        ]
+        _serialize_conflicting_tasks(plan, conflicts)
+        assert plan["tasks"][1]["depends_on"] == ["t1"]
+
+    def test_serialize_no_conflict_no_change(self):
+        from agentportcore.engine.orchestrator.unified_orchestrator import _serialize_conflicting_tasks
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "read table users", "depends_on": []},
+                {"task_id": "t2", "description": "read table orders", "depends_on": []},
+            ]
+        }
+        original_deps = [list(t["depends_on"]) for t in plan["tasks"]]
+        _serialize_conflicting_tasks(plan, [])
+        assert [list(t["depends_on"]) for t in plan["tasks"]] == original_deps
+
+    def test_serialize_indirect_dependency_skipped(self):
+        from agentportcore.engine.orchestrator.unified_orchestrator import _serialize_conflicting_tasks
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users", "depends_on": []},
+                {"task_id": "t2", "description": "read table users", "depends_on": ["t1"]},
+                {"task_id": "t3", "description": "delete table users", "depends_on": ["t2"]},
+            ]
+        }
+        conflicts = [
+            {"task_a": "t1", "task_b": "t3", "resource": "table:users", "type": "write-write"}
+        ]
+        _serialize_conflicting_tasks(plan, conflicts)
+        assert plan["tasks"][2]["depends_on"] == ["t2"]
+
+
+class TestExtensionInvokeOnExecute:
+    """扩展点 on_execute — 任务执行后结果后处理."""
+
+    @pytest.mark.asyncio
+    async def test_invoke_on_execute_no_extensions(self):
+        from agentportcore.engine.orchestrator.extension_registry import (
+            _EXTENSION_REGISTRY,
+            invoke_on_execute,
+        )
+        original = dict(_EXTENSION_REGISTRY)
+        _EXTENSION_REGISTRY.clear()
+        try:
+            result = await invoke_on_execute({"task_id": "t1"}, "raw result")
+            assert result == "raw result"
+        finally:
+            _EXTENSION_REGISTRY.clear()
+            _EXTENSION_REGISTRY.update(original)
+
+    @pytest.mark.asyncio
+    async def test_invoke_on_execute_with_extension(self):
+        from agentportcore.engine.orchestrator.extension_registry import (
+            _EXTENSION_REGISTRY,
+            invoke_on_execute,
+            register_extension,
+        )
+
+        class FileExt:
+            name = "file_pipeline"
+
+            async def on_execute(self, task, result):
+                return f"[FILE]{result}[/FILE]"
+
+        original = dict(_EXTENSION_REGISTRY)
+        _EXTENSION_REGISTRY.clear()
+        try:
+            register_extension(FileExt())
+            result = await invoke_on_execute({"task_id": "t1"}, "hello")
+            assert result == "[FILE]hello[/FILE]"
+        finally:
+            _EXTENSION_REGISTRY.clear()
+            _EXTENSION_REGISTRY.update(original)
+
+    @pytest.mark.asyncio
+    async def test_invoke_on_execute_extension_error_skipped(self):
+        from agentportcore.engine.orchestrator.extension_registry import (
+            _EXTENSION_REGISTRY,
+            invoke_on_execute,
+            register_extension,
+        )
+
+        class BadExt:
+            name = "bad"
+
+            async def on_execute(self, task, result):
+                raise RuntimeError("boom")
+
+        original = dict(_EXTENSION_REGISTRY)
+        _EXTENSION_REGISTRY.clear()
+        try:
+            register_extension(BadExt())
+            result = await invoke_on_execute({"task_id": "t1"}, "keep this")
+            assert result == "keep this"
+        finally:
+            _EXTENSION_REGISTRY.clear()
+            _EXTENSION_REGISTRY.update(original)
+
+
+class TestResourceConflictsExtended:
+    """资源冲突检测 — 多key冲突、读写冲突、依赖跳过."""
+
+    def test_write_read_conflict(self):
+        from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users set name", "depends_on": []},
+                {"task_id": "t2", "description": "select * from table users", "depends_on": []},
+            ]
+        }
+        conflicts = detect_resource_conflicts(plan)
+        types = {c["type"] for c in conflicts}
+        assert "write-read" in types
+
+    def test_multi_key_conflicts(self):
+        from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users set name", "depends_on": []},
+                {"task_id": "t2", "description": "delete from table users", "depends_on": []},
+                {"task_id": "t3", "description": "update table orders set status", "depends_on": []},
+                {"task_id": "t4", "description": "drop table orders", "depends_on": []},
+            ]
+        }
+        conflicts = detect_resource_conflicts(plan)
+        assert len(conflicts) >= 2
+        resources = {c["resource"] for c in conflicts}
+        assert any("users" in r for r in resources)
+        assert any("orders" in r for r in resources)
+
+    def test_dependent_tasks_no_conflict(self):
+        from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+        plan = {
+            "tasks": [
+                {"task_id": "t1", "description": "update table users set name", "depends_on": []},
+                {"task_id": "t2", "description": "delete from table users", "depends_on": ["t1"]},
+            ]
+        }
+        conflicts = detect_resource_conflicts(plan)
+        assert conflicts == []
+
+
+class TestQualityGateExtended:
+    """质量门禁 — 多维度失败校验."""
+
+    def test_quality_gate_synthesis_task_not_in_tasks_fails(self):
+        from agentportcore.engine.planning.quality_gate import quality_gate_check
+
+        state = {
+            "plan": {
+                "tasks": [
+                    {"task_id": "t1", "agent_slug": "a", "description": "task1", "depends_on": []},
+                ],
+                "synthesis_task_id": "t999",
+            },
+            "query": "test",
+            "iteration": 0,
+            "task_results": {"t1": "done"},
+        }
+        passed, reasons = quality_gate_check(state)
+        assert passed is False
+
+    def test_quality_gate_dependency_incomplete_fails(self):
+        from agentportcore.engine.planning.quality_gate import quality_gate_check
+
+        state = {
+            "plan": {
+                "tasks": [
+                    {"task_id": "t1", "agent_slug": "a", "description": "task1", "depends_on": []},
+                    {"task_id": "t2", "agent_slug": "b", "description": "task2", "depends_on": ["t1"]},
+                ],
+                "synthesis_task_id": "t2",
+            },
+            "query": "test",
+            "iteration": 0,
+            "task_results": {"t2": "done"},
+        }
+        passed, reasons = quality_gate_check(state)
+        assert passed is False
+
+    def test_quality_gate_high_error_rate_fails(self):
+        from agentportcore.engine.planning.quality_gate import quality_gate_check
+
+        state = {
+            "plan": {
+                "tasks": [
+                    {"task_id": "t1", "agent_slug": "a", "description": "task1", "depends_on": []},
+                    {"task_id": "t2", "agent_slug": "b", "description": "task2", "depends_on": ["t1"]},
+                ],
+                "synthesis_task_id": "t2",
+            },
+            "query": "test",
+            "iteration": 0,
+            "task_results": {"t1": "[ERROR] fail", "t2": "[ERROR] fail"},
+        }
+        passed, reasons = quality_gate_check(state)
+        assert passed is False
+
+
+class TestConfigLoadersFallback:
+    """配置加载 — PG不可用时回退默认值."""
+
+    def test_load_security_config_fallback(self):
+        from agentportcore.engine.orchestrator.security_gate import (
+            _build_dangerous_patterns,
+            _load_security_config,
+        )
+        cfg = _load_security_config()
+        assert "high_risk_actions" in cfg
+        patterns = _build_dangerous_patterns(cfg["high_risk_actions"])
+        assert len(patterns) > 0
+
+    def test_load_pii_patterns_fallback(self):
+        from agentportcore.engine.planning.execution_service import _load_pii_patterns
+        patterns = _load_pii_patterns()
+        assert len(patterns) > 0
+
+    def test_load_plan_memory_config_fallback(self):
+        from agentportcore.engine.planning.plan_memory_service import _load_plan_memory_config
+        cfg = _load_plan_memory_config()
+        assert "min_similarity" in cfg
+        assert "top_k" in cfg
+
+    def test_load_tool_execution_config_fallback(self):
+        from agentportcore.engine.planning.execution_service import _load_tool_execution_config
+        cfg = _load_tool_execution_config()
+        assert "result_max_chars" in cfg
+        assert "retry" in cfg
+
+
+class TestFromConfigFactories:
+    """from_config 工厂方法 — PG加载失败时使用默认值创建实例."""
+
+    def test_execution_service_from_config(self):
+        from agentportcore.engine.planning.execution_service import ExecutionService
+        svc = ExecutionService.from_config()
+        assert svc._result_max_chars == 8000
+        assert svc._retry_config["max_attempts"] == 3
+
+    def test_plan_memory_service_from_config(self):
+        from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
+        retriever = MagicMock()
+        svc = PlanMemoryService.from_config(retriever=retriever)
+        assert svc.min_similarity == 0.55
+        assert svc.top_k == 5

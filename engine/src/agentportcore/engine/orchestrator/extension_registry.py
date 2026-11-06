@@ -122,3 +122,20 @@ async def invoke_on_security(plan: dict[str, Any], security_result: dict[str, An
         except Exception as exc:
             logger.debug(f"[extension] {ext.name}.on_security error: {exc}")
     return merged
+
+
+async def invoke_on_execute(task: dict[str, Any], result: Any) -> Any:
+    """依次调用所有已注册扩展的 on_execute, 返回最终处理后的 result。
+
+    扩展可在任务执行后对结果做后处理（文件管道、MCP 结果转换等）。
+    任一扩展抛出异常时跳过该扩展, 不影响主流程。
+    """
+    current = result
+    for ext in get_extensions():
+        try:
+            processed = await ext.on_execute(task, current)
+            if processed is not None:
+                current = processed
+        except Exception as exc:
+            logger.debug(f"[extension] {ext.name}.on_execute error: {exc}")
+    return current

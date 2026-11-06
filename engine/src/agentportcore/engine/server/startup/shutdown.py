@@ -69,3 +69,12 @@ async def shutdown_all() -> None:
         pass
     except Exception as exc:
         logger.debug(f"db_manager close error: {exc}")
+
+    try:
+        from agentportcore.engine.planning import store_factory
+
+        await store_factory.shutdown_store()
+    except ImportError:
+        pass
+    except Exception as exc:
+        logger.debug(f"store_factory shutdown error: {exc}")

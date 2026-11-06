@@ -2,17 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from contextlib import contextmanager as _cm
 from typing import Annotated, Any, Literal, TypedDict
-
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
-from langgraph.channels import DeltaChannel
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.message import add_messages
-from langgraph.types import Command, Send
-from langchain_core.runnables import RunnableConfig
-from loguru import logger
 
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.orchestrator.clarify import QueryClarityDetector
@@ -29,6 +21,14 @@ from agentportcore.engine.planning.prompts import (
 from agentportcore.engine.planning.quality_gate import quality_gate_check
 from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
 from agentportcore.engine.planning.validator import PlanValidator
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.channels import DeltaChannel
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.types import Command, Send
+from loguru import logger
 
 try:
     from agentportcore.engine.infrastructure.cache.redis_cache import (
@@ -280,11 +280,6 @@ async def analyze_node(state: OrchestratorState, config: RunnableConfig | None =
     return update
 
 
-async def _get_agent_factory() -> Any:
-    from agentportcore.engine.config_loader import AgentFactory
-    return AgentFactory()
-
-
 async def _get_complexity_level_from_state(state: OrchestratorState) -> str:
     return str(state.get("complexity_level", "L1"))
 
@@ -302,7 +297,7 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
             logger.error(f"[direct_run] AgentFactory.create failed ({complexity}): {exc}")
             return Command(goto=END, update={"final_answer": f"[Agent unavailable: {exc}]"})
 
-        messages = list(state.get("conversation_history", [])) + [HumanMessage(content=state.get("query", ""))]
+        messages = [*state.get("conversation_history", []), HumanMessage(content=state.get("query", ""))]
         thread_id = state.get("thread_id", f"L1_{hash(state.get('query','')) % 100000}")
         try:
             result = await agent_graph.ainvoke(
@@ -347,8 +342,8 @@ async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
         return {"plan_memory_hit": False}
 
     try:
-        from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
         from agentportcore.engine.planning.plan_memory_retriever import PlanMemoryRetriever
+        from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
 
         retriever = PlanMemoryRetriever()
         service = PlanMemoryService(retriever=retriever)
@@ -588,6 +583,17 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
         )
 
         try:
+            from agentportcore.engine.orchestrator.extension_registry import invoke_on_execute
+            task_id_for_ext = task.get("task_id", "")
+            raw_result = result_dict.get(task_id_for_ext)
+            if raw_result is not None:
+                processed = await invoke_on_execute(task, raw_result)
+                if processed is not None and processed != raw_result:
+                    result_dict = {task_id_for_ext: processed}
+        except Exception as _exc:
+            logger.debug(f"[_execute_single_task] extension on_execute error: {_exc}")
+
+        try:
             from agentportcore.engine.planning.task_progress_store import TaskProgressStore
             cfg = state.get("__runnable_config__") or {}
             thread_id = cfg.get("configurable", {}).get("thread_id", "") if isinstance(cfg, dict) else ""
@@ -618,7 +624,7 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
       4. 增量修改 or 全量重规划
       5. Command(goto=END) 或 Command(goto="plan_validator") 驱动循环
     """
-    from langchain_core.messages import SystemMessage, HumanMessage
+    from langchain_core.messages import HumanMessage, SystemMessage
 
     update: dict[str, Any] = {}
 
@@ -688,8 +694,8 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
 
     if plan_data:
         try:
-            from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
             from agentportcore.engine.planning.plan_memory_retriever import PlanMemoryRetriever
+            from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
 
             executed_tasks = list(state.get("executed_tasks", []))
             deviation = PlanMemoryService.collect_plan_execution_deviation(
@@ -744,6 +750,18 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
                 severity=AlertSeverity.WARNING,
                 extra={"run_id": state.get("run_id", ""), "score_history": score_history},
             )
+            rollback_count = state.get("rollback_count", 0)
+            if rollback_count < 1 and plan_data:
+                best_idx = score_history.index(max(score_history))
+                best_snapshot = state.get("plan_snapshot")
+                if best_snapshot and best_idx < len(score_history) - 1:
+                    logger.info(f"[Validate] oscillation detected, rolling back to best plan (idx={best_idx}, score={score_history[best_idx]:.1f})")
+                    update.update({
+                        "plan": best_snapshot,
+                        "rollback_count": rollback_count + 1,
+                        "evaluation_feedback": f"[震荡回退] 恢复第{best_idx}轮最佳方案(score={score_history[best_idx]:.1f})重新执行。",
+                    })
+                    return Command(goto="execute", update=update)
             final_answer = state.get("final_answer", "")
             if not final_answer and plan_data:
                 synth_id = plan_data.get("synthesis_task_id", "")
@@ -786,6 +804,7 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             HumanMessage(content=f"请修改Plan (score={score}/10, iteration={iteration+1}), 保留已成功的 task_results, 修改失败/不充分的部分"),
         ])
         update["plan"] = new_plan_obj.model_dump()
+        update["plan_snapshot"] = new_plan_obj.model_dump()
         update["iteration"] = iteration + 1
     else:
         agent_caps = await _get_agent_caps_for_prompt()
@@ -804,6 +823,7 @@ iteration={iteration+1}/{max_iter}
 请重新规划。"""),
         ])
         update["plan"] = new_plan_obj.model_dump()
+        update["plan_snapshot"] = new_plan_obj.model_dump()
         update["iteration"] = iteration + 1
         update["task_results"] = {}
 
@@ -845,18 +865,42 @@ def _build_sends_from_plan(plan: dict[str, Any], skip_tasks: set[str] | None = N
     )
 
 
-async def execute_waves_node(state: OrchestratorState) -> Command:
+async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | None = None) -> Command:
     plan_data = state.get("plan")
     if not plan_data:
         return Command(goto=END)
     plan = TaskPlan(**plan_data) if isinstance(plan_data, dict) else plan_data
     plan_dict = plan.model_dump() if hasattr(plan, "model_dump") else plan
+
+    from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+    conflicts = detect_resource_conflicts(plan_dict)
+    if conflicts:
+        conflict_warnings = [
+            f"{c['type']}: {c['task_a']} vs {c['task_b']} on {c['resource']}"
+            for c in conflicts
+        ]
+        logger.warning(f"[execute_waves] {len(conflicts)} resource conflicts, serializing: {conflict_warnings}")
+        _serialize_conflicting_tasks(plan_dict, conflicts)
+
+    thread_id = ""
+    if config and config.get("configurable", {}).get("thread_id"):
+        thread_id = config["configurable"]["thread_id"]
+
+    completed_tasks: list[str] = []
+    if thread_id:
+        try:
+            from agentportcore.engine.planning.task_progress_store import TaskProgressStore
+
+            completed_tasks = await TaskProgressStore().get_completed_tasks(thread_id)
+        except Exception as exc:
+            logger.debug(f"[execute_waves] task_progress_store init failed: {exc}")
+
     segments = ExecutionService.segment_plan(plan_dict)
     if len(segments) > 1:
         logger.info(f"[execute_waves] long plan segmented into {len(segments)} segments")
-        current_segment = segments[0]
-        plan_dict = current_segment
-    skip_tasks = set(state.get("executed_tasks", []))
+        plan_dict = segments[0]
+    skip_tasks = set(state.get("executed_tasks", [])) | set(completed_tasks)
     sends = _build_sends_from_plan(plan_dict, skip_tasks=skip_tasks)
     if not sends:
         return Command(goto=END)
@@ -864,12 +908,63 @@ async def execute_waves_node(state: OrchestratorState) -> Command:
     return Command(goto=sends)
 
 
+def _serialize_conflicting_tasks(plan: dict[str, Any], conflicts: list[dict[str, Any]]) -> None:
+    """资源冲突串行化 — 给冲突任务添加依赖关系.
+
+    若 task_a 到 task_b 已有间接依赖路径, 则不添加直接依赖 (避免冗余).
+    """
+    task_map = {t["task_id"]: t for t in plan.get("tasks", [])}
+
+    def has_path(src: str, dst: str, visited: set[str] | None = None) -> bool:
+        if visited is None:
+            visited = set()
+        if src == dst:
+            return True
+        if src in visited:
+            return False
+        visited.add(src)
+        task = task_map.get(src)
+        if not task:
+            return False
+        return any(has_path(dep, dst, visited) for dep in task.get("depends_on", []) or [])
+
+    for c in conflicts:
+        task_a = task_map.get(c["task_a"])
+        task_b = task_map.get(c["task_b"])
+        if not task_a or not task_b:
+            continue
+        if has_path(c["task_b"], c["task_a"]):
+            continue
+        deps_b = task_b.get("depends_on", []) or []
+        if c["task_a"] not in deps_b:
+            deps_b.append(c["task_a"])
+            task_b["depends_on"] = deps_b
+
+
 def build_plan_and_execute_graph() -> Any:
+    return build_unified_orchestrator()
+
+
+def build_enhanced_orchestrator() -> Any:
+    """向后兼容别名 — EnhancedOrchestrator 已收敛到 UnifiedOrchestrator."""
     return build_unified_orchestrator()
 
 
 def run_plan_and_execute(*args, **kwargs) -> Any:
     return run_unified_orchestrator(*args, **kwargs)
+
+
+def _route_after_analyze(state: OrchestratorState) -> str:
+    clarity = state.get("clarity_level", "clear")
+    if clarity == "too_vague":
+        return END
+    level = state.get("complexity_level", "L2")
+    needs_deep = state.get("needs_deep_search", False)
+    if needs_deep:
+        return "deep_dispatch"
+    if level == "L1":
+        return "direct_run"
+    return "plan"
 
 
 async def build_unified_orchestrator() -> Any:
@@ -886,18 +981,6 @@ async def build_unified_orchestrator() -> Any:
     sg.add_node("deep_dispatch", deep_dispatch_node)
 
     sg.add_edge(START, "analyze")
-
-    def _route_after_analyze(state: OrchestratorState) -> str:
-        clarity = state.get("clarity_level", "clear")
-        if clarity == "too_vague":
-            return END
-        level = state.get("complexity_level", "L2")
-        needs_deep = state.get("needs_deep_search", False)
-        if needs_deep:
-            return "deep_dispatch"
-        if level == "L1":
-            return "direct_run"
-        return "plan"
 
     sg.add_conditional_edges("analyze", _route_after_analyze)
     sg.add_edge("deep_dispatch", END)
