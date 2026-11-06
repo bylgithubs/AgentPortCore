@@ -216,6 +216,131 @@ async def version_upgrade_notice():
     )
 
 
+# ============================================================
+# Config Canary Management (灰度配置管理)
+# ============================================================
+
+
+@router.get("/config/canary/{config_group}")
+async def canary_status(config_group: str):
+    from agentportcore.engine.config_loader.config_canary import get_config_canary
+
+    canary = get_config_canary(config_group)
+    return JSONResponse(
+        content={
+            "config_group": config_group,
+            "stats": canary.get_stats(),
+        }
+    )
+
+
+@router.post("/config/canary/{config_group}/mode")
+async def canary_set_mode(config_group: str, body: dict):
+    """设置灰度模式: off / shadow / canary / on.
+
+    body: {"mode": "canary", "canary_percent": 10}
+    """
+    from agentportcore.engine.config_loader.config_canary import (
+        ConfigCanaryManager,
+        get_config_canary,
+    )
+
+    mode = body.get("mode")
+    if mode not in ("off", "shadow", "canary", "on"):
+        return JSONResponse(
+            status_code=400,
+            content={"error": f"invalid mode: {mode}, must be one of off/shadow/canary/on"},
+        )
+
+    canary = get_config_canary(config_group)
+    canary._config["mode"] = mode
+    if mode == "canary":
+        canary._config["canary_percent"] = int(body.get("canary_percent", canary._config.get("canary_percent", 0)))
+
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO agentportcore.unified_runtime_config (config_group, config_key, config_value, version) "
+                    "VALUES (%s, 'mode', %s, 1) "
+                    "ON CONFLICT (config_group, config_key) DO UPDATE SET config_value = EXCLUDED.config_value, version = unified_runtime_config.version + 1",
+                    (config_group, mode),
+                )
+                if mode == "canary":
+                    cur.execute(
+                        "INSERT INTO agentportcore.unified_runtime_config (config_group, config_key, config_value, version) "
+                        "VALUES (%s, 'canary_percent', %s, 1) "
+                        "ON CONFLICT (config_group, config_key) DO UPDATE SET config_value = EXCLUDED.config_value, version = unified_runtime_config.version + 1",
+                        (config_group, str(canary._config["canary_percent"])),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"error": f"failed to persist: {exc}"})
+
+    return JSONResponse(
+        content={
+            "config_group": config_group,
+            "mode": mode,
+            "canary_percent": canary._config.get("canary_percent", 0),
+            "stats": canary.get_stats(),
+        }
+    )
+
+
+@router.post("/config/canary/{config_group}/rollback")
+async def canary_rollback(config_group: str):
+    """手动触发回滚到稳定配置."""
+    from agentportcore.engine.config_loader.config_canary import get_config_canary
+
+    canary = get_config_canary(config_group)
+    cooldown = float(canary._config.get("rollback_cooldown_seconds", 60))
+    import time
+
+    canary._rolled_back_until = time.monotonic() + cooldown
+    return JSONResponse(
+        content={
+            "config_group": config_group,
+            "rollback_active": True,
+            "rollback_remaining": cooldown,
+        }
+    )
+
+
+@router.post("/config/canary/{config_group}/reset")
+async def canary_reset(config_group: str):
+    """重置回滚状态和错误窗口."""
+    from agentportcore.engine.config_loader.config_canary import get_config_canary
+
+    canary = get_config_canary(config_group)
+    canary._rolled_back_until = 0.0
+    canary._error_window.clear()
+    return JSONResponse(
+        content={
+            "config_group": config_group,
+            "rollback_active": False,
+            "stats": canary.get_stats(),
+        }
+    )
+
+
+@router.get("/tool-health")
+async def tool_health_status():
+    from agentportcore.engine.planning.tool_health import get_tool_health_checker
+
+    checker = get_tool_health_checker()
+    return JSONResponse(content=checker.get_stats())
+
+
 if __name__ == "__main__":
     import uvicorn
     from fastapi import FastAPI

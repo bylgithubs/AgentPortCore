@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # ★ Phase 32: SettingsCombo 校验 (延迟到 init_runtime 内执行)
-
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -95,6 +94,34 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
             )
         except Exception as exc:
             logger.warning(f"Checkpoint janitor start failed: {exc}")
+
+    try:
+        from agentportcore.engine.planning.tool_health import get_tool_health_checker
+
+        checker = get_tool_health_checker()
+        await checker.start()
+        _JANITOR_TASKS.append(checker)
+        logger.info("ToolHealthChecker started")
+    except Exception as exc:
+        logger.warning(f"ToolHealthChecker start failed: {exc}")
+
+    try:
+        from agentportcore.engine.infrastructure.checkpoint.retention import start_janitor_loop as start_ckpt_retention
+
+        ckpt_retention_task = await start_ckpt_retention()
+        _JANITOR_TASKS.append(ckpt_retention_task)
+        logger.info("Checkpoint retention janitor started")
+    except Exception as exc:
+        logger.warning(f"Checkpoint retention janitor start failed: {exc}")
+
+    try:
+        from agentportcore.engine.infrastructure.audit.data_retention import start_janitor_loop as start_data_retention
+
+        data_retention_task = await start_data_retention()
+        _JANITOR_TASKS.append(data_retention_task)
+        logger.info("Data retention janitor started")
+    except Exception as exc:
+        logger.warning(f"Data retention janitor start failed: {exc}")
 
     if settings.enable_runtime_registry:
         try:

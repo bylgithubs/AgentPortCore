@@ -83,7 +83,13 @@ class TestExecutionService:
         text = "contact me at test@example.com"
         result = ExecutionService.sanitize_pii(text)
         assert "test@example.com" not in result
-        assert "[EMAIL]" in result
+        assert "***" in result
+
+    def test_sanitize_pii_external_hash(self):
+        text = "contact me at test@example.com"
+        result = ExecutionService.sanitize_pii(text, tier="external")
+        assert "test@example.com" not in result
+        assert "[HASH:" in result
 
     def test_sanitize_pii_ip(self):
         text = "server ip is 192.168.1.1 here"

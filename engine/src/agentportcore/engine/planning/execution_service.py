@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 from typing import Any
@@ -12,6 +14,25 @@ from langgraph.types import Send
 from loguru import logger
 
 logger = logging.getLogger(__name__)
+
+
+_PERMANENT_ERROR_INDICATORS: tuple[str, ...] = (
+    "permission denied",
+    "unauthorized",
+    "forbidden",
+    "not found",
+    "no such",
+    "invalid argument",
+    "schema",
+    "validation",
+    "syntax",
+)
+
+
+def _is_permanent_error(exc: BaseException) -> bool:
+    """判断是否为永久错误 (不重试)."""
+    msg = str(exc).lower()
+    return any(ind in msg for ind in _PERMANENT_ERROR_INDICATORS)
 
 
 _DEFAULT_PII_PATTERNS: list[tuple[re.Pattern, str]] = [
@@ -86,6 +107,7 @@ def _load_tool_execution_config() -> dict[str, Any]:
             "max_delay_seconds": 30,
             "jitter": True,
         },
+        "hard_timeout_seconds": 120,
         "pii_sanitization": True,
     }
     try:
@@ -135,12 +157,14 @@ class ExecutionService:
     IDEMPOTENCY_TTL = 86400.0
     HEARTBEAT_TTL = 60
     MAX_STEPS_PER_SEGMENT = 8
+    DEFAULT_HARD_TIMEOUT_SECONDS = 120
 
     def __init__(
         self,
         agent_factory: Any | None = None,
         result_max_chars: int | None = None,
         retry_config: dict[str, Any] | None = None,
+        hard_timeout_seconds: float | None = None,
     ) -> None:
         self._agent_factory = agent_factory
         self._result_max_chars = result_max_chars if result_max_chars is not None else self.RESULT_MAX_CHARS
@@ -150,6 +174,11 @@ class ExecutionService:
             "max_delay_seconds": 30,
             "jitter": True,
         }
+        self._hard_timeout_seconds = (
+            hard_timeout_seconds
+            if hard_timeout_seconds is not None
+            else self.DEFAULT_HARD_TIMEOUT_SECONDS
+        )
 
     @classmethod
     def from_config(cls, agent_factory: Any | None = None) -> "ExecutionService":
@@ -162,6 +191,7 @@ class ExecutionService:
             agent_factory=agent_factory,
             result_max_chars=cfg.get("result_max_chars", cls.RESULT_MAX_CHARS),
             retry_config=cfg.get("retry"),
+            hard_timeout_seconds=cfg.get("hard_timeout_seconds", cls.DEFAULT_HARD_TIMEOUT_SECONDS),
         )
 
     async def _get_agent_factory(self) -> Any:
@@ -354,16 +384,54 @@ class ExecutionService:
             except Exception:
                 pass
 
-        try:
-            result = await agent_graph.ainvoke(
-                {"messages": [HumanMessage(content=prompt)]},
-                config={"configurable": {"thread_id": tid}},
-            )
-        except Exception as exc:
-            logger.error(f"[ExecutionService] agent invoke failed ({agent_slug}): {exc}")
+        max_attempts = int(self._retry_config.get("max_attempts", 3))
+        base_delay = float(self._retry_config.get("base_delay_seconds", 1))
+        max_delay = float(self._retry_config.get("max_delay_seconds", 30))
+        use_jitter = bool(self._retry_config.get("jitter", True))
+
+        last_exc: BaseException | None = None
+        result = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                result = await asyncio.wait_for(
+                    agent_graph.ainvoke(
+                        {"messages": [HumanMessage(content=prompt)]},
+                        config={"configurable": {"thread_id": tid}},
+                    ),
+                    timeout=self._hard_timeout_seconds,
+                )
+                break
+            except asyncio.TimeoutError as exc:
+                last_exc = exc
+                logger.error(
+                    f"[ExecutionService] agent invoke timed out "
+                    f"({self._hard_timeout_seconds}s) for {agent_slug}, task={task_id}, attempt={attempt}"
+                )
+                if attempt < max_attempts:
+                    await self._sleep_backoff(attempt, base_delay, max_delay, use_jitter)
+                    continue
+                break
+            except Exception as exc:
+                last_exc = exc
+                if _is_permanent_error(exc):
+                    logger.error(
+                        f"[ExecutionService] permanent error for {agent_slug}, task={task_id}: {exc}"
+                    )
+                    break
+                logger.error(
+                    f"[ExecutionService] agent invoke failed ({agent_slug}): {exc}, "
+                    f"attempt={attempt}/{max_attempts}"
+                )
+                if attempt < max_attempts:
+                    await self._sleep_backoff(attempt, base_delay, max_delay, use_jitter)
+                    continue
+                break
+
+        if result is None:
+            err_msg = f"[ERROR] {last_exc}" if last_exc else "[ERROR] unknown failure"
             if has_redis:
                 await circuit_breaker_record_failure(agent_slug)
-            return {task_id: f"[ERROR] {exc}"}
+            return {task_id: err_msg}
 
         if has_redis:
             await circuit_breaker_record_success(agent_slug)
@@ -388,19 +456,47 @@ class ExecutionService:
         return result_dict
 
     @staticmethod
-    def sanitize_pii(text: str) -> str:
-        """PII 脱敏 — 手机号/身份证/邮箱/IP/密钥/密码.
+    def sanitize_pii(text: str, tier: str = "internal") -> str:
+        """PII 分级脱敏 — internal 部分脱敏 / external 哈希脱敏.
 
         模式从 PG unified_runtime_config.security.pii_patterns 加载,
         加载失败回退硬编码默认值.
+
+        Args:
+            text: 待脱敏文本
+            tier: "internal" 内部场景保留部分可见 / "external" 外部场景哈希完全匿名
         """
         if not isinstance(text, str) or not text:
             return text
         patterns = _load_pii_patterns()
         result = text
         for pattern, replacement in patterns:
-            result = pattern.sub(replacement, result)
+            if tier == "external":
+                result = pattern.sub(lambda m: ExecutionService._hash_match(m.group(0)), result)
+            else:
+                result = pattern.sub(
+                    lambda m: ExecutionService._partial_mask(m.group(0), replacement),
+                    result,
+                )
         return result
+
+    @staticmethod
+    def _hash_match(matched: str) -> str:
+        """哈希脱敏 — 外部场景完全匿名化, 保留前缀标签便于识别类型."""
+        import hashlib
+
+        h = hashlib.sha256(matched.encode("utf-8")).hexdigest()[:12]
+        return f"[HASH:{h}]"
+
+    @staticmethod
+    def _partial_mask(matched: str, replacement: str) -> str:
+        """部分脱敏 — 内部场景保留首尾字符, 中间打码."""
+        if len(matched) <= 4:
+            return replacement
+        visible_start = min(3, len(matched) // 4)
+        visible_end = min(2, len(matched) // 6)
+        masked = matched[:visible_start] + "***" + matched[-visible_end:] if visible_end > 0 else matched[:visible_start] + "***"
+        return masked
 
     @staticmethod
     def segment_plan(
@@ -519,6 +615,19 @@ class ExecutionService:
         if hasattr(result, "content"):
             return str(result.content)
         return str(result)
+
+    @staticmethod
+    async def _sleep_backoff(
+        attempt: int,
+        base_delay: float,
+        max_delay: float,
+        use_jitter: bool,
+    ) -> None:
+        """指数退避 + jitter 睡眠."""
+        delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+        if use_jitter:
+            delay = delay * (0.5 + random.random() * 0.5)
+        await asyncio.sleep(delay)
 
     @staticmethod
     def _idempotency_key(

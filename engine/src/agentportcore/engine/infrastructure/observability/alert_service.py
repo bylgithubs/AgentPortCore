@@ -24,6 +24,8 @@ class AlertCategory(str, Enum):
     PG_UNAVAILABLE = "pg_unavailable"
     PLAN_REPLAN_OSCILLATION = "plan_replan_oscillation"
     SLO_BREACH = "slo_breach"
+    TOOL_UNHEALTHY = "tool_unhealthy"
+    CONFIG_CANARY_ROLLBACK = "config_canary_rollback"
 
 
 @dataclass

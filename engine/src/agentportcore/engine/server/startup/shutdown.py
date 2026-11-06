@@ -52,11 +52,23 @@ async def shutdown_all() -> None:
     try:
         import asyncio
 
+        from agentportcore.engine.planning.tool_health import get_tool_health_checker
+
+        checker = get_tool_health_checker()
+        if checker.is_running:
+            await checker.stop()
+    except Exception as exc:
+        logger.debug(f"tool_health checker stop error: {exc}")
+
+    try:
+        import asyncio
+
         from agentportcore.engine.server.startup.runtime import _JANITOR_TASKS
-        for task in _JANITOR_TASKS:
+        task_items = [t for t in _JANITOR_TASKS if isinstance(t, asyncio.Task)]
+        for task in task_items:
             task.cancel()
-        if _JANITOR_TASKS:
-            await asyncio.gather(*_JANITOR_TASKS, return_exceptions=True)
+        if task_items:
+            await asyncio.gather(*task_items, return_exceptions=True)
         _JANITOR_TASKS.clear()
     except Exception as exc:
         logger.debug(f"checkpoint janitor cleanup error: {exc}")

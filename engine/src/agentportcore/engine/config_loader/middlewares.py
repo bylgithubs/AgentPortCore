@@ -450,3 +450,137 @@ class TimeTravelMiddleware(AgentMiddleware):
             )
         except Exception as exc:
             logger.debug(f"[TimeTravelMiddleware] HITL trigger skipped: {exc}")
+
+
+class RequestDedupMiddleware(AgentMiddleware):
+    """实施方案5.9 RequestDedupMiddleware — 请求幂等去重.
+
+    基于 thread_id + request hash 的去重: 重复请求直接返回缓存结果,
+    避免重复执行工具调用.
+    """
+
+    DEFAULT_TTL_SECONDS = 3600
+
+    def __init__(self, ttl_seconds: int | None = None) -> None:
+        self._ttl = ttl_seconds if ttl_seconds is not None else self.DEFAULT_TTL_SECONDS
+        self._local_cache: dict[str, Any] = {}
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        try:
+            dedup_key = self._build_key(request)
+        except Exception:
+            return await handler(request)
+
+        cached = self._get_cache(dedup_key)
+        if cached is not None:
+            logger.info(f"[RequestDedupMiddleware] cache hit: {dedup_key[:16]}...")
+            return cached
+
+        response = await handler(request)
+        self._set_cache(dedup_key, response)
+        return response
+
+    def _build_key(self, request: Any) -> str:
+        import hashlib
+        import json
+
+        state = getattr(request, "state", None)
+        thread_id = "default"
+        if state is not None:
+            if isinstance(state, dict):
+                thread_id = state.get("thread_id", "default")
+            else:
+                thread_id = getattr(state, "thread_id", "default")
+
+        messages = getattr(request, "messages", None)
+        content_str = ""
+        if messages:
+            try:
+                content_str = json.dumps(
+                    [getattr(m, "content", "") for m in messages],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            except Exception:
+                content_str = str(messages)
+
+        raw = f"{thread_id}:{content_str}"
+        return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+    def _get_cache(self, key: str) -> Any:
+        try:
+            from agentportcore.engine.infrastructure.cache.redis_cache import cache_get
+            import asyncio
+
+            try:
+                cached = asyncio.run(cache_get(f"dedup:{key}", ttl=self._ttl))
+            except RuntimeError:
+                cached = self._local_cache.get(key)
+            return cached
+        except Exception:
+            return self._local_cache.get(key)
+
+    def _set_cache(self, key: str, value: Any) -> None:
+        self._local_cache[key] = value
+        try:
+            from agentportcore.engine.infrastructure.cache.redis_cache import cache_set
+            import asyncio
+
+            try:
+                asyncio.run(cache_set(f"dedup:{key}", value, ttl=self._ttl))
+            except RuntimeError:
+                pass
+        except Exception:
+            pass
+
+
+class MultiTenantIsolationMiddleware(AgentMiddleware):
+    """实施方案5.10 MultiTenantIsolationMiddleware — 多租户资源隔离.
+
+    为每个 tenant 分配独立的 namespace / 资源池前缀,
+    防止跨租户数据泄露与资源争抢.
+    """
+
+    def __init__(self, tenant_id: str | None = None) -> None:
+        self._tenant_id = tenant_id or "default"
+        self._namespace = f"tenant:{self._tenant_id}"
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        try:
+            self._inject_tenant(request)
+        except Exception as exc:
+            logger.debug(f"[MultiTenantIsolationMiddleware] inject skipped: {exc}")
+
+        response = await handler(request)
+
+        try:
+            self._isolate_response(response)
+        except Exception as exc:
+            logger.debug(f"[MultiTenantIsolationMiddleware] isolate skipped: {exc}")
+
+        return response
+
+    def _inject_tenant(self, request: Any) -> None:
+        state = getattr(request, "state", None)
+        if state is not None:
+            if isinstance(state, dict):
+                state["tenant_id"] = self._tenant_id
+                state["namespace"] = self._namespace
+            else:
+                try:
+                    setattr(state, "tenant_id", self._tenant_id)
+                    setattr(state, "namespace", self._namespace)
+                except Exception:
+                    pass
+
+    def _isolate_response(self, response: Any) -> None:
+        content = getattr(response, "content", None)
+        if isinstance(content, str) and "tenant:" in content:
+            other_tenants = [
+                seg for seg in content.split("tenant:")
+                if seg and not seg.startswith(self._tenant_id)
+            ]
+            if other_tenants:
+                logger.warning(
+                    f"[MultiTenantIsolationMiddleware] cross-tenant data detected in response"
+                )

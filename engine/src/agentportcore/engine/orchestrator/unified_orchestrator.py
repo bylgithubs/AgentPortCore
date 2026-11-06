@@ -1076,5 +1076,41 @@ async def run_unified_orchestrator(
     }
 
 
+async def stream_unified_orchestrator(
+    query: str,
+    thread_id: str | None = None,
+    conversation_history: list[AnyMessage] | None = None,
+    max_iterations: int | None = None,
+):
+    """流式执行编排器 — 逐节点产出中间状态 (LangGraph streaming).
+
+    Yields dicts with "node" (节点名) 和 "state" (当前状态快照).
+    客户端可实时展示规划/执行进度.
+    """
+    settings = get_settings()
+    graph = await build_unified_orchestrator()
+
+    max_iters = max_iterations or getattr(settings, "planner_max_iterations", 5)
+    tid = thread_id or f"orch_{hashlib.md5(query.encode()).hexdigest()[:12]}"
+
+    initial_state: OrchestratorState = {
+        "query": query,
+        "conversation_history": conversation_history or [],
+        "plan": {},
+        "task_results": {},
+        "iteration": 0,
+        "max_iterations": max_iters,
+        "evaluation_score": 0.0,
+        "evaluation_feedback": "",
+        "final_answer": "",
+    }
+
+    config = {"configurable": {"thread_id": tid}}
+    async for event in graph.astream(initial_state, config=config, stream_mode="updates"):
+        for node_name, state_update in event.items():
+            yield {"node": node_name, "state": state_update}
+
+
 OrchestratorRun = run_unified_orchestrator
+OrchestratorStream = stream_unified_orchestrator
 BuildOrchestrator = build_unified_orchestrator
