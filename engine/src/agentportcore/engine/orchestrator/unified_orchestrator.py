@@ -109,6 +109,9 @@ class OrchestratorState(TypedDict, total=False):
     plan_auto_fixed: bool
     plan_hashes: list[str]
     score_history: list[float]
+    executed_tasks: Annotated[list[str], DeltaChannel(reducer=_list_extend, snapshot_frequency=2000)]
+    plan_feedback: dict[str, Any]
+    resource_conflicts: list[dict[str, Any]]
 
 
 async def _get_agent_factory() -> Any:
@@ -300,7 +303,25 @@ async def planner_node(state: OrchestratorState) -> dict[str, Any]:
         agent_caps = await _get_agent_caps_for_prompt()
         prompt = PLANNER_SYSTEM_PROMPT.format(agent_capabilities=agent_caps)
 
-        llm = llm_gateway.get_chat_model(temperature=0.1)
+        from agentportcore.engine.planning.model_router import ModelRouter
+        router = ModelRouter()
+        route_cfg = await router.route(state.get("complexity_level", "L2"))
+        llm = llm_gateway.get_chat_model(
+            model=route_cfg.get("model"),
+            temperature=route_cfg.get("temperature", 0.1),
+        )
+
+        fallbacks = route_cfg.get("fallbacks") or []
+        if fallbacks:
+            try:
+                fallback_llms = [
+                    llm_gateway.get_chat_model(model=fb, temperature=route_cfg.get("temperature", 0.1))
+                    for fb in fallbacks
+                ]
+                llm = llm.with_fallbacks(fallback_llms)
+            except Exception as exc:
+                logger.debug(f"[planner] with_fallbacks setup failed: {exc}")
+
         structured_llm = llm.with_structured_output(TaskPlan)
 
         messages: list[Any] = [SystemMessage(content=prompt)]
@@ -437,6 +458,18 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
             await circuit_breaker_record_success(agent_slug)
 
         final_text = _extract_text(result)
+        try:
+            from agentportcore.engine.planning.task_progress_store import TaskProgressStore
+            cfg = state.get("__runnable_config__") or {}
+            thread_id = cfg.get("configurable", {}).get("thread_id", "") if isinstance(cfg, dict) else ""
+            if thread_id:
+                await TaskProgressStore().save_task_progress(
+                    thread_id=thread_id,
+                    task_id=task["task_id"],
+                    result=final_text,
+                )
+        except Exception as _exc:
+            logger.debug(f"[_execute_single_task] save progress failed: {_exc}")
         return {"task_results": {task["task_id"]: final_text}}
 
 

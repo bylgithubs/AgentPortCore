@@ -162,6 +162,33 @@ async def ensure_rls_policies() -> None:
                 except Exception as exc:
                     logger.debug(f"RLS policy skipped (may need superuser): {exc}")
 
+        for table in ("store", "checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+            policy_name = f"langgraph_{table}_tenant_isolation"
+            try:
+                check = await db.execute(
+                    text("SELECT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = :table AND policyname = :policy)"),
+                    {"table": table, "policy": policy_name},
+                )
+                if not check.scalar():
+                    await db.execute(text(f"ALTER TABLE IF EXISTS {table} ENABLE ROW LEVEL SECURITY"))
+                    if table == "store":
+                        await db.execute(
+                            text(
+                                f"CREATE POLICY {policy_name} ON {table} "
+                                f"USING (split_part(prefix, ':', 2) IN (SELECT conversation_thread_id FROM conversations WHERE uid = current_setting('app.current_user', true)))"
+                            )
+                        )
+                    else:
+                        await db.execute(
+                            text(
+                                f"CREATE POLICY {policy_name} ON {table} "
+                                f"USING (thread_id IN (SELECT conversation_thread_id FROM conversations WHERE uid = current_setting('app.current_user', true)))"
+                            )
+                        )
+                    logger.info(f"RLS policy created: {policy_name} on {table}")
+            except Exception as exc:
+                logger.debug(f"RLS policy skipped for {table}: {exc}")
+
 
 async def set_rls_user(uid: str) -> None:
     async with db_manager.session() as db:

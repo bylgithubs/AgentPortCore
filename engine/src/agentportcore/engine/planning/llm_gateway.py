@@ -26,6 +26,7 @@ class LLMGateway:
         self,
         *,
         provider: str | None = None,
+        model: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> Any:
@@ -33,7 +34,7 @@ class LLMGateway:
 
         s = get_settings()
         provider = provider or s.default_llm_provider
-        cache_key = f"{provider}:{temperature}:{max_tokens}"
+        cache_key = f"{provider}:{model}:{temperature}:{max_tokens}"
         if cache_key in self._cache:
             return self._cache[cache_key]
 
@@ -41,7 +42,7 @@ class LLMGateway:
         if provider_cfg is None:
             raise ValueError(f"LLM provider '{provider}' not configured. Available: {list(s.llm_providers.keys())}")
 
-        model_name = provider_cfg.model or s.default_llm_model
+        model_name = model or provider_cfg.model or s.default_llm_model
         api_key = provider_cfg.get_plain_api_key()
         base_url = provider_cfg.base_url
 

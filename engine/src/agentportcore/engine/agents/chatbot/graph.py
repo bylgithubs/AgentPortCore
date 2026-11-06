@@ -74,6 +74,13 @@ class ChatbotAgent(BaseAgent):
 
         middlewares = await self.build_middlewares(ctx, is_subagent=False)
 
+        if ctx.get("use_enhanced_tools", True):
+            try:
+                from agentportcore.engine.planning.execution_service import ExecutionService
+                tools = ExecutionService.wrap_tools(tools)
+            except Exception as _exc:
+                logger.debug(f"[ChatbotAgent] wrap_tools skipped: {_exc}")
+
         graph = create_agent(
             model=model,
             tools=tools,

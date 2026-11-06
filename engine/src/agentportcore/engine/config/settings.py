@@ -734,6 +734,18 @@ class Settings(BaseSettings):
         default=7.0, ge=1.0, le=10.0,
         description="UnifiedOrchestrator reflect 循环终止阈值",
     )
+    enhanced_orchestrator_mode: Literal["off", "shadow", "canary", "on"] = Field(
+        default="off",
+        description="EnhancedOrchestrator 增强编排模式: off=UnifiedOrchestrator; shadow=双轨对比; canary=灰度; on=全量",
+    )
+    enhanced_orchestrator_canary_percent: int = Field(
+        default=5, ge=0, le=100,
+        description="EnhancedOrchestrator canary 流量百分比 (0-100)",
+    )
+    enhanced_orchestrator_error_rollback_threshold: float = Field(
+        default=0.1, ge=0.0, le=1.0,
+        description="EnhancedOrchestrator 错误率超阈值自动回滚到 UnifiedOrchestrator",
+    )
     redis_config_cache_ttl: int = Field(
         default=30, ge=5, le=300,
         description="Redis 配置热缓存 TTL (秒)",

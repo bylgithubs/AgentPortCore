@@ -61,6 +61,11 @@ class ConfigDomainLoaderV5:
         "complexity",
         "hybrid_search",
         "federation",
+        "model_routing",
+        "plan_memory",
+        "quality_gate",
+        "resilience",
+        "tool_execution",
     )
     SECURITY_GROUPS = ("security",)
 
@@ -109,6 +114,11 @@ class ConfigDomainLoaderV5:
             "complexity": {},
             "hybrid_search": {},
             "federation": {},
+            "model_routing": {},
+            "plan_memory": {},
+            "quality_gate": {},
+            "resilience": {},
+            "tool_execution": {},
             "security": {},
         }
 

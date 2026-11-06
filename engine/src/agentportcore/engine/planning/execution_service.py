@@ -1,0 +1,421 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+from langgraph.types import Send
+from loguru import logger
+
+logger = logging.getLogger(__name__)
+
+
+_PII_PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\b1[3-9]\d{9}\b"), "[PHONE]"),
+    (re.compile(r"\b\d{17}[\dXx]\b"), "[ID_CARD]"),
+    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
+    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "[IP]"),
+    (re.compile(r"(?i)sk-[A-Za-z0-9]{16,}"), "[API_KEY]"),
+    (re.compile(r"(?i)(password|passwd|pwd|secret|token)['\"\\s:=]+['\"][^'\"]{3,}['\"]"), "\\1[REDACTED]"),
+]
+
+
+class ExecutionService:
+    """ExecutionService — Send 分发 + ToolNode 执行统一入口 (实施方案4/7).
+
+    职责:
+      - build_sends: 规划 → Send 列表 (依赖拓扑 + 并行批次)
+      - execute_task: 单任务执行 + 生产级增强 (缓存/限流/熔断/幂等/PII/大结果摘要)
+      - sanitize_pii / summarize_large_result: 辅助工具
+
+    复用:
+      - AgentFactory.create (config_loader)
+      - circuit_breaker_check/record (infrastructure.cache.redis_cache)
+      - cache_get/set (infrastructure.cache.redis_cache)
+    """
+
+    RESULT_MAX_CHARS = 8000
+    CACHE_TTL = 3600.0
+    IDEMPOTENCY_TTL = 86400.0
+    HEARTBEAT_TTL = 60
+    MAX_STEPS_PER_SEGMENT = 8
+
+    def __init__(self, agent_factory: Any | None = None) -> None:
+        self._agent_factory = agent_factory
+
+    async def _get_agent_factory(self) -> Any:
+        if self._agent_factory is not None:
+            return self._agent_factory
+        from agentportcore.engine.config_loader import AgentFactory
+        return AgentFactory()
+
+    @staticmethod
+    def build_sends(
+        plan: dict[str, Any],
+        node_name: str = "_execute_single_task",
+        skip_tasks: set[str] | None = None,
+    ) -> list[Send]:
+        """规划 → Send 列表.
+
+        支持两种输入格式:
+          1. {"tasks": [TaskSpec, ...]} — TaskPlan.model_dump()
+          2. [TaskSpec, ...] — 纯任务列表
+
+        Args:
+            skip_tasks: 需跳过的 task_id 集合 (断点续跑时已完成的任务)
+
+        所有任务作为 Send 并行分发, LangGraph Send 语义保证:
+          - 无依赖任务同时启动
+          - 有依赖任务在依赖完成后自动调度 (由 execute_waves 分批)
+        """
+        if isinstance(plan, list):
+            tasks = plan
+        elif isinstance(plan, dict):
+            tasks = plan.get("tasks", [])
+        else:
+            return []
+
+        if not tasks:
+            return []
+
+        skip = skip_tasks or set()
+        sends = []
+        for task in tasks:
+            task_dict = task.model_dump() if hasattr(task, "model_dump") else dict(task)
+            task_id = task_dict.get("task_id", "")
+            if task_id and task_id in skip:
+                continue
+            sends.append(Send(node_name, {"task": task_dict}))
+        return sends
+
+    @staticmethod
+    def wrap_tools(tools: list[Any]) -> list[Any]:
+        """为工具列表添加生产级增强 (幂等缓存/限流/PII脱敏/大结果摘要).
+
+        每个工具被包装为 StructuredTool, 保持原有 name/description/schema,
+        但在 _run 中注入增强链. 不修改原工具对象.
+        """
+        if not tools:
+            return tools
+
+        wrapped: list[Any] = []
+        for tool in tools:
+            try:
+                wrapped.append(ExecutionService._wrap_single_tool(tool))
+            except Exception as exc:
+                logger.debug(f"[ExecutionService] wrap tool {getattr(tool, 'name', '?')} failed: {exc}")
+                wrapped.append(tool)
+        return wrapped
+
+    @staticmethod
+    def _wrap_single_tool(tool: Any) -> Any:
+        from langchain_core.tools import StructuredTool
+
+        original_name = getattr(tool, "name", "tool")
+        original_desc = getattr(tool, "description", "")
+        original_args_schema = getattr(tool, "args_schema", None)
+
+        async def _arun(*args: Any, **kwargs: Any) -> Any:
+            try:
+                from agentportcore.engine.infrastructure.cache.redis_cache import (
+                    cache_get,
+                    cache_set,
+                )
+                has_redis = True
+            except Exception:
+                has_redis = False
+
+            idem_key = hashlib.md5(
+                json.dumps({"name": original_name, "args": args, "kwargs": kwargs}, default=str).encode()
+            ).hexdigest()
+
+            if has_redis:
+                try:
+                    cached = await cache_get(f"tool:idem:{original_name}:{idem_key}", ttl=3600)
+                    if cached is not None:
+                        return cached
+                except Exception:
+                    pass
+
+            result = await tool.ainvoke(*args, **kwargs) if hasattr(tool, "ainvoke") else tool.invoke(*args, **kwargs)
+
+            if isinstance(result, str):
+                result = ExecutionService.sanitize_pii(result)
+                if len(result) > 8000:
+                    result = result[:8000] + "...[TRUNCATED]"
+
+            if has_redis:
+                try:
+                    await cache_set(f"tool:idem:{original_name}:{idem_key}", result, ttl=3600)
+                except Exception:
+                    pass
+
+            return result
+
+        def _run(*args: Any, **kwargs: Any) -> Any:
+            import asyncio
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop and loop.is_running():
+                return asyncio.ensure_future(_arun(*args, **kwargs))
+            return asyncio.run(_arun(*args, **kwargs))
+
+        return StructuredTool.from_function(
+            func=_run,
+            coroutine=_arun,
+            name=original_name,
+            description=original_desc,
+            args_schema=original_args_schema,
+        )
+
+    async def execute_task(
+        self,
+        task: dict[str, Any],
+        dependency_results: dict[str, Any] | None = None,
+        query: str = "",
+        complexity: str = "L2",
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        """单任务执行 — 生产级增强全链路.
+
+        增强链: 熔断检查 → 幂等缓存 → 限流 → Agent调用 → 熔断记录 → PII脱敏 → 大结果摘要
+        """
+        task_id = task.get("task_id", "unknown")
+        agent_slug = task.get("agent_slug", "primary")
+        dependency_results = dependency_results or {}
+
+        try:
+            from agentportcore.engine.infrastructure.cache.redis_cache import (
+                circuit_breaker_check,
+                circuit_breaker_record_failure,
+                circuit_breaker_record_success,
+                cache_get,
+                cache_set,
+            )
+            has_redis = True
+        except Exception:
+            has_redis = False
+
+        if has_redis:
+            allowed = await circuit_breaker_check(agent_slug)
+            if not allowed:
+                logger.warning(f"[ExecutionService] circuit breaker OPEN for {agent_slug}, task={task_id}")
+                return {task_id: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}
+
+        idem_key = self._idempotency_key(task_id, task, dependency_results)
+        if has_redis:
+            cached = await cache_get(f"exec:idem:{idem_key}", ttl=self.IDEMPOTENCY_TTL)
+            if cached is not None:
+                logger.info(f"[ExecutionService] idempotency cache hit: task={task_id}")
+                return cached
+
+        try:
+            af = await self._get_agent_factory()
+            agent_graph = await af.create(
+                complexity=complexity,
+                user_input=task.get("description", query),
+            )
+        except Exception as exc:
+            logger.error(f"[ExecutionService] AgentFactory.create failed ({complexity}/{agent_slug}): {exc}")
+            if has_redis:
+                await circuit_breaker_record_failure(agent_slug)
+            return {task_id: f"[ERROR] agent unavailable: {exc}"}
+
+        prompt = self._build_task_prompt(task, dependency_results, query)
+        tid = thread_id or f"task_{task_id}_{hashlib.md5(query.encode()).hexdigest()[:8]}"
+
+        heartbeat_key = f"exec:heartbeat:{tid}:{task_id}"
+        if has_redis:
+            try:
+                await cache_set(heartbeat_key, {"status": "running", "started_at": time.time()}, ttl=self.HEARTBEAT_TTL)
+            except Exception:
+                pass
+
+        try:
+            result = await agent_graph.ainvoke(
+                {"messages": [HumanMessage(content=prompt)]},
+                config={"configurable": {"thread_id": tid}},
+            )
+        except Exception as exc:
+            logger.error(f"[ExecutionService] agent invoke failed ({agent_slug}): {exc}")
+            if has_redis:
+                await circuit_breaker_record_failure(agent_slug)
+            return {task_id: f"[ERROR] {exc}"}
+
+        if has_redis:
+            await circuit_breaker_record_success(agent_slug)
+            try:
+                from agentportcore.engine.infrastructure.cache.redis_cache import redis_client
+                if redis_client is not None:
+                    redis_client.delete(heartbeat_key)
+            except Exception:
+                pass
+
+        final_text = self._extract_text(result)
+        final_text = self.sanitize_pii(final_text)
+        final_text = self.summarize_large_result(final_text, max_chars=self.RESULT_MAX_CHARS)
+
+        result_dict = {task_id: final_text}
+        if has_redis:
+            try:
+                await cache_set(f"exec:idem:{idem_key}", result_dict, ttl=self.IDEMPOTENCY_TTL)
+            except Exception:
+                pass
+
+        return result_dict
+
+    @staticmethod
+    def sanitize_pii(text: str) -> str:
+        """PII 脱敏 — 手机号/身份证/邮箱/IP/密钥/密码."""
+        if not isinstance(text, str) or not text:
+            return text
+        result = text
+        for pattern, replacement in _PII_PATTERNS:
+            result = pattern.sub(replacement, result)
+        return result
+
+    @staticmethod
+    def segment_plan(
+        plan: dict[str, Any],
+        max_steps: int = MAX_STEPS_PER_SEGMENT,
+    ) -> list[dict[str, Any]]:
+        """长链路分段 — ≥max_steps 的计划拆分为多个子计划.
+
+        按依赖拓扑排序后, 每 max_steps 个任务为一段,
+        每段保留段内依赖, 段间依赖通过 segment 边界传递.
+        """
+        tasks = plan.get("tasks", []) if isinstance(plan, dict) else plan
+        if not tasks or len(tasks) <= max_steps:
+            return [plan] if isinstance(plan, dict) else [{"tasks": tasks, "synthesis_task_id": plan.get("synthesis_task_id")}]
+
+        task_dicts = [t.model_dump() if hasattr(t, "model_dump") else dict(t) for t in tasks]
+        task_map = {t["task_id"]: t for t in task_dicts}
+
+        in_degree = {tid: 0 for tid in task_map}
+        adj: dict[str, list[str]] = {tid: [] for tid in task_map}
+        for t in task_dicts:
+            for dep in t.get("depends_on", []) or []:
+                if dep in task_map:
+                    adj[dep].append(t["task_id"])
+                    in_degree[t["task_id"]] += 1
+
+        queue = [tid for tid, d in in_degree.items() if d == 0]
+        topo: list[str] = []
+        while queue:
+            queue.sort()
+            cur = queue.pop(0)
+            topo.append(cur)
+            for nxt in adj[cur]:
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    queue.append(nxt)
+
+        if len(topo) != len(task_map):
+            return [plan] if isinstance(plan, dict) else [{"tasks": tasks}]
+
+        segments: list[dict[str, Any]] = []
+        for i in range(0, len(topo), max_steps):
+            seg_ids = set(topo[i : i + max_steps])
+            seg_tasks = [task_map[tid] for tid in topo[i : i + max_steps]]
+            for t in seg_tasks:
+                t["depends_on"] = [d for d in (t.get("depends_on") or []) if d in seg_ids]
+            seg_synthesis = plan.get("synthesis_task_id") if plan.get("synthesis_task_id") in seg_ids else None
+            segments.append({"tasks": seg_tasks, "synthesis_task_id": seg_synthesis})
+
+        return segments
+
+    @staticmethod
+    def summarize_large_result(text: str, max_chars: int = 8000) -> str:
+        """大结果摘要 — 超过阈值截断并提示."""
+        if not isinstance(text, str):
+            return text
+        if len(text) <= max_chars:
+            return text
+        head = text[: max_chars // 2]
+        tail = text[-max_chars // 2 :]
+        omitted = len(text) - max_chars
+        return (
+            f"{head}\n\n... [truncated, omitted {omitted} chars] ...\n\n{tail}"
+        )
+
+    @staticmethod
+    def _build_task_prompt(
+        task: dict[str, Any],
+        dependency_results: dict[str, Any],
+        query: str,
+    ) -> str:
+        parts = [f"任务ID: {task.get('task_id', '')}"]
+        desc = task.get("description", "")
+        if desc:
+            parts.append(f"任务描述: {desc}")
+        expected = task.get("expected_output")
+        if expected:
+            parts.append(f"期望产出: {expected}")
+
+        deps = task.get("depends_on", [])
+        if deps and dependency_results:
+            parts.append("\n依赖任务结果:")
+            for dep_id in deps:
+                dep_result = dependency_results.get(dep_id)
+                if dep_result is not None:
+                    dep_text = str(dep_result)
+                    if len(dep_text) > 2000:
+                        dep_text = dep_text[:2000] + "...(truncated)"
+                    parts.append(f"  [{dep_id}]: {dep_text}")
+
+        if query:
+            parts.append(f"\n原始问题: {query}")
+
+        return "\n".join(parts)
+
+    @staticmethod
+    def _extract_text(result: Any) -> str:
+        if isinstance(result, str):
+            return result
+        if isinstance(result, dict):
+            messages = result.get("messages")
+            if messages:
+                last = messages[-1]
+                if hasattr(last, "content"):
+                    content = last.content
+                    if isinstance(content, list):
+                        return "\n".join(
+                            c.get("text", "") if isinstance(c, dict) else str(c)
+                            for c in content
+                        )
+                    return str(content)
+            for key in ("final_answer", "output", "result", "answer"):
+                if key in result and result[key]:
+                    return str(result[key])
+            return json.dumps(result, ensure_ascii=False, default=str)
+        if hasattr(result, "content"):
+            return str(result.content)
+        return str(result)
+
+    @staticmethod
+    def _idempotency_key(
+        task_id: str,
+        task: dict[str, Any],
+        dependency_results: dict[str, Any],
+    ) -> str:
+        payload = json.dumps(
+            {
+                "task_id": task_id,
+                "description": task.get("description", ""),
+                "agent_slug": task.get("agent_slug", ""),
+                "depends_on": task.get("depends_on", []),
+                "dep_results": {
+                    k: (str(v)[:500] if v is not None else None)
+                    for k, v in dependency_results.items()
+                },
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]

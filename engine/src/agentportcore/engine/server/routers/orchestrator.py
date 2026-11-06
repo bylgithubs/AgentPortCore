@@ -105,6 +105,14 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
     if s.unified_orchestrator_mode == "shadow":
         pass
 
+    from agentportcore.engine.orchestrator.canary import get_canary
+    canary = get_canary()
+    use_enhanced = canary.should_use_enhanced(
+        thread_id=thread_id,
+        mode=s.enhanced_orchestrator_mode,
+        canary_percent=s.enhanced_orchestrator_canary_percent,
+    )
+
     try:
         from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
@@ -123,14 +131,25 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
                 cls = _msg_map.get(role, HumanMessage)
                 history.append(cls(content=content))
 
-        from agentportcore.engine.orchestrator.unified_orchestrator import run_unified_orchestrator
-        result = await run_unified_orchestrator(
-            query=req.query,
-            thread_id=thread_id,
-            conversation_history=history,
-        )
+        if use_enhanced:
+            from agentportcore.engine.orchestrator import build_enhanced_orchestrator
+            enhanced_graph = await build_enhanced_orchestrator()
+            result = await enhanced_graph.ainvoke(
+                {"query": req.query, "conversation_history": history},
+                config={"configurable": {"thread_id": thread_id}},
+            )
+            canary.record_result(success=True)
+        else:
+            from agentportcore.engine.orchestrator.unified_orchestrator import run_unified_orchestrator
+            result = await run_unified_orchestrator(
+                query=req.query,
+                thread_id=thread_id,
+                conversation_history=history,
+            )
     except Exception as exc:
         logger.error(f"[orchestrator_run] failed: {exc}")
+        if use_enhanced:
+            canary.record_result(success=False)
         raise HTTPException(status_code=500, detail=str(exc))
 
     plan = result.get("plan") or {}
