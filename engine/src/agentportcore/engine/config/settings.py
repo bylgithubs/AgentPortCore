@@ -253,6 +253,7 @@ class Settings(BaseSettings):
 
     # ── Phase 5 Deep: PlanMemory 质量感知 + Plan Adaptation ───────
     plan_memory_quality_weight_enabled: bool = Field(default=True, description="Phase 5 Deep: PlanMemory 质量因子加权排序")
+    plan_memory_min_success_rate: float = Field(default=0.3, ge=0.0, le=1.0, description="Phase 5: PlanMemory 召回时过滤低于此成功率的历史 Plan")
     plan_memory_adaptation_enabled: bool = Field(default=False, description="Phase 5: Plan Adaptation 历史基线适配（默认 False, 需 enable_plan_memory=True）")
     plan_memory_plan_adaptation_enabled: bool = Field(default=False, description="Phase 5 Deep: LLM 辅助 Plan Adaptation（默认 False 开关）")
     plan_memory_adaptation_min_similarity: float = Field(default=0.65, ge=0.0, le=1.0, description="Phase 5 Deep: 相似度达此阈值才触发 Plan Adaptation")
@@ -1076,6 +1077,15 @@ class Settings(BaseSettings):
     collaboration_max_debate_rounds: int = Field(default=5)
     collaboration_consensus_threshold: float = Field(default=0.6)
     collaboration_min_for_consensus: int = Field(default=2)
+
+    # ── Alerting & Notifications (10.2) ────────────────────────────────
+    alert_enabled: bool = Field(default=False, description="是否启用告警通知")
+    alert_webhook_url: str | None = Field(default=None, description="告警 Webhook URL (飞书/钉钉/企业微信兼容)")
+    alert_consecutive_failures_threshold: int = Field(default=3, description="连续失败次数阈值, 超过则升级告警")
+    alert_error_rate_threshold: float = Field(default=0.1, description="错误率告警阈值 (0-1)")
+    alert_latency_p95_threshold_ms: int = Field(default=60000, description="P95延迟告警阈值 (ms)")
+    alert_token_budget_alert_pct: float = Field(default=80.0, description="Token预算告警百分比阈值")
+    alert_cooldown_seconds: int = Field(default=300, description="同类告警冷却时间 (s), 避免告警风暴")
 
     def diagnose_switches(self) -> dict[str, dict[str, Any]]:
         """Settings 审计端点: 返回所有 phase 开关当前值 + 默认值 + 代码引用审计.

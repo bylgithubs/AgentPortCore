@@ -39,7 +39,7 @@ class TestRunExecutorPhase11Integration:
         target = _SRC_ROOT / "agentportcore/engine/orchestrator/unified_orchestrator.py"
         with open(target) as f:
             content = f.read()
-        assert "reflect_node" in content
+        assert "validate_node" in content
         assert "evaluation_score" in content
         assert "max_iterations" in content
         assert "needs_reflection" in content

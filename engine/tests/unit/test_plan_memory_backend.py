@@ -1,148 +1,149 @@
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agentportcore.engine.domain.dynamic.services.plan_memory import (
-    PlanMemory,
-    PlanMemoryEntry,
-)
-from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
+from agentportcore.engine.domain.dynamic.services.plan_memory import PlanMemory
 
 
-def _make_plan(nodes: list[tuple[str, str]] | None = None) -> DagPlan:
-    nodes = nodes or [("n1", "agent-a"), ("n2", "agent-b")]
-    dag_nodes = [
-        DagNode(
-            node_id=nid,
-            agent_slug=slug,
-            description=f"task-{nid}",
-            depends_on=[nodes[i - 1][0]] if i > 0 else [],
-        )
-        for i, (nid, slug) in enumerate(nodes)
-    ]
-    waves = [[n[0]] for n in nodes]
-    return DagPlan(
-        plan_type="dag",
-        nodes=dag_nodes,
-        waves=waves,
-        complexity_level="L2",
-    )
+def _make_fake_plan():
+    plan = MagicMock()
+    plan.complexity_level = "L2"
+    plan.plan_type = "dag"
+    plan.primary_agent = "agent-a"
+    plan.nodes = []
+    plan.waves = []
+    return plan
 
 
-class TestPlanMemoryBackendFallback:
+class TestPlanMemoryFacade:
     @pytest.mark.asyncio
-    async def test_memory_backend_when_no_pg_repo(self):
-        pm = PlanMemory(pg_repository=None)
-        plan = _make_plan()
-        await pm.store("hello world", plan, success=True, latency_ms=123.0)
-
-        stats = pm.stats()
-        assert stats["total"] == 1
-        assert stats["backend"] == "memory"
+    async def test_store_skips_when_no_retriever(self):
+        pm = PlanMemory()
+        pm._retriever = None
+        await pm.store("hello world", _make_fake_plan(), success=True, latency_ms=123.0)
 
     @pytest.mark.asyncio
-    async def test_pg_backend_when_repo_works(self):
-        fake_repo = MagicMock()
-        fake_repo.store = AsyncMock()
-        fake_repo.find_similar = AsyncMock(return_value=[])
-        fake_repo.health_check = AsyncMock(return_value=True)
+    async def test_store_forwards_success_rate(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.store = AsyncMock()
+        pm._retriever = fake_retriever
 
-        pm = PlanMemory(pg_repository=fake_repo)
-        plan = _make_plan()
-        await pm.store("pg query", plan, success=True)
+        fake_embedder = MagicMock(return_value=[0.1])
+        with patch.object(PlanMemory, "_get_embedder", return_value=fake_embedder):
+            await pm.store("pg query", _make_fake_plan(), success=True)
 
-        fake_repo.store.assert_awaited_once()
-        stats = pm.stats()
-        assert stats["backend"] in ("pg+memory", "pgvector")
-
-    @pytest.mark.asyncio
-    async def test_fallback_to_memory_when_pg_store_fails(self):
-        fake_repo = MagicMock()
-        fake_repo.store = AsyncMock(side_effect=RuntimeError("pg down"))
-
-        pm = PlanMemory(pg_repository=fake_repo)
-        plan = _make_plan()
-        await pm.store("fallback test", plan, success=True)
-
-        stats = pm.stats()
-        assert stats["total"] == 1
-        assert stats["backend"] == "pg+memory"
-
-        results = await pm.find_similar("fallback test", top_k=1)
-        assert len(results) == 1
-        assert results[0].user_query == "fallback test"
+        fake_retriever.store.assert_awaited_once()
+        _, kwargs = fake_retriever.store.call_args
+        assert kwargs["success_rate"] == 1.0
 
     @pytest.mark.asyncio
-    async def test_fallback_to_memory_when_pg_find_fails(self):
-        fake_repo = MagicMock()
-        fake_repo.store = AsyncMock()
-        fake_repo.find_similar = AsyncMock(side_effect=RuntimeError("pg down"))
+    async def test_store_forwards_failure_rate(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.store = AsyncMock()
+        pm._retriever = fake_retriever
 
-        pm = PlanMemory(pg_repository=fake_repo)
-        plan = _make_plan()
-        await pm.store("q1", plan, success=True)
+        fake_embedder = MagicMock(return_value=[0.1])
+        with patch.object(PlanMemory, "_get_embedder", return_value=fake_embedder):
+            await pm.store("pg query", _make_fake_plan(), success=False)
 
-        results = await pm.find_similar("q1", top_k=3)
-        assert len(results) >= 1
-        assert results[0].user_query == "q1"
-
-    @pytest.mark.asyncio
-    async def test_store_evicts_oldest_when_max_reached(self):
-        pm = PlanMemory(max_entries=3, pg_repository=None)
-        plans = [_make_plan() for _ in range(5)]
-        for i in range(5):
-            await pm.store(f"query-{i}", plans[i], success=True)
-
-        stats = pm.stats()
-        assert stats["total"] == 3
-
-        latest = await pm.find_similar("query-4", top_k=5)
-        queries = {e.user_query for e in latest}
-        assert "query-0" not in queries
-        assert "query-4" in queries
+        fake_retriever.store.assert_awaited_once()
+        _, kwargs = fake_retriever.store.call_args
+        assert kwargs["success_rate"] == 0.0
 
     @pytest.mark.asyncio
-    async def test_find_similar_top_k(self):
-        pm = PlanMemory(max_entries=10, pg_repository=None)
-        plans = [_make_plan() for _ in range(6)]
-        for i in range(6):
-            await pm.store(f"query number {i} about coding", plans[i], success=True)
-
-        results = await pm.find_similar("query number about coding", top_k=3)
-        assert len(results) == 3
-
-    @pytest.mark.asyncio
-    async def test_find_similar_empty_returns_empty(self):
-        pm = PlanMemory(pg_repository=None)
+    async def test_find_similar_returns_empty_when_no_retriever(self):
+        pm = PlanMemory()
+        pm._retriever = None
         results = await pm.find_similar("anything", top_k=5)
         assert results == []
 
     @pytest.mark.asyncio
-    async def test_memory_backend_entry_accessible_after_pg_error(self):
-        fake_repo = MagicMock()
-        fake_repo.store = AsyncMock(side_effect=RuntimeError("pg write error"))
-        fake_repo.find_similar = AsyncMock(side_effect=RuntimeError("pg read error"))
+    async def test_find_similar_forwards_to_retriever(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.search = AsyncMock(return_value={
+            "matches": [
+                {"id": 1, "user_input": "q1", "success_rate": 1.0, "complexity": "L2"},
+            ]
+        })
+        pm._retriever = fake_retriever
 
-        pm = PlanMemory(pg_repository=fake_repo)
-        plan = _make_plan()
-        await pm.store("memory only after pg fail", plan, success=True)
-
-        results = await pm.find_similar("memory only after pg fail", top_k=3)
-        assert len(results) >= 1
-        assert results[0].user_query == "memory only after pg fail"
+        results = await pm.find_similar("q1", top_k=3)
+        assert len(results) == 1
+        assert results[0].user_query == "q1"
 
     @pytest.mark.asyncio
-    async def test_entry_has_embedding_dim_matches_settings(self):
-        from agentportcore.engine.config.settings import get_settings
-        expected_dim = get_settings().memory_pg_embedding_dim or 1024
-        pm = PlanMemory(pg_repository=None)
-        plan = _make_plan()
-        await pm.store("embedding test", plan)
-        stats = pm.stats()
-        assert stats["total"] == 1
+    async def test_find_similar_respects_top_k(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.search = AsyncMock(return_value={
+            "matches": [
+                {"id": i, "user_input": f"q{i}", "success_rate": 1.0, "complexity": "L2"}
+                for i in range(6)
+            ]
+        })
+        pm._retriever = fake_retriever
 
-        results = await pm.find_similar("embedding", top_k=1)
-        assert len(results) == 1
-        assert len(results[0].query_embedding) == expected_dim
+        results = await pm.find_similar("query", top_k=3)
+        assert len(results) == 3
+
+    @pytest.mark.asyncio
+    async def test_find_similar_empty_returns_empty(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.search = AsyncMock(return_value={"matches": []})
+        pm._retriever = fake_retriever
+
+        results = await pm.find_similar("anything", top_k=5)
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_find_similar_handles_retriever_exception(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.search = AsyncMock(side_effect=RuntimeError("pg down"))
+        pm._retriever = fake_retriever
+
+        results = await pm.find_similar("anything", top_k=5)
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_stats_no_retriever(self):
+        pm = PlanMemory()
+        pm._retriever = None
+        stats = await pm.stats()
+        assert stats["total"] == 0
+        assert stats["backend"] == "unavailable"
+
+    @pytest.mark.asyncio
+    async def test_stats_forwards_to_retriever(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.stats = AsyncMock(return_value={"total": 10, "backend": "pgvector"})
+        pm._retriever = fake_retriever
+
+        stats = await pm.stats()
+        assert stats["total"] == 10
+
+    @pytest.mark.asyncio
+    async def test_apply_feedback_no_retriever(self):
+        pm = PlanMemory()
+        pm._retriever = None
+        result = pm.apply_feedback("1", 0.8)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_store_skips_when_embedder_unavailable(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.store = AsyncMock()
+        pm._retriever = fake_retriever
+
+        with patch.object(PlanMemory, "_get_embedder", return_value=None):
+            await pm.store("query", _make_fake_plan(), success=True)
+
+        fake_retriever.store.assert_not_awaited()

@@ -1,5 +1,5 @@
 ---
-alwaysApply: true
+alwaysApply: false
 ---
 
 ## 多Agent自主规划评估指标（大型项目优化版 v2）

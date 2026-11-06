@@ -220,14 +220,15 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
             yield f"event: start\ndata: {OrchestratorStreamEvent(type='start', data={'thread_id': thread_id}).model_dump_json()}\n\n"
 
             _TYPE_MAP = {
-                "complexity_eval": "complexity",
+                "analyze": "complexity",
+                "plan": "planner",
                 "planner": "planner",
                 "planner_simple": "planner",
+                "plan_memory": "planner",
                 "execute_waves": "task_start",
                 "_execute_single_task": "task_done",
                 "direct_run": "task_done",
-                "evaluate": "evaluate",
-                "reflect": "reflect",
+                "validate": "evaluate",
                 "deep_dispatch": "deep",
             }
             async for event in graph.astream(initial, config=config, stream_mode="updates"):

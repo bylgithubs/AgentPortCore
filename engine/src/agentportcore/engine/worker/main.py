@@ -59,6 +59,52 @@ async def health() -> HealthResponse:
     )
 
 
+@app.get("/health/live", response_model=HealthResponse)
+async def health_live() -> HealthResponse:
+    return HealthResponse(
+        status="ok",
+        version=__version__,
+        uptime_seconds=time.time() - START_TIME,
+    )
+
+
+@app.get("/health/ready")
+async def health_ready():
+    from fastapi.responses import JSONResponse
+
+    db_ok = True
+    try:
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from sqlalchemy import text
+        async with db_manager.session() as db:
+            await db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+
+    ready = db_ok
+    payload = HealthResponse(
+        status="ok" if ready else "degraded",
+        version=__version__,
+        uptime_seconds=time.time() - START_TIME,
+    )
+    if not ready:
+        from agentportcore.engine.infrastructure.observability.alert_service import (
+            AlertCategory,
+            AlertSeverity,
+            fire_and_forget_alert,
+        )
+
+        fire_and_forget_alert(
+            title="Worker readiness degraded",
+            message="PostgreSQL unavailable",
+            category=AlertCategory.PG_UNAVAILABLE,
+            severity=AlertSeverity.CRITICAL,
+            extra={"uptime_seconds": int(time.time() - START_TIME)},
+        )
+        return JSONResponse(status_code=503, content=payload.model_dump())
+    return payload
+
+
 if __name__ == "__main__":
     from pathlib import Path
 

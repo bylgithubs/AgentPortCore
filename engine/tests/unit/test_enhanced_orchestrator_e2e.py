@@ -16,17 +16,17 @@ class TestComplexityRoutingL1ToL4:
         state: OrchestratorState = {"complexity_level": "L1", "clarity_level": "clear"}
         assert _route_after_analyze(state) == "direct_run"
 
-    def test_l2_routes_to_plan_memory(self):
+    def test_l2_routes_to_plan(self):
         state: OrchestratorState = {"complexity_level": "L2", "clarity_level": "clear"}
-        assert _route_after_analyze(state) == "plan_memory"
+        assert _route_after_analyze(state) == "plan"
 
-    def test_l3_routes_to_plan_memory(self):
+    def test_l3_routes_to_plan(self):
         state: OrchestratorState = {"complexity_level": "L3", "clarity_level": "clear"}
-        assert _route_after_analyze(state) == "plan_memory"
+        assert _route_after_analyze(state) == "plan"
 
-    def test_l4_routes_to_plan_memory(self):
+    def test_l4_routes_to_plan(self):
         state: OrchestratorState = {"complexity_level": "L4", "clarity_level": "clear"}
-        assert _route_after_analyze(state) == "plan_memory"
+        assert _route_after_analyze(state) == "plan"
 
     def test_too_vague_routes_to_end(self):
         state: OrchestratorState = {"complexity_level": "L2", "clarity_level": "too_vague"}

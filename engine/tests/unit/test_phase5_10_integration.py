@@ -154,16 +154,22 @@ class TestPhase10FederationCircuitBreaker:
     """Phase 10: Federation CircuitBreaker + TokenBucket."""
 
     def test_circuit_breaker_state_machine(self):
-        from agentportcore.engine.domain.dynamic.services.federation_circuit import PerEngineCircuitBreaker
-        cb = PerEngineCircuitBreaker()
+        from agentportcore.engine.domain.dynamic.services.federation_circuit import (
+            get_federation_circuit,
+            CircuitState,
+        )
+        cb = get_federation_circuit()
 
         engine_id = "test_engine"
         for _ in range(5):
             cb.record_failure(engine_id)
 
-        state_info = cb.state_of(engine_id); assert state_info is not None
+        state_info = cb.state_of(engine_id)
+        assert state_info is not None
+        assert isinstance(state_info, CircuitState)
         assert hasattr(cb, "consume_token")
-        assert cb.consume_token(engine_id) is True or False
+        result = cb.consume_token(engine_id)
+        assert result is True or result is False
 
     def test_federation_plan_dispatcher_imports(self):
         from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (

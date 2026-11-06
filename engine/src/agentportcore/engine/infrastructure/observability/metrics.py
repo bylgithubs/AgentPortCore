@@ -133,8 +133,20 @@ class MetricsCollector:
 
     def end_run(self, run_id: str, status: str) -> None:
         if run_id in self._run_metrics:
+            duration_ms = (time.time() - self._run_metrics[run_id]["start_time"]) * 1000
             self._run_metrics[run_id]["status"] = status
-            self._run_metrics[run_id]["duration_ms"] = (time.time() - self._run_metrics[run_id]["start_time"]) * 1000
+            self._run_metrics[run_id]["duration_ms"] = duration_ms
+
+            from agentportcore.engine.infrastructure.observability.metrics_alert import (
+                check_error_rate_alert,
+                check_latency_alert,
+            )
+
+            check_latency_alert(f"run:{run_id}", duration_ms)
+
+            total_runs = len(self._run_metrics)
+            failed_runs = sum(1 for m in self._run_metrics.values() if m.get("status") == "failed")
+            check_error_rate_alert(total_runs, failed_runs)
 
     def record_run_latency(self, run_id: str, latency_ms: float) -> None:
         self.latency.record(f"run:{run_id}", latency_ms)

@@ -296,6 +296,72 @@ async def health() -> HealthResponse:
     return HealthResponse(**payload)
 
 
+@app.get("/health/live", response_model=HealthResponse)
+async def health_live() -> HealthResponse:
+    return HealthResponse(
+        status="ok",
+        version=__version__,
+        uptime_seconds=time.time() - START_TIME,
+    )
+
+
+@app.get("/health/ready", response_model=HealthResponse)
+async def health_ready():
+    from fastapi.responses import JSONResponse
+    from agentportcore.engine.infrastructure.object_store.factory import get_object_store_status
+    from agentportcore.engine.server.schemas.health_schemas import ObjectStoreStatus
+
+    os_status = ObjectStoreStatus(**get_object_store_status())
+
+    db_health: Literal["ok", "unavailable", "degraded"] = "ok"
+    try:
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from sqlalchemy import text
+        async with db_manager.session() as db:
+            await db.execute(text("SELECT 1"))
+    except Exception:
+        db_health = "unavailable"
+
+    scheduler_health: Literal["ok", "unavailable"] = "ok"
+    try:
+        from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _scheduler
+        if _scheduler.stats().get("running", True) is False:
+            scheduler_health = "unavailable"
+    except Exception:
+        scheduler_health = "unavailable"
+
+    ready = (
+        db_health == "ok"
+        and scheduler_health == "ok"
+        and not os_status.degraded
+    )
+
+    payload = HealthResponse(
+        status="ok" if ready else "degraded",
+        version=__version__,
+        uptime_seconds=time.time() - START_TIME,
+        database=db_health,
+        scheduler=scheduler_health,
+        object_store=os_status,
+    )
+    if not ready:
+        from agentportcore.engine.infrastructure.observability.alert_service import (
+            AlertCategory,
+            AlertSeverity,
+            fire_and_forget_alert,
+        )
+
+        fire_and_forget_alert(
+            title="Server readiness degraded",
+            message=f"db={db_health}, scheduler={scheduler_health}, object_store_degraded={os_status.degraded}",
+            category=AlertCategory.PG_UNAVAILABLE if db_health != "ok" else AlertCategory.WORKER_FAILURE,
+            severity=AlertSeverity.CRITICAL,
+            extra={"uptime_seconds": int(time.time() - START_TIME)},
+        )
+        return JSONResponse(status_code=503, content=payload.model_dump())
+    return payload
+
+
 @app.middleware("http")
 async def request_timing(request: Request, call_next):
     start = time.time()

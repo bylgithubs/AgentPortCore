@@ -1,5 +1,5 @@
 ---
-alwaysApply: false
+alwaysApply: true
 ---
 
 统一策略：分析评估后，采纳更优实现，删除旧代码，不要让新旧两套并存。

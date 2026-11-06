@@ -43,15 +43,38 @@ class PlanMemoryRetriever:
         self.pg_pool = pg_pool
         self.cl = config_loader
         self.embedder = embedder
+        self._pg_pool_lock: Any = None
+        self._pg_pool_loop: Any = None
 
     async def _get_pg_pool(self) -> Any:
         if self.pg_pool is not None:
             return self.pg_pool
+        import asyncio
+        import os
         try:
-            from agentportcore.engine.infrastructure.postgres.database import db_manager
-            return db_manager.pg_pool
-        except Exception as exc:
-            raise RuntimeError(f"PlanMemoryRetriever requires pg_pool, none available: {exc}") from exc
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            raise RuntimeError("PlanMemoryRetriever requires a running event loop")
+        if self.pg_pool is not None and self._pg_pool_loop is cur_loop:
+            return self.pg_pool
+        db_url = (
+            os.environ.get("AGENTPORTCORE_DATABASE_URL")
+            or os.environ.get("DATABASE_URL", "")
+            or os.environ.get("AGENTPORTCORE_DB_URL", "")
+        )
+        if not db_url:
+            raise RuntimeError("PlanMemoryRetriever requires DATABASE_URL, none configured")
+        db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace("postgresql+psycopg://", "postgresql://")
+        if self._pg_pool_lock is None:
+            self._pg_pool_lock = asyncio.Lock()
+        async with self._pg_pool_lock:
+            if self.pg_pool is None or self._pg_pool_loop is not cur_loop:
+                import asyncpg
+                self.pg_pool = await asyncpg.create_pool(
+                    db_url, min_size=1, max_size=4, command_timeout=10.0,
+                )
+                self._pg_pool_loop = cur_loop
+        return self.pg_pool
 
     async def _load_config(self) -> dict[str, Any]:
         if self.cl is not None:

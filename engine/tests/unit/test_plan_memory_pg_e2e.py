@@ -12,6 +12,7 @@ _PG_URL = os.environ.get(
 )
 os.environ["AGENTPORTCORE_DB_URL"] = _PG_URL
 os.environ["AGENTPORTCORE_DATABASE_URL"] = _PG_URL
+os.environ.setdefault("PG_APP_KEY", "test-secret-key-at-least-32-chars-long!")
 
 
 import asyncio
@@ -42,6 +43,22 @@ def _pg_available() -> bool:
         return False
 
 
+def _plan_memory_table_exists() -> bool:
+    import psycopg
+    try:
+        conn = psycopg.connect(_PSYCOPG_URL, connect_timeout=5)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'plan_memory_v20')"
+        )
+        exists = cur.fetchone()[0]
+        cur.close()
+        conn.close()
+        return exists
+    except Exception:
+        return False
+
+
 def _reset_db_singletons():
     import importlib
     try:
@@ -61,28 +78,61 @@ def _reset_db_singletons():
 def db():
     if not _pg_available():
         pytest.skip("PostgreSQL not available")
+    if not _plan_memory_table_exists():
+        pytest.skip("plan_memory_v20 table not found (run migrations first)")
     _reset_db_singletons()
     from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
     mgr = DatabaseManager()
     asyncio.run(mgr.ensure_initialized())
     yield mgr
     try:
-        asyncio.run(mgr.close())
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(mgr.close())
+        loop.close()
     except Exception:
         pass
 
 
-@pytest.fixture
-def repo(db):
-    from agentportcore.engine.infrastructure.postgres.plan_memory_repository import PlanMemoryRepository
-    tid = f"e2e-{uuid.uuid4().hex[:8]}"
-    return PlanMemoryRepository(db, tenant_id=tid)
+def _hash_embed(text: str) -> list[float]:
+    import hashlib
+    from agentportcore.engine.config.settings import get_settings
+    dim = get_settings().memory_pg_embedding_dim or 1024
+    vec = [0.0] * dim
+    for token in text.lower().split():
+        h = int(hashlib.md5(token.encode()).hexdigest(), 16)
+        for i in range(dim):
+            vec[i] += ((h >> (i % 64)) & 1) * 2 - 1
+    norm = sum(x * x for x in vec) ** 0.5 or 1.0
+    return [x / norm for x in vec]
 
 
 @pytest.fixture
-def plan_memory(repo):
+async def plan_memory(db):
+    from unittest.mock import patch
+    from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
     from agentportcore.engine.domain.dynamic.services.plan_memory import PlanMemory
-    return PlanMemory(max_entries=500, pg_repository=repo)
+    retriever = PlanMemoryRetriever(embedder=_hash_embed)
+    pm = PlanMemory()
+    pm._retriever = retriever
+    with patch.object(PlanMemory, "_get_embedder", return_value=_hash_embed):
+        yield pm
+    if retriever.pg_pool is not None:
+        try:
+            await retriever.pg_pool.close()
+        except Exception:
+            pass
+
+
+@pytest.fixture
+async def retriever(db):
+    from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+    r = PlanMemoryRetriever()
+    yield r
+    if r.pg_pool is not None:
+        try:
+            await r.pg_pool.close()
+        except Exception:
+            pass
 
 
 def _embedding(n: float = 0.5) -> list[float]:
@@ -101,12 +151,11 @@ class FakePlan:
 
 
 @pytest.mark.asyncio
-async def test_pg_store_persists_stats_pg_memory_mixed(plan_memory, repo):
+async def test_pg_store_persists_stats_pg_memory_mixed(plan_memory, retriever):
     trace = f"e2e-pg-{uuid.uuid4().hex[:8]}"
     await plan_memory.store(f"写入测试-{trace}", FakePlan(trace, "coder", "L2"),
                             success=True, latency_ms=500.0)
-    stats = plan_memory.stats()
-    assert stats["backend"] in ("pg", "pg+memory"), f"Expected pg-backed, got {stats['backend']}"
+    stats = await plan_memory.stats()
     assert stats["total"] >= 1
 
 
@@ -124,55 +173,46 @@ async def test_pg_find_similar_returns_plan_memory_entries(plan_memory):
 
 
 @pytest.mark.asyncio
-async def test_pg_repository_store_and_retrieve(repo):
+async def test_pg_repository_store_and_retrieve(retriever):
     uid = f"repo-{uuid.uuid4().hex[:8]}"
-    entry_id = await repo.store(
-        user_query=f"Repo测试-{uid}",
-        query_embedding=_embedding(0.7),
-        dag_plan_json='{"nodes":[]}',
-        complexity_level="L3",
-        plan_type="dag",
-        primary_agent="planner",
-        sub_agents=["coder"],
-        success=True,
-        total_latency_ms=1500.0,
-        wave_count=3,
-        node_count=5,
+    entry_id = await retriever.store(
+        user_input=f"Repo测试-{uid}",
+        embedding=_embedding(0.7),
+        complexity="L3",
+        success_rate=1.0,
     )
     assert entry_id is not None
-    results = await repo.find_similar(query_embedding=_embedding(0.7), top_k=1)
-    assert len(results) >= 1
+    rows = await retriever.retrieve("Repo测试", _embedding(0.7))
+    assert len(rows) >= 1
 
 
 @pytest.mark.asyncio
-async def test_pg_vector_similarity_ordering(repo):
-    await repo.store(
-        user_query="Very relevant",
-        query_embedding=_embedding(0.9),
-        dag_plan_json='{}', complexity_level="L2", plan_type="dag",
-        primary_agent="coder", sub_agents=[], success=True,
-        total_latency_ms=500.0, wave_count=1, node_count=1,
+async def test_pg_vector_similarity_ordering(retriever):
+    await retriever.store(
+        user_input="Very relevant",
+        embedding=_embedding(0.9),
+        complexity="L2",
+        success_rate=1.0,
     )
-    await repo.store(
-        user_query="Completely unrelated",
-        query_embedding=_embedding(0.1),
-        dag_plan_json='{}', complexity_level="L2", plan_type="dag",
-        primary_agent="crawler", sub_agents=[], success=True,
-        total_latency_ms=300.0, wave_count=1, node_count=1,
+    await retriever.store(
+        user_input="Completely unrelated",
+        embedding=_embedding(0.1),
+        complexity="L2",
+        success_rate=1.0,
     )
-    results = await repo.find_similar(query_embedding=_embedding(0.85), top_k=2)
-    if len(results) >= 2:
-        assert results[0].get("similarity", 1.0) >= results[1].get("similarity", 0.0)
+    rows = await retriever.retrieve("relevant", _embedding(0.85))
+    if len(rows) >= 2:
+        assert rows[0].get("similarity", 1.0) >= rows[1].get("similarity", 0.0)
 
 
 @pytest.mark.asyncio
-async def test_plan_memory_degrades_to_memory_when_pg_unavailable():
+async def test_plan_memory_returns_empty_when_no_retriever():
     from agentportcore.engine.domain.dynamic.services.plan_memory import PlanMemory
-    pm = PlanMemory(max_entries=100)
-    assert pm._pg is None
+    pm = PlanMemory()
+    pm._retriever = None
     await pm.store("降级测试", FakePlan("fallback-1"), success=True, latency_ms=100.0)
-    stats = pm.stats()
-    assert stats["backend"] == "memory"
-    assert stats["total"] == 1
+    stats = await pm.stats()
+    assert stats["backend"] == "unavailable"
+    assert stats["total"] == 0
     results = await pm.find_similar("降级测试", top_k=3)
-    assert len(results) >= 1
+    assert results == []

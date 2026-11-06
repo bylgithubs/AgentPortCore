@@ -1,54 +1,80 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
-from agentportcore.engine.domain.dynamic.services.plan_memory import PlanMemory
+from agentportcore.engine.domain.dynamic.services.plan_memory import (
+    PlanMemory,
+    PlanMemoryEntry,
+)
 
 
-class _FakePlan:
-    def __init__(self, plan_type="serial", primary_agent="a", nodes=None, waves=None):
-        self.plan_type = plan_type
-        self.primary_agent = primary_agent
-        self.nodes = nodes or []
-        self.waves = waves or []
-        self.complexity_level = "L2"
-
-    def to_json(self):
-        return '{"plan_type": "%s"}' % self.plan_type
+def _make_fake_plan():
+    plan = MagicMock()
+    plan.complexity_level = "L2"
+    plan.plan_type = "serial"
+    plan.primary_agent = "a"
+    plan.nodes = []
+    plan.waves = []
+    return plan
 
 
 @pytest.mark.asyncio
-async def test_plan_memory_store_and_find():
+async def test_plan_memory_store_forwards_to_retriever():
     pm = PlanMemory()
-    plan1 = _FakePlan(nodes=[type("N", (), {"node_id": "n1", "agent_slug": "searcher"})()])
-    plan2 = _FakePlan(nodes=[type("N", (), {"node_id": "n2", "agent_slug": "writer"})()])
+    fake_retriever = MagicMock()
+    fake_retriever.store = AsyncMock()
+    pm._retriever = fake_retriever
 
-    await pm.store("how to cook pasta", plan1, success=True, latency_ms=100.0)
-    await pm.store("how to write a blog", plan2, success=True, latency_ms=200.0)
+    fake_embedder = MagicMock(return_value=[0.1, 0.2])
+    with patch.object(PlanMemory, "_get_embedder", return_value=fake_embedder):
+        await pm.store("how to cook pasta", _make_fake_plan(), success=True, latency_ms=100.0)
 
-    results = await pm.find_similar("cook pasta", top_k=2)
-    assert len(results) >= 1
-    best = results[0]
-    assert best.success is True
-    assert best.total_latency_ms == 100.0
+    fake_retriever.store.assert_awaited_once()
+    args, kwargs = fake_retriever.store.call_args
+    assert kwargs.get("user_input") == "how to cook pasta"
+    assert kwargs.get("success_rate") == 1.0
+
+
+@pytest.mark.asyncio
+async def test_plan_memory_store_silently_skips_when_no_retriever():
+    pm = PlanMemory()
+    pm._retriever = None
+    await pm.store("query", _make_fake_plan(), success=True)
 
 
 @pytest.mark.asyncio
 async def test_plan_memory_excludes_failed_by_default():
     pm = PlanMemory()
-    plan_ok = _FakePlan(nodes=[])
-    plan_bad = _FakePlan(nodes=[])
+    fake_retriever = MagicMock()
+    fake_retriever.search = AsyncMock(return_value={
+        "matches": [
+            {"id": 1, "user_input": "ok", "success_rate": 1.0, "complexity": "L2"},
+            {"id": 2, "user_input": "bad", "success_rate": 0.0, "complexity": "L2"},
+        ]
+    })
+    pm._retriever = fake_retriever
 
-    await pm.store("same query", plan_ok, success=True, latency_ms=50.0)
-    await pm.store("same query", plan_bad, success=False, latency_ms=99.0)
-
-    results = await pm.find_similar("same query", top_k=5, require_success=True)
+    results = await pm.find_similar("query", top_k=5, require_success=True)
     assert all(r.success for r in results)
+
+
+@pytest.mark.asyncio
+async def test_plan_memory_returns_empty_when_no_retriever():
+    pm = PlanMemory()
+    pm._retriever = None
+    results = await pm.find_similar("anything")
+    assert results == []
 
 
 @pytest.mark.asyncio
 async def test_plan_memory_returns_empty_when_empty():
     pm = PlanMemory()
+    fake_retriever = MagicMock()
+    fake_retriever.search = AsyncMock(return_value={"matches": []})
+    pm._retriever = fake_retriever
+
     results = await pm.find_similar("anything")
     assert results == []
 
@@ -56,27 +82,52 @@ async def test_plan_memory_returns_empty_when_empty():
 @pytest.mark.asyncio
 async def test_plan_memory_cosine_identical():
     pm = PlanMemory()
-    plan = _FakePlan(nodes=[])
-    await pm.store("unique token xyz123", plan, success=True)
+    fake_retriever = MagicMock()
+    fake_retriever.search = AsyncMock(return_value={
+        "matches": [
+            {"id": 1, "user_input": "unique token xyz123", "success_rate": 1.0, "complexity": "L2"},
+        ]
+    })
+    pm._retriever = fake_retriever
+
+    fake_embedder = MagicMock(return_value=[0.1, 0.2])
+    with patch.object(PlanMemory, "_get_embedder", return_value=fake_embedder):
+        await pm.store("unique token xyz123", _make_fake_plan(), success=True)
+
     results = await pm.find_similar("unique token xyz123", top_k=1, min_similarity=0.5)
     assert len(results) >= 1
 
 
-def test_plan_memory_stats():
+@pytest.mark.asyncio
+async def test_plan_memory_stats_when_no_retriever():
     pm = PlanMemory()
-    stats = pm.stats()
+    pm._retriever = None
+    stats = await pm.stats()
     assert stats["total"] == 0
-    assert stats["backend"] == "memory"
+    assert stats["backend"] == "unavailable"
 
 
-def test_plan_memory_cosine_sim_edge_cases():
-    assert PlanMemory._cosine_sim([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
-    assert PlanMemory._cosine_sim([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
-    assert PlanMemory._cosine_sim([1.0, 0.0], [-1.0, 0.0]) == pytest.approx(-1.0)
-    assert PlanMemory._cosine_sim([1.0], [1.0, 0.0]) == 0.0
+@pytest.mark.asyncio
+async def test_plan_memory_stats_forwards_to_retriever():
+    pm = PlanMemory()
+    fake_retriever = MagicMock()
+    fake_retriever.stats = AsyncMock(return_value={"total": 5, "backend": "pgvector"})
+    pm._retriever = fake_retriever
+
+    stats = await pm.stats()
+    assert stats["total"] == 5
+    assert stats["backend"] == "pgvector"
 
 
-def test_plan_memory_hash_embedding_dim():
-    vec = PlanMemory._hash_embedding("test", dim=128)
-    assert len(vec) == 128
-    assert abs(sum(x * x for x in vec) ** 0.5 - 1.0) < 1e-6
+def test_row_to_entry_converts_success_rate():
+    row = {"id": 1, "user_input": "q", "success_rate": 1.0, "complexity": "L3"}
+    entry = PlanMemory._row_to_entry(row)
+    assert entry.success is True
+    assert entry.complexity_level == "L3"
+    assert entry.plan_id == "1"
+
+
+def test_row_to_entry_low_success_rate_is_false():
+    row = {"id": 2, "user_input": "q", "success_rate": 0.1, "complexity": "L2"}
+    entry = PlanMemory._row_to_entry(row)
+    assert entry.success is False

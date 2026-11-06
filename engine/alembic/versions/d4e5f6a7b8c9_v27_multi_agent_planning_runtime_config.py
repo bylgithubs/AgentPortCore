@@ -106,7 +106,7 @@ def upgrade() -> None:
             text(
                 """
                 INSERT INTO unified_runtime_config (config_group, config_key, config_value, version)
-                VALUES (:group, :key, :value::jsonb, 1)
+                VALUES (:group, :key, cast(:value as jsonb), 1)
                 ON CONFLICT (config_group, config_key) DO NOTHING
                 """
             ),

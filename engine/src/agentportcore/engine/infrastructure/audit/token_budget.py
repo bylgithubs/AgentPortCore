@@ -31,6 +31,11 @@ class TokenBudget:
             self.cache_misses += 1
         if self.used >= self.limit:
             self.is_exhausted = True
+
+        from agentportcore.engine.infrastructure.observability.metrics_alert import check_token_budget_alert
+
+        check_token_budget_alert(self.used, self.limit, run_id=self.run_id)
+
         return not self.is_exhausted
 
 

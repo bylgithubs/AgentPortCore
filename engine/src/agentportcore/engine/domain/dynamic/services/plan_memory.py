@@ -7,6 +7,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def _min_success_rate() -> float:
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        return float(get_settings().plan_memory_min_success_rate)
+    except Exception:
+        return 0.3
+
+
 @dataclass
 class PlanMemoryEntry:
     plan_id: str
@@ -80,6 +88,7 @@ class PlanMemory:
         *,
         top_k: int = 5,
         retry: int = 1,
+        require_success: bool = True,
         **kwargs: Any,
     ) -> list[PlanMemoryEntry]:
         if self._retriever is None:
@@ -92,8 +101,13 @@ class PlanMemory:
 
         matches = result.get("matches", []) if isinstance(result, dict) else []
         entries: list[PlanMemoryEntry] = []
-        for row in matches[:top_k]:
-            entries.append(self._row_to_entry(row))
+        for row in matches:
+            entry = self._row_to_entry(row)
+            if require_success and not entry.success:
+                continue
+            entries.append(entry)
+            if len(entries) >= top_k:
+                break
         return entries
 
     @staticmethod
@@ -113,7 +127,7 @@ class PlanMemory:
             plan_type="",
             primary_agent="",
             sub_agents=[],
-            success=float(row.get("success_rate", 0.5)) > 0.3 if isinstance(row.get("success_rate"), (int, float)) else True,
+            success=float(row.get("success_rate", 0.5)) > _min_success_rate() if isinstance(row.get("success_rate"), (int, float)) else True,
             total_latency_ms=0.0,
             wave_count=0,
             node_count=0,
