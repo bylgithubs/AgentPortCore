@@ -39,7 +39,8 @@ async def _resolve_checkpointer(database_url: str | None):
                 psycopg_url, autocommit=True, prepare_threshold=0, row_factory=dict_row
             )
             checkpointer = AsyncPostgresSaver(conn=conn)
-            logger.info("[swarm_v20] AsyncPostgresSaver connected ✅")
+            await checkpointer.setup()
+            logger.info("[swarm_v20] AsyncPostgresSaver connected + setup ✅")
             return checkpointer
     except Exception as exc:
         logger.warning(f"[swarm_v20] AsyncPostgresSaver unavailable, fallback MemorySaver: {exc}")

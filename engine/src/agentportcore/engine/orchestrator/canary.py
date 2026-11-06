@@ -78,7 +78,41 @@ class EnhancedOrchestratorCanary:
         return int(h[:8], 16) % 100
 
 
+class CanaryDataIsolation:
+    """灰度数据隔离 — canary 流量使用独立 schema/store 命名空间/checkpoint 前缀.
+
+    防泄漏策略 (no_production_data_leak):
+      - canary 写入的 schema/key 带 canary_ 前缀
+      - 禁止 canary 流量写入生产表 (校验 namespace)
+      - 灰度结束后可一键清理 canary 数据
+    """
+
+    CANARY_PREFIX = "canary_"
+
+    def __init__(self, enabled: bool = True) -> None:
+        self._enabled = enabled
+
+    def get_namespace(self, thread_id: str, is_canary: bool) -> str:
+        if is_canary and self._enabled:
+            return f"{self.CANARY_PREFIX}{thread_id}"
+        return thread_id
+
+    def get_checkpoint_prefix(self, is_canary: bool) -> str:
+        return self.CANARY_PREFIX if is_canary and self._enabled else ""
+
+    def assert_no_production_leak(self, namespace: str, is_canary: bool) -> bool:
+        """校验 canary 流量未写入生产命名空间."""
+        if is_canary and self._enabled:
+            if not namespace.startswith(self.CANARY_PREFIX):
+                logger.error(
+                    f"[CanaryDataIsolation] LEAK DETECTED: canary traffic wrote to production namespace={namespace}"
+                )
+                return False
+        return True
+
+
 _canary_instance: EnhancedOrchestratorCanary | None = None
+_canary_data_isolation: CanaryDataIsolation | None = None
 
 
 def get_canary() -> EnhancedOrchestratorCanary:
@@ -88,4 +122,11 @@ def get_canary() -> EnhancedOrchestratorCanary:
     return _canary_instance
 
 
-__all__ = ["EnhancedOrchestratorCanary", "get_canary"]
+def get_canary_data_isolation() -> CanaryDataIsolation:
+    global _canary_data_isolation
+    if _canary_data_isolation is None:
+        _canary_data_isolation = CanaryDataIsolation()
+    return _canary_data_isolation
+
+
+__all__ = ["EnhancedOrchestratorCanary", "CanaryDataIsolation", "get_canary", "get_canary_data_isolation"]

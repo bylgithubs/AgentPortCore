@@ -9,6 +9,9 @@ from agentportcore.engine.infrastructure.cache.redis_cache import (
     circuit_breaker_check,
     circuit_breaker_record_failure,
     circuit_breaker_record_success,
+    tenant_circuit_breaker_check,
+    tenant_circuit_breaker_record_failure,
+    tenant_circuit_breaker_record_success,
     setup_config_pubsub_invalidator,
     get_cache_info,
 )
@@ -24,6 +27,9 @@ __all__ = [
     "circuit_breaker_check",
     "circuit_breaker_record_failure",
     "circuit_breaker_record_success",
+    "tenant_circuit_breaker_check",
+    "tenant_circuit_breaker_record_failure",
+    "tenant_circuit_breaker_record_success",
     "setup_config_pubsub_invalidator",
     "get_cache_info",
 ]

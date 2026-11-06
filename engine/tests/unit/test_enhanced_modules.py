@@ -559,5 +559,350 @@ class TestFromConfigFactories:
         from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
         retriever = MagicMock()
         svc = PlanMemoryService.from_config(retriever=retriever)
-        assert svc.min_similarity == 0.55
-        assert svc.top_k == 5
+        assert svc.min_similarity == 0.85
+        assert svc.top_k == 50
+
+
+class TestFailurePrediction:
+    """FailurePredictor — 失败风险预测与预防性动作."""
+
+    def test_no_risk_when_no_history(self):
+        from agentportcore.engine.planning.failure_prediction import FailurePredictor
+        p = FailurePredictor({"enabled": True, "high_risk_threshold": 0.7})
+        result = p.assess_risk(agent_slug="primary")
+        assert result["risk_score"] == 0.0
+        assert result["high_risk"] is False
+
+    def test_tool_failure_risk_increases_with_failures(self):
+        from agentportcore.engine.planning.failure_prediction import FailurePredictor
+        p = FailurePredictor({"enabled": True, "high_risk_threshold": 0.7})
+        for _ in range(10):
+            p.record_tool_call("search", success=False, latency_ms=100)
+        risk = p.predict_tool_risk("search")
+        assert risk >= 0.5
+
+    def test_high_risk_triggers_preemptive_action(self):
+        from agentportcore.engine.planning.failure_prediction import FailurePredictor
+        p = FailurePredictor({
+            "enabled": True,
+            "high_risk_threshold": 0.3,
+            "preemptive_actions": {
+                "tool_failure_risk": "pre_switch_alternate_tool",
+            },
+        })
+        for _ in range(10):
+            p.record_tool_call("search", success=False, latency_ms=100)
+        result = p.assess_risk(tool_name="search")
+        assert result["high_risk"] is True
+        assert result["preemptive_action"] == "pre_switch_alternate_tool"
+
+    def test_data_quality_risk(self):
+        from agentportcore.engine.planning.failure_prediction import FailurePredictor
+        p = FailurePredictor({"enabled": True, "high_risk_threshold": 0.7})
+        result = p.assess_risk(data_quality_score=0.1)
+        assert result["signals"]["data_quality_risk"] >= 0.8
+
+    def test_disabled_predictor_returns_no_risk(self):
+        from agentportcore.engine.planning.failure_prediction import FailurePredictor
+        p = FailurePredictor({"enabled": False})
+        for _ in range(10):
+            p.record_tool_call("search", success=False, latency_ms=100)
+        result = p.assess_risk(tool_name="search")
+        assert result["risk_score"] == 0.0
+        assert result["high_risk"] is False
+
+
+class TestTenantCircuitBreaker:
+    """租户级熔断器 — 单租户故障不影响其他租户."""
+
+    def test_default_tenant_always_allowed(self):
+        from agentportcore.engine.infrastructure.cache.redis_cache import tenant_circuit_breaker_check
+        result = asyncio.run(tenant_circuit_breaker_check("default"))
+        assert result is True
+
+    def test_no_redis_allows_request(self):
+        from agentportcore.engine.infrastructure.cache import redis_cache
+        with patch.object(redis_cache, "get_redis", return_value=None):
+            result = asyncio.run(redis_cache.tenant_circuit_breaker_check("tenant_a"))
+            assert result is True
+
+    def test_open_state_blocks_request(self):
+        from agentportcore.engine.infrastructure.cache import redis_cache
+        mock_redis = MagicMock()
+        mock_redis.get = AsyncMock(return_value=b"open")
+        with patch.object(redis_cache, "get_redis", return_value=mock_redis):
+            result = asyncio.run(redis_cache.tenant_circuit_breaker_check("tenant_a"))
+            assert result is False
+
+    def test_consecutive_failures_trip_breaker(self):
+        from agentportcore.engine.infrastructure.cache import redis_cache
+        mock_redis = MagicMock()
+        mock_redis.incr = AsyncMock(side_effect=[1, 2, 3, 4, 5])
+        mock_redis.expire = AsyncMock()
+        mock_redis.setex = AsyncMock()
+        with patch.object(redis_cache, "get_redis", return_value=mock_redis):
+            for i in range(5):
+                asyncio.run(redis_cache.tenant_circuit_breaker_record_failure("tenant_a", consecutive_failure_threshold=5))
+            assert mock_redis.setex.called
+
+
+class TestTokenBudgetDegradation:
+    """Token 超支降级 — 预算超支时切换到更便宜模型."""
+
+    def test_no_degradation_when_no_run_id(self):
+        from agentportcore.engine.planning.llm_gateway import LLMGateway
+        gw = LLMGateway()
+        result = gw._maybe_degrade_model_for_budget(None, "openai", "gpt-4o")
+        assert result == "gpt-4o"
+
+    def test_no_degradation_when_under_budget(self):
+        from agentportcore.engine.planning.llm_gateway import LLMGateway
+        from agentportcore.engine.infrastructure.audit.token_budget import token_budget_manager
+        gw = LLMGateway()
+        token_budget_manager.set_budget("run_under", limit=100000)
+        token_budget_manager.record_usage("run_under", 1000, 500)
+        result = gw._maybe_degrade_model_for_budget("run_under", "openai", "gpt-4o")
+        assert result == "gpt-4o"
+
+    def test_degradation_when_over_budget(self):
+        from agentportcore.engine.planning.llm_gateway import LLMGateway
+        from agentportcore.engine.infrastructure.audit.token_budget import token_budget_manager
+        gw = LLMGateway()
+        token_budget_manager.set_budget("run_over", limit=10000)
+        token_budget_manager.record_usage("run_over", 5000, 4000)
+        result = gw._maybe_degrade_model_for_budget("run_over", "openai", "gpt-4o")
+        assert result == "gpt-4o-mini"
+
+
+class TestCostGrowthControl:
+    """成本增长控制 — 按复杂度分层限制 + 全局软硬限制."""
+
+    def test_check_cost_ok_when_under_soft(self):
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        le = LoopEngineer()
+        le._config = dict(le.DEFAULT_CONFIG)
+        assert le.check_cost(10.0) == "OK"
+
+    def test_check_cost_soft_warn(self):
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        le = LoopEngineer()
+        le._config = dict(le.DEFAULT_CONFIG)
+        assert le.check_cost(60.0) == "SOFT_WARN"
+
+    def test_check_cost_hard_block(self):
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        le = LoopEngineer()
+        le._config = dict(le.DEFAULT_CONFIG)
+        assert le.check_cost(250.0) == "HARD_BLOCK"
+
+    def test_check_cost_by_complexity_l1_block(self):
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        le = LoopEngineer()
+        le._config = dict(le.DEFAULT_CONFIG)
+        assert le.check_cost_by_complexity(2.0, "L1") == "TIER_BLOCK"
+
+    def test_check_cost_by_complexity_l4_allows_higher(self):
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        le = LoopEngineer()
+        le._config = dict(le.DEFAULT_CONFIG)
+        assert le.check_cost_by_complexity(5.0, "L4") == "OK"
+        assert le.check_cost_by_complexity(25.0, "L4") == "TIER_WARN"
+        assert le.check_cost_by_complexity(35.0, "L4") == "TIER_BLOCK"
+
+
+class TestRBACFieldMasking:
+    """RBAC 字段级脱敏 — 按角色对敏感字段脱敏."""
+
+    def test_admin_no_masking(self):
+        from agentportcore.engine.orchestrator.extensions import RBACExtension
+        ext = RBACExtension()
+        data = {"email": "user@example.com", "phone": "13800138000", "name": "Alice"}
+        result = ext.mask_fields_by_role(data, "admin")
+        assert result["email"] == "user@example.com"
+        assert result["phone"] == "13800138000"
+
+    def test_analyst_masks_pii(self):
+        from agentportcore.engine.orchestrator.extensions import RBACExtension
+        ext = RBACExtension()
+        data = {"email": "user@example.com", "phone": "13800138000", "name": "Alice"}
+        result = ext.mask_fields_by_role(data, "analyst")
+        assert result["email"] != "user@example.com"
+        assert result["phone"] != "13800138000"
+        assert result["name"] == "Alice"
+
+    def test_viewer_masks_all_sensitive(self):
+        from agentportcore.engine.orchestrator.extensions import RBACExtension
+        ext = RBACExtension()
+        data = {"email": "user@example.com", "phone": "13800138000", "salary": 50000, "name": "Alice"}
+        result = ext.mask_fields_by_role(data, "viewer")
+        assert result["salary"] != 50000
+        assert result["name"] == "Alice"
+
+    def test_invalidate_cache(self):
+        from agentportcore.engine.orchestrator.extensions import RBACExtension
+        ext = RBACExtension()
+        ext._permission_cache["key"] = (True, 0)
+        ext.invalidate_permission_cache()
+        assert len(ext._permission_cache) == 0
+
+
+class TestConstraintModeling:
+    """5类约束建模 — time/resource/permission/compliance/cost."""
+
+    def test_all_constraints_satisfied(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler()
+        plan = {"tasks": [{"description": "simple task", "timeout_seconds": 10}]}
+        result = asyncio.run(cm.validate(plan, context={}))
+        assert result.all_satisfied is True
+        assert result.satisfaction_rate == 1.0
+
+    def test_cost_constraint_violation(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler({"constraint_conflict_strategy": "block"})
+        plan = {"tasks": [{"description": "task"}], "estimated_cost_usd": 100}
+        result = asyncio.run(cm.validate(plan, context={"budget_usd": 10}))
+        assert result.all_satisfied is False
+        cost_results = [r for r in result.results if r.constraint_type == "cost"]
+        assert cost_results and not cost_results[0].satisfied
+
+    def test_degrade_cost_constraint(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler({"constraint_conflict_strategy": "degrade"})
+        plan = {"tasks": [{"description": "task"}], "estimated_cost_usd": 100}
+        result = asyncio.run(cm.validate(plan, context={"budget_usd": 10}))
+        assert result.all_satisfied is True
+        assert "cost" in result.degraded_constraints
+
+    def test_time_constraint_violation(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler({"constraint_conflict_strategy": "block"})
+        plan = {"tasks": [{"description": "task", "timeout_seconds": 100}]}
+        result = asyncio.run(cm.validate(plan, context={"deadline": 10}))
+        time_results = [r for r in result.results if r.constraint_type == "time"]
+        assert time_results and not time_results[0].satisfied
+
+    def test_resource_constraint_violation(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler({"constraint_conflict_strategy": "block"})
+        plan = {"tasks": [{"description": "task"}], "required_resources": {"cpu": 4}}
+        result = asyncio.run(cm.validate(plan, context={"available_resources": {"cpu": 2}}))
+        resource_results = [r for r in result.results if r.constraint_type == "resource"]
+        assert resource_results and not resource_results[0].satisfied
+
+    def test_compliance_not_degradable(self):
+        from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+        cm = ConstraintModeler({"constraint_conflict_strategy": "degrade"})
+        plan = {"tasks": [{"description": "query password field"}]}
+        result = asyncio.run(cm.validate(plan, context={"pii_masking_enabled": False}))
+        compliance_results = [r for r in result.results if r.constraint_type == "compliance"]
+        assert compliance_results and not compliance_results[0].satisfied
+        assert result.all_satisfied is False
+
+
+class TestClarificationControl:
+    """澄清控制 — ≤2轮≤3问+隐含约束分类提取+问题质量校验."""
+
+    def test_max_rounds(self):
+        from agentportcore.engine.orchestrator.clarify import ClarificationControl
+        ctrl = ClarificationControl(max_rounds=2)
+        assert ctrl.can_clarify(0) is True
+        assert ctrl.can_clarify(1) is True
+        assert ctrl.can_clarify(2) is False
+
+    def test_max_questions_per_round(self):
+        from agentportcore.engine.orchestrator.clarify import ClarificationControl
+        ctrl = ClarificationControl(max_questions_per_round=3)
+        questions = ["q1?", "q2?", "q3?", "q4?", "q5?"]
+        limited = ctrl.limit_questions(questions)
+        assert len(limited) == 3
+
+    def test_implicit_constraint_extraction(self):
+        from agentportcore.engine.orchestrator.clarify import ClarificationControl
+        ctrl = ClarificationControl()
+        constraints = ctrl.extract_implicit_constraints("需要合规审计和权限审批，SLA要求99.9%")
+        assert any(c.startswith("compliance") for c in constraints)
+        assert any(c.startswith("permission") for c in constraints)
+        assert any(c.startswith("business") for c in constraints)
+
+    def test_question_redundancy(self):
+        from agentportcore.engine.orchestrator.clarify import ClarificationControl
+        ctrl = ClarificationControl()
+        asked = {"你期望的结果是什么？"}
+        new_questions = ["你期望的结果是什么？", "有什么约束条件吗？"]
+        deduped = ctrl.check_question_redundancy(new_questions, asked)
+        assert len(deduped) == 1
+        assert deduped[0] == "有什么约束条件吗？"
+
+
+class TestAlertErrorClassification:
+    """告警错误四分类 + checkpoint/Trace关联."""
+
+    def test_classify_tool_failure(self):
+        from agentportcore.engine.infrastructure.observability.alert_service import classify_error, ErrorCategory
+        assert classify_error("tool_timeout: tool call failed") == ErrorCategory.TOOL_FAILURE
+
+    def test_classify_data_error(self):
+        from agentportcore.engine.infrastructure.observability.alert_service import classify_error, ErrorCategory
+        assert classify_error("json_decode error: invalid schema") == ErrorCategory.DATA_ERROR
+
+    def test_classify_external_dependency(self):
+        from agentportcore.engine.infrastructure.observability.alert_service import classify_error, ErrorCategory
+        assert classify_error("connection_error: postgres unavailable", "ConnectionError") == ErrorCategory.EXTERNAL_DEPENDENCY
+
+    def test_classify_default_agent_exception(self):
+        from agentportcore.engine.infrastructure.observability.alert_service import classify_error, ErrorCategory
+        assert classify_error("some unknown error") == ErrorCategory.AGENT_EXCEPTION
+
+    def test_associate_checkpoint_trace(self):
+        from agentportcore.engine.infrastructure.observability.alert_service import associate_checkpoint_trace
+        extra = {"checkpoint_id": "cp-123", "thread_id": "thread-456"}
+        result = associate_checkpoint_trace(extra)
+        assert result["checkpoint_id"] == "cp-123"
+
+
+class TestTaskDecomposition:
+    """任务拆解 — 单任务≤3原子动作+隐式依赖识别+边界无重叠."""
+
+    def test_atomic_actions_limit(self):
+        from agentportcore.engine.planning.task_decomposition import TaskDecomposer
+        td = TaskDecomposer({"max_atomic_actions_per_task": 3})
+        plan = {"tasks": [{"id": "t1", "atomic_actions": ["a1", "a2", "a3", "a4"], "description": "task"}]}
+        result = td.validate(plan)
+        assert result.valid is False
+        assert any("atomic actions" in v for v in result.violations)
+
+    def test_valid_decomposition(self):
+        from agentportcore.engine.planning.task_decomposition import TaskDecomposer
+        td = TaskDecomposer({"max_atomic_actions_per_task": 3})
+        plan = {"tasks": [{"id": "t1", "atomic_actions": ["a1", "a2"], "description": "valid task"}]}
+        result = td.validate(plan)
+        assert result.valid is True
+
+    def test_implicit_dependency_detection(self):
+        from agentportcore.engine.planning.task_decomposition import TaskDecomposer
+        td = TaskDecomposer()
+        plan = {"tasks": [
+            {"id": "t1", "outputs": ["user_list"], "description": "fetch users"},
+            {"id": "t2", "inputs": ["user_list"], "description": "process users"},
+        ]}
+        result = td.validate(plan)
+        assert any(d["from"] == "t1" and d["to"] == "t2" for d in result.implicit_dependencies)
+
+    def test_overlap_detection(self):
+        from agentportcore.engine.planning.task_decomposition import TaskDecomposer
+        td = TaskDecomposer()
+        plan = {"tasks": [
+            {"id": "t1", "resources": ["db"], "description": "task1"},
+            {"id": "t2", "resources": ["db"], "description": "task2"},
+        ]}
+        result = td.validate(plan)
+        assert len(result.overlaps) > 0
+
+    def test_boundary_clarity_check(self):
+        from agentportcore.engine.planning.task_decomposition import TaskDecomposer
+        td = TaskDecomposer({"boundary_clarity_check": True})
+        plan = {"tasks": [{"id": "t1", "description": ""}]}
+        result = td.validate(plan)
+        assert result.valid is False
+        assert any("boundary" in v for v in result.violations)

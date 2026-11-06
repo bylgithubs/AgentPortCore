@@ -138,6 +138,34 @@ def _load_tool_execution_config() -> dict[str, Any]:
     return cfg
 
 
+def _load_resilience_failure_prediction_config() -> dict[str, Any]:
+    """从 PG unified_runtime_config.resilience.failure_prediction 加载配置."""
+    cfg: dict[str, Any] = {}
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+        settings = get_settings()
+        dsn = settings.database_url
+        if "+" in dsn.split("://", 1)[0]:
+            dsn = dsn.split("://", 1)[0].split("+", 1)[0] + "://" + dsn.split("://", 1)[1]
+        conn = psycopg_connect(dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'resilience' AND config_key = 'failure_prediction'"
+                )
+                row = cur.fetchone()
+                if row and isinstance(row[1], dict):
+                    cfg = row[1]
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return cfg
+
+
 class ExecutionService:
     """ExecutionService — Send 分发 + ToolNode 执行统一入口 (实施方案4/7).
 
@@ -165,6 +193,7 @@ class ExecutionService:
         result_max_chars: int | None = None,
         retry_config: dict[str, Any] | None = None,
         hard_timeout_seconds: float | None = None,
+        failure_prediction_config: dict[str, Any] | None = None,
     ) -> None:
         self._agent_factory = agent_factory
         self._result_max_chars = result_max_chars if result_max_chars is not None else self.RESULT_MAX_CHARS
@@ -179,6 +208,7 @@ class ExecutionService:
             if hard_timeout_seconds is not None
             else self.DEFAULT_HARD_TIMEOUT_SECONDS
         )
+        self._failure_prediction_config = failure_prediction_config or {}
 
     @classmethod
     def from_config(cls, agent_factory: Any | None = None) -> "ExecutionService":
@@ -187,11 +217,13 @@ class ExecutionService:
         配置加载失败时回退到默认值.
         """
         cfg = _load_tool_execution_config()
+        fp_cfg = _load_resilience_failure_prediction_config()
         return cls(
             agent_factory=agent_factory,
             result_max_chars=cfg.get("result_max_chars", cls.RESULT_MAX_CHARS),
             retry_config=cfg.get("retry"),
             hard_timeout_seconds=cfg.get("hard_timeout_seconds", cls.DEFAULT_HARD_TIMEOUT_SECONDS),
+            failure_prediction_config=fp_cfg,
         )
 
     async def _get_agent_factory(self) -> Any:
@@ -288,7 +320,18 @@ class ExecutionService:
                 except Exception:
                     pass
 
-            result = await tool.ainvoke(*args, **kwargs) if hasattr(tool, "ainvoke") else tool.invoke(*args, **kwargs)
+            tool_coroutine = getattr(tool, "coroutine", None)
+            tool_func = getattr(tool, "func", None)
+            if tool_coroutine is not None:
+                result = await tool_coroutine(*args, **kwargs)
+            elif tool_func is not None:
+                result = tool_func(*args, **kwargs)
+            elif hasattr(tool, "ainvoke"):
+                input_payload = kwargs if not args else {**dict(zip(getattr(tool, "args", {}).keys(), args)), **kwargs}
+                result = await tool.ainvoke(input_payload)
+            else:
+                input_payload = kwargs if not args else {**dict(zip(getattr(tool, "args", {}).keys(), args)), **kwargs}
+                result = tool.invoke(input_payload)
 
             if isinstance(result, str):
                 result = ExecutionService.sanitize_pii(result)
@@ -356,6 +399,25 @@ class ExecutionService:
                 return {task_id: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}
 
         idem_key = self._idempotency_key(task_id, task, dependency_results)
+
+        try:
+            from agentportcore.engine.planning.failure_prediction import get_failure_predictor
+            predictor = get_failure_predictor(self._failure_prediction_config)
+            risk = predictor.assess_risk(agent_slug=agent_slug)
+            if risk["high_risk"]:
+                action = risk.get("preemptive_action")
+                logger.warning(
+                    f"[ExecutionService] failure_prediction high_risk for {agent_slug}, "
+                    f"task={task_id}, risk={risk['risk_score']}, action={action}"
+                )
+                if action == "pre_use_cached_or_degrade" and has_redis:
+                    cached = await cache_get(f"exec:idem:{idem_key}", ttl=self.IDEMPOTENCY_TTL)
+                    if cached is not None:
+                        logger.info(f"[ExecutionService] preemptive: using cached result for {task_id}")
+                        return cached
+        except Exception as _exc:
+            logger.debug(f"[ExecutionService] failure_prediction check skipped: {_exc}")
+
         if has_redis:
             cached = await cache_get(f"exec:idem:{idem_key}", ttl=self.IDEMPOTENCY_TTL)
             if cached is not None:

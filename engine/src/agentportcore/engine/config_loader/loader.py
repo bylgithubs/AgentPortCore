@@ -66,6 +66,22 @@ class ConfigDomainLoaderV5:
         "quality_gate",
         "resilience",
         "tool_execution",
+        "planning",
+        "clarification",
+        "token_budget",
+        "request_dedup",
+        "distributed",
+        "agent_registry",
+        "pg_pool",
+        "backpressure",
+        "observability",
+        "alerting",
+        "worker_scaling",
+        "canary",
+        "multi_tenant",
+        "extensions",
+        "disaster_recovery",
+        "tenant_rate_limit",
     )
     SECURITY_GROUPS = ("security",)
 

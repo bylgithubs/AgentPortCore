@@ -15,6 +15,12 @@ DEFAULT_RETENTION_POLICIES: dict[str, dict[str, Any]] = {
     "event_logs": {"enabled": True, "max_age_days": 90, "table": "agentportcore.event_logs"},
     "plan_memory": {"enabled": True, "max_age_days": 365, "table": "agentportcore.plan_memory"},
     "tool_execution_logs": {"enabled": True, "max_age_days": 30, "table": "agentportcore.tool_execution_logs"},
+    "intermediate_results": {
+        "enabled": True,
+        "max_age_seconds": 3600,
+        "table": "agentportcore.intermediate_results",
+        "delete_on_task_complete": True,
+    },
 }
 
 
@@ -78,9 +84,13 @@ async def data_retention_cleanup(policies: dict[str, dict[str, Any]] | None = No
                     continue
                 table = policy.get("table")
                 max_age_days = float(policy.get("max_age_days", 90))
+                max_age_seconds = policy.get("max_age_seconds")
+                if max_age_seconds is not None:
+                    cutoff = time.time() - float(max_age_seconds)
+                else:
+                    cutoff = time.time() - max_age_days * 86400
                 if not table:
                     continue
-                cutoff = time.time() - max_age_days * 86400
                 try:
                     with conn.cursor() as cur:
                         cur.execute(

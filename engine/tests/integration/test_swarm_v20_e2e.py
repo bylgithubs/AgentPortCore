@@ -150,7 +150,7 @@ class TestSwarmV20SeedData:
 class TestSwarmV20HotloaderGraceful:
     async def test_hotloader_handles_missing_redis(self):
         from agentportcore.engine.config.settings import get_settings
-        from agentportcore.engine.agents.swarm_v20.config_hotloader import start_pg_hotloader
+        from agentportcore.engine.config_loader import start_pg_hotloader
 
         s = get_settings()
         task = await start_pg_hotloader(s.database_url)

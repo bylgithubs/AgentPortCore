@@ -35,6 +35,9 @@ try:
         circuit_breaker_check,
         circuit_breaker_record_failure,
         circuit_breaker_record_success,
+        tenant_circuit_breaker_check,
+        tenant_circuit_breaker_record_failure,
+        tenant_circuit_breaker_record_success,
     )
     _HAS_REDIS = True
 except Exception:
@@ -234,6 +237,20 @@ async def analyze_node(state: OrchestratorState, config: RunnableConfig | None =
       2. 清晰度检测 + 自动澄清 (QueryClarityDetector)
       3. too_vague 直接返回澄清问题 → END (由路由处理)
     """
+    tenant_id = str(state.get("tenant_id") or _get_tenant_from_config(config) or "default")
+    if _HAS_REDIS:
+        try:
+            allowed = await tenant_circuit_breaker_check(tenant_id)
+            if not allowed:
+                return {
+                    "final_answer": (
+                        "⚠️ 租户级故障熔断已触发，请求暂时被拒绝。\n"
+                        f"tenant_id={tenant_id} 已连续失败超阈值，请稍后重试或联系管理员。"
+                    ),
+                }
+        except Exception as _exc:
+            logger.debug(f"[Analyze] tenant_cb check skipped: {_exc}")
+
     update: dict[str, Any] = {}
     with _tracer_span("analyze", query_preview=state.get("query", "")[:100]):
         from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
@@ -282,6 +299,23 @@ async def analyze_node(state: OrchestratorState, config: RunnableConfig | None =
 
 async def _get_complexity_level_from_state(state: OrchestratorState) -> str:
     return str(state.get("complexity_level", "L1"))
+
+
+def _get_tenant_from_config(config: RunnableConfig | None) -> str | None:
+    if not config:
+        return None
+    try:
+        metadata = config.get("metadata") or {}
+        tenant_id = metadata.get("tenant_id") or metadata.get("tenant")
+        if tenant_id:
+            return str(tenant_id)
+        configurable = config.get("configurable") or {}
+        tenant_id = configurable.get("tenant_id") or configurable.get("tenant")
+        if tenant_id:
+            return str(tenant_id)
+    except Exception:
+        pass
+    return None
 
 
 async def direct_run_node(state: OrchestratorState, config: RunnableConfig | None = None) -> Command:
@@ -516,6 +550,41 @@ async def plan_validator_node(state: OrchestratorState, config: RunnableConfig |
                 f"resource_conflicts({len(conflicts)}): {conflict_summary}"
             )
 
+        try:
+            from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+            cm = ConstraintModeler()
+            constraint_context: dict[str, Any] = {
+                "uid": state.get("uid"),
+                "tenant_id": state.get("tenant_id"),
+                "budget_usd": state.get("budget_usd"),
+                "available_resources": state.get("available_resources", {}),
+                "deadline": state.get("deadline"),
+                "pii_masking_enabled": True,
+            }
+            constraint_result = await cm.validate(plan_to_validate, constraint_context)
+            if not constraint_result.all_satisfied:
+                unsatisfied = [r for r in constraint_result.results if not r.satisfied]
+                constraint_summary = "; ".join(
+                    f"{r.constraint_type}: {r.message}" for r in unsatisfied[:3]
+                )
+                logger.warning(f"[plan_validator] constraint check failed: {constraint_summary}")
+                if constraint_result.degraded_constraints:
+                    update["validation_summary"] = (
+                        f"constraints_degraded({len(constraint_result.degraded_constraints)}): "
+                        f"{','.join(constraint_result.degraded_constraints)}"
+                    )
+                else:
+                    update["validation_passed"] = False
+                    update["validation_summary"] = f"constraint_failed: {constraint_summary}"
+                    update["final_answer"] = (
+                        f"⚠️ 约束校验未通过，已阻断执行。\n"
+                        f"原因: {constraint_summary}\n"
+                        f"建议: 请调整需求或约束配置后重试。"
+                    )
+                    return update
+        except Exception as _exc:
+            logger.debug(f"[plan_validator] constraint modeling skipped: {_exc}")
+
         logger.info(
             f"[plan_validator] PASSED: tasks={len(plan_to_validate.get('tasks', []))}, "
             f"auto_fixed={result.auto_fixed}, "
@@ -627,6 +696,38 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
     from langchain_core.messages import HumanMessage, SystemMessage
 
     update: dict[str, Any] = {}
+
+    try:
+        from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
+        run_id = state.get("run_id")
+        current_cost = 0.0
+        if run_id:
+            from agentportcore.engine.infrastructure.audit.token_budget import token_budget_manager
+            report = token_budget_manager.estimate_cost(run_id)
+            if report:
+                current_cost = report.estimated_cost_usd
+        loop_engineer = LoopEngineer()
+        await loop_engineer.load()
+        cost_status = loop_engineer.check_cost(current_cost)
+        if cost_status == "HARD_BLOCK":
+            update["final_answer"] = (
+                f"⚠️ 成本硬限制已触发 (${current_cost:.2f} >= 硬限制)，执行已终止。"
+            )
+            return Command(goto=END, update=update)
+        if cost_status == "SOFT_WARN":
+            logger.warning(f"[validate] cost soft limit warning: ${current_cost:.2f}")
+
+        complexity_level = state.get("complexity_level", "L1")
+        tier_status = loop_engineer.check_cost_by_complexity(current_cost, complexity_level)
+        if tier_status == "TIER_BLOCK":
+            update["final_answer"] = (
+                f"⚠️ 复杂度{complexity_level}分层成本限制已触发 (${current_cost:.2f})，执行已终止。"
+            )
+            return Command(goto=END, update=update)
+        if tier_status == "TIER_WARN":
+            logger.warning(f"[validate] tier cost warning: level={complexity_level} cost=${current_cost:.2f}")
+    except Exception as _exc:
+        logger.debug(f"[validate] cost check skipped: {_exc}")
 
     task_results = state.get("task_results", {})
     if task_results:

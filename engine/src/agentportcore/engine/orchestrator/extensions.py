@@ -186,12 +186,26 @@ class RBACExtension(ExtensionPoint):
 
     依赖 RBACService 抽象.
     校验当前用户对 plan 中任务涉及的资源是否有操作权限.
+    支持字段级脱敏 (field_level_masking)：按角色对敏感字段进行脱敏.
+    支持权限变更实时生效 (permission_change_realtime)：缓存 TTL 默认 5 秒.
     """
 
     name = "rbac"
 
+    DEFAULT_MASKED_FIELDS = {
+        "email": "mask_email",
+        "phone": "mask_phone",
+        "id_card": "mask_id_card",
+        "password": "mask_all",
+        "credit_card": "mask_credit_card",
+        "address": "mask_address",
+        "salary": "mask_all",
+    }
+
     def __init__(self, rbac_service: Any | None = None) -> None:
         self._service = rbac_service
+        self._permission_cache: dict[str, tuple[bool, float]] = {}
+        self._cache_ttl_seconds: float = 5.0
 
     async def on_security(self, plan: dict[str, Any], security_result: dict[str, Any]) -> dict[str, Any]:
         if not self._service:
@@ -208,15 +222,85 @@ class RBACExtension(ExtensionPoint):
                 resource = _extract_resource(task.get("description", ""))
                 action = _extract_action(task.get("description", ""))
                 if resource and action:
-                    allowed = await self._service.check_permission(user_id, resource, action)
+                    allowed = await self._check_permission_cached(user_id, resource, action)
                     if not allowed:
                         denied.append(task.get("task_id", ""))
+            result: dict[str, Any] = {}
             if denied:
-                return {"rbac_denied_tasks": denied, "permission_passed": False}
-            return {"permission_passed": True}
+                result["rbac_denied_tasks"] = denied
+                result["permission_passed"] = False
+            else:
+                result["permission_passed"] = True
+            return result
         except Exception as exc:
             logger.debug(f"[extension] rbac.on_security error: {exc}")
             return {}
+
+    async def _check_permission_cached(self, user_id: str, resource: str, action: str) -> bool:
+        import time
+        cache_key = f"{user_id}:{resource}:{action}"
+        now = time.time()
+        cached = self._permission_cache.get(cache_key)
+        if cached and (now - cached[1]) < self._cache_ttl_seconds:
+            return cached[0]
+        allowed = await self._service.check_permission(user_id, resource, action)
+        self._permission_cache[cache_key] = (allowed, now)
+        return allowed
+
+    def mask_fields_by_role(self, data: dict[str, Any], role: str) -> dict[str, Any]:
+        """按角色对敏感字段进行脱敏.
+
+        角色权限分级:
+          - admin: 不脱敏
+          - analyst: 脱敏个人身份信息 (email, phone, id_card)
+          - viewer: 脱敏所有敏感字段
+        """
+        if not isinstance(data, dict):
+            return data
+        if role == "admin":
+            return data
+        masked = dict(data)
+        fields_to_mask = set()
+        if role == "analyst":
+            fields_to_mask = {"email", "phone", "id_card"}
+        else:
+            fields_to_mask = set(self.DEFAULT_MASKED_FIELDS.keys())
+        for field in fields_to_mask:
+            if field in masked:
+                mask_fn_name = self.DEFAULT_MASKED_FIELDS.get(field, "mask_all")
+                masked[field] = self._apply_mask(masked[field], mask_fn_name)
+        return masked
+
+    @staticmethod
+    def _apply_mask(value: Any, mask_fn: str) -> Any:
+        if value is None:
+            return value
+        s = str(value)
+        if mask_fn == "mask_email":
+            if "@" in s:
+                name, domain = s.split("@", 1)
+                return f"{name[:2]}***@{domain}"
+            return "***"
+        if mask_fn == "mask_phone":
+            if len(s) >= 7:
+                return f"{s[:3]}****{s[-4:]}"
+            return "****"
+        if mask_fn == "mask_id_card":
+            if len(s) >= 10:
+                return f"{s[:4]}********{s[-4:]}"
+            return "********"
+        if mask_fn == "mask_credit_card":
+            digits = s.replace(" ", "")
+            if len(digits) >= 8:
+                return f"{digits[:4]} **** **** {digits[-4:]}"
+            return "****"
+        if mask_fn == "mask_address":
+            return s[:6] + "***" if len(s) > 6 else "***"
+        return "***"
+
+    def invalidate_permission_cache(self) -> None:
+        """权限变更时调用，清空缓存实现实时生效."""
+        self._permission_cache.clear()
 
 
 def _try_parse_mcp_call(text: str) -> dict[str, Any] | None:
@@ -261,6 +345,59 @@ def _extract_action(description: str) -> str | None:
     return m.group(1).lower() if m else None
 
 
+class AgentConfigVisualizationExtension(ExtensionPoint):
+    """Agent 配置可视化扩展 — 生成 Agent 拓扑/配置/计划的可视化描述.
+
+    用途:
+      - Plan 节点后生成 plan 的节点-边图描述 (DOT/Mermaid 格式)
+      - 供前端渲染 Agent 协作拓扑 / 任务依赖 DAG
+      - 配置驱动, 不依赖特定前端框架
+    """
+
+    name = "agent_config_visualization"
+
+    def __init__(self, output_format: str = "mermaid") -> None:
+        self._format = output_format
+
+    async def on_plan(self, state: dict[str, Any]) -> dict[str, Any]:
+        plan = state.get("plan") or {}
+        tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
+        if not tasks:
+            return {}
+        try:
+            viz = self._render(tasks)
+            return {"plan_visualization": viz}
+        except Exception as exc:
+            logger.debug(f"[extension] agent_config_visualization.on_plan error: {exc}")
+            return {}
+
+    def _render(self, tasks: list[dict[str, Any]]) -> str:
+        if self._format == "dot":
+            return self._render_dot(tasks)
+        return self._render_mermaid(tasks)
+
+    def _render_mermaid(self, tasks: list[dict[str, Any]]) -> str:
+        lines = ["graph TD"]
+        for t in tasks:
+            tid = t.get("id", "")
+            label = str(t.get("description", tid))[:30]
+            lines.append(f'    {tid}["{label}"]')
+            for dep in t.get("depends_on", []) or []:
+                lines.append(f"    {dep} --> {tid}")
+        return "\n".join(lines)
+
+    def _render_dot(self, tasks: list[dict[str, Any]]) -> str:
+        lines = ["digraph plan {"]
+        for t in tasks:
+            tid = t.get("id", "")
+            label = str(t.get("description", tid))[:30]
+            lines.append(f'    {tid} [label="{label}"];')
+            for dep in t.get("depends_on", []) or []:
+                lines.append(f"    {dep} -> {tid};")
+        lines.append("}")
+        return "\n".join(lines)
+
+
 __all__ = [
     "RAGExtension",
     "MultimodalExtension",
@@ -268,4 +405,5 @@ __all__ = [
     "A2AExtension",
     "FilePipelineExtension",
     "RBACExtension",
+    "AgentConfigVisualizationExtension",
 ]

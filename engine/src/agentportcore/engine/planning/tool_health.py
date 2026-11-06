@@ -225,4 +225,73 @@ def get_tool_health_checker() -> ToolHealthChecker:
     return _checker_instance
 
 
-__all__ = ["DEFAULT_HEALTH_CONFIG", "ToolHealthChecker", "get_tool_health_checker"]
+class ToolSchemaWatcher:
+    """工具 schema 变更监听 — auto_refresh_schema_on_mismatch (实施方案 10.5).
+
+    定期对比工具 registry 中工具的 schema 指纹, 发现变化时:
+      1. 刷新缓存的工具 schema
+      2. 标记受影响的 task_id
+      3. 触发受影响任务局部重规划
+    """
+
+    def __init__(self) -> None:
+        self._schema_fingerprints: dict[str, str] = {}
+        self._affected_tasks: set[str] = set()
+
+    def _fingerprint(self, tool: Any) -> str:
+        import hashlib
+        schema = getattr(tool, "args_schema", None) or getattr(tool, "description", "")
+        return hashlib.md5(str(schema).encode("utf-8")).hexdigest()[:16]
+
+    async def refresh_if_mismatch(self, task_id: str, tool_ids: list[str]) -> bool:
+        """检查指定工具的 schema 是否变化, 若变化则刷新并标记 task.
+
+        Returns:
+            True 表示检测到 schema 变化且已刷新, 调用方应触发重规划.
+        """
+        changed = False
+        try:
+            from agentportcore.engine.interfaces.tool_registry import tool_registry
+
+            for tool_id in tool_ids:
+                tool = tool_registry.get(tool_id)
+                if tool is None:
+                    continue
+                fp = self._fingerprint(tool)
+                prev = self._schema_fingerprints.get(tool_id)
+                if prev is not None and prev != fp:
+                    changed = True
+                    self._affected_tasks.add(task_id)
+                    logger.warning(
+                        f"[ToolSchemaWatcher] schema mismatch for tool={tool_id}, "
+                        f"task={task_id} marked for replan"
+                    )
+                self._schema_fingerprints[tool_id] = fp
+        except Exception as exc:
+            logger.debug(f"[ToolSchemaWatcher] refresh error: {exc}")
+        return changed
+
+    def is_affected(self, task_id: str) -> bool:
+        return task_id in self._affected_tasks
+
+    def clear_affected(self, task_id: str) -> None:
+        self._affected_tasks.discard(task_id)
+
+
+_schema_watcher_instance: ToolSchemaWatcher | None = None
+
+
+def get_schema_watcher() -> ToolSchemaWatcher:
+    global _schema_watcher_instance
+    if _schema_watcher_instance is None:
+        _schema_watcher_instance = ToolSchemaWatcher()
+    return _schema_watcher_instance
+
+
+__all__ = [
+    "DEFAULT_HEALTH_CONFIG",
+    "ToolHealthChecker",
+    "get_tool_health_checker",
+    "ToolSchemaWatcher",
+    "get_schema_watcher",
+]

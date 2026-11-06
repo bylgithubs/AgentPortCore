@@ -29,11 +29,15 @@ class LLMGateway:
         model: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        run_id: str | None = None,
     ) -> Any:
         from agentportcore.engine.config.settings import get_settings
 
         s = get_settings()
         provider = provider or s.default_llm_provider
+
+        model = self._maybe_degrade_model_for_budget(run_id, provider, model)
+
         cache_key = f"{provider}:{model}:{temperature}:{max_tokens}"
         if cache_key in self._cache:
             return self._cache[cache_key]
@@ -70,6 +74,53 @@ class LLMGateway:
         from langchain_openai import ChatOpenAI
 
         return ChatOpenAI(**kwargs)
+
+    _CHEAPER_MODEL_MAP: dict[str, str] = {
+        "gpt-4o": "gpt-4o-mini",
+        "gpt-4-turbo": "gpt-4o-mini",
+        "o1": "o1-mini",
+        "o3": "o3-mini",
+    }
+
+    def _maybe_degrade_model_for_budget(
+        self,
+        run_id: str | None,
+        provider: str,
+        requested_model: str | None,
+    ) -> str | None:
+        """Token 超支降级 — 预算使用率 >= threshold 时切换到更便宜的模型.
+
+        降级策略:
+          - 使用率 >= 0.9: 强制降级到最便宜模型
+          - 使用率 >= 0.8: 降级到 mini 变体
+        """
+        if not run_id:
+            return requested_model
+        try:
+            from agentportcore.engine.infrastructure.audit.token_budget import token_budget_manager
+            budget = token_budget_manager.get_budget(run_id)
+            if budget is None or budget.limit <= 0:
+                return requested_model
+            usage_ratio = budget.used / budget.limit
+            if usage_ratio < 0.8:
+                return requested_model
+            target_model = requested_model
+            if target_model is None:
+                from agentportcore.engine.config.settings import get_settings
+                s = get_settings()
+                provider_cfg = s.llm_providers.get(provider)
+                target_model = (provider_cfg.model if provider_cfg else None) or s.default_llm_model
+            cheaper = self._CHEAPER_MODEL_MAP.get(target_model)
+            if cheaper and cheaper != target_model:
+                logger.warning(
+                    f"[LLMGateway] token budget overdraft degradation: "
+                    f"run_id={run_id} usage={usage_ratio:.1%} "
+                    f"{target_model} -> {cheaper}"
+                )
+                return cheaper
+        except Exception as exc:
+            logger.debug(f"[LLMGateway] budget degradation check skipped: {exc}")
+        return requested_model
 
     def structured(self, llm: Any, schema: type, *, force_json_object: bool = True) -> Any:
         if force_json_object:

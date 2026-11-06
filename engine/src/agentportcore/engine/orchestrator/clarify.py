@@ -189,3 +189,56 @@ class QueryClarityDetector:
                 except Exception:
                     pass
         return {}
+
+
+_IMPLICIT_CONSTRAINT_KEYWORDS: dict[str, list[str]] = {
+    "compliance": ["合规", "审计", "脱敏", "隐私", "GDPR", "SOC2"],
+    "permission": ["权限", "授权", "访问控制", "RBAC", "审批"],
+    "business": ["SLA", "KPI", "预算", "deadline", "截止"],
+}
+
+
+@dataclass
+class ClarificationControl:
+    """澄清控制 — 轮次≤max_rounds, 每轮≤max_questions_per_round.
+
+    convergence_strategy=best_effort: 达max_rounds后按最佳理解继续, 不无限澄清.
+    """
+    max_rounds: int = 2
+    max_questions_per_round: int = 3
+    clarity_threshold: float = 0.6
+    convergence_strategy: str = "best_effort"
+
+    def can_clarify(self, current_round: int) -> bool:
+        return current_round < self.max_rounds
+
+    def limit_questions(self, questions: list[str] | None) -> list[str] | None:
+        if not questions:
+            return questions
+        return questions[: self.max_questions_per_round]
+
+    def extract_implicit_constraints(self, query: str) -> list[str]:
+        constraints: list[str] = []
+        lower = query.lower()
+        for category, keywords in _IMPLICIT_CONSTRAINT_KEYWORDS.items():
+            for kw in keywords:
+                if kw.lower() in lower:
+                    constraints.append(f"{category}:{kw}")
+                    break
+        return constraints
+
+    def check_question_quality(self, question: str) -> bool:
+        if not question or len(question.strip()) < 5:
+            return False
+        if question.endswith("?") or question.endswith("？"):
+            return True
+        return True
+
+    def check_question_redundancy(self, new_questions: list[str], asked: set[str]) -> list[str]:
+        result = []
+        for q in new_questions:
+            q_lower = q.lower().strip()
+            if any(q_lower in a.lower() or a.lower() in q_lower for a in asked):
+                continue
+            result.append(q)
+        return result

@@ -30,6 +30,8 @@ class LoopEngineer:
         "reflect_backoff_steps": [0, 1, 2, 4, 8],
         "cost_soft_limit_usd": 50.0,
         "cost_hard_limit_usd": 200.0,
+        "max_cost_per_complexity_tier": {"L1": 1.0, "L2": 3.0, "L3": 10.0, "L4": 30.0},
+        "simple_task_cheap_model_min_score": 0.7,
         "oscillation_score_improvement_min": 1.0,
         "oscillation_window": 3,
         "oscillation_max_same_stage_replans": 3,
@@ -79,6 +81,16 @@ class LoopEngineer:
             return "HARD_BLOCK"
         if current_cost >= soft:
             return "SOFT_WARN"
+        return "OK"
+
+    def check_cost_by_complexity(self, current_cost: float, complexity_level: str) -> str:
+        tier_limits = self.get("max_cost_per_complexity_tier", {"L1": 1.0, "L2": 3.0, "L3": 10.0, "L4": 30.0})
+        level = (complexity_level or "L1").upper()
+        limit = float(tier_limits.get(level, tier_limits.get("L1", 1.0)))
+        if current_cost >= limit:
+            return "TIER_BLOCK"
+        if current_cost >= limit * 0.8:
+            return "TIER_WARN"
         return "OK"
 
     def detect_oscillation(self, score_history: list[float], plan_hashes: list[str], stage_replan_counts: dict[str, int]) -> dict[str, Any]:

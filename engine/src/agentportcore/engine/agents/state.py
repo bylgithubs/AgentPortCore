@@ -7,6 +7,7 @@ from langchain.agents import AgentState
 from langchain_core.messages import AnyMessage
 from langgraph.channels import DeltaChannel
 from langgraph.graph import add_messages
+from langgraph.pregel._messages import _messages_delta_reducer
 
 
 def merge_artifacts(existing: list[str] | None, new: list[str] | None) -> list[str]:
@@ -53,7 +54,7 @@ class SwarmState(TypedDict, total=False):
 
     overwrite 字段 (complexity_level / plan / parallel_group_id / tool_acl) 无 reducer — 后写覆盖前写.
     """
-    messages: Annotated[list[AnyMessage], DeltaChannel(reducer=add_messages, snapshot_frequency=1000)]
+    messages: Annotated[list[AnyMessage], DeltaChannel(reducer=_messages_delta_reducer, snapshot_frequency=1000)]
     active_agent: Annotated[str, first_str]
     completed_agents: Annotated[list[str], DeltaChannel(reducer=_list_add, snapshot_frequency=2000)]
     subagent_runs: Annotated[list[dict], DeltaChannel(reducer=_list_add, snapshot_frequency=2000)]

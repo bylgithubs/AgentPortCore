@@ -37,6 +37,76 @@ class AlertState:
 _alert_state = AlertState()
 
 
+class ErrorCategory(str, Enum):
+    """错误四分类 — 实施方案 alerting.error_categories."""
+    TOOL_FAILURE = "tool_failure"
+    AGENT_EXCEPTION = "agent_exception"
+    DATA_ERROR = "data_error"
+    EXTERNAL_DEPENDENCY = "external_dependency"
+
+
+_ERROR_CATEGORY_PATTERNS: dict[ErrorCategory, list[str]] = {
+    ErrorCategory.TOOL_FAILURE: [
+        "tool_error", "tool_timeout", "tool_not_found", "tool_execution_failed",
+        "ToolNode", "tool_call", "invalid_tool",
+    ],
+    ErrorCategory.AGENT_EXCEPTION: [
+        "agent_error", "agent_timeout", "llm_error", "model_error",
+        "LangGraph", "graph_error", "node_error", "agent_loop",
+    ],
+    ErrorCategory.DATA_ERROR: [
+        "data_error", "validation_error", "schema_error", "parse_error",
+        "json_decode", "data_missing", "data_corrupt",
+    ],
+    ErrorCategory.EXTERNAL_DEPENDENCY: [
+        "connection_error", "timeout", "network", "http_error",
+        "api_error", "service_unavailable", "503", "502", "504",
+        "postgres", "redis", "database",
+    ],
+}
+
+
+def classify_error(error_message: str, error_type: str | None = None) -> ErrorCategory:
+    """将错误分类到四分类之一.
+
+    Args:
+        error_message: 错误消息
+        error_type: 异常类型名 (可选)
+
+    Returns:
+        ErrorCategory
+    """
+    combined = f"{error_type or ''} {error_message}".lower()
+    for category, patterns in _ERROR_CATEGORY_PATTERNS.items():
+        if any(p.lower() in combined for p in patterns):
+            return category
+    return ErrorCategory.AGENT_EXCEPTION
+
+
+def associate_checkpoint_trace(extra: dict | None = None) -> dict:
+    """关联 checkpoint ID 和 Trace ID 到告警上下文, 便于根因定位.
+
+    Args:
+        extra: 现有 extra dict
+
+    Returns:
+        增强后的 extra dict
+    """
+    extra = extra or {}
+    try:
+        from agentportcore.engine.infrastructure.observability.tracing import get_current_trace_id
+        trace_id = get_current_trace_id()
+        if trace_id:
+            extra["trace_id"] = trace_id
+    except Exception:
+        pass
+    checkpoint_id = extra.get("checkpoint_id") or extra.get("thread_id")
+    if checkpoint_id:
+        extra["checkpoint_id"] = checkpoint_id
+    return extra
+
+
+
 def _format_feishu_message(
     *, title: str, severity: AlertSeverity, category: AlertCategory, message: str, extra: dict | None = None
 ) -> dict:

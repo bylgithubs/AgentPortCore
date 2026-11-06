@@ -188,6 +188,80 @@ async def circuit_breaker_record_success(agent_slug: str) -> None:
         pass
 
 
+async def tenant_circuit_breaker_check(
+    tenant_id: str,
+    failure_rate_threshold: float = 0.5,
+    consecutive_failure_threshold: int = 5,
+) -> bool:
+    """租户级熔断器检查 — 防止单个租户故障影响其他租户.
+
+    Returns True 表示允许请求, False 表示租户已熔断.
+    """
+    if not tenant_id or tenant_id == "default":
+        return True
+    r = await get_redis()
+    if r is None:
+        return True
+    try:
+        state_key = f"agentportcore:tenant_cb:state:{tenant_id}"
+        state = await r.get(state_key)
+        if state == b"open":
+            logger.warning(f"[tenant_cb] tenant={tenant_id} is OPEN")
+            return False
+        rate_key = f"agentportcore:tenant_cb:rate:{tenant_id}"
+        raw = await r.get(rate_key)
+        if raw:
+            data = json.loads(raw)
+            total = data.get("total", 0)
+            failures = data.get("failures", 0)
+            if total > 0 and (failures / total) >= failure_rate_threshold:
+                return True
+        return True
+    except Exception:
+        return True
+
+
+async def tenant_circuit_breaker_record_failure(
+    tenant_id: str,
+    consecutive_failure_threshold: int = 5,
+    open_state_duration_seconds: int = 60,
+) -> None:
+    """记录租户级失败, 连续失败超阈值时熔断."""
+    if not tenant_id or tenant_id == "default":
+        return
+    r = await get_redis()
+    if r is None:
+        return
+    try:
+        counter_key = f"agentportcore:tenant_cb:consecutive:{tenant_id}"
+        consecutive = await r.incr(counter_key)
+        await r.expire(counter_key, 300)
+        if consecutive >= consecutive_failure_threshold:
+            state_key = f"agentportcore:tenant_cb:state:{tenant_id}"
+            await r.setex(state_key, open_state_duration_seconds, "open")
+            logger.warning(
+                f"[tenant_cb] tenant={tenant_id} tripped OPEN "
+                f"after {consecutive} consecutive failures"
+            )
+    except Exception:
+        pass
+
+
+async def tenant_circuit_breaker_record_success(tenant_id: str) -> None:
+    """记录租户级成功, 重置连续失败计数."""
+    if not tenant_id or tenant_id == "default":
+        return
+    r = await get_redis()
+    if r is None:
+        return
+    try:
+        await r.delete(f"agentportcore:tenant_cb:consecutive:{tenant_id}")
+        state_key = f"agentportcore:tenant_cb:state:{tenant_id}"
+        await r.setex(state_key, 60, "closed")
+    except Exception:
+        pass
+
+
 async def setup_config_pubsub_invalidator(on_invalidate: Any = None) -> None:
     global _pubsub_task
     if _pubsub_task is not None:
