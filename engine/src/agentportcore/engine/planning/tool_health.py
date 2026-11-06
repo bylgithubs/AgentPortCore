@@ -165,10 +165,7 @@ class ToolHealthChecker:
             self._publish_health(tool_id, False)
             if was_healthy:
                 failures = self._failure_counts[tool_id]
-                logger.warning(
-                    f"[ToolHealthChecker] tool={tool_id} marked UNHEALTHY "
-                    f"(failures={failures})"
-                )
+                logger.warning(f"[ToolHealthChecker] tool={tool_id} marked UNHEALTHY (failures={failures})")
                 try:
                     from agentportcore.engine.infrastructure.observability.alert_service import (
                         AlertCategory,
@@ -189,14 +186,27 @@ class ToolHealthChecker:
     def _publish_health(self, tool_id: str, healthy: bool) -> None:
         self._last_check[tool_id] = time.time()
         try:
-            from agentportcore.engine.infrastructure.cache.redis_cache import redis_client
+            from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
 
-            if redis_client is not None:
-                redis_client.set(
-                    f"tool:health:{tool_id}",
-                    "true" if healthy else "false",
-                    ex=300,
-                )
+            async def _publish() -> None:
+                client = await get_redis()
+                if client is not None:
+                    await client.set(
+                        f"tool:health:{tool_id}",
+                        "true" if healthy else "false",
+                        ex=300,
+                    )
+
+            try:
+                running_loop = asyncio.get_running_loop()
+                if running_loop.is_running():
+                    running_loop.create_task(_publish())
+                else:
+                    running_loop.run_until_complete(_publish())
+            except RuntimeError:
+                asyncio.run(_publish())
+        except RuntimeError:
+            pass
         except Exception:
             pass
 
@@ -240,6 +250,7 @@ class ToolSchemaWatcher:
 
     def _fingerprint(self, tool: Any) -> str:
         import hashlib
+
         schema = getattr(tool, "args_schema", None) or getattr(tool, "description", "")
         return hashlib.md5(str(schema).encode("utf-8")).hexdigest()[:16]
 
@@ -263,8 +274,7 @@ class ToolSchemaWatcher:
                     changed = True
                     self._affected_tasks.add(task_id)
                     logger.warning(
-                        f"[ToolSchemaWatcher] schema mismatch for tool={tool_id}, "
-                        f"task={task_id} marked for replan"
+                        f"[ToolSchemaWatcher] schema mismatch for tool={tool_id}, task={task_id} marked for replan"
                     )
                 self._schema_fingerprints[tool_id] = fp
         except Exception as exc:
@@ -291,7 +301,7 @@ def get_schema_watcher() -> ToolSchemaWatcher:
 __all__ = [
     "DEFAULT_HEALTH_CONFIG",
     "ToolHealthChecker",
-    "get_tool_health_checker",
     "ToolSchemaWatcher",
     "get_schema_watcher",
+    "get_tool_health_checker",
 ]

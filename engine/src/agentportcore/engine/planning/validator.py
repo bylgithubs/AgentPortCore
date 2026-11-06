@@ -246,7 +246,7 @@ class PlanValidator:
     def _check_dependency_conflicts(self, plan: dict[str, Any]) -> DependencyConflictResult:
         result = DependencyConflictResult()
         tasks = plan.get("tasks", [])
-        if not tasks or len(tasks) < 2:
+        if not tasks:
             return result
 
         id_counts: dict[str, int] = {}

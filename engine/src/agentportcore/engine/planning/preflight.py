@@ -123,6 +123,7 @@ def preflight_dag_validate(plan: dict[str, Any], config: dict[str, Any] | None =
             task_map[t["task_id"]] = t
 
     task_ids = set(task_map.keys())
+    ordered_task_ids = list(task_map.keys())
 
     dangling: list[str] = []
     for tid, t in task_map.items():
@@ -152,8 +153,9 @@ def preflight_dag_validate(plan: dict[str, Any], config: dict[str, Any] | None =
                 "reason": f"dangling_deps: {dangling}",
             }
 
-    indeg: dict[str, int] = {tid: len(task_map[tid].get("depends_on", [])) for tid in task_ids}
-    graph: dict[str, list[str]] = {tid: [] for tid in task_ids}
+    indeg: dict[str, int] = {tid: len(task_map[tid].get("depends_on", [])) for tid in ordered_task_ids}
+    roots: list[str] = [tid for tid in ordered_task_ids if indeg[tid] == 0]
+    graph: dict[str, list[str]] = {tid: [] for tid in ordered_task_ids}
     for tid, t in task_map.items():
         for dep in t.get("depends_on", []):
             graph[dep].append(tid)
@@ -229,13 +231,25 @@ def preflight_dag_validate(plan: dict[str, Any], config: dict[str, Any] | None =
     for tid in task_ids:
         for dep in task_map[tid].get("depends_on", []):
             depended_on.add(dep)
-    roots = [tid for tid in task_ids if indeg.get(tid, 0) == 0]
-    non_root_not_depended = [
-        tid for tid in task_ids
-        if tid not in roots and tid not in depended_on
-    ]
 
-    disconnected = non_root_not_depended
+    undirected: dict[str, set[str]] = {tid: set() for tid in task_ids}
+    for tid, t in task_map.items():
+        for dep in t.get("depends_on", []):
+            if dep in undirected:
+                undirected[tid].add(dep)
+                undirected[dep].add(tid)
+    visited_nodes: set[str] = set()
+    if task_ids:
+        start = roots[0] if roots else next(iter(task_ids))
+        bfs: deque[str] = deque([start])
+        visited_nodes.add(start)
+        while bfs:
+            node = bfs.popleft()
+            for nb in undirected[node]:
+                if nb not in visited_nodes:
+                    visited_nodes.add(nb)
+                    bfs.append(nb)
+    disconnected = sorted(task_ids - visited_nodes)
     if disconnected:
         logger.warning(f"[preflight] disconnected nodes: {disconnected}")
         if cfg.get("auto_correction", False):
@@ -311,17 +325,32 @@ def _simulate_tool_health(task_map: dict[str, dict[str, Any]]) -> list[str]:
         return unhealthy
 
     try:
-        from agentportcore.engine.infrastructure.cache.redis_cache import redis_client
+        import asyncio
 
-        if redis_client is None:
-            return unhealthy
-        for tool in tool_names:
-            try:
-                health = redis_client.get(f"tool:health:{tool}")
-            except Exception:
-                health = None
-            if health == "false" or health is False:
-                unhealthy.append(tool)
+        from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
+
+        async def _check() -> list[str]:
+            client = await get_redis()
+            if client is None:
+                return []
+            bad: list[str] = []
+            for tool in tool_names:
+                try:
+                    health = await client.get(f"tool:health:{tool}")
+                except Exception:
+                    health = None
+                if health == b"false" or health == "false" or health is False:
+                    bad.append(tool)
+            return bad
+
+        try:
+            running_loop = asyncio.get_running_loop()
+            if running_loop.is_running():
+                unhealthy = []
+            else:
+                unhealthy = running_loop.run_until_complete(_check())
+        except RuntimeError:
+            unhealthy = asyncio.run(_check())
     except Exception:
         pass
 

@@ -101,7 +101,8 @@ def static_check(mig_dir: Path) -> tuple[list[str], list[str]]:
                     elif "conn.execute" in line:
                         idx = lineno - 1
                         window = "\n".join(lines[idx : idx + 4])
-                        if "sa.text" not in window:
+                        safe = ("sa.text" in window) or ("text(" in window)
+                        if not safe:
                             errors.append(
                                 f"{f.name}::{node.name}:{lineno} (raw conn.execute → use op.execute or wrap sa.text)"
                             )

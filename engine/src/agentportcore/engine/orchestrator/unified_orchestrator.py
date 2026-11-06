@@ -1051,7 +1051,15 @@ async def deep_dispatch_node(state: OrchestratorState, config: RunnableConfig | 
             return Command(goto=END, update={"final_answer": f"[Deep search failed: {exc}]", "nested_results": state.get("nested_results", [])})
 
 
-def _build_sends_from_plan(plan: dict[str, Any], skip_tasks: set[str] | None = None) -> list[Send]:
+def _build_sends_from_plan(
+    plan: dict[str, Any],
+    skip_tasks: set[str] | None = None,
+    tenant_id: str | None = None,
+) -> list[Send]:
+    if isinstance(plan, dict) and tenant_id:
+        for t in plan.get("tasks", []):
+            if isinstance(t, dict) and "tenant_id" not in t:
+                t["tenant_id"] = tenant_id
     return ExecutionService.build_sends(
         plan=plan,
         node_name="_execute_single_task",
@@ -1124,7 +1132,11 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
         logger.info(f"[execute_waves] long plan segmented into {len(segments)} segments")
         plan_dict = segments[0]
     skip_tasks = set(state.get("executed_tasks", [])) | set(completed_tasks)
-    sends = _build_sends_from_plan(plan_dict, skip_tasks=skip_tasks)
+    sends = _build_sends_from_plan(
+        plan_dict,
+        skip_tasks=skip_tasks,
+        tenant_id=str(state.get("tenant_id") or "default"),
+    )
     if not sends:
         return Command(goto=END)
     logger.info(f"[execute_waves] dispatching {len(sends)} parallel sends (skipped={len(skip_tasks)})")

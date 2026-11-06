@@ -346,3 +346,85 @@ class TestAlertCategoryExpansion:
 
         assert AlertCategory.TOOL_UNHEALTHY
         assert AlertCategory.CONFIG_CANARY_ROLLBACK
+
+
+class TestWorkerScalingE2E:
+    """Worker 水平扩缩容决策测试 (实施方案 10.6)."""
+
+    def _make(self, **overrides):
+        from agentportcore.engine.infrastructure.worker_scaling import WorkerScalingManager
+
+        cfg = dict(WorkerScalingManager.DEFAULT_CONFIG)
+        cfg.update(overrides)
+        return WorkerScalingManager(config=cfg)
+
+    def test_scale_up_when_queue_backlog_exceeds_threshold(self):
+        mgr = self._make(scale_up_queue_threshold=10, min_workers=1, max_workers=10)
+        decision = mgr.decide_scaling(
+            queue_backlog=50,
+            active_workers=2,
+            idle_workers=0,
+        )
+        assert decision["action"] == "scale_up"
+        assert decision["target_workers"] > 2
+
+    def test_hold_when_queue_within_normal_range(self):
+        mgr = self._make(scale_up_queue_threshold=50)
+        decision = mgr.decide_scaling(
+            queue_backlog=10,
+            active_workers=3,
+            idle_workers=0,
+        )
+        assert decision["action"] == "hold"
+        assert decision["target_workers"] == 3
+
+    def test_scale_down_when_worker_idle_too_long(self):
+        mgr = self._make(scale_down_idle_seconds=60, min_workers=1)
+        decision = mgr.decide_scaling(
+            queue_backlog=0,
+            active_workers=3,
+            idle_workers=1,
+            longest_idle_seconds=120,
+        )
+        assert decision["action"] == "scale_down"
+        assert decision["target_workers"] == 2
+
+    def test_no_scale_down_below_min_workers(self):
+        mgr = self._make(scale_down_idle_seconds=60, min_workers=1)
+        decision = mgr.decide_scaling(
+            queue_backlog=0,
+            active_workers=1,
+            idle_workers=1,
+            longest_idle_seconds=999,
+        )
+        assert decision["action"] == "hold"
+        assert decision["target_workers"] == 1
+
+    def test_no_scale_up_above_max_workers(self):
+        mgr = self._make(scale_up_queue_threshold=10, max_workers=3)
+        decision = mgr.decide_scaling(
+            queue_backlog=999,
+            active_workers=3,
+            idle_workers=0,
+        )
+        assert decision["action"] == "hold"
+        assert decision["target_workers"] == 3
+
+    def test_heartbeat_alive_and_expired(self):
+        mgr = self._make(worker_heartbeat_ttl_seconds=60)
+        mgr.record_heartbeat("w1")
+        assert "w1" in mgr.get_alive_workers()
+        assert "w1" not in mgr.get_expired_workers()
+
+    def test_heartbeat_expires_after_ttl(self):
+        mgr = self._make(worker_heartbeat_ttl_seconds=0.05)
+        mgr.record_heartbeat("w2")
+        time.sleep(0.1)
+        assert "w2" not in mgr.get_alive_workers()
+        assert "w2" in mgr.get_expired_workers()
+
+    def test_get_config_returns_copy(self):
+        mgr = self._make()
+        cfg = mgr.get_config()
+        cfg["min_workers"] = 999
+        assert mgr.get_config()["min_workers"] != 999

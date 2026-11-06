@@ -194,6 +194,7 @@ class ExecutionService:
         retry_config: dict[str, Any] | None = None,
         hard_timeout_seconds: float | None = None,
         failure_prediction_config: dict[str, Any] | None = None,
+        rate_limit_config: dict[str, Any] | None = None,
     ) -> None:
         self._agent_factory = agent_factory
         self._result_max_chars = result_max_chars if result_max_chars is not None else self.RESULT_MAX_CHARS
@@ -209,9 +210,11 @@ class ExecutionService:
             else self.DEFAULT_HARD_TIMEOUT_SECONDS
         )
         self._failure_prediction_config = failure_prediction_config or {}
+        self._rate_limit_config = rate_limit_config or {"enabled": True, "default_qps": 10}
+        self._local_rate_buckets: dict[str, tuple[float, int]] = {}
 
     @classmethod
-    def from_config(cls, agent_factory: Any | None = None) -> "ExecutionService":
+    def from_config(cls, agent_factory: Any | None = None) -> ExecutionService:
         """从 PG unified_runtime_config.tool_execution 加载配置创建实例.
 
         配置加载失败时回退到默认值.
@@ -224,6 +227,7 @@ class ExecutionService:
             retry_config=cfg.get("retry"),
             hard_timeout_seconds=cfg.get("hard_timeout_seconds", cls.DEFAULT_HARD_TIMEOUT_SECONDS),
             failure_prediction_config=fp_cfg,
+            rate_limit_config=cfg.get("rate_limit"),
         )
 
     async def _get_agent_factory(self) -> Any:
@@ -382,11 +386,11 @@ class ExecutionService:
 
         try:
             from agentportcore.engine.infrastructure.cache.redis_cache import (
+                cache_get,
+                cache_set,
                 circuit_breaker_check,
                 circuit_breaker_record_failure,
                 circuit_breaker_record_success,
-                cache_get,
-                cache_set,
             )
             has_redis = True
         except Exception:
@@ -397,6 +401,14 @@ class ExecutionService:
             if not allowed:
                 logger.warning(f"[ExecutionService] circuit breaker OPEN for {agent_slug}, task={task_id}")
                 return {task_id: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}
+
+        tenant_id = str(task.get("tenant_id") or "default")
+        rate_limited = await self._check_rate_limit(tenant_id, has_redis=has_redis)
+        if rate_limited:
+            logger.warning(
+                f"[ExecutionService] rate limit exceeded for tenant={tenant_id}, task={task_id}"
+            )
+            return {task_id: f"[SKIPPED] rate limit exceeded for tenant={tenant_id}"}
 
         idem_key = self._idempotency_key(task_id, task, dependency_results)
 
@@ -463,7 +475,7 @@ class ExecutionService:
                     timeout=self._hard_timeout_seconds,
                 )
                 break
-            except asyncio.TimeoutError as exc:
+            except TimeoutError as exc:
                 last_exc = exc
                 logger.error(
                     f"[ExecutionService] agent invoke timed out "
@@ -498,9 +510,10 @@ class ExecutionService:
         if has_redis:
             await circuit_breaker_record_success(agent_slug)
             try:
-                from agentportcore.engine.infrastructure.cache.redis_cache import redis_client
-                if redis_client is not None:
-                    redis_client.delete(heartbeat_key)
+                from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
+                client = await get_redis()
+                if client is not None:
+                    await client.delete(heartbeat_key)
             except Exception:
                 pass
 
@@ -537,7 +550,7 @@ class ExecutionService:
                 result = pattern.sub(lambda m: ExecutionService._hash_match(m.group(0)), result)
             else:
                 result = pattern.sub(
-                    lambda m: ExecutionService._partial_mask(m.group(0), replacement),
+                    lambda m, rep=replacement: ExecutionService._partial_mask(m.group(0), rep),
                     result,
                 )
         return result
@@ -671,7 +684,7 @@ class ExecutionService:
                         )
                     return str(content)
             for key in ("final_answer", "output", "result", "answer"):
-                if key in result and result[key]:
+                if result.get(key):
                     return str(result[key])
             return json.dumps(result, ensure_ascii=False, default=str)
         if hasattr(result, "content"):
@@ -690,6 +703,46 @@ class ExecutionService:
         if use_jitter:
             delay = delay * (0.5 + random.random() * 0.5)
         await asyncio.sleep(delay)
+
+    async def _check_rate_limit(self, tenant_id: str, *, has_redis: bool) -> bool:
+        """租户级限流检查.
+
+        采用 1 秒滑动窗口计数器: 每秒内请求数超过 default_qps 则拒绝.
+        Redis 不可用时回退本地内存计数器.
+
+        Returns:
+            True 表示触发限流 (拒绝), False 表示允许通过.
+        """
+        rl_cfg = self._rate_limit_config or {}
+        if not rl_cfg.get("enabled", True):
+            return False
+        max_qps = int(rl_cfg.get("default_qps", 10))
+        if max_qps <= 0:
+            return False
+
+        now = time.time()
+        window_key = f"ratelimit:{tenant_id}:{int(now)}"
+
+        if has_redis:
+            try:
+                from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
+                client = await get_redis()
+                if client is not None:
+                    pipe = client.pipeline()
+                    pipe.incr(window_key)
+                    pipe.expire(window_key, 2)
+                    count, _ = await pipe.execute()
+                    return int(count) > max_qps
+            except Exception as exc:
+                logger.debug(f"[ExecutionService] redis rate limit failed, fallback local: {exc}")
+
+        window_start, count = self._local_rate_buckets.get(tenant_id, (now, 0))
+        if now - window_start >= 1.0:
+            self._local_rate_buckets[tenant_id] = (now, 1)
+            return False
+        new_count = count + 1
+        self._local_rate_buckets[tenant_id] = (window_start, new_count)
+        return new_count > max_qps
 
     @staticmethod
     def _idempotency_key(

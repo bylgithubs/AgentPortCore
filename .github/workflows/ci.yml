@@ -44,6 +44,21 @@ jobs:
       - name: ruff format check
         run: uv run ruff format --check .
 
+  secret-scan:
+    name: Hardcoded Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Scan hardcoded secrets
+        run: uv run python scripts/check_hardcoded_secrets.py
+
   architecture-boundary-check:
     name: Architecture Boundary Check (3-Layer Hexagon Iron Law)
     runs-on: ubuntu-latest
