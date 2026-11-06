@@ -68,6 +68,18 @@ def test_segment_plan_respects_dependencies():
     assert seg2_ids == {"t3", "t4"}
 
 
+def test_segment_plan_cyclic_dependency_returns_original():
+    tasks = [
+        {"task_id": "t1", "depends_on": ["t3"]},
+        {"task_id": "t2", "depends_on": ["t1"]},
+        {"task_id": "t3", "depends_on": ["t2"]},
+    ]
+    plan = {"tasks": tasks}
+    segments = ExecutionService.segment_plan(plan, max_steps=2)
+    assert len(segments) == 1
+    assert segments[0] is plan
+
+
 def test_build_sends_with_skip_tasks():
     plan = {
         "tasks": [
@@ -207,6 +219,39 @@ async def test_retry_transient_error_succeeds_after_retry():
 
     assert "ok" in str(result.get("t_flaky", ""))
     assert call_count["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_execute_task_cache_exceptions_swallowed():
+    svc = ExecutionService(
+        retry_config={"max_attempts": 1, "base_delay_seconds": 0, "max_delay_seconds": 0, "jitter": False},
+    )
+
+    class OkGraph:
+        async def ainvoke(self, *args, **kwargs):
+            from langchain_core.messages import AIMessage
+            return {"messages": [AIMessage(content="done")]}
+
+    class OkFactory:
+        async def create(self, *args, **kwargs):
+            return OkGraph()
+
+    failing_client = MagicMock()
+    failing_client.delete = AsyncMock(side_effect=RuntimeError("delete failed"))
+
+    with patch.object(svc, "_get_agent_factory", new_callable=AsyncMock) as get_factory, \
+         patch("agentportcore.engine.infrastructure.cache.redis_cache.circuit_breaker_check", new_callable=AsyncMock, return_value=True), \
+         patch("agentportcore.engine.infrastructure.cache.redis_cache.circuit_breaker_record_success", new_callable=AsyncMock), \
+         patch("agentportcore.engine.infrastructure.cache.redis_cache.cache_get", new_callable=AsyncMock, return_value=None), \
+         patch("agentportcore.engine.infrastructure.cache.redis_cache.cache_set", new_callable=AsyncMock, side_effect=RuntimeError("set failed")), \
+         patch("agentportcore.engine.infrastructure.cache.redis_cache.get_redis", new_callable=AsyncMock, return_value=failing_client):
+        get_factory.return_value = OkFactory()
+        result = await svc.execute_task(
+            task={"task_id": "t_cache", "agent_slug": "ok", "description": "ok"},
+            query="q",
+        )
+
+    assert "done" in str(result.get("t_cache", ""))
 
 
 @pytest.mark.asyncio
@@ -820,6 +865,18 @@ class TestWrapSingleToolEdgeCases:
             wrapped = ExecutionService._wrap_single_tool(tool)
             result = wrapped.invoke({})
         assert result == "sync_ok"
+
+    @pytest.mark.asyncio
+    async def test_run_sync_path_with_running_loop(self):
+        tool = MagicMock(args_schema=None)
+        tool.name = "test_tool"
+        tool.coroutine = AsyncMock(return_value="async_loop_ok")
+        with patch("agentportcore.engine.infrastructure.cache.redis_cache.cache_get", new_callable=AsyncMock, return_value=None), \
+             patch("agentportcore.engine.infrastructure.cache.redis_cache.cache_set", new_callable=AsyncMock):
+            wrapped = ExecutionService._wrap_single_tool(tool)
+            task = wrapped.invoke({})
+            result = await task
+        assert result == "async_loop_ok"
 
 
 class TestExecuteTaskExceptions:

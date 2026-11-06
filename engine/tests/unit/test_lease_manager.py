@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from agentportcore.engine.infrastructure.postgres.lease_manager import (
     RunContext,
     TerminalTransition,
