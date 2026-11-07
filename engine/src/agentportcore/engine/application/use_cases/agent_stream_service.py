@@ -145,7 +145,8 @@ class AgentStreamService:
         run: Any,
         context_dict: dict,
     ) -> AsyncIterator[tuple[AgentEventType, dict, str | None, str | None]]:
-        if hasattr(agent, "get_graph"):
+        from agentportcore.engine.agents.base import BaseAgent
+        if isinstance(agent, BaseAgent):
             graph = await agent.get_graph(context=context_dict)
         else:
             graph = agent
@@ -262,12 +263,11 @@ class AgentStreamService:
         ctx.setdefault("subagent_depth", 0)
         ctx["subagent_depth"] = int(ctx["subagent_depth"]) + 1
 
-        if hasattr(agent, "get_graph"):
+        from agentportcore.engine.agents.base import BaseAgent, SubAgentDepthExceeded
+        if isinstance(agent, BaseAgent):
             try:
                 graph = await agent.get_graph(context=ctx)
             except Exception as exc:
-                from agentportcore.engine.agents.base import SubAgentDepthExceeded
-
                 if isinstance(exc, SubAgentDepthExceeded):
                     await dag_state_repository.persist_node_state(
                         run_id, node.node_id, "failed",
@@ -415,7 +415,7 @@ class AgentStreamService:
                         yield "chat_model_end", {"message": full_content, "content": full_content}, thread_id
 
         except Exception as exc:
-            logger.error(f"[_iter ERROR] exception: {exc}", exc_info=True)
+            logger.error("[_iter ERROR] exception: {}", repr(exc), exc_info=True)
 
         logger.debug(
             f"[_iter SUMMARY] events={_ev_count}, stream_chunks={_stream_count}, "

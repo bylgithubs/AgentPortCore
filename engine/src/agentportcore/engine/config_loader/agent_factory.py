@@ -180,8 +180,20 @@ class AgentFactory:
             tier = router.get(complexity)
             if tier:
                 return str(tier)
-        defaults = {"L1": "mini", "L2": "small", "L3": "pro", "L4": "pro_reasoning"}
-        return defaults.get(complexity, "pro")
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            default_model = (settings.llm_providers or {}).get(settings.default_llm_provider, {}).model
+        except Exception:
+            default_model = None
+        defaults = {
+            "L1": default_model or "deepseek-v4.1-flash",
+            "L2": default_model or "deepseek-v4.1-flash",
+            "L3": default_model or "deepseek-v4.1-flash",
+            "L4": default_model or "deepseek-v4.1-flash",
+        }
+        return defaults.get(complexity, defaults["L2"])
 
     def _resolve_model(self, model_tier: str) -> Any:
         if self.llm_factory is not None:

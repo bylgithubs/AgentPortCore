@@ -49,7 +49,7 @@ async def admin_stats() -> AdminStatsResponse:
     from agentportcore.engine.infrastructure.postgres.models import AgentRun
 
     sched_stats = scheduler.stats()
-    graph_reg_stats = graph_registry.stats()
+    graph_reg_stats = graph_registry.stats
 
     total_runs = 0
     active_runs = sched_stats["active_tasks"]
