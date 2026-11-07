@@ -120,12 +120,68 @@ async def metrics_json():
 @router.get("/metrics/prometheus")
 async def metrics_prometheus():
     from agentportcore.engine.infrastructure.observability.metrics_prometheus import metrics_adapter
+    from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
 
     data = metrics.snapshot()
     text = metrics_adapter.render_prometheus(data)
+    try:
+        slo_tracker = get_slo_tracker()
+        slo_text = slo_tracker.prometheus_snapshot()
+        text = text + slo_text
+    except Exception:
+        pass
     from fastapi.responses import PlainTextResponse
 
     return PlainTextResponse(content=text, media_type="text/plain; version=0.0.4")
+
+
+@router.get("/slo")
+async def slo_status(evaluate: bool = False):
+    from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
+
+    tracker = get_slo_tracker()
+    if evaluate:
+        tracker.check_and_alert()
+    results = tracker.evaluate_all()
+    consecutive = tracker.get_consecutive_breaches()
+    compliant_count = sum(1 for r in results.values() if r.get("compliant"))
+    total = len(results)
+    return JSONResponse(
+        content={
+            "summary": {
+                "total_slos": total,
+                "compliant": compliant_count,
+                "breached": total - compliant_count,
+                "compliance_rate": round(compliant_count / total, 4) if total else 0,
+            },
+            "slos": results,
+            "consecutive_breaches": consecutive,
+        }
+    )
+
+
+@router.get("/slo/breaches")
+async def slo_breaches(limit: int = 50):
+    from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
+
+    tracker = get_slo_tracker()
+    breaches = tracker.get_breach_history(limit=limit)
+    return JSONResponse(content={"count": len(breaches), "breaches": breaches})
+
+
+@router.post("/slo/evaluate")
+async def slo_evaluate():
+    from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
+
+    tracker = get_slo_tracker()
+    breaches = tracker.check_and_alert()
+    return JSONResponse(
+        content={
+            "breach_count": len(breaches),
+            "breaches": breaches,
+            "consecutive_breaches": tracker.get_consecutive_breaches(),
+        }
+    )
 
 
 @router.get("/system")
