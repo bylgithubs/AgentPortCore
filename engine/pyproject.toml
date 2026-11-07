@@ -44,6 +44,12 @@ dependencies = [
     "python-dotenv>=1.1",
     # 图像处理（知识库缩略图生成）
     "pillow>=11.0",
+    # 知识库文档解析
+    "pypdf>=6.0",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "xlrd>=2.0",
+    "langchain-text-splitters>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -53,13 +59,6 @@ observe = [
     "opentelemetry-instrumentation-fastapi>=0.46b0",
     "opentelemetry-instrumentation-sqlalchemy>=0.46b0",
     "prometheus-client>=0.20",
-]
-docs = [
-    "pypdf>=6.0",
-    "python-docx>=1.1",
-    "openpyxl>=3.1",
-    "xlrd>=2.0",
-    "langchain-text-splitters>=1.0",
 ]
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.20"]
 chunking = ["sentence-transformers>=3.0"]

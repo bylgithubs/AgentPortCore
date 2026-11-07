@@ -17,7 +17,6 @@ from agentportcore.engine.application.use_cases.run_support import (
     get_checkpointer,
     get_store,
     load_messages,
-    persist_assistant_message,
 )
 from agentportcore.engine.domain.stable import get_core_facade
 from agentportcore.engine.domain.value_objects.step import StepType
@@ -184,7 +183,6 @@ class AgentStreamService:
                 yield AgentEventType.CUSTOM, data, thread_id, None
             elif event_type == "chat_model_end":
                 full_content = data["content"]
-                await persist_assistant_message(conv_thread, run.uid, data["content"])
                 yield AgentEventType.ASSISTANT_MESSAGE, {"content": data["content"]}, thread_id, data["content"]
 
         yield AgentEventType.ASSISTANT_MESSAGE, {}, None, full_content

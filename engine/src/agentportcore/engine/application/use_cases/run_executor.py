@@ -30,6 +30,7 @@ from agentportcore.engine.application.use_cases.run_support import (
     _compute_manifest,
     _load_run,
     _persist_manifest,
+    persist_assistant_message,
 )
 from agentportcore.engine.domain.value_objects.step import StepType
 from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
@@ -206,6 +207,9 @@ async def execute_run(run_id: str) -> None:
                 )
                 await event_bus.publish(run_id, "run_completed", {"output_preview": final_output[:500]})
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "completed"})
+                conv_thread = str(run.conversation_thread_id) if run.conversation_thread_id else ""
+                if conv_thread and final_output:
+                    await persist_assistant_message(conv_thread, run.uid, final_output)
                 try:
                     completed_step = await step_tracer.create_step(
                         run_id,
