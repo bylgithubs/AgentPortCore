@@ -36,7 +36,7 @@ class LlmGraphExtractor(GraphExtractorPort):
         max_tokens: int = 8192,
     ) -> None:
         s = get_settings()
-        self._model = model or s.graph_extractor_model
+        self._model = model or s.graph_extractor_model or s.default_llm_model
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._gateway = None

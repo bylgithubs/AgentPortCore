@@ -71,9 +71,22 @@ class LLMGateway:
         return model
 
     def _create_model(self, provider: str, kwargs: dict[str, Any]) -> Any:
-        from langchain.chat_models import init_chat_model
+        from agentportcore.engine.infrastructure.llm_gateway.model_factory import _instantiate_provider
 
-        return init_chat_model(model_provider=provider, **kwargs)
+        base_url = kwargs.pop("base_url", None)
+        api_key = kwargs.pop("api_key", None)
+        model_name = kwargs.pop("model")
+        temperature = kwargs.pop("temperature", 0.7)
+        max_tokens = kwargs.pop("max_tokens", None)
+
+        config = {"base_url": base_url, "api_key": api_key}
+        llm = _instantiate_provider(provider, model_name, temperature, config)
+        if max_tokens is not None:
+            try:
+                llm = llm.bind(max_tokens=max_tokens)
+            except Exception:
+                pass
+        return llm
 
     _CHEAPER_MODEL_MAP: dict[str, str] = {
         "gpt-4o": "gpt-4o-mini",

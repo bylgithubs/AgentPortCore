@@ -210,6 +210,7 @@ def _heuristic_fallback(query: str) -> ComplexityAssessment:
     keywords_l1 = ["你好", "hello", "hi", "在吗", "谢谢", "再见", "bye", "ok", "好的", "天气怎么样", "时间", "几点", "日期", "今天几号"]
     keywords_l4 = ["深度研究", "deep research", "超复杂", "ultra", "多目标冲突", "multi-objective"]
     keywords_l3 = ["并行", "parallel", "多步骤", "multi-step", "复杂", "复杂问题"]
+    multi_intent_markers = ["同时", "并且", "以及", "还要", "然后再", "另外", "此外", "一方面", "另一方面"]
     lq = query.lower()
     if any(k in lq for k in keywords_l1):
         return ComplexityAssessment(level="L1", subtask_count=1, needs_parallel=False, needs_reflection=False, needs_deep_search=False, target_agents=["chatbot"], reasoning="heuristic L1: simple query")
@@ -217,4 +218,7 @@ def _heuristic_fallback(query: str) -> ComplexityAssessment:
         return ComplexityAssessment(level="L4", subtask_count=6, needs_parallel=True, needs_reflection=True, needs_deep_search=True, target_agents=["deep_researcher", "critic"], reasoning="heuristic L4")
     if any(k in lq for k in keywords_l3):
         return ComplexityAssessment(level="L3", subtask_count=4, needs_parallel=True, needs_reflection=False, needs_deep_search=False, target_agents=["chatbot"], reasoning="heuristic L3")
+    intent_count = sum(1 for m in multi_intent_markers if m in query)
+    if intent_count >= 1:
+        return ComplexityAssessment(level="L3", subtask_count=2 + intent_count, needs_parallel=True, needs_reflection=False, needs_deep_search=False, target_agents=["chatbot"], reasoning=f"heuristic L3: {intent_count} multi-intent markers")
     return ComplexityAssessment(level="L2", subtask_count=2, needs_parallel=False, needs_reflection=False, needs_deep_search=False, target_agents=["chatbot"], reasoning="heuristic L2")

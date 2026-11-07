@@ -342,9 +342,10 @@ class FileIngestor:
 
             if not text_chunks:
                 result.file_status = "skipped"
-                result.error = "All chunks deduplicated against existing knowledge base content"
-                logger.warning(result.error)
-                await _update_file_status("skipped", result.error)
+                result.error = None
+                skip_reason = "All chunks deduplicated against existing knowledge base content"
+                logger.info(skip_reason)
+                await _update_file_status("skipped", skip_reason)
                 self._cleanup_temp(local_path, file_path)
                 return result
 

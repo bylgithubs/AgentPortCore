@@ -383,6 +383,7 @@ async def _run_task(task: IngestTask) -> None:
                         )
                         safe_create_task(_delayed_retry(task, delay), name=f'retry_{task.id}')
                 else:
+                    file_status = result.file_status if result.file_status in ("indexed", "skipped") else "indexed"
                     await _persist_status(
                         task.id,
                         status="completed",
@@ -391,7 +392,7 @@ async def _run_task(task: IngestTask) -> None:
                         progress_percent=100,
                         clear_lock=True,
                     )
-                    await _update_file_status(task, "indexed")
+                    await _update_file_status(task, file_status)
             except Exception as exc:
                 logger.error(f"Ingest task {task.id} failed: {exc}")
                 new_retry = task.retry_count + 1

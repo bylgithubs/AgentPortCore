@@ -871,7 +871,7 @@ class Settings(BaseSettings):
     knowledge_ingest_use_redis_lock: bool = Field(default=False)
 
     auto_knowledge_graph_build: bool = Field(default=True)
-    graph_extractor_model: str | None = Field(default="deepseek-v4-flash")
+    graph_extractor_model: str | None = Field(default=None, description="LLM model for knowledge graph extraction; defaults to default_llm_model")
     knowledge_graph_backend: Literal["postgres", "neo4j"] = Field(default="postgres")
     knowledge_neo4j_uri: str = Field(default="bolt://localhost:7687")
     knowledge_neo4j_user: str = Field(default="neo4j")

@@ -164,17 +164,21 @@ dependencies = [
     { name = "langchain-community" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
+    { name = "langchain-text-splitters" },
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "loguru" },
     { name = "mcp" },
     { name = "minio" },
+    { name = "openpyxl" },
     { name = "pgvector" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
+    { name = "pypdf" },
+    { name = "python-docx" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
     { name = "redis" },
@@ -184,30 +188,26 @@ dependencies = [
     { name = "tenacity" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "xlrd" },
 ]
 
 [package.optional-dependencies]
 all = [
     { name = "basedpyright" },
-    { name = "langchain-text-splitters" },
     { name = "onnxruntime" },
-    { name = "openpyxl" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-instrumentation-sqlalchemy" },
     { name = "opentelemetry-sdk" },
     { name = "prometheus-client" },
-    { name = "pypdf" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
-    { name = "python-docx" },
     { name = "pyyaml" },
     { name = "rapidocr" },
     { name = "redis" },
     { name = "ruff" },
     { name = "sentence-transformers" },
-    { name = "xlrd" },
 ]
 cache = [
     { name = "redis" },
@@ -221,13 +221,6 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "ruff" },
-]
-docs = [
-    { name = "langchain-text-splitters" },
-    { name = "openpyxl" },
-    { name = "pypdf" },
-    { name = "python-docx" },
-    { name = "xlrd" },
 ]
 observe = [
     { name = "opentelemetry-api" },
@@ -265,14 +258,14 @@ requires-dist = [
     { name = "langchain-community", specifier = ">=0.4" },
     { name = "langchain-core", specifier = ">=1.6" },
     { name = "langchain-openai", specifier = ">=1.0" },
-    { name = "langchain-text-splitters", marker = "extra == 'docs'", specifier = ">=1.0" },
+    { name = "langchain-text-splitters", specifier = ">=1.0" },
     { name = "langgraph", specifier = ">=1.2" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=2.0" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "mcp", specifier = ">=1.30" },
     { name = "minio", specifier = ">=7.2" },
     { name = "onnxruntime", marker = "extra == 'ocr'", specifier = ">=1.20" },
-    { name = "openpyxl", marker = "extra == 'docs'", specifier = ">=3.1" },
+    { name = "openpyxl", specifier = ">=3.1" },
     { name = "opentelemetry-api", marker = "extra == 'observe'", specifier = ">=1.25" },
     { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'observe'", specifier = ">=0.46b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", marker = "extra == 'observe'", specifier = ">=0.46b0" },
@@ -284,11 +277,11 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "pyjwt", specifier = ">=2.13" },
-    { name = "pypdf", marker = "extra == 'docs'", specifier = ">=6.0" },
+    { name = "pypdf", specifier = ">=6.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
-    { name = "python-docx", marker = "extra == 'docs'", specifier = ">=1.1" },
+    { name = "python-docx", specifier = ">=1.1" },
     { name = "python-dotenv", specifier = ">=1.1" },
     { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "pyyaml", marker = "extra == 'skills'", specifier = ">=6.0" },
@@ -303,9 +296,9 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0" },
     { name = "typer", specifier = ">=0.16" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
-    { name = "xlrd", marker = "extra == 'docs'", specifier = ">=2.0" },
+    { name = "xlrd", specifier = ">=2.0" },
 ]
-provides-extras = ["observe", "docs", "ocr", "chunking", "cache", "skills", "dev", "all"]
+provides-extras = ["observe", "ocr", "chunking", "cache", "skills", "dev", "all"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "coverage", specifier = ">=7.16.2" }]

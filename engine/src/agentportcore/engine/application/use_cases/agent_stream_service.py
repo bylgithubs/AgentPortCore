@@ -132,9 +132,17 @@ class AgentStreamService:
         complexity = complexity or str(agent_context.get("complexity_level", "L2"))
 
         from agentportcore.engine.config_loader import AgentFactory
+        from agentportcore.engine.agents.domain_tools import get_knowledge_tools
+
+        kb_tools = get_knowledge_tools(uid=getattr(run, "uid", "default-user"))
+
         af = AgentFactory()
-        graph = await af.create(complexity=complexity, user_input=str(agent_context.get("query", "")))
-        logger.info(f"[AgentStream] AgentFactory deep_agent used (complexity={complexity})")
+        graph = await af.create(
+            complexity=complexity,
+            user_input=str(agent_context.get("query", "")),
+            tools=kb_tools,
+        )
+        logger.info(f"[AgentStream] AgentFactory deep_agent used (complexity={complexity}, kb_tools={len(kb_tools)})")
         return graph
 
     async def consume_stream(
