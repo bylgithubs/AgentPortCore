@@ -194,3 +194,12 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
         logger.info("[v20] FederationRegistry started ✅")
     except Exception as exc:
         logger.warning(f"[v20] FederationRegistry start skipped: {exc}")
+
+    try:
+        from agentportcore.engine.application import deps
+        _pl = deps.plan_learning
+        if _pl is not None:
+            await _pl.start()
+            logger.info("[实施方案5.4] PlanLearningMiddleware flush loop started ✅")
+    except Exception as exc:
+        logger.warning(f"[实施方案5.4] PlanLearningMiddleware start skipped: {exc}")

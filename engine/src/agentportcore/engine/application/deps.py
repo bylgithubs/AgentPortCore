@@ -304,6 +304,7 @@ def init_deps() -> None:
                 llm_factory=_llm_factory,
                 pg_pool=None,
                 checkpointer=getattr(_checkpoint_store, "saver", None),
+                federation_router=_fed_router,
             )
             logger.info("[实施方案5.3] AgentFactory instantiated ✅")
         except Exception as exc:

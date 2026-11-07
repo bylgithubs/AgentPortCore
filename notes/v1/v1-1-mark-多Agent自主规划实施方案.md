@@ -2709,3 +2709,138 @@ multi_tenant配置驱动三层隔离：
 - AgentFactory `create(tools=[...])` 正确将增强工具注入 `create_deep_agent`
 
 **本轮结论：** ToolNode 统一工具执行已真正落地，实施文档 1.4.7 节标记的 ToolNode ✅ 与代码实现一致。项目不足清单汇总已清空。
+
+### 13.8 第十五轮推进记录（2026-11-07）
+
+**本轮目标：** 深度核查 PlanMemory 反馈写入链路与配置加载一致性，修复文档声称已实现但实际代码中存在的静默失效 bug。
+
+#### 不足清单与推进状态
+
+| 编号 | 不足项 | 影响 | 推进状态 |
+|------|--------|------|---------|
+| 1 | `validate_node` 实例化 PlanMemoryService 未传 `plan_learning`，`write_feedback` 始终 no-op | 反馈数据从未写入 PG，主动学习闭环断裂 | ✅ 已完成 |
+| 2 | `_try_plan_memory_reuse` 实例化 PlanMemoryService 未传 `plan_learning`，`recommended_skills`/`recommended_agent_template` 推荐功能失效 | 规划阶段无法利用学习到的技能/Agent 模板推荐 | ✅ 已完成 |
+| 3 | `PlanLearningMiddleware.start()` 从未被调用，flush 循环未启动 | 反馈队列永远不会被批量写入 PG | ✅ 已完成 |
+| 4 | `PlanMemoryService.from_config` fallback 值 (0.55, 5) 与类默认值 (0.85, 50) 不一致 | PG 不可用时配置回退行为不一致 | ✅ 已完成 |
+| 5 | `_load_plan_memory_config` 中 `reuse_threshold` 错误覆盖 `min_similarity` | 两个独立配置项互相覆盖，检索阈值与复用阈值混淆 | ✅ 已完成 |
+| 6 | `_try_plan_memory_reuse` 硬编码 0.85 复用阈值，未使用配置中的 `reuse_threshold` | 违反"配置驱动、零硬编码"原则 | ✅ 已完成 |
+
+#### 核心修改
+
+1. `unified_orchestrator.py`（validate_node）：
+   - 实例化 PlanMemoryService 时从 `deps.plan_learning` 获取依赖并传入，使 `write_feedback` 真正生效
+
+2. `unified_orchestrator.py`（_try_plan_memory_reuse）：
+   - 实例化 PlanMemoryService 时从 `deps.plan_learning` 获取依赖并传入，激活技能/Agent 模板推荐
+   - 复用阈值从硬编码 0.85 改为读取 `_load_plan_memory_config().get("reuse_threshold", 0.85)`
+
+3. `runtime.py`（init_runtime 末尾）：
+   - 启动时调用 `await deps.plan_learning.start()` 启动 flush 循环
+
+4. `plan_memory_service.py`：
+   - `from_config` fallback 值修正为 (0.85, 50)，与类默认值一致
+   - `_load_plan_memory_config` 移除 `reuse_threshold → min_similarity` 的错误映射，两个配置项独立加载
+
+**验证：** 974 个单元测试全部通过，planning 模块覆盖率 95%，PlanMemory 反馈写入链路端到端打通。
+
+**本轮结论：** PlanMemory 反馈写入链路的三个关键 bug 已修复（依赖传递缺失 + flush 循环未启动 + 配置映射错误），主动学习闭环真正生效。配置加载一致性问题已修复。项目不足清单汇总已清空。
+
+### 13.9 第十六轮推进记录（2026-11-07）
+
+**本轮目标：** 系统性排查 `db_manager.pg_pool` 静默失效问题。DatabaseManager 使用 SQLAlchemy，不存在 `pg_pool` 属性，但多处代码依赖该属性获取 asyncpg 连接池，导致功能静默降级或完全失效。
+
+#### 不足清单与推进状态
+
+| 编号 | 不足项 | 影响 | 推进状态 |
+|------|--------|------|---------|
+| 1 | `PlanLearningMiddleware._resolve_pg_pool` 依赖 `db_manager.pg_pool`，始终返回 None | 反馈队列 flush 永远跳过，学习闭环断裂 | ✅ 已完成 |
+| 2 | `PlanValidator._resolve_pg_pool` 依赖 `db_manager.pg_pool`，始终返回 None | Agent 覆盖度校验降级为 primary-only，无法从 PG 加载已注册 Agent 列表 | ✅ 已完成 |
+| 3 | `ConfigDomainLoaderV5._try_get_pg_pool` 依赖 `db_manager.pg_pool`，始终返回 None | 配置加载永远走本地默认值，PG `unified_runtime_config`/`unified_config` 配置从不生效 | ✅ 已完成 |
+| 4 | `AuditLogger.set_pg_pool` 从未被调用，`_pg_pool` 始终为 None | 审计日志仅存内存，从不持久化到 PG `audit_log_v20` 表，`verify_chain` 链上验证不可用 | ✅ 已完成 |
+| 5 | `AgentFactory` 在 deps 中被实例化时 `pg_pool=None` 且无懒加载 | `store` 属性始终返回 None，LangGraph PostgresStore 记忆存储不可用；`_resolve_skills` 中 PG 技能预加载永不执行 | ✅ 已完成 |
+| 6 | `ConstraintModeler` 已实现但未集成到 plan_validation 流程 | 5类约束（time/resource/permission/compliance/cost）检查从未执行；ConfidenceGate 的 `constraint_satisfaction_rate` 始终使用硬编码默认值而非实际约束满足率 | ✅ 已完成 |
+| 7 | `AgentFactory` 初始化时未注入 `federation_router=_fed_router` | `_resolve_subagents` 中联邦路由功能不可用，远程 Federation Agent 无法被发现和激活 | ✅ 已完成 |
+| 8 | `unified_orchestrator.py` 两处引用不存在的模块 `planning.plan_memory_retriever`（实际类在 `config_loader.plan_memory`） | PlanMemory 相似计划检索和执行反馈写入功能完全失效（导入失败被 try 块静默捕获），规划复用和学习闭环断裂 | ✅ 已完成 |
+| 9 | `PlanMemoryService` 创建时未传入 embedder，且 `search()` 直接调用 `retriever.search()`（该方法要求 retriever 自带 embedder） | 相似计划检索始终失败（RuntimeError 被静默捕获），规划复用功能不可用 | ✅ 已完成 |
+
+#### 核心修改
+
+1. `plan_learning.py`（PlanLearningMiddleware）：
+   - `_resolve_pg_pool` 改为异步方法，参照 `PlanMemoryRetriever._get_pg_pool` 模式：先尝试 `getattr(db_manager, "pg_pool", None)`，失败后从环境变量读取 DATABASE_URL 并创建独立的 asyncpg 连接池
+
+2. `validator.py`（PlanValidator）：
+   - `_resolve_pg_pool` 改为异步方法，采用相同的懒加载策略
+   - `_load_registered_agents` 中调用改为 `await self._resolve_pg_pool()`
+
+3. `loader.py`（ConfigDomainLoaderV5）：
+   - `_try_get_pg_pool` 使用 `getattr(db_manager, "pg_pool", None)` 替代直接属性访问
+   - 新增 `_ensure_pg_pool()` 异步懒加载方法，在 `load_all` 和 `load_group` 中按需创建 asyncpg 连接池
+   - PG JSONB 配置加载（`unified_runtime_config`、`unified_config`）现在可正常工作
+
+4. `audit_logger.py`（AuditLogger）：
+   - 新增 `_ensure_pg_pool()` 异步懒加载方法
+   - `_persist_async` 在 `_pg_pool` 为 None 时先调用 `_ensure_pg_pool()`
+   - `verify_chain` 同样先调用 `_ensure_pg_pool()`
+   - 移除 `_persist_to_pg` 中对 `_pg_pool` 的前置 None 检查（交由 `_persist_async` 处理）
+
+5. `agent_factory.py`（AgentFactory）：
+   - 新增 `_ensure_pg_pool()` 异步懒加载方法
+   - `create()` 方法在构建 agent 前调用 `await self._ensure_pg_pool()`，确保 `store` 属性（LangGraph PostgresStore 记忆存储）和 `_resolve_skills` 中的 PG 技能预加载可正常工作
+
+6. `unified_orchestrator.py`（编排器）：
+   - `_run_plan_validation` 中新增 `ConstraintModeler` 调用，对 plan 执行5类约束检查（time/resource/permission/compliance/cost），将 `constraint_satisfaction_rate` 和 `degraded_constraints` 写入 state
+   - `validate_node` 中 `ConfidenceGate.evaluate` 的 `constraint_satisfaction_rate` 参数改为从 state 读取实际约束满足率，而非硬编码默认值
+
+7. `deps.py`（依赖注入）：
+   - `AgentFactory` 初始化时补充 `federation_router=_fed_router` 参数注入，确保 `_resolve_subagents` 中的联邦路由功能可用
+
+8. `unified_orchestrator.py`（编排器）：
+   - 修复两处错误的模块导入路径：`planning.plan_memory_retriever` → `config_loader.plan_memory`
+   - 恢复 PlanMemory 相似计划检索和执行反馈写入功能
+   - 计划检索节点创建 `PlanMemoryService` 时注入 embedder（从 `deps.embeddings` 包装为异步函数）
+
+9. `plan_memory_service.py`（PlanMemoryService）：
+   - `search()` 方法改为：当 `self.embedder` 可用时，先用 `_safe_embed` 获取 embedding，再调用 `retriever.retrieve(query, query_embedding=embedding)`；仅当无 embedder 时回退到 `retriever.search()`
+
+10. 测试更新：
+   - `test_validator.py::TestResolvePgPool` 三个测试改为 `@pytest.mark.asyncio`，使用 `await` 调用
+   - `test_audit.py::test_verify_chain_no_pool` 增加环境变量清理与 `_pg_pool` 重置
+
+**验证：** 974 个单元测试全部通过。PG 连接池获取逻辑统一为：优先 `db_manager.pg_pool`（若未来添加），回退到环境变量 DATABASE_URL 创建独立 asyncpg 连接池。
+
+**本轮结论：** 4 处 `db_manager.pg_pool` 静默失效问题全部修复，配置加载、Agent 覆盖度校验、审计日志持久化、PlanMemory 反馈写入链路现在均可在 PG 可用时正常工作。
+
+---
+
+## 第十七轮推进：plan_memory_v20 持久化 plan_json 支持计划复用
+
+**不足清单：**
+
+| # | 不足项 | 影响 | 修复方式 |
+|---|--------|------|----------|
+| 1 | `plan_memory_v20` 表未存储计划骨架，检索命中后无法复用 | 相似计划检索仅返回元数据，`plan_json` 始终为 None，计划复用功能形同虚设 | 新增 `plan_json JSONB` 列，存储计划骨架 |
+
+**修复内容：**
+
+1. **数据库 Schema**（`scripts/init-postgres.sql`、两份迁移文件、新增 alembic v32 迁移）：
+   - `plan_memory_v20` 表新增 `plan_json JSONB` 列
+   - `plan_memory_v20_decrypted` 视图增加 `plan_json` 列
+   - 新增 alembic 迁移 `v32_plan_memory_plan_json.py`，使用 `ALTER TABLE ADD COLUMN IF NOT EXISTS` + `DROP VIEW ... CASCADE` + 重建视图（解决已有数据库列顺序不匹配问题）
+
+2. **`plan_memory.py`（PlanMemoryRetriever）**：
+   - `store()` 方法新增 `plan_json` 参数，INSERT 时写入 `plan_json` 列
+   - `retrieve()` SQL 的 vector_ranks / lexical_ranks / rrf_ranks / final_ranks 四个 CTE 均增加 `plan_json` 字段透传，最终 SELECT 输出 `plan_json`
+
+3. **`plan_memory_service.py`（PlanMemoryService）**：
+   - `search()` 相似度取值兼容多个字段名：`similarity` → `score` → `final_score` → `rrf_score`，适配 retriever.retrieve() 返回的 RRF 融合分数
+
+4. **`unified_orchestrator.py`（编排器）**：
+   - 新增 `_persist_plan_memory()` 辅助函数：计划生成后（非复用命中），将 query + embedding + plan_json 写入 `plan_memory_v20`
+   - `plan_node` 在 `_run_plan_validation` 后调用 `_persist_plan_memory`
+   - `OrchestratorState` 新增 `plan_memory_id: int | None` 字段
+   - `_try_plan_memory_reuse` 相似度取值兼容 `final_score`/`rrf_score` 字段（修复 retriever 返回 RRF 融合分数时相似度始终为 0 导致复用阈值检查永远失败的 bug）
+   - `validate_node` 反馈写入的 `plan_id` 优先使用 `state["plan_memory_id"]`（数据库主键），回退到 `plan_data.plan_id`，确保 `plan_feedback_v20.plan_id` 外键正确关联到 `plan_memory_v20.id`
+
+**验证：** 974 个单元测试全部通过（含 5 个 PG e2e 测试）。计划复用链路完整：生成 → 持久化 plan_json → 检索命中 → 复用 plan_json。
+
+**本轮结论：** plan_memory 从"仅存元数据"升级为"存储完整计划骨架"，相似计划检索命中后可直接复用历史计划结构，计划复用功能真正可用。

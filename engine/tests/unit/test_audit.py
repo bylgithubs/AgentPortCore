@@ -122,9 +122,15 @@ class TestAuditLogger:
 
     @pytest.mark.asyncio
     async def test_verify_chain_no_pool(self):
-        result = await audit_logger.verify_chain()
-        assert result["verified"] is False
-        assert result["reason"] == "no pg pool"
+        original_pool = audit_logger._pg_pool
+        audit_logger._pg_pool = None
+        try:
+            with patch.dict("os.environ", {}, clear=True):
+                result = await audit_logger.verify_chain()
+            assert result["verified"] is False
+            assert result["reason"] == "no pg pool"
+        finally:
+            audit_logger._pg_pool = original_pool
 
     @pytest.mark.asyncio
     async def test_persist_to_pg_with_pool(self):

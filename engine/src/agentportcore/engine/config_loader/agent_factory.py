@@ -49,6 +49,37 @@ class AgentFactory:
         self._store = store
         self.federation_router = federation_router
 
+    async def _ensure_pg_pool(self) -> Any | None:
+        if self.pg_pool is not None:
+            return self.pg_pool
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
+            pool = getattr(db_manager, "pg_pool", None)
+            if pool is not None:
+                self.pg_pool = pool
+                return pool
+        except Exception:
+            pass
+        try:
+            import os
+            import asyncpg
+            db_url = (
+                os.environ.get("AGENTPORTCORE_DATABASE_URL")
+                or os.environ.get("DATABASE_URL", "")
+                or os.environ.get("AGENTPORTCORE_DB_URL", "")
+            )
+            if not db_url:
+                return None
+            db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace(
+                "postgresql+psycopg://", "postgresql://"
+            )
+            self.pg_pool = await asyncpg.create_pool(
+                db_url, min_size=1, max_size=4, command_timeout=10.0,
+            )
+            return self.pg_pool
+        except Exception:
+            return None
+
     @property
     def store(self) -> Any | None:
         if self._store is not None:
@@ -131,6 +162,8 @@ class AgentFactory:
         tools: list[Any] | None = None,
     ) -> Any:
         from deepagents import create_deep_agent
+
+        await self._ensure_pg_pool()
 
         all_cfg = {}
         if self.config_loader is not None:

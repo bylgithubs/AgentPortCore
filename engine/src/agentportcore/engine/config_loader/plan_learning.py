@@ -70,7 +70,7 @@ class PlanLearningMiddleware:
         batch = list(self._feedback_queue)
         self._feedback_queue.clear()
 
-        pool = self._resolve_pg_pool()
+        pool = await self._resolve_pg_pool()
         if pool is None:
             logger.debug(f"[PlanLearning] flush skipped: no pg_pool, queue={len(batch)}")
             self._feedback_queue.extend(batch)
@@ -135,7 +135,7 @@ class PlanLearningMiddleware:
 
     async def recommend_agent_template(self, task_type: str) -> dict[str, Any] | None:
         """从PG agent_template_v20加载推荐Agent配置."""
-        pool = self._resolve_pg_pool()
+        pool = await self._resolve_pg_pool()
         if pool is None:
             return None
         try:
@@ -158,7 +158,7 @@ class PlanLearningMiddleware:
 
     async def recommend_skills(self, task_type: str) -> list[str] | None:
         """从PG skill_usage_v20加载推荐Skills列表."""
-        pool = self._resolve_pg_pool()
+        pool = await self._resolve_pg_pool()
         if pool is None:
             return None
         try:
@@ -183,12 +183,34 @@ class PlanLearningMiddleware:
             logger.debug(f"[PlanLearning] recommend_skills failed: {exc}")
             return None
 
-    def _resolve_pg_pool(self) -> Any:
+    async def _resolve_pg_pool(self) -> Any:
         if self.pg_pool is not None:
             return self.pg_pool
         try:
             from agentportcore.engine.infrastructure.postgres.database import db_manager
-            self.pg_pool = db_manager.pg_pool
+            pool = getattr(db_manager, "pg_pool", None)
+            if pool is not None:
+                self.pg_pool = pool
+                return pool
+        except Exception:
+            pass
+        try:
+            import asyncio
+            import os
+            import asyncpg
+            db_url = (
+                os.environ.get("AGENTPORTCORE_DATABASE_URL")
+                or os.environ.get("DATABASE_URL", "")
+                or os.environ.get("AGENTPORTCORE_DB_URL", "")
+            )
+            if not db_url:
+                return None
+            db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace(
+                "postgresql+psycopg://", "postgresql://"
+            )
+            self.pg_pool = await asyncpg.create_pool(
+                db_url, min_size=1, max_size=4, command_timeout=10.0,
+            )
             return self.pg_pool
         except Exception:
             return None

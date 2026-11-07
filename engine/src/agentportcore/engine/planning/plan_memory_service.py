@@ -38,9 +38,7 @@ def _load_plan_memory_config() -> dict[str, Any]:
                 row = cur.fetchone()
                 if row and row[0]:
                     for key, value in row[0].items():
-                        if key == "reuse_threshold" and isinstance(value, (int, float)):
-                            cfg["min_similarity"] = float(value)
-                        elif key == "candidate_limit" and isinstance(value, int):
+                        if key == "candidate_limit" and isinstance(value, int):
                             cfg["top_k"] = value
                         elif isinstance(value, dict):
                             cfg[key] = value
@@ -110,8 +108,8 @@ class PlanMemoryService:
             retriever=retriever,
             plan_learning=plan_learning,
             embedder=embedder,
-            min_similarity=cfg.get("min_similarity", 0.55),
-            top_k=cfg.get("top_k", 5),
+            min_similarity=cfg.get("min_similarity", 0.85),
+            top_k=cfg.get("top_k", 50),
             redis_client=redis_client,
         )
 
@@ -152,11 +150,20 @@ class PlanMemoryService:
                 logger.debug(f"[PlanMemoryService] embed failed: {exc}")
 
         try:
-            result = await self.retriever.search(
-                query=query,
-                tenant_id=tenant_id,
-                complexity=complexity,
-            )
+            if embedding is not None:
+                result = await self.retriever.retrieve(
+                    query=query,
+                    query_embedding=embedding,
+                    tenant_id=tenant_id,
+                    complexity=complexity,
+                )
+                result = {"plans": result} if isinstance(result, list) else result
+            else:
+                result = await self.retriever.search(
+                    query=query,
+                    tenant_id=tenant_id,
+                    complexity=complexity,
+                )
         except Exception as exc:
             logger.warning(f"[PlanMemoryService] retriever.search failed: {exc}")
             result = {}
@@ -165,7 +172,13 @@ class PlanMemoryService:
         filtered = []
         scores: list[float] = []
         for p in plans:
-            sim = float(p.get("similarity", p.get("score", 0.0)) or 0.0)
+            sim = float(
+                p.get("similarity")
+                or p.get("score")
+                or p.get("final_score")
+                or p.get("rrf_score")
+                or 0.0
+            )
             if sim >= self.min_similarity:
                 filtered.append(p)
                 scores.append(sim)

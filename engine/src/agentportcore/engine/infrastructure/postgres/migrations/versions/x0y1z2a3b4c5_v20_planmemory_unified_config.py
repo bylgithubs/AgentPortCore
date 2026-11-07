@@ -69,6 +69,7 @@ def _create_plan_memory_v20(conn) -> None:
             complexity      TEXT NOT NULL CHECK (complexity IN ('L1','L2','L3','L4')),
             success_rate    NUMERIC(3,2) DEFAULT 0.5,
             feedback_count  INT DEFAULT 0,
+            plan_json       JSONB,
             created_at      TIMESTAMPTZ DEFAULT NOW(),
             updated_at      TIMESTAMPTZ DEFAULT NOW()
         )
@@ -82,9 +83,14 @@ def _create_plan_memory_v20(conn) -> None:
         """))
 
     conn.execute(text("""
+        ALTER TABLE plan_memory_v20 ADD COLUMN IF NOT EXISTS plan_json JSONB
+    """))
+
+    conn.execute(text("""
         CREATE OR REPLACE VIEW plan_memory_v20_decrypted AS
         SELECT
             id, tenant_id, user_input, complexity, success_rate, feedback_count,
+            plan_json,
             created_at,
             plan_tsv
         FROM plan_memory_v20

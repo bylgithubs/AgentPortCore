@@ -58,6 +58,7 @@ CREATE TABLE plan_memory_v20 (
     complexity      TEXT NOT NULL CHECK (complexity IN ('L1','L2','L3','L4')),
     success_rate    NUMERIC(3,2) DEFAULT 0.5,                   -- PlanLearning反馈
     feedback_count  INT DEFAULT 0,
+    plan_json       JSONB,                                      -- 计划骨架 (用于复用)
     created_at      TIMESTAMPTZ DEFAULT NOW(),
     updated_at      TIMESTAMPTZ DEFAULT NOW()
 ) PARTITION BY HASH(tenant_id);
@@ -71,6 +72,7 @@ CREATE TABLE plan_memory_v20_p1 PARTITION OF plan_memory_v20 FOR VALUES WITH (MO
 CREATE VIEW plan_memory_v20_decrypted AS
 SELECT
     id, tenant_id, user_input, complexity, success_rate, feedback_count,
+    plan_json,
     created_at,
     pgp_sym_decrypt(embedding_enc, current_setting('app.key'))::jsonb::vector(1536) AS embedding,
     plan_tsv

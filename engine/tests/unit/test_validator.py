@@ -441,25 +441,29 @@ class TestParseCoverageJson:
 
 
 class TestResolvePgPool:
-    def test_returns_existing_pool(self):
+    @pytest.mark.asyncio
+    async def test_returns_existing_pool(self):
         pool = MagicMock()
         v = PlanValidator(pg_pool=pool)
-        assert v._resolve_pg_pool() is pool
+        assert await v._resolve_pg_pool() is pool
 
-    def test_resolves_from_db_manager(self):
+    @pytest.mark.asyncio
+    async def test_resolves_from_db_manager(self):
         v = PlanValidator(pg_pool=None)
         pool = MagicMock()
         with patch("agentportcore.engine.infrastructure.postgres.database.db_manager") as mock_db:
             mock_db.pg_pool = pool
-            assert v._resolve_pg_pool() is pool
+            assert await v._resolve_pg_pool() is pool
 
-    def test_returns_none_when_db_manager_fails(self):
+    @pytest.mark.asyncio
+    async def test_returns_none_when_db_manager_fails(self):
         import sys
         v = PlanValidator(pg_pool=None)
         saved = sys.modules.pop("agentportcore.engine.infrastructure.postgres.database", None)
         try:
             with patch.dict("sys.modules", {"agentportcore.engine.infrastructure.postgres.database": None}):
-                assert v._resolve_pg_pool() is None
+                with patch.dict("os.environ", {}, clear=True):
+                    assert await v._resolve_pg_pool() is None
         finally:
             if saved is not None:
                 sys.modules["agentportcore.engine.infrastructure.postgres.database"] = saved

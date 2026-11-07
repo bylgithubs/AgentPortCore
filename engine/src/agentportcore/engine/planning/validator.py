@@ -178,7 +178,7 @@ class PlanValidator:
         except Exception as exc:
             logger.debug(f"[PlanValidator] ConfigDomainLoaderV5 lookup failed: {exc}")
 
-        pool = self._resolve_pg_pool()
+        pool = await self._resolve_pg_pool()
         if pool is None:
             check.degraded = True
             check.registered = {"primary"}
@@ -448,12 +448,33 @@ class PlanValidator:
         coverage.ok = coverage.coverage_score >= self.MIN_COVERAGE_SCORE
         return coverage
 
-    def _resolve_pg_pool(self) -> Any | None:
+    async def _resolve_pg_pool(self) -> Any | None:
         if self.pg_pool is not None:
             return self.pg_pool
         try:
             from agentportcore.engine.infrastructure.postgres.database import db_manager
-            self.pg_pool = db_manager.pg_pool
+            pool = getattr(db_manager, "pg_pool", None)
+            if pool is not None:
+                self.pg_pool = pool
+                return pool
+        except Exception:
+            pass
+        try:
+            import os
+            import asyncpg
+            db_url = (
+                os.environ.get("AGENTPORTCORE_DATABASE_URL")
+                or os.environ.get("DATABASE_URL", "")
+                or os.environ.get("AGENTPORTCORE_DB_URL", "")
+            )
+            if not db_url:
+                return None
+            db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace(
+                "postgresql+psycopg://", "postgresql://"
+            )
+            self.pg_pool = await asyncpg.create_pool(
+                db_url, min_size=1, max_size=4, command_timeout=10.0,
+            )
             return self.pg_pool
         except Exception:
             return None

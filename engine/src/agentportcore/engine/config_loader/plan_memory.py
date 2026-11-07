@@ -140,7 +140,7 @@ class PlanMemoryRetriever:
         sql = f"""
         WITH vector_ranks AS (
             SELECT p.id, p.user_input, p.complexity, p.success_rate,
-                   p.created_at,
+                   p.plan_json, p.created_at,
                    row_number() OVER (ORDER BY
                        $1::vector <=> p.embedding
                    ) AS vrank
@@ -151,7 +151,7 @@ class PlanMemoryRetriever:
         ),
         lexical_ranks AS (
             SELECT p.id, p.user_input, p.complexity, p.success_rate,
-                   p.created_at,
+                   p.plan_json, p.created_at,
                    row_number() OVER (ORDER BY
                        ts_rank_cd(p.plan_tsv, plainto_tsquery('simple', $4))
                    DESC) AS lrank
@@ -163,12 +163,12 @@ class PlanMemoryRetriever:
         ),
         rrf_ranks AS (
             SELECT vr.id, vr.user_input, vr.complexity,
-                   vr.success_rate, vr.created_at,
+                   vr.success_rate, vr.plan_json, vr.created_at,
                    1.0 / ({k} + vr.vrank) AS rrf_score
             FROM vector_ranks vr
             UNION ALL
             SELECT lr.id, lr.user_input, lr.complexity,
-                   lr.success_rate, lr.created_at,
+                   lr.success_rate, lr.plan_json, lr.created_at,
                    1.0 / ({k} + lr.lrank) AS rrf_score
             FROM lexical_ranks lr
         ),
@@ -176,6 +176,7 @@ class PlanMemoryRetriever:
             SELECT id, user_input, complexity,
                    SUM(rrf_score) AS rrf_score,
                    MAX(success_rate) AS success_rate,
+                   (ARRAY_AGG(plan_json ORDER BY rrf_score DESC))[1] AS plan_json,
                    (ARRAY_AGG(created_at ORDER BY rrf_score DESC))[1] AS created_at
             FROM rrf_ranks
             GROUP BY id, user_input, complexity
@@ -184,6 +185,7 @@ class PlanMemoryRetriever:
             LIMIT {top_n}
         )
         SELECT f.id, f.user_input, f.complexity, f.rrf_score, f.success_rate,
+               f.plan_json,
                plan_decay(f.success_rate, f.created_at, {half_life}) AS final_score,
                NULL::TEXT[] AS recommended_skills,
                NULL::TEXT AS recommended_system_prompt,
@@ -235,6 +237,7 @@ class PlanMemoryRetriever:
         complexity: str = "L2",
         success_rate: float = 0.5,
         tenant_id: str = "global",
+        plan_json: dict[str, Any] | None = None,
     ) -> int | None:
         pool = await self._get_pg_pool()
         try:
@@ -242,11 +245,12 @@ class PlanMemoryRetriever:
                 row = await conn.fetchrow(
                     """
                     INSERT INTO plan_memory_v20
-                        (tenant_id, user_input, embedding, complexity, success_rate)
-                    VALUES ($1, $2, $3::vector, $4, $5)
+                        (tenant_id, user_input, embedding, complexity, success_rate, plan_json)
+                    VALUES ($1, $2, $3::vector, $4, $5, $6::jsonb)
                     RETURNING id
                     """,
                     tenant_id, user_input, _to_vector_str(embedding), complexity, success_rate,
+                    json.dumps(plan_json, default=str) if plan_json else None,
                 )
                 return row["id"] if row else None
         except Exception as exc:

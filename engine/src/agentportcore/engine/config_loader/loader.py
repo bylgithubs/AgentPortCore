@@ -98,7 +98,33 @@ class ConfigDomainLoaderV5:
     def _try_get_pg_pool() -> Any | None:
         try:
             from agentportcore.engine.infrastructure.postgres.database import db_manager
-            return db_manager.pg_pool
+            pool = getattr(db_manager, "pg_pool", None)
+            if pool is not None:
+                return pool
+        except Exception:
+            pass
+        return None
+
+    async def _ensure_pg_pool(self) -> Any | None:
+        if self.cfg.pg_pool is not None:
+            return self.cfg.pg_pool
+        try:
+            import os
+            import asyncpg
+            db_url = (
+                os.environ.get("AGENTPORTCORE_DATABASE_URL")
+                or os.environ.get("DATABASE_URL", "")
+                or os.environ.get("AGENTPORTCORE_DB_URL", "")
+            )
+            if not db_url:
+                return None
+            db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace(
+                "postgresql+psycopg://", "postgresql://"
+            )
+            self.cfg.pg_pool = await asyncpg.create_pool(
+                db_url, min_size=1, max_size=4, command_timeout=10.0,
+            )
+            return self.cfg.pg_pool
         except Exception:
             return None
 
@@ -138,6 +164,8 @@ class ConfigDomainLoaderV5:
             "security": {},
         }
 
+        if self.cfg.pg_pool is None:
+            await self._ensure_pg_pool()
         if self.cfg.pg_pool is not None:
             try:
                 await self._load_jsonb_config("unified_runtime_config", result, self.COLD_GROUPS)
@@ -178,6 +206,8 @@ class ConfigDomainLoaderV5:
         table = "unified_runtime_config" if group in self.COLD_GROUPS else "unified_config"
         result: dict[str, Any] = {}
 
+        if self.cfg.pg_pool is None:
+            await self._ensure_pg_pool()
         if self.cfg.pg_pool is not None:
             try:
                 async with self.cfg.pg_pool.acquire() as conn:

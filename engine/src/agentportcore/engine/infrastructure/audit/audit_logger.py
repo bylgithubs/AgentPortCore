@@ -63,6 +63,37 @@ class AuditLogger:
     def set_pg_pool(self, pg_pool: Any) -> None:
         self._pg_pool = pg_pool
 
+    async def _ensure_pg_pool(self) -> Any | None:
+        if self._pg_pool is not None:
+            return self._pg_pool
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
+            pool = getattr(db_manager, "pg_pool", None)
+            if pool is not None:
+                self._pg_pool = pool
+                return pool
+        except Exception:
+            pass
+        try:
+            import os
+            import asyncpg
+            db_url = (
+                os.environ.get("AGENTPORTCORE_DATABASE_URL")
+                or os.environ.get("DATABASE_URL", "")
+                or os.environ.get("AGENTPORTCORE_DB_URL", "")
+            )
+            if not db_url:
+                return None
+            db_url = db_url.replace("postgresql+asyncpg://", "postgresql://").replace(
+                "postgresql+psycopg://", "postgresql://"
+            )
+            self._pg_pool = await asyncpg.create_pool(
+                db_url, min_size=1, max_size=4, command_timeout=10.0,
+            )
+            return self._pg_pool
+        except Exception:
+            return None
+
     def _compute_chain_hash(self, entry: AuditEntry) -> str:
         payload = json.dumps({
             "entry_id": entry.entry_id,
@@ -119,8 +150,6 @@ class AuditLogger:
         return entry
 
     def _persist_to_pg(self, entry: AuditEntry) -> None:
-        if self._pg_pool is None:
-            return
         try:
             loop = asyncio.get_event_loop()
             if loop.is_running():
@@ -133,6 +162,8 @@ class AuditLogger:
             logger.debug(f"[AuditLogger] persist failed: {exc}")
 
     async def _persist_async(self, entry: AuditEntry) -> None:
+        if self._pg_pool is None:
+            await self._ensure_pg_pool()
         if self._pg_pool is None:
             return
         try:
@@ -184,6 +215,8 @@ class AuditLogger:
         return self.list(is_security_event=True, limit=limit)
 
     async def verify_chain(self, limit: int = 100) -> dict[str, Any]:
+        if self._pg_pool is None:
+            await self._ensure_pg_pool()
         if self._pg_pool is None:
             return {"verified": False, "reason": "no pg pool"}
         try:

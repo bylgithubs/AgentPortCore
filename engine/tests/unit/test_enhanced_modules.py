@@ -606,7 +606,11 @@ class TestFromConfigFactories:
     def test_plan_memory_service_from_config(self):
         from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
         retriever = MagicMock()
-        svc = PlanMemoryService.from_config(retriever=retriever)
+        with patch(
+            "agentportcore.engine.infrastructure.postgres.connection.psycopg_connect",
+            side_effect=RuntimeError("pg unavailable"),
+        ):
+            svc = PlanMemoryService.from_config(retriever=retriever)
         assert svc.min_similarity == 0.85
         assert svc.top_k == 50
 

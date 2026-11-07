@@ -177,6 +177,7 @@ try:
         resource_conflicts: list[dict[str, Any]] = Field(default_factory=list)
         plan_memory_hit: bool = False
         plan_memory_score: float = 0.0
+        plan_memory_id: int | None = None
         security_passed: bool = False
         blocked: bool = False
         block_reason: str | None = None
@@ -547,6 +548,34 @@ async def _run_plan_validation(state: OrchestratorState, plan_data: dict[str, An
             logger.debug(f"[plan_validation] task_decomposition skipped: {_exc}")
 
         try:
+            from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
+            cm = ConstraintModeler()
+            constraint_ctx = {
+                "deadline": state.get("deadline"),
+                "tenant_id": state.get("tenant_id"),
+                "uid": state.get("uid"),
+                "budget": state.get("budget"),
+            }
+            constraint_result = await cm.validate(plan_to_validate, constraint_ctx)
+            update["constraint_satisfaction_rate"] = constraint_result.satisfaction_rate
+            if constraint_result.degraded_constraints:
+                update["degraded_constraints"] = constraint_result.degraded_constraints
+                logger.info(
+                    f"[plan_validation] constraints degraded: {constraint_result.degraded_constraints}, "
+                    f"satisfaction_rate={constraint_result.satisfaction_rate:.2f}"
+                )
+            if not constraint_result.all_satisfied:
+                unsatisfied = [
+                    r.constraint_type for r in constraint_result.results if not r.satisfied
+                ]
+                logger.warning(
+                    f"[plan_validation] constraint check unsatisfied: {unsatisfied}, "
+                    f"satisfaction_rate={constraint_result.satisfaction_rate:.2f}"
+                )
+        except Exception as _exc:
+            logger.debug(f"[plan_validation] constraint_modeling skipped: {_exc}")
+
+        try:
             from agentportcore.engine.planning.business_rule_watcher import get_business_rule_watcher
             watcher = get_business_rule_watcher()
             run_id = state.get("run_id", "")
@@ -610,7 +639,49 @@ async def plan_node(state: OrchestratorState, config: RunnableConfig | None = No
 
         validation = await _run_plan_validation({**state, **update}, plan)
         update.update(validation)
+        await _persist_plan_memory(state, update)
         return update
+
+
+async def _persist_plan_memory(state: OrchestratorState, update: dict[str, Any]) -> None:
+    """将新生成的计划存入 plan_memory_v20, 供后续相似计划复用."""
+    try:
+        if update.get("plan_memory_hit"):
+            return
+        query = state.get("query", "")
+        if not query or not query.strip():
+            return
+        plan_json = update.get("plan")
+        if not plan_json:
+            return
+        from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+        retriever = PlanMemoryRetriever()
+        try:
+            from agentportcore.engine.application import deps
+            _embeddings = deps.embeddings
+        except Exception:
+            _embeddings = None
+        embedding = None
+        if _embeddings is not None:
+            try:
+                result = await _embeddings.embed([query])
+                embedding = result[0] if result else None
+            except Exception:
+                embedding = None
+        if embedding is None:
+            return
+        complexity = state.get("complexity_level", "L2")
+        plan_id = await retriever.store(
+            user_input=query,
+            embedding=embedding,
+            complexity=complexity,
+            plan_json=plan_json,
+        )
+        if plan_id:
+            update["plan_memory_id"] = plan_id
+            logger.info(f"[plan] plan persisted to plan_memory id={plan_id}")
+    except Exception as exc:
+        logger.debug(f"[plan] persist plan_memory skipped: {exc}")
 
 
 async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
@@ -620,11 +691,26 @@ async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
         return {"plan_memory_hit": False}
 
     try:
-        from agentportcore.engine.planning.plan_memory_retriever import PlanMemoryRetriever
+        from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
         from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
 
         retriever = PlanMemoryRetriever()
-        service = PlanMemoryService(retriever=retriever)
+        try:
+            from agentportcore.engine.application import deps
+            _plan_learning = deps.plan_learning
+            _embeddings = deps.embeddings
+        except Exception:
+            _plan_learning = None
+            _embeddings = None
+        _embedder = None
+        if _embeddings is not None:
+            async def _embed_fn(text: str) -> list[float]:
+                result = await _embeddings.embed([text])
+                return result[0] if result else []
+            _embedder = _embed_fn
+        service = PlanMemoryService(
+            retriever=retriever, plan_learning=_plan_learning, embedder=_embedder,
+        )
         pm_result = await service.search(query=query, complexity=complexity)
     except Exception as exc:
         logger.debug(f"[plan] memory search failed: {exc}, proceeding to planner")
@@ -640,9 +726,20 @@ async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
     if not plan_json:
         return {"plan_memory_hit": False}
 
-    similarity = float(top_plan.get("similarity", top_plan.get("score", 0.0)) or 0.0)
-    if similarity < 0.85:
-        logger.info(f"[plan] similarity {similarity:.2f} < 0.85, proceeding to planner")
+    similarity = float(
+        top_plan.get("similarity")
+        or top_plan.get("score")
+        or top_plan.get("final_score")
+        or top_plan.get("rrf_score")
+        or 0.0
+    )
+    try:
+        from agentportcore.engine.planning.plan_memory_service import _load_plan_memory_config
+        reuse_threshold = float(_load_plan_memory_config().get("reuse_threshold", 0.85))
+    except Exception:
+        reuse_threshold = 0.85
+    if similarity < reuse_threshold:
+        logger.info(f"[plan] similarity {similarity:.2f} < {reuse_threshold}, proceeding to planner")
         return {"plan_memory_hit": False, "plan_memory_score": similarity}
 
     if isinstance(plan_json, str):
@@ -1011,9 +1108,12 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
     try:
         from agentportcore.engine.planning.confidence_gate import get_confidence_gate
         cg = get_confidence_gate()
+        csr = state.get("constraint_satisfaction_rate")
+        if csr is None:
+            csr = 1.0 if qg_passed else 0.5
         confidence_score, confidence_passed = cg.evaluate(
             plan_data or {},
-            constraint_satisfaction_rate=1.0 if qg_passed else 0.5,
+            constraint_satisfaction_rate=float(csr),
             executability_score=min(1.0, score / 10.0),
         )
         update["confidence_score"] = confidence_score
@@ -1040,7 +1140,7 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
 
     if plan_data:
         try:
-            from agentportcore.engine.planning.plan_memory_retriever import PlanMemoryRetriever
+            from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
             from agentportcore.engine.planning.plan_memory_service import PlanMemoryService
 
             executed_tasks = list(state.get("executed_tasks", []))
@@ -1049,10 +1149,15 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             )
             success = score >= 7.0
             retriever = PlanMemoryRetriever()
-            pm_service = PlanMemoryService(retriever=retriever)
+            try:
+                from agentportcore.engine.application import deps
+                _plan_learning = deps.plan_learning
+            except Exception:
+                _plan_learning = None
+            pm_service = PlanMemoryService(retriever=retriever, plan_learning=_plan_learning)
             asyncio.create_task(
                 pm_service.write_feedback(
-                    plan_id=plan_data.get("plan_id"),
+                    plan_id=state.get("plan_memory_id") or plan_data.get("plan_id"),
                     success=success,
                     actual_steps=deviation.get("executed_task_count", 0),
                     expected_steps=deviation.get("expected_task_count", 0),
