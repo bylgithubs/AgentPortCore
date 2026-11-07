@@ -52,8 +52,11 @@ async def get_shared_checkpointer() -> Any:
             except Exception:
                 pass
 
+            from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+
             _shared_pool = AsyncConnectionPool(
-                conninfo=psycopg_url, min_size=2, max_size=max_size, open=True, kwargs={"autocommit": True},
+                conninfo=psycopg_url, min_size=2, max_size=max_size, open=True,
+                kwargs={"autocommit": True, "cursor_factory": _SlowQueryAsyncCursor},
             )
             await asyncio.wait_for(_shared_pool.open(), timeout=5.0)
 

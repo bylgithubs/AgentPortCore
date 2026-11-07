@@ -41,14 +41,16 @@ def create_store() -> Any:
 
     PostgresStore 支持跨进程任务进度共享 (断点续跑核心依赖).
     使用持久化 psycopg 连接 (autocommit=True) 保证 Store 操作可用.
+    通过 psycopg_connect 自动注入慢查询标记 cursor_factory.
     """
     dsn = _get_dsn()
     if dsn:
         try:
-            import psycopg
             from langgraph.store.postgres import PostgresStore
 
-            conn = psycopg.connect(dsn, autocommit=True)
+            from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+
+            conn = psycopg_connect(dsn, autocommit=True)
             _active_connections.append(conn)
             store = PostgresStore(conn)
             try:

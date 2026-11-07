@@ -1302,7 +1302,8 @@ async def build_unified_orchestrator() -> Any:
             clean_url = db_url.replace("postgresql+asyncpg://", "postgresql://")
             clean_url = clean_url.replace("postgresql+psycopg://", "postgresql://")
             from psycopg import AsyncConnection as _PsyAsyncConn
-            _conn = await _PsyAsyncConn.connect(clean_url)
+            from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+            _conn = await _PsyAsyncConn.connect(clean_url, cursor_factory=_SlowQueryAsyncCursor)
             checkpointer = AsyncPostgresSaver(_conn)
             await checkpointer.setup()
             logger.info("[UnifiedOrchestrator] AsyncPostgresSaver checkpointer enabled")

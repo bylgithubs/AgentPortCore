@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -53,7 +53,7 @@ class TestCreateStore:
                 fake_store = MagicMock()
                 with patch("langgraph.store.postgres.PostgresStore", return_value=fake_store) as MockStore:
                     store = store_factory.create_store()
-                    mock_connect.assert_called_once_with("postgresql://localhost/db", autocommit=True)
+                    mock_connect.assert_called_once_with("postgresql://localhost/db", cursor_factory=ANY, autocommit=True)
                     MockStore.assert_called_once_with(fake_conn)
                     fake_store.setup.assert_called_once()
                     assert store is fake_store

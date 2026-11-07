@@ -149,6 +149,65 @@ def _format_generic_message(
     }
 
 
+async def _send_email_alert(
+    *,
+    title: str,
+    message: str,
+    category: AlertCategory,
+    severity: AlertSeverity,
+    extra: dict | None = None,
+) -> bool:
+    """发送邮件告警 — 支持 SMTP."""
+    from agentportcore.engine.config.settings import get_settings
+
+    settings = get_settings()
+    if not settings.alert_email_enabled:
+        return False
+    if not settings.alert_email_smtp_host or not settings.alert_email_from or not settings.alert_email_to:
+        logger.debug("[alert] email not configured, skipping")
+        return False
+
+    import smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    severity_label = {
+        AlertSeverity.INFO: "INFO",
+        AlertSeverity.WARNING: "WARNING",
+        AlertSeverity.ERROR: "ERROR",
+        AlertSeverity.CRITICAL: "CRITICAL",
+    }.get(severity, "WARNING")
+
+    lines = [
+        f"类别: {category.value}",
+        f"严重级别: {severity_label}",
+        f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"详情: {message}",
+    ]
+    if extra:
+        for k, v in extra.items():
+            lines.append(f"{k}: {v}")
+    body = "\n".join(lines)
+
+    msg = MIMEMultipart()
+    msg["From"] = settings.alert_email_from
+    msg["To"] = ", ".join(settings.alert_email_to)
+    msg["Subject"] = f"[{severity_label}] {title}"
+    msg.attach(MIMEText(body, "plain", "utf-8"))
+
+    try:
+        with smtplib.SMTP(settings.alert_email_smtp_host, settings.alert_email_smtp_port, timeout=10) as server:
+            if settings.alert_email_smtp_username and settings.alert_email_smtp_password:
+                server.starttls()
+                server.login(settings.alert_email_smtp_username, settings.alert_email_smtp_password)
+            server.sendmail(settings.alert_email_from, settings.alert_email_to, msg.as_string())
+        logger.info(f"[alert] email sent category={category.value} severity={severity.value}")
+        return True
+    except Exception as exc:
+        logger.warning(f"[alert] email delivery failed: {exc}")
+        return False
+
+
 async def send_alert(
     *,
     title: str,
@@ -157,7 +216,7 @@ async def send_alert(
     severity: AlertSeverity = AlertSeverity.ERROR,
     extra: dict | None = None,
 ) -> bool:
-    """发送告警到配置的 webhook (飞书/钉钉/企业微信兼容).
+    """发送告警到配置的 webhook (飞书/钉钉/企业微信兼容) + 邮件.
 
     带冷却机制避免告警风暴. 连续失败超阈值时升级严重级别.
     """
@@ -197,6 +256,9 @@ async def send_alert(
                 _alert_state.category_last_sent[category.value] = now
                 _alert_state.consecutive_failures[category.value] = 0
                 logger.info(f"[alert] sent category={category.value} severity={severity.value}")
+                await _send_email_alert(
+                    title=title, message=message, category=category, severity=severity, extra=extra
+                )
                 return True
             logger.warning(f"[alert] webhook returned {resp.status_code}: {resp.text[:200]}")
     except Exception as exc:

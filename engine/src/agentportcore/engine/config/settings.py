@@ -1086,6 +1086,14 @@ class Settings(BaseSettings):
     alert_latency_p95_threshold_ms: int = Field(default=60000, description="P95延迟告警阈值 (ms)")
     alert_token_budget_alert_pct: float = Field(default=80.0, description="Token预算告警百分比阈值")
     alert_cooldown_seconds: int = Field(default=300, description="同类告警冷却时间 (s), 避免告警风暴")
+    slow_query_threshold_ms: int = Field(default=1000, description="慢查询阈值 (ms), 超过此时延的PG查询自动记录")
+    alert_email_enabled: bool = Field(default=False, description="是否启用邮件告警通知")
+    alert_email_smtp_host: str | None = Field(default=None, description="SMTP 服务器地址")
+    alert_email_smtp_port: int = Field(default=587, description="SMTP 服务器端口")
+    alert_email_smtp_username: str | None = Field(default=None, description="SMTP 用户名")
+    alert_email_smtp_password: str | None = Field(default=None, description="SMTP 密码")
+    alert_email_from: str | None = Field(default=None, description="发件人邮箱")
+    alert_email_to: list[str] = Field(default_factory=list, description="收件人邮箱列表")
 
     def diagnose_switches(self) -> dict[str, dict[str, Any]]:
         """Settings 审计端点: 返回所有 phase 开关当前值 + 默认值 + 代码引用审计.

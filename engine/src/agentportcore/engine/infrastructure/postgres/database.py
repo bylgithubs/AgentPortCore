@@ -207,6 +207,41 @@ class DatabaseManager:
                 except Exception:
                     pass
 
+            @event.listens_for(self._engine.sync_engine, "before_cursor_execute")
+            def _before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+                try:
+                    import time as _time
+
+                    conn.info.setdefault("_query_start_times", []).append(
+                        (_time.monotonic(), statement)
+                    )
+                except Exception:
+                    pass
+
+            @event.listens_for(self._engine.sync_engine, "after_cursor_execute")
+            def _after_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+                try:
+                    import time as _time
+
+                    times = conn.info.get("_query_start_times") or []
+                    if not times:
+                        return
+                    start, _ = times.pop()
+                    elapsed_ms = (_time.monotonic() - start) * 1000
+                    try:
+                        threshold = get_settings().slow_query_threshold_ms
+                    except Exception:
+                        threshold = 1000
+                    if elapsed_ms >= threshold:
+                        from loguru import logger as _sq_logger
+
+                        _sq_logger.warning(
+                            f"[SlowQuery] {elapsed_ms:.0f}ms >= {threshold}ms | "
+                            f"query={(statement or '')[:200]}"
+                        )
+                except Exception:
+                    pass
+
             self._session_factory = async_sessionmaker(
                 self._engine,
                 class_=AsyncSession,

@@ -35,8 +35,10 @@ async def _resolve_checkpointer(database_url: str | None):
         if database_url:
             psycopg_url = database_url.replace("postgresql+asyncpg://", "postgresql://")
             psycopg_url = psycopg_url.replace("postgresql+psycopg://", "postgresql://")
+            from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
             conn = await AsyncConnection.connect(
-                psycopg_url, autocommit=True, prepare_threshold=0, row_factory=dict_row
+                psycopg_url, autocommit=True, prepare_threshold=0, row_factory=dict_row,
+                cursor_factory=_SlowQueryAsyncCursor,
             )
             checkpointer = AsyncPostgresSaver(conn=conn)
             await checkpointer.setup()
