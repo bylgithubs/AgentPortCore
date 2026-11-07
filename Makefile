@@ -150,11 +150,14 @@ stop: backend-kill ## 停止后端 + 前端（vite/node/concurrently）
 	done
 	@echo "$(GREEN)✔ 前后端所有进程已终止$(RESET)"
 
-mcp-server-start: ## 启动 Layer5 MCP 外置服务 (stdio)
-	$(PYTHON) -c "import asyncio; from agentportcore.mcp_ecosystem import MCPServerRunner, echo_tool, health_tool, OCRTool, VisionTool, ImageGenTool; async def m():\n    r = MCPServerRunner(); r.register_tool('echo', echo_tool); r.register_tool('health', health_tool); r.register_tool('ocr', OCRTool().execute); r.register_tool('vision_analyze', VisionTool().analyze); r.register_tool('image_generate', ImageGenTool().generate); await r.start(); print(f'MCP Server ready: tools={r.list_tools()}');\n    while True: await asyncio.sleep(3600)\nasyncio.run(m())"
+mcp-server-start: ## 启动 Layer5 MCP 外置服务 (stdio, 默认)
+	$(PYTHON) -m agentportcore.mcp_ecosystem.server
+
+mcp-server-start-http: ## 启动 Layer5 MCP 外置服务 (streamable HTTP, port 8765)
+	MCP_TRANSPORT=streamable_http $(PYTHON) -m agentportcore.mcp_ecosystem.server
 
 mcp-tools-list: ## 列出 MCP 已注册工具
-	$(PYTHON) -c "from agentportcore.mcp_ecosystem import OCRTool, VisionTool, ImageGenTool; print('Layer5 MCP Ecosystem Tools:'); print('  echo / health (system)'); print('  ocr             - RapidOCR/MinerU/PaddleOCR-VL'); print('  vision_analyze  - GPT-4o/Claude Vision/Qwen-VL'); print('  image_generate  - Qwen-Image/DALL-E/Stable Diffusion')"
+	$(PYTHON) -c "from agentportcore.mcp_ecosystem import get_multimodal_tools; tools = get_multimodal_tools(); print('Layer5 MCP Ecosystem Tools:'); [print(f'  {t[\"name\"]:20s} - {t[\"description\"]}') for t in tools]"
 
 # ═══════════════════════════════════════════════════════════════════════
 #  四、前端

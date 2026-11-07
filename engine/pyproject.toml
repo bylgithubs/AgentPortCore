@@ -42,6 +42,8 @@ dependencies = [
     "typer>=0.16",
     "rich>=13.7",
     "python-dotenv>=1.1",
+    # 图像处理（知识库缩略图生成）
+    "pillow>=11.0",
 ]
 
 [project.optional-dependencies]

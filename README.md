@@ -289,6 +289,8 @@ AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框
 | AAIF 合规 | 工具权限审计 · JSON Schema 参数校验 · 租户隔离（注入 tenant_id 到 request context）· 速率限制（按租户/按工具维度） |
 | 配置开关 | `MCP_ENABLED=true`（默认） / `MCP_SERVER_TRANSPORT=streamable_http` / `MCP_AGENT_ADDRESSING_ENABLED=true` |
 | 代码入口 | `protocol/mcp_server.py` · `protocol/mcp_stdio.py` · `interfaces/mcp_client.py` |
+| 内置多模态工具 | `agentportcore_multimodal_ocr` / `vision_analyze` / `table_extract` / `generate_image` / `transcribe`（复用 `DefaultMultimodalProvider`，带熔断降级） |
+| 外置 MCP 服务 | `mcp_ecosystem/` — 基于官方 `mcp` SDK 的独立多模态 MCP Server，支持 stdio / Streamable HTTP 传输，启动：`make mcp-server-start`（stdio）或 `make mcp-server-start-http`（HTTP :8765） |
 
 ### A2A (Agent-to-Agent)
 

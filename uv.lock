@@ -170,6 +170,7 @@ dependencies = [
     { name = "mcp" },
     { name = "minio" },
     { name = "pgvector" },
+    { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -277,6 +278,7 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-sqlalchemy", marker = "extra == 'observe'", specifier = ">=0.46b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'observe'", specifier = ">=1.25" },
     { name = "pgvector", specifier = ">=0.3" },
+    { name = "pillow", specifier = ">=11.0" },
     { name = "prometheus-client", marker = "extra == 'observe'", specifier = ">=0.20" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.9" },
@@ -314,17 +316,23 @@ version = "0.1.0"
 source = { editable = "mcp_ecosystem" }
 dependencies = [
     { name = "agentportcore-contracts" },
+    { name = "agentportcore-engine" },
+    { name = "httpx" },
     { name = "loguru" },
     { name = "mcp" },
     { name = "pydantic" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "agentportcore-contracts", editable = "contracts" },
+    { name = "agentportcore-engine", editable = "engine" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "mcp", specifier = ">=1.0" },
     { name = "pydantic", specifier = ">=2.9" },
+    { name = "uvicorn", specifier = ">=0.34" },
 ]
 
 [[package]]

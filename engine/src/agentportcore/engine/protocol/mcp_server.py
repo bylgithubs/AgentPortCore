@@ -608,9 +608,126 @@ class MCPServerManager:
             )
         )
 
+        self._register_multimodal_tools()
+
         logger.info(
             f"MCP Server initialized: {len(self._tools)} tools, {len(self._resources)} resources, {len(self._prompts)} prompts"
         )
+
+    def _register_multimodal_tools(self) -> None:
+        """注册多模态工具：OCR / 视觉分析 / 表格提取 / 图像生成 / 语音转写"""
+        try:
+            from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+        except Exception as exc:
+            logger.warning(f"multimodal provider unavailable, skip multimodal MCP tools: {exc}")
+            return
+
+        provider = get_multimodal_provider()
+
+        async def _ocr(image_url: str, **kwargs: Any) -> str:
+            return await provider.ocr(image_url)
+
+        async def _vision_analyze(image_url: str, prompt: str, **kwargs: Any) -> str:
+            return await provider.vision_analyze(image_url, prompt)
+
+        async def _table_extract(image_url: str, **kwargs: Any) -> str:
+            return await provider.table_extract(image_url)
+
+        async def _generate_image(prompt: str, size: str = "1024x1024", **kwargs: Any) -> str:
+            return await provider.generate_image(prompt, size)
+
+        async def _transcribe(audio_url: str, **kwargs: Any) -> str:
+            return await provider.transcribe(audio_url)
+
+        self.register_tool(
+            MCPTool(
+                name="agentportcore_multimodal_ocr",
+                description="对图片进行 OCR 文字识别，返回识别出的文本",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "image_url": {"type": "string", "description": "图片 URL（HTTP/HTTPS 或 minio://）"},
+                    },
+                    "required": ["image_url"],
+                },
+                handler=_ocr,
+                permissions=["multimodal:read"],
+                rate_limit_per_minute=30,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="agentportcore_multimodal_vision_analyze",
+                description="使用视觉 LLM 分析图片，根据 prompt 返回分析结果",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "image_url": {"type": "string", "description": "图片 URL（HTTP/HTTPS 或 minio://）"},
+                        "prompt": {"type": "string", "description": "分析指令，例如 '描述这张图片'"},
+                    },
+                    "required": ["image_url", "prompt"],
+                },
+                handler=_vision_analyze,
+                permissions=["multimodal:read"],
+                rate_limit_per_minute=20,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="agentportcore_multimodal_table_extract",
+                description="从图片中提取表格，返回 Markdown 格式的表格内容",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "image_url": {"type": "string", "description": "包含表格的图片 URL"},
+                    },
+                    "required": ["image_url"],
+                },
+                handler=_table_extract,
+                permissions=["multimodal:read"],
+                rate_limit_per_minute=20,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="agentportcore_multimodal_generate_image",
+                description="根据文本 prompt 生成图片，返回生成图片的 URL",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "prompt": {"type": "string", "description": "图片描述文本"},
+                        "size": {"type": "string", "description": "图片尺寸，如 1024x1024", "default": "1024x1024"},
+                    },
+                    "required": ["prompt"],
+                },
+                handler=_generate_image,
+                permissions=["multimodal:write"],
+                side_effects=True,
+                rate_limit_per_minute=10,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="agentportcore_multimodal_transcribe",
+                description="对音频文件进行语音转写，返回识别出的文本",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "audio_url": {"type": "string", "description": "音频文件 URL（HTTP/HTTPS 或 minio://）"},
+                    },
+                    "required": ["audio_url"],
+                },
+                handler=_transcribe,
+                permissions=["multimodal:read"],
+                rate_limit_per_minute=20,
+            )
+        )
+
+        logger.info("MCP multimodal tools registered: ocr, vision_analyze, table_extract, generate_image, transcribe")
 
 
 async def _invoke_agent_via_mcp(agent_id: str, message: str, thread_id: str | None = None, **kwargs: Any) -> str:
@@ -629,7 +746,9 @@ async def _invoke_agent_via_mcp(agent_id: str, message: str, thread_id: str | No
     return f"Run created: run_id={result.run_id}"
 
 
-async def _kb_search_via_mcp(query: str, kb_id: str | None = None, kb_ids: list[str] | str | None = None, top_k: int = 10, **kwargs: Any) -> str:
+async def _kb_search_via_mcp(
+    query: str, kb_id: str | None = None, kb_ids: list[str] | str | None = None, top_k: int = 10, **kwargs: Any
+) -> str:
     ctx = kwargs.pop("context", {})
     uid = kwargs.get("uid") or ctx.get("uid", "anonymous")
     try:

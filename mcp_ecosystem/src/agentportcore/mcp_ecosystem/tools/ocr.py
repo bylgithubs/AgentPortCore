@@ -11,9 +11,13 @@ class OCRResult:
 
 
 class OCRTool:
-    def __init__(self, provider: str = "rapidocr") -> None:
+    """OCR 工具，复用 engine 的 DefaultMultimodalProvider。"""
+
+    def __init__(self, provider: str = "default") -> None:
         self._provider = provider
 
     async def execute(self, image_url: str, language: str = "chi_sim+eng") -> OCRResult:
-        text = f"[OCR skeleton] provider={self._provider} image={image_url} lang={language}"
-        return OCRResult(text=text, confidence=0.0, blocks=None)
+        from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
+
+        text = await get_multimodal_provider().ocr(image_url)
+        return OCRResult(text=text, confidence=1.0 if text else 0.0, blocks=None)
