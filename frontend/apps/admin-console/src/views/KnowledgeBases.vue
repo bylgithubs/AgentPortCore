@@ -1219,7 +1219,7 @@ function statusTag(status: string) {
     completed: { type: 'success', text: t('run.completed') },
     failed: { type: 'danger', text: t('run.failed') },
     error: { type: 'danger', text: t('run.failed') },
-    deleted: { type: 'info', text: 'Deleted' },
+    deleted: { type: 'info', text: '已删除' },
   }
   return map[status] || { type: 'info', text: status }
 }
@@ -1241,6 +1241,17 @@ function fileIconByExt(name: string): { icon: string; color: string } {
   if (AUDIO_EXTS.has(ext)) return { icon: '🎵', color: '#10b981' }
   if (VIDEO_EXTS.has(ext)) return { icon: '🎬', color: '#8b5cf6' }
   return { icon: '📄', color: '#409eff' }
+}
+
+function contentTypeLabel(ct: string): string {
+  const map: Record<string, string> = {
+    document: t('knowledge.ctDocument'),
+    image: t('knowledge.ctImage'),
+    audio: t('knowledge.ctAudio'),
+    video: t('knowledge.ctVideo'),
+    text: t('knowledge.ctText'),
+  }
+  return map[ct] || ct
 }
 
 onMounted(async () => {
@@ -1399,12 +1410,12 @@ onUnmounted(() => stopPolling())
     </el-breadcrumb>
   </div>
   <div style="display:flex; align-items:center; gap:8px; margin-top:8px">
-    <el-button size="small" plain @click="loadTree" :loading="treeLoading" title="Refresh">
+    <el-button size="small" plain @click="loadTree" :loading="treeLoading" :title="$t('common.refresh')">
       <el-icon style="margin-right:4px"><Refresh /></el-icon>{{ $t("common.refresh") }}
     </el-button>
     <span style="flex:1" />
     <el-button v-if="canWrite" size="small" type="primary" @click="rootInputRef?.click()" :loading="uploadingFolderId === '__root__'">
-      <el-icon style="margin-right:4px"><UploadFilled /></el-icon>{{ $t("knowledge.uploadFile") }} {{ selectedNodeId ? "Current" : t("knowledge.rootFolder") }}
+      <el-icon style="margin-right:4px"><UploadFilled /></el-icon>{{ $t("knowledge.uploadFile") }} {{ selectedNodeId ? "当前" : t("knowledge.rootFolder") }}
     </el-button>
     <el-button v-if="canWrite" size="small" type="primary" plain @click="openCreateFolderDialog(selectedNodeId, currentBreadcrumb[currentBreadcrumb.length-1]?.filename)">+ {{ $t("knowledge.newFolder") }}</el-button>
   </div>
@@ -1428,7 +1439,7 @@ onUnmounted(() => stopPolling())
   @row-dblclick="(row: KnowledgeFile) => { if (row.is_folder) enterFolder(row) }"
   :empty-text="$t('knowledge.noChunksInFile')"
 >
-  <el-table-column label="Name" min-width="280" show-overflow-tooltip>
+  <el-table-column :label="$t('common.name')" min-width="280" show-overflow-tooltip>
   <template #default="{ row }">
     <div
       class="kb-name-cell"
@@ -1461,19 +1472,19 @@ onUnmounted(() => stopPolling())
     </div>
   </template>
 </el-table-column>
-  <el-table-column label="Type" width="110">
+  <el-table-column :label="$t('common.type')" width="110">
     <template #default="{ row }">
-      <el-tag v-if="row.is_folder" size="small" type="warning" effect="plain">Folder</el-tag>
-      <el-tag v-else size="small" effect="plain">{{ row.content_type }}</el-tag>
+      <el-tag v-if="row.is_folder" size="small" type="warning" effect="plain">文件夹</el-tag>
+      <el-tag v-else size="small" effect="plain">{{ contentTypeLabel(row.content_type) }}</el-tag>
     </template>
   </el-table-column>
-  <el-table-column label="Status" width="100">
+  <el-table-column :label="$t('common.status')" width="100">
     <template #default="{ row }">
       <el-tag v-if="!row.is_folder" :type="statusTag(row.status).type as any" size="small">{{ statusTag(row.status).text }}</el-tag>
       <span v-else style="color:#909399;font-size:12px">—</span>
     </template>
   </el-table-column>
-  <el-table-column label="Size" width="110" align="right">
+  <el-table-column :label="$t('knowledge.size')" width="110" align="right">
     <template #default="{ row }">{{ row.is_folder ? '—' : formatSize(row.file_size) }}</template>
   </el-table-column>
   <el-table-column prop="chunk_count" :label="$t('knowledge.chunks')" width="75" align="right" />
@@ -1482,7 +1493,7 @@ onUnmounted(() => stopPolling())
   <el-table-column :label="$t('common.operation')" width="340" fixed="right">
     <template #default="{ row }">
       <template v-if="row.is_folder">
-        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ Subfolder</el-button>
+        <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ 子文件夹</el-button>
         <el-button v-if="canWrite" size="small" link type="success" @click="triggerRowUpload(row.id)" :loading="uploadingFolderId === row.id">
           <el-icon style="vertical-align:-3px;margin-right:2px"><UploadFilled /></el-icon>{{ $t("knowledge.upload") }}
         </el-button>
@@ -1494,7 +1505,7 @@ onUnmounted(() => stopPolling())
           style="display:none"
           @change="(e: any) => onRowFileInput(e, row.id)"
         />
-        <el-button size="small" link type="primary" @click="enterFolder(row)">Open</el-button>
+        <el-button size="small" link type="primary" @click="enterFolder(row)">打开</el-button>
         <el-button v-if="canWrite" size="small" link type="danger" @click="deleteFolder(row)">{{ $t('common.delete') }}</el-button>
       </template>
       <template v-else>
@@ -1512,8 +1523,8 @@ onUnmounted(() => stopPolling())
           <el-card class="tasks-card" style="margin-top: 16px">
             <template #header>
               <div class="toolbar">
-                <span>Ingest Tasks (live poll)</span>
-                <el-tag size="small" type="info" effect="plain">3s poll</el-tag>
+                <span>摄入任务（实时轮询）</span>
+                <el-tag size="small" type="info" effect="plain">3秒轮询</el-tag>
               </div>
             </template>
             <el-table :data="tasks" v-loading="tasksLoading" stripe size="default">
@@ -1523,14 +1534,14 @@ onUnmounted(() => stopPolling())
                   <span>{{ row.file_name }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="Status" width="110">
+              <el-table-column :label="$t('common.status')" width="110">
                 <template #default="{ row }">
                   <el-tag :type="statusTag(row.status).type as any" size="small">
                     {{ statusTag(row.status).text }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="Progress" width="180">
+              <el-table-column label="进度" width="180">
                 <template #default="{ row }">
                   <el-progress
                     :percentage="row.progress_percent"
@@ -1540,8 +1551,8 @@ onUnmounted(() => stopPolling())
                 </template>
               </el-table-column>
               <el-table-column prop="chunks_written" :label="$t('knowledge.chunks')" width="80" align="right" />
-              <el-table-column prop="retry_count" label="Retry" width="80" align="center" />
-              <el-table-column prop="error_message" label="Error" min-width="200" show-overflow-tooltip />
+              <el-table-column prop="retry_count" :label="$t('common.retry')" width="80" align="center" />
+              <el-table-column prop="error_message" :label="$t('common.error')" min-width="200" show-overflow-tooltip />
               <el-table-column :label="$t('common.operation')" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button
@@ -1561,7 +1572,7 @@ onUnmounted(() => stopPolling())
                 </template>
               </el-table-column>
             </el-table>
-            <el-empty v-if="!tasksLoading && tasks.length === 0" description="No ingest tasks" />
+            <el-empty v-if="!tasksLoading && tasks.length === 0" description="暂无摄入任务" />
           </el-card>
         </template>
 
@@ -1986,7 +1997,7 @@ onUnmounted(() => stopPolling())
     >
       <div v-loading="previewLoading" style="min-height: 240px">
         <div v-if="previewResult" class="preview-meta">
-          <el-tag size="small" type="info">{{ previewResult?.content_type }}</el-tag>
+          <el-tag size="small" type="info">{{ contentTypeLabel(previewResult?.content_type || '') }}</el-tag>
           <span v-if="previewResult?.file_size != null" class="meta-item">
             {{ (previewResult?.file_size / 1024).toFixed(1) }} KB
           </span>
