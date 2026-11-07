@@ -1291,10 +1291,10 @@ onUnmounted(() => stopPolling())
         <el-card class="kb-list-card">
           <template #header>
             <div class="toolbar">
-              <span>{{ $t("knowledge.title") }} List</span>
+              <span>知识库列表</span>
               <div class="actions">
                 <el-button size="small" @click="loadKBs" :loading="loading">{{ $t('common.refresh') }}</el-button>
-                <el-button type="primary" size="small" @click="openCreate">{{ $t("knowledge.newFolder") }}</el-button>
+                <el-button type="primary" size="small" @click="openCreate">创建新知识库</el-button>
               </div>
             </div>
           </template>
@@ -1410,6 +1410,7 @@ onUnmounted(() => stopPolling())
   </div>
 </div>
 
+<div class="kb-table-scroll">
 <el-table
   :data="visibleRows"
   v-loading="treeLoading"
@@ -1475,10 +1476,10 @@ onUnmounted(() => stopPolling())
   <el-table-column label="Size" width="110" align="right">
     <template #default="{ row }">{{ row.is_folder ? '—' : formatSize(row.file_size) }}</template>
   </el-table-column>
-  <el-table-column prop="chunk_count" label="{{ $t('knowledge.chunks') }}" width="75" align="right" />
+  <el-table-column prop="chunk_count" :label="$t('knowledge.chunks')" width="75" align="right" />
   <el-table-column prop="token_count" label="Token" width="90" align="right" />
-  <el-table-column prop="version" label="{{ $t('knowledge.version') }}" width="65" align="center" />
-  <el-table-column label="{{ $t('common.operation') }}" width="340" fixed="right">
+  <el-table-column prop="version" :label="$t('knowledge.version')" width="65" align="center" />
+  <el-table-column :label="$t('common.operation')" width="340" fixed="right">
     <template #default="{ row }">
       <template v-if="row.is_folder">
         <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ Subfolder</el-button>
@@ -1505,6 +1506,7 @@ onUnmounted(() => stopPolling())
     </template>
   </el-table-column>
 </el-table>
+</div>
           </el-card>
 
           <el-card class="tasks-card" style="margin-top: 16px">
@@ -1515,7 +1517,7 @@ onUnmounted(() => stopPolling())
               </div>
             </template>
             <el-table :data="tasks" v-loading="tasksLoading" stripe size="default">
-              <el-table-column label="{{ $t('knowledge.fileName') }}" min-width="180" show-overflow-tooltip>
+              <el-table-column :label="$t('knowledge.fileName')" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span style="margin-right:6px;font-size:14px" :style="{ color: fileIconByExt(row.file_name).color }">{{ fileIconByExt(row.file_name).icon }}</span>
                   <span>{{ row.file_name }}</span>
@@ -1537,10 +1539,10 @@ onUnmounted(() => stopPolling())
                   />
                 </template>
               </el-table-column>
-              <el-table-column prop="chunks_written" label="{{ $t('knowledge.chunks') }}" width="80" align="right" />
+              <el-table-column prop="chunks_written" :label="$t('knowledge.chunks')" width="80" align="right" />
               <el-table-column prop="retry_count" label="Retry" width="80" align="center" />
               <el-table-column prop="error_message" label="Error" min-width="200" show-overflow-tooltip />
-              <el-table-column label="{{ $t('common.operation') }}" width="160" fixed="right">
+              <el-table-column :label="$t('common.operation')" width="160" fixed="right">
                 <template #default="{ row }">
                   <el-button
                     link
@@ -1711,7 +1713,7 @@ onUnmounted(() => stopPolling())
     <el-table-column label="token" width="80" align="right">
       <template #default="{ row }">{{ row.metadata?.token_count ?? '-' }}</template>
     </el-table-column>
-    <el-table-column label="{{ $t('common.operation') }}" width="160" fixed="right">
+    <el-table-column :label="$t('common.operation')" width="160" fixed="right">
       <template #default="{ row }">
         <el-button size="small" link type="primary" @click="showChunkDetail(row)">{{ $t("knowledge.detail") }}</el-button>
         <el-button size="small" link type="warning" @click="startEditChunk(row)">{{ $t("knowledge.edit") }}</el-button>
@@ -2275,9 +2277,11 @@ onUnmounted(() => stopPolling())
   display: flex;
   flex-direction: column;
   :deep(.el-card__header) { flex-shrink: 0; }
-  :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 }
 .kb-list-card { min-height: 0; }
+.kb-folder-bar { flex-shrink: 0; }
+.kb-table-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .stat-card { text-align: center; }
 .webhook-response {
   max-height: 240px;
@@ -2300,7 +2304,7 @@ onUnmounted(() => stopPolling())
 }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.kb-list { padding: 4px 0; }
+.kb-list { padding: 4px 0; flex: 1 1 auto; min-height: 0; overflow: auto; }
 .kb-item {
   position: relative;
   padding: 12px;
