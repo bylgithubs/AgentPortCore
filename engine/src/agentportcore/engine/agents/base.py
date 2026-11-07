@@ -183,6 +183,20 @@ class GraphRegistry:
         self._hits = 0
         self._misses = 0
 
+    def reset(self) -> None:
+        """Clear all cached graphs and recreate the asyncio lock.
+
+        Cached CompiledStateGraph instances may hold event-loop-bound resources
+        (e.g. httpx async clients inside LLM nodes). When the event loop changes
+        (e.g. between async tests), reusing them raises "Event loop is closed".
+        The asyncio.Lock likewise binds to the first loop that acquires it, so it
+        must be recreated as well.
+        """
+        self._cache.clear()
+        self._lock = asyncio.Lock()
+        self._hits = 0
+        self._misses = 0
+
     async def get_or_create(
         self,
         agent_id: str,

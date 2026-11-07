@@ -21,14 +21,6 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 
-@pytest.fixture(scope="module")
-def event_loop():
-    import asyncio
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
-
 @pytest.mark.asyncio
 class TestSwarmV20L1:
     async def test_simple_request_routes_to_chatbot(self):
