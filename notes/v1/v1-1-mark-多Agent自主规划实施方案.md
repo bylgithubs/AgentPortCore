@@ -2600,3 +2600,82 @@ multi_tenant配置驱动三层隔离：
 - `config_loader/config_rollback.py`：快照与回滚均按分组整体读写 `config_value`，`get_latest_snapshot` 按 `config_group` 查询
 
 **验证：** 14 个修改文件全部通过 `py_compile`，`test_execution_service.py` 85 个用例通过。
+
+### 13.7 第十三轮推进记录（2026-11-07）
+
+**本轮目标：** 修复多任务依赖链执行流断裂及相关生产级能力缺口，实施文档优先，调整现有实现，不保留新旧两套。
+
+#### 不足清单与推进状态
+
+| 编号 | 不足项 | 方案要求 | 推进状态 |
+|------|--------|---------|---------|
+| 1 | 执行流回边缺失，多任务依赖链断裂 | `_execute_single_task` 执行后回到 `execute_waves` 检查下一批就绪任务 | ✅ 已完成 |
+| 2 | `validate` 未检查任务完成度 | 无就绪任务时进入 `validate`，所有任务完成时打日志标记 | ✅ 已完成 |
+| 3 | 配置快照未在主流程中创建 | `analyze_node` 中创建 `config_snapshot`，冻结当前复杂度级别配置 | ✅ 已完成 |
+| 4 | Token 预算分配转移与超支降级缺失 | `execute_task` 新增 `token_budget`/`token_used` 参数，超支降级/临近限制降级 | ✅ 已完成 |
+| 5 | 资源冲突版本号机制缺失 | `TaskProgressStore` 新增 `claim_task`/`release_task` 基于 Redis SETNX 乐观锁 | ✅ 已完成 |
+| 6 | streaming 进度推送粒度不足 | `_execute_single_task` 透传 `progress_callback`，返回 `progress_events` 到状态 | ✅ 已完成 |
+| 7 | 中间件未注册（RequestDedup/MultiTenantIsolation） | `agent_factory._instantiate_middleware` 中注册两个新中间件 | ✅ 已完成 |
+
+#### 编号 1-2 详细实现（执行流回边 + 完成度检查）
+
+**变更说明：** 原执行流 `_execute_single_task → validate` 直接跳转导致多任务依赖链（如 t1→t2）断裂，t1 完成后无法触发 t2。
+
+**核心修改：**
+- `execution_service.py`：新增 `get_ready_tasks()` 静态方法，判断任务依赖（`depends_on`/`requires`）是否全部在 `executed_tasks` 中就绪；`build_sends()` 仅派发就绪任务
+- `unified_orchestrator.py`：
+  - `execute_waves_node`：合并 `state.executed_tasks` 与 `TaskProgressStore` 已完成任务，无就绪任务时 goto `"validate"` 而非 END
+  - 图结构：`sg.add_edge("_execute_single_task", "execute_waves")` 形成循环回边
+- `multiagent_state.py`：`executed_tasks` 字段添加 `add_to_list` reducer，保证 Send fan-out 并发安全
+
+**执行流：** `execute_waves` 派发就绪任务 → `_execute_single_task` 执行单个任务 → 自动回到 `execute_waves` 检查下一批就绪任务 → 无就绪任务时进入 `validate`
+
+#### 编号 3 详细实现（配置快照）
+
+**变更说明：** 在主流程 `analyze_node` 末尾创建配置快照，供回滚/审计使用。
+
+**核心修改：**
+- `config_loader/loader.py`：新增 `load_config_snapshot(domain, complexity, tenant_id)` 方法，深拷贝 runtime/middleware_chain/token/model_router/complexity/collab/resilience/security 配置
+- `unified_orchestrator.py`：`analyze_node` 中调用 `load_config_snapshot` 并写入 `state.config_snapshot`，同时提取 `token.max_tokens`/`token.budget_tokens` 作为 `token_budget`
+
+#### 编号 4 详细实现（Token 预算降级）
+
+**变更说明：** 单任务执行前检查 token 预算，超支则降级跳过，临近限制（≥80%）则降级模式运行。
+
+**核心修改：**
+- `execution_service.py`：`execute_task` 新增 `token_budget`/`token_used` 参数；`token_used >= token_budget` 时返回 `[DEGRADED]` 跳过；`token_used >= 0.8 * token_budget` 时标记 `degraded_mode` 并 emit `degraded` 事件
+- `unified_orchestrator.py`：`_execute_single_task` 透传 `state.token_budget` 和 `state.token_used`
+- `multiagent_state.py`：新增 `token_budget: int | None` 字段
+
+#### 编号 5 详细实现（分布式任务认领）
+
+**变更说明：** 基于 Redis SETNX 实现分布式任务认领，防止多 Worker 重复执行同一任务。
+
+**核心修改：**
+- `task_progress_store.py`：新增 `claim_task(thread_id, task_id, ttl_seconds)` 用 `SET key NX EX` 原子认领；新增 `release_task()` 释放锁；Redis 不可用时降级返回 True（单 Worker 模式）
+- `unified_orchestrator.py`：`_execute_single_task` 执行前调用 `claim_task`，认领失败则跳过返回空状态
+
+#### 编号 6 详细实现（streaming 进度推送）
+
+**变更说明：** 将任务级进度事件透传到 LangGraph 状态，使 streaming 客户端能捕获更细粒度的进度。
+
+**核心修改：**
+- `unified_orchestrator.py`：`_execute_single_task` 中定义 `_progress_cb` 收集进度事件，返回值新增 `progress_events` 字段
+- `multiagent_state.py`：新增 `progress_events: Annotated[list[dict], add_to_list]` 字段
+
+#### 编号 7 详细实现（中间件注册）
+
+**变更说明：** 补齐 `RequestDedupMiddleware` 和 `MultiTenantIsolationMiddleware` 的工厂注册。
+
+**核心修改：**
+- `agent_factory.py`：`_instantiate_middleware` 中新增 `RequestDedup`（从 `middleware.request_dedup.ttl_seconds` 读取 TTL，默认 3600）和 `MultiTenantIsolation`（从 `tenant_id` 或 `multi_tenant.default_tenant_id` 读取 tenant_id）两个分支
+
+#### 验证
+
+- `test_enhanced_orchestrator_e2e.py` 28 个用例通过（含 L3/L4 多任务依赖链 t1→t2）
+- `test_execution_service.py` 85 个用例通过
+- `test_task_progress_store.py` 14 个用例通过
+- `test_config_rollback.py` 8 个用例通过
+- 全量单元测试 972 passed（2 个预先存在的 PG 配置数据结构问题，与本轮修改无关）
+
+**本轮结论：** 7 项不足清单全部闭环，无待完成事项。

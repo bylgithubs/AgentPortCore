@@ -302,6 +302,25 @@ class AgentFactory:
         if key == "PlanLearning" and self.plan_learning is not None:
             return self.plan_learning
 
+        if key == "RequestDedup":
+            try:
+                from agentportcore.engine.config_loader.middlewares import RequestDedupMiddleware
+                mw_cfg = cfg.get("middleware", {}).get("request_dedup", {})
+                ttl = mw_cfg.get("ttl_seconds", 3600) if isinstance(mw_cfg, dict) else 3600
+                return RequestDedupMiddleware(ttl_seconds=int(ttl))
+            except Exception as exc:
+                logger.debug(f"[AgentFactory] RequestDedupMiddleware skipped: {exc}")
+                return None
+
+        if key == "MultiTenantIsolation":
+            try:
+                from agentportcore.engine.config_loader.middlewares import MultiTenantIsolationMiddleware
+                tenant_id = cfg.get("tenant_id") or cfg.get("multi_tenant", {}).get("default_tenant_id", "default")
+                return MultiTenantIsolationMiddleware(tenant_id=str(tenant_id))
+            except Exception as exc:
+                logger.debug(f"[AgentFactory] MultiTenantIsolationMiddleware skipped: {exc}")
+                return None
+
         logger.debug(f"[AgentFactory] unknown middleware: {key}")
         return None
 

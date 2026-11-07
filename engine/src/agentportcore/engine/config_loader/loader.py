@@ -224,10 +224,43 @@ class ConfigDomainLoaderV5:
     async def load_subagent_activation(self) -> dict[str, str]:
         all_cfg = await self.load_all()
         collab_cfg = all_cfg.get("collab", {})
-        act = collab_cfg.get("subagent_activation", {})
-        if isinstance(act, dict):
-            return act
+        activation = collab_cfg.get("subagent_activation", {})
+        if isinstance(activation, dict):
+            return activation
         return {}
+
+    async def load_config_snapshot(
+        self,
+        domain: str = "orchestrator",
+        complexity: str = "L2",
+        tenant_id: str | None = None,
+    ) -> dict[str, Any]:
+        """加载配置快照 — 冻结当前复杂度级别的相关配置, 供回滚/审计使用.
+
+        快照包含: runtime, middleware chain, token budget, model_router,
+        complexity thresholds, collab 等关键配置的深拷贝.
+        """
+        import copy
+
+        all_cfg = await self.load_all()
+        middleware_chain = await self.load_middleware(complexity=complexity)
+        model_router = await self.load_model_router()
+
+        snapshot = {
+            "domain": domain,
+            "complexity": complexity,
+            "tenant_id": tenant_id or "default",
+            "created_at": time.time(),
+            "runtime": copy.deepcopy(all_cfg.get("runtime", {})),
+            "middleware_chain": list(middleware_chain),
+            "token": copy.deepcopy(all_cfg.get("token", {})),
+            "model_router": dict(model_router),
+            "complexity": copy.deepcopy(all_cfg.get("complexity", {})),
+            "collab": copy.deepcopy(all_cfg.get("collab", {})),
+            "resilience": copy.deepcopy(all_cfg.get("resilience", {})),
+            "security": copy.deepcopy(all_cfg.get("security", {})),
+        }
+        return snapshot
 
     def invalidate(self, group: str | None = None) -> None:
         if group is None:

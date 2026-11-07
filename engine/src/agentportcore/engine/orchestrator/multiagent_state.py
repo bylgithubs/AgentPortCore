@@ -55,7 +55,9 @@ class OrchestratorState(MessagesState, total=False):
     plan: dict[str, Any]
     plan_snapshot: dict[str, Any] | None
     task_results: Annotated[dict[str, Any], merge_dict]
+    executed_tasks: Annotated[list[str], add_to_list]
     completed_tasks: Annotated[list[str], add_to_list]
+    progress_events: Annotated[list[dict[str, Any]], add_to_list]
     iteration: int
     max_iterations: int
     evaluation_score: float
@@ -70,6 +72,7 @@ class OrchestratorState(MessagesState, total=False):
     tenant_id: str
     thread_id: str
     token_used: int
+    token_budget: int | None
 
 
 __all__ = ["OrchestratorState", "add_to_list", "merge_dict", "add_messages", "AnyMessage"]

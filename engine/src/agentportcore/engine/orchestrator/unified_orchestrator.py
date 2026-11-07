@@ -361,6 +361,23 @@ async def analyze_node(state: OrchestratorState, config: RunnableConfig | None =
     except Exception as _exc:
         logger.debug(f"[Analyze] extension invoke error: {_exc}")
 
+    try:
+        from agentportcore.engine.config_loader import ConfigDomainLoaderV5
+        cfg_loader = ConfigDomainLoaderV5()
+        snapshot = await cfg_loader.load_config_snapshot(
+            domain="orchestrator",
+            complexity=str(update.get("complexity_level", state.get("complexity_level", "L2"))),
+            tenant_id=tenant_id,
+        )
+        update["config_snapshot"] = snapshot
+        token_cfg = snapshot.get("token", {})
+        if isinstance(token_cfg, dict):
+            budget = token_cfg.get("max_tokens") or token_cfg.get("budget_tokens")
+            if budget is not None:
+                update["token_budget"] = int(budget)
+    except Exception as _exc:
+        logger.debug(f"[Analyze] config snapshot skipped: {_exc}")
+
     return update
 
 
@@ -778,6 +795,24 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
         query = state.get("query", "")
         complexity = str(state.get("complexity_level", "L2"))
 
+        progress_events: list[dict[str, Any]] = []
+
+        async def _progress_cb(event: dict[str, Any]) -> None:
+            progress_events.append(event)
+
+        task_id = task.get("task_id", "")
+        thread_id = state.get("thread_id")
+
+        if task_id and thread_id:
+            try:
+                from agentportcore.engine.planning.task_progress_store import TaskProgressStore
+                claimed = await TaskProgressStore().claim_task(thread_id, task_id)
+                if not claimed:
+                    logger.info(f"[_execute_single_task] task {task_id} already claimed by another worker, skipping")
+                    return {}
+            except Exception as _exc:
+                logger.debug(f"[_execute_single_task] claim_task check skipped: {_exc}")
+
         exec_service = ExecutionService()
         result_dict = await exec_service.execute_task(
             task=task,
@@ -785,6 +820,9 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
             query=query,
             complexity=complexity,
             thread_id=state.get("thread_id"),
+            progress_callback=_progress_cb,
+            token_budget=state.get("token_budget"),
+            token_used=state.get("token_used", 0),
         )
 
         try:
@@ -816,6 +854,7 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
         return {
             "task_results": result_dict,
             "executed_tasks": [task_id] if task_id else [],
+            "progress_events": progress_events,
         }
 
 
@@ -1185,6 +1224,7 @@ async def deep_dispatch_node(state: OrchestratorState, config: RunnableConfig | 
 def _build_sends_from_plan(
     plan: dict[str, Any],
     skip_tasks: set[str] | None = None,
+    executed_tasks: set[str] | None = None,
     tenant_id: str | None = None,
 ) -> list[Send]:
     if isinstance(plan, dict) and tenant_id:
@@ -1195,6 +1235,7 @@ def _build_sends_from_plan(
         plan=plan,
         node_name="_execute_single_task",
         skip_tasks=skip_tasks,
+        executed_tasks=executed_tasks,
     )
 
 
@@ -1262,7 +1303,8 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
     if len(segments) > 1:
         logger.info(f"[execute_waves] long plan segmented into {len(segments)} segments")
         plan_dict = segments[0]
-    skip_tasks = set(state.get("executed_tasks", [])) | set(completed_tasks)
+    executed_set = set(state.get("executed_tasks", [])) | set(completed_tasks)
+    skip_tasks = executed_set.copy()
 
     worker_id = str(state.get("run_id") or state.get("thread_id") or f"worker_{id(asyncio.get_event_loop())}")
     try:
@@ -1286,11 +1328,17 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
     sends = _build_sends_from_plan(
         plan_dict,
         skip_tasks=skip_tasks,
+        executed_tasks=executed_set,
         tenant_id=str(state.get("tenant_id") or "default"),
     )
     if not sends:
-        return Command(goto=END)
-    logger.info(f"[execute_waves] dispatching {len(sends)} parallel sends (skipped={len(skip_tasks)})")
+        all_tasks = [t.get("task_id") for t in plan_dict.get("tasks", []) if isinstance(t, dict)]
+        if all_tasks and all(tid in executed_set for tid in all_tasks if tid):
+            logger.info(f"[execute_waves] all {len(all_tasks)} tasks completed, proceeding to validate")
+            return Command(goto="validate")
+        logger.info(f"[execute_waves] no ready tasks (executed={len(executed_set)}), proceeding to validate")
+        return Command(goto="validate")
+    logger.info(f"[execute_waves] dispatching {len(sends)} parallel sends (executed={len(executed_set)}, skipped={len(skip_tasks)})")
     return Command(goto=sends)
 
 
@@ -1441,7 +1489,7 @@ async def build_unified_orchestrator() -> Any:
 
     sg.add_conditional_edges("security_gate", _route_after_security_gate)
 
-    sg.add_edge("_execute_single_task", "validate")
+    sg.add_edge("_execute_single_task", "execute_waves")
 
     settings = get_settings()
     checkpointer = None

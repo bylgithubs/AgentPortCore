@@ -235,23 +235,65 @@ class ExecutionService:
         return AgentFactory()
 
     @staticmethod
+    def get_ready_tasks(
+        plan: dict[str, Any],
+        executed_tasks: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """获取依赖就绪的任务列表.
+
+        一个任务就绪当且仅当其所有依赖 (depends_on/requires) 都在 executed_tasks 中.
+
+        Args:
+            plan: {"tasks": [...]} 格式
+            executed_tasks: 已完成的 task_id 集合
+
+        Returns:
+            就绪任务 dict 列表
+        """
+        if isinstance(plan, list):
+            tasks = plan
+        elif isinstance(plan, dict):
+            tasks = plan.get("tasks", [])
+        else:
+            return []
+
+        if not tasks:
+            return []
+
+        executed = executed_tasks or set()
+        ready: list[dict[str, Any]] = []
+        for task in tasks:
+            task_dict = task.model_dump() if hasattr(task, "model_dump") else dict(task)
+            task_id = task_dict.get("task_id", "")
+            if task_id and task_id in executed:
+                continue
+            deps = task_dict.get("depends_on")
+            if deps is None:
+                deps = task_dict.get("requires")
+            deps = list(deps or [])
+            if all(d in executed for d in deps):
+                ready.append(task_dict)
+        return ready
+
+    @staticmethod
     def build_sends(
         plan: dict[str, Any],
         node_name: str = "_execute_single_task",
         skip_tasks: set[str] | None = None,
+        executed_tasks: set[str] | None = None,
     ) -> list[Send]:
-        """规划 → Send 列表.
+        """规划 → Send 列表 (仅派发依赖就绪的任务).
 
         支持两种输入格式:
           1. {"tasks": [TaskSpec, ...]} — TaskPlan.model_dump()
           2. [TaskSpec, ...] — 纯任务列表
 
         Args:
-            skip_tasks: 需跳过的 task_id 集合 (断点续跑时已完成的任务)
+            skip_tasks: 需跳过的 task_id 集合 (断点续跑/被其他 Worker 认领)
+            executed_tasks: 已完成的 task_id 集合, 用于判断依赖就绪
 
-        所有任务作为 Send 并行分发, LangGraph Send 语义保证:
-          - 无依赖任务同时启动
-          - 有依赖任务在依赖完成后自动调度 (由 execute_waves 分批)
+        仅派发依赖就绪的任务 (所有 depends_on 都在 executed_tasks 中),
+        由 execute_waves 循环分批执行, 直到无就绪任务.
         """
         if isinstance(plan, list):
             tasks = plan
@@ -264,9 +306,9 @@ class ExecutionService:
             return []
 
         skip = skip_tasks or set()
+        executed = executed_tasks or set()
         sends = []
-        for task in tasks:
-            task_dict = task.model_dump() if hasattr(task, "model_dump") else dict(task)
+        for task_dict in ExecutionService.get_ready_tasks(plan, executed):
             task_id = task_dict.get("task_id", "")
             if task_id and task_id in skip:
                 continue
@@ -374,14 +416,18 @@ class ExecutionService:
         complexity: str = "L2",
         thread_id: str | None = None,
         progress_callback: Any | None = None,
+        token_budget: int | None = None,
+        token_used: int = 0,
     ) -> dict[str, Any]:
         """单任务执行 — 生产级增强全链路.
 
-        增强链: 熔断检查 → 幂等缓存 → 限流 → Agent调用 → 熔断记录 → PII脱敏 → 大结果摘要
+        增强链: 熔断检查 → 幂等缓存 → 限流 → Token预算检查 → Agent调用 → 熔断记录 → PII脱敏 → 大结果摘要
 
         Args:
             progress_callback: 可选异步回调, 签名 async (event: dict) -> None,
                                在执行关键节点推送进度事件.
+            token_budget: 本次编排的总 token 预算 (None 表示不限制).
+            token_used: 已使用的 token 数, 用于预算检查和降级决策.
         """
         task_id = task.get("task_id", "unknown")
         agent_slug = task.get("agent_slug", "primary")
@@ -400,6 +446,23 @@ class ExecutionService:
                 logger.debug(f"[ExecutionService] progress_callback emit failed: {_exc}")
 
         await _emit("started", complexity=complexity)
+
+        if token_budget is not None and token_used >= token_budget:
+            logger.warning(
+                f"[ExecutionService] token budget exhausted: used={token_used}/{token_budget}, "
+                f"task={task_id} degraded to lightweight mode"
+            )
+            await _emit("degraded", reason="token_budget_exhausted", token_used=token_used, token_budget=token_budget)
+            return {task_id: f"[DEGRADED] token budget exhausted ({token_used}/{token_budget}), task skipped"}
+
+        degraded_mode = False
+        if token_budget is not None and token_used >= int(token_budget * 0.8):
+            degraded_mode = True
+            logger.info(
+                f"[ExecutionService] token budget near limit: used={token_used}/{token_budget}, "
+                f"task={task_id} running in degraded mode"
+            )
+            await _emit("degraded", reason="token_budget_near_limit", token_used=token_used, token_budget=token_budget)
 
         try:
             from agentportcore.engine.infrastructure.cache.redis_cache import (

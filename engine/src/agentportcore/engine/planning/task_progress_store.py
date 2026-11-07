@@ -146,5 +146,36 @@ class TaskProgressStore:
         except Exception as exc:
             logger.warning(f"[TaskProgressStore] clear failed: {exc}")
 
+    async def claim_task(self, thread_id: str, task_id: str, ttl_seconds: int = 300) -> bool:
+        """分布式任务认领 — 基于 Redis SETNX 乐观锁 (防止多 Worker 重复执行).
+
+        返回 True 表示认领成功 (本 Worker 可执行该任务),
+        返回 False 表示任务已被其他 Worker 认领或执行完成.
+        """
+        try:
+            from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
+
+            client = await get_redis()
+            if client is None:
+                return True
+
+            claim_key = f"task_claim:{thread_id}:{task_id}"
+            claimed = await client.set(claim_key, "1", nx=True, ex=ttl_seconds)
+            return bool(claimed)
+        except Exception as exc:
+            logger.debug(f"[TaskProgressStore] claim_task fallback (no redis): {exc}")
+            return True
+
+    async def release_task(self, thread_id: str, task_id: str) -> None:
+        """释放任务认领锁 (任务执行失败时调用, 允许其他 Worker 重试)."""
+        try:
+            from agentportcore.engine.infrastructure.cache.redis_cache import get_redis
+
+            client = await get_redis()
+            if client is not None:
+                await client.delete(f"task_claim:{thread_id}:{task_id}")
+        except Exception as exc:
+            logger.debug(f"[TaskProgressStore] release_task failed: {exc}")
+
 
 __all__ = ["TaskProgressStore"]
