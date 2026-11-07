@@ -176,8 +176,11 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
 
     try:
         from agentportcore.engine.config_loader import PgRedisRelay
+        pg_dsn = getattr(settings, "database_url", "")
+        if "+" in pg_dsn.split("://", 1)[0]:
+            pg_dsn = pg_dsn.split("://", 1)[0].split("+", 1)[0] + "://" + pg_dsn.split("://", 1)[1]
         relay = PgRedisRelay(
-            pg_dsn=getattr(settings, "database_url", ""),
+            pg_dsn=pg_dsn,
             redis_url=getattr(settings, "redis_url", "redis://localhost:6379"),
         )
         await relay.start()

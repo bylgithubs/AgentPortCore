@@ -81,14 +81,14 @@ async def checkpoint_retention_cleanup(config: dict[str, Any] | None = None) -> 
             cutoff = time.time() - max_age
             with conn.cursor() as cur:
                 cur.execute(
-                    "DELETE FROM agentportcore.checkpoints WHERE created_at < to_timestamp(%s)",
+                    "DELETE FROM agent_checkpoints WHERE created_at < to_timestamp(%s)",
                     (cutoff,),
                 )
                 cleaned += cur.rowcount or 0
 
                 cur.execute(
                     """
-                    DELETE FROM agentportcore.checkpoints c
+                    DELETE FROM agent_checkpoints c
                     USING (
                         SELECT thread_id, checkpoint_id
                         FROM (
@@ -96,7 +96,7 @@ async def checkpoint_retention_cleanup(config: dict[str, Any] | None = None) -> 
                                    ROW_NUMBER() OVER (
                                        PARTITION BY thread_id ORDER BY created_at DESC
                                    ) AS rn
-                            FROM agentportcore.checkpoints
+                            FROM agent_checkpoints
                         ) ranked
                         WHERE rn > %s
                     ) to_delete
