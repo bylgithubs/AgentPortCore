@@ -203,12 +203,11 @@ class DeepResearcherAgent(BaseAgent):
         return self._default_tools()
 
     def _default_tools(self) -> list:
-        from langchain_core.tools import tool
+        from agentportcore.engine.agents.domain_tools import get_web_search_tools
 
-        @tool
-        async def web_search(query: str, max_results: int = 10) -> str:
-            """执行联网搜索，返回最相关的搜索结果摘要。"""
-            return f"[web_search stub] query={query}, max_results={max_results}"
+        web_search = get_web_search_tools()[0]
+
+        from langchain_core.tools import tool
 
         @tool
         async def knowledge_search(query: str, top_k: int = 5) -> str:

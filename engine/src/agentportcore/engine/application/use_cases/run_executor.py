@@ -425,6 +425,11 @@ async def _execute_dag_plan(
     sub_agents = plan_data.get("sub_agents")
     need_verify = plan_data.get("need_verify", plan_type == "full_orchestration")
 
+    agent_context = dict(agent_context)
+    agent_context.setdefault("user_query", plan_data.get("user_query", "") or (run.input_payload or {}).get("message", ""))
+    agent_context.setdefault("complexity_level", complexity_level)
+    agent_context.setdefault("primary_agent", primary_agent)
+
     dag_span = tracer.start_span(
         f"dag_plan.{plan_type}",
         attributes={

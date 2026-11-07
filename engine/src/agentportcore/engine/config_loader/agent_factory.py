@@ -160,6 +160,7 @@ class AgentFactory:
         fuzzy_turns: int = 0,
         thread_id: str | None = None,
         tools: list[Any] | None = None,
+        uid: str | None = None,
     ) -> Any:
         from deepagents import create_deep_agent
 
@@ -177,17 +178,36 @@ class AgentFactory:
 
         system_prompt = await self._resolve_system_prompt(complexity, user_input)
 
+        if tools is None:
+            from agentportcore.engine.agents.domain_tools import (
+                get_knowledge_tools,
+                get_web_search_tools,
+            )
+
+            resolved_uid = uid or "default-user"
+            tools = get_knowledge_tools(uid=resolved_uid)
+            tools.extend(get_web_search_tools())
+
         if tools:
             tool_names = {getattr(t, "name", "") for t in tools}
+            guidance_lines = []
             if "kb_search" in tool_names:
-                system_prompt = (
-                    f"{system_prompt}\n\n"
+                guidance_lines.append(
                     "【知识库检索指引】\n"
                     "当用户询问事实性信息、公司/产品/人物资料、文档内容等问题时，"
                     "必须优先使用 kb_search 工具检索知识库，不要使用文件系统工具(ls/read_file/glob/grep)去查找这些信息。"
                     "若未指定 kb_id/kb_ids，kb_search 会自动检索你可见的全部知识库并按相关性排序。"
                     "检索到内容后，基于检索结果回答用户问题；若知识库无匹配内容，再如实告知用户。"
                 )
+            if "web_search" in tool_names:
+                guidance_lines.append(
+                    "【联网搜索指引】\n"
+                    "当用户询问需要实时/外部信息的问题（如天气、日期、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
+                    "必须优先使用 web_search 工具联网搜索，不要使用文件系统工具(ls/read_file/glob/grep/execute)去查找这些信息。"
+                    "你自己明确知道的常识可直接回答，无需调工具。"
+                )
+            if guidance_lines:
+                system_prompt = f"{system_prompt}\n\n" + "\n\n".join(guidance_lines)
 
         middleware_chain = await self._build_middleware(complexity, all_cfg)
 

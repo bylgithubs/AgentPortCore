@@ -118,6 +118,25 @@ class DeepAgentBuilder:
         s = get_settings()
         model = self._model or llm_factory.create_llm(model=s.default_llm_model)
 
+        from agentportcore.engine.agents.domain_tools import (
+            get_knowledge_tools,
+            get_web_search_tools,
+        )
+
+        fallback_tools = get_knowledge_tools(uid="default-user")
+        fallback_tools.extend(get_web_search_tools())
+
+        fallback_system_prompt = (
+            f"{self.system_prompt}\n\n"
+            "【知识库检索指引】\n"
+            "当用户询问事实性信息、公司/产品/人物资料、文档内容等问题时，"
+            "必须优先使用 kb_search 工具检索知识库，不要使用文件系统工具(ls/read_file/glob/grep)去查找这些信息。\n\n"
+            "【联网搜索指引】\n"
+            "当用户询问需要实时/外部信息的问题（如天气、日期、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
+            "必须优先使用 web_search 工具联网搜索，不要使用文件系统工具(ls/read_file/glob/grep/execute)去查找这些信息。"
+            "你自己明确知道的常识可直接回答，无需调工具。"
+        )
+
         subagents: list[dict[str, Any]] | None = None
         if self._inject_subagents:
             subagents = _build_subagent_specs(model)
@@ -128,7 +147,8 @@ class DeepAgentBuilder:
 
         graph = create_deep_agent(
             model=model,
-            system_prompt=self.system_prompt,
+            tools=fallback_tools,
+            system_prompt=fallback_system_prompt,
             checkpointer=MemorySaver(),
             name="deep_agent",
             debug=False,

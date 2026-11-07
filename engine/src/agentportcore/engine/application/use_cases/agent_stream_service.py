@@ -132,7 +132,7 @@ class AgentStreamService:
         complexity = complexity or str(agent_context.get("complexity_level", "L2"))
 
         from agentportcore.engine.config_loader import AgentFactory
-        from agentportcore.engine.agents.domain_tools import get_knowledge_tools
+        from agentportcore.engine.agents.domain_tools import get_knowledge_tools, get_web_search_tools
 
         uid = getattr(run, "uid", "default-user")
         ctx_kb_ids = agent_context.get("kb_ids")
@@ -143,17 +143,18 @@ class AgentStreamService:
         else:
             default_kb_ids = None
 
-        kb_tools = get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids)
+        domain_tools = get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids)
+        domain_tools.extend(get_web_search_tools())
 
         af = AgentFactory()
         graph = await af.create(
             complexity=complexity,
             user_input=str(agent_context.get("query", "")),
-            tools=kb_tools,
+            tools=domain_tools,
         )
         logger.info(
             f"[AgentStream] AgentFactory deep_agent used (complexity={complexity}, "
-            f"kb_tools={len(kb_tools)}, default_kb_ids={default_kb_ids})"
+            f"tools={len(domain_tools)}, default_kb_ids={default_kb_ids})"
         )
         return graph
 
@@ -272,10 +273,12 @@ class AgentStreamService:
     ) -> str:
         if agent is None:
             complexity = str(agent_context.get("complexity_level", "L2"))
-            node_desc = getattr(node, "description", None) or getattr(node, "name", "") or inputs.get("query", "")
+            user_query = agent_context.get("user_query", "")
+            node_desc = getattr(node, "description", None) or getattr(node, "name", "") or ""
+            effective_input = user_query or node_desc or inputs.get("query", "")
             from agentportcore.engine.config_loader import AgentFactory
             af = AgentFactory()
-            agent = await af.create(complexity=complexity, user_input=str(node_desc))
+            agent = await af.create(complexity=complexity, user_input=str(effective_input))
 
         ctx: dict[str, Any] = dict(agent_context)
         ctx.setdefault("subagent_depth", 0)
@@ -312,9 +315,16 @@ class AgentStreamService:
             dag_config["store"] = store
 
         _task_desc = getattr(node, "task_description", None) or getattr(node, "description", "")
-        node_input = HumanMessage(
-            content=f"任务: {_task_desc}\n上下文: {json.dumps({k: str(v)[:500] for k, v in inputs.items()}, ensure_ascii=False)}"
-        )
+        _user_query = agent_context.get("user_query", "")
+        _ctx_preview = json.dumps({k: str(v)[:500] for k, v in inputs.items()}, ensure_ascii=False)
+        if _user_query:
+            node_input = HumanMessage(
+                content=f"用户问题: {_user_query}\n任务: {_task_desc}\n上下文: {_ctx_preview}"
+            )
+        else:
+            node_input = HumanMessage(
+                content=f"任务: {_task_desc}\n上下文: {_ctx_preview}"
+            )
 
         full_content = ""
         _pending_batch = ""
