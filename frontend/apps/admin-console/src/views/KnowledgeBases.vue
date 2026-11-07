@@ -1490,7 +1490,7 @@ onUnmounted(() => stopPolling())
   <el-table-column prop="chunk_count" :label="$t('knowledge.chunks')" width="75" align="right" />
   <el-table-column prop="token_count" label="Token" width="90" align="right" />
   <el-table-column prop="version" :label="$t('knowledge.version')" width="65" align="center" />
-  <el-table-column :label="$t('common.operation')" min-width="240" fixed="right" align="right" header-align="center">
+  <el-table-column :label="$t('common.operation')" width="210" fixed="right" align="right" header-align="center">
     <template #default="{ row }">
       <div class="kb-ops-cell">
       <template v-if="row.is_folder">
