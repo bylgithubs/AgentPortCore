@@ -76,3 +76,4 @@ uv.lock.bak
 
 # Workspace apps temp
 engine/src/agenthexcore/engine/workspaces/local_sandbox/
+/workspaces/local_sandbox/
