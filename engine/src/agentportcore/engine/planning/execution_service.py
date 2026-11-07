@@ -9,7 +9,8 @@ import re
 import time
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
+from langgraph.prebuilt import ToolNode
 from langgraph.types import Send
 from loguru import logger
 
@@ -188,6 +189,7 @@ class ExecutionService:
     def __init__(
         self,
         agent_factory: Any | None = None,
+        tools: list[Any] | None = None,
         result_max_chars: int | None = None,
         retry_config: dict[str, Any] | None = None,
         hard_timeout_seconds: float | None = None,
@@ -195,6 +197,9 @@ class ExecutionService:
         rate_limit_config: dict[str, Any] | None = None,
     ) -> None:
         self._agent_factory = agent_factory
+        self._tools: list[Any] = tools or []
+        self._tool_node: ToolNode | None = None
+        self._init_tool_node()
         self._result_max_chars = result_max_chars if result_max_chars is not None else self.RESULT_MAX_CHARS
         self._retry_config = retry_config or {
             "max_attempts": 3,
@@ -233,6 +238,70 @@ class ExecutionService:
             return self._agent_factory
         from agentportcore.engine.config_loader import AgentFactory
         return AgentFactory()
+
+    def _init_tool_node(self) -> None:
+        """初始化 LangGraph ToolNode 统一工具执行入口.
+
+        优先使用传入的 tools, 否则从全局 tool_registry 加载.
+        所有工具经 wrap_tools 增强 (幂等缓存/限流/PII脱敏/大结果摘要) 后注册到 ToolNode.
+        """
+        try:
+            tools = self._tools
+            if not tools:
+                from agentportcore.engine.interfaces.tool_registry import tool_registry
+                tools = [t.callable for t in tool_registry.list_all() if t.callable is not None]
+            if not tools:
+                self._tool_node = None
+                return
+            wrapped = ExecutionService.wrap_tools(tools)
+            self._tool_node = ToolNode(wrapped)
+            logger.info(f"[ExecutionService] ToolNode initialized with {len(wrapped)} enhanced tools")
+        except Exception as exc:
+            logger.warning(f"[ExecutionService] ToolNode init failed, fallback to agent-internal execution: {exc}")
+            self._tool_node = None
+
+    def get_tool_node(self) -> ToolNode | None:
+        """返回 ToolNode 实例 (供 agent 构建时复用统一增强工具集)."""
+        return self._tool_node
+
+    def get_enhanced_tools(self) -> list[Any]:
+        """返回经 wrap_tools 增强后的工具列表 (供 AgentFactory 注入 agent)."""
+        if self._tool_node is not None:
+            return list(getattr(self._tool_node, "tools_by_name", {}).values()) or self._tools
+        return ExecutionService.wrap_tools(self._tools) if self._tools else []
+
+    async def execute_tool(
+        self,
+        tool_name: str,
+        tool_args: dict[str, Any],
+        *,
+        retry_on_error: bool = True,
+    ) -> Any:
+        """通过 ToolNode 统一执行单个工具调用.
+
+        适用于 Planner 直接指定 tool+args 的工具级任务.
+        对于需要 agent 自主推理的复杂任务, 仍走 execute_task (agent_graph.ainvoke).
+        """
+        if self._tool_node is None:
+            raise RuntimeError("ToolNode not initialized; no tools registered")
+        tool_call = {
+            "name": tool_name,
+            "args": tool_args,
+            "id": f"call_{hashlib.md5(json.dumps({'name': tool_name, 'args': tool_args}, default=str).encode()).hexdigest()[:8]}",
+            "type": "tool_call",
+        }
+        from langchain_core.messages import AIMessage
+        from langchain_core.runnables import RunnableConfig
+        from langgraph.runtime import Runtime
+        msg = AIMessage(content="", tool_calls=[tool_call])
+        config: RunnableConfig = {"configurable": {"thread_id": f"tool_{tool_call['id']}"}}
+        result = await self._tool_node.ainvoke([msg], config=config, runtime=Runtime())
+        if isinstance(result, list) and result:
+            first = result[0]
+            if isinstance(first, ToolMessage):
+                return first.content
+            return first
+        return result
 
     @staticmethod
     def get_ready_tasks(
@@ -520,9 +589,11 @@ class ExecutionService:
 
         try:
             af = await self._get_agent_factory()
+            enhanced_tools = self.get_enhanced_tools()
             agent_graph = await af.create(
                 complexity=complexity,
                 user_input=task.get("description", query),
+                tools=enhanced_tools or None,
             )
         except Exception as exc:
             logger.error(f"[ExecutionService] AgentFactory.create failed ({complexity}/{agent_slug}): {exc}")

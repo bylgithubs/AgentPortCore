@@ -2679,3 +2679,33 @@ multi_tenant配置驱动三层隔离：
 - 全量单元测试 972 passed（2 个预先存在的 PG 配置数据结构问题，与本轮修改无关）
 
 **本轮结论：** 7 项不足清单全部闭环，无待完成事项。
+
+---
+
+#### 本轮推进记录（第十四轮：ToolNode 统一工具执行落地）
+
+**本轮工作：** 对照实施方案 1.4.7 / 3.2 节，核查发现 ExecutionService 虽文档标记 ToolNode ✅，但实际未导入/实例化 `langgraph.prebuilt.ToolNode`，工具执行完全依赖 agent 内部调用，`wrap_tools()` 增强链仅在 chatbot 路径生效。本轮将 ToolNode 真正落地到 ExecutionService。
+
+**核心修改：**
+
+1. `execution_service.py`：
+   - 导入 `from langgraph.prebuilt import ToolNode` 和 `from langchain_core.messages import ToolMessage`
+   - `__init__` 新增 `tools: list[Any] | None = None` 参数，调用 `_init_tool_node()` 初始化 ToolNode
+   - 新增 `_init_tool_node()`：优先使用传入 tools，否则从全局 `tool_registry` 加载；所有工具经 `wrap_tools()` 增强后注册到 `ToolNode`
+   - 新增 `get_tool_node()` / `get_enhanced_tools()`：供外部获取 ToolNode 实例和增强工具列表
+   - 新增 `execute_tool(tool_name, tool_args)`：通过 `ToolNode.ainvoke()` 统一执行单个工具调用（适用于 Planner 直接指定 tool+args 的工具级任务），需传入 `Runtime()` 适配 LangGraph v0.6+ runtime 注入
+   - `execute_task`：调用 `AgentFactory.create()` 时传递 `tools=enhanced_tools`，使所有 agent 共享统一增强工具集
+
+2. `agent_factory.py`：
+   - `create()` 新增 `tools: list[Any] | None = None` 参数，透传给 `create_deep_agent(tools=tools or None)`
+
+3. `security_gate.py`（附带修复）：
+   - `_load_security_config()`：PG 配置加载时用 `cfg.update(pg_cfg)` 合并而非 `cfg = row[0]` 覆盖，保留 `high_risk_actions` 等默认值
+
+**验证：**
+- `test_execution_service.py` 85 个用例通过
+- `test_enhanced_modules.py::test_load_security_config_fallback` 通过（修复前失败）
+- 手动验证 `ExecutionService(tools=[...]).execute_tool()` 正确执行工具并返回结果
+- AgentFactory `create(tools=[...])` 正确将增强工具注入 `create_deep_agent`
+
+**本轮结论：** ToolNode 统一工具执行已真正落地，实施文档 1.4.7 节标记的 ToolNode ✅ 与代码实现一致。项目不足清单汇总已清空。

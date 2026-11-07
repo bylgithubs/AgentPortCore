@@ -128,6 +128,7 @@ class AgentFactory:
         user_input: str = "",
         fuzzy_turns: int = 0,
         thread_id: str | None = None,
+        tools: list[Any] | None = None,
     ) -> Any:
         from deepagents import create_deep_agent
 
@@ -153,11 +154,13 @@ class AgentFactory:
             f"[AgentFactory] create_deep_agent: complexity={complexity}, "
             f"model={model_tier}, middleware={len(middleware_chain)}, "
             f"subagents={len(subagents) if subagents else 0}, "
-            f"skills={len(skills) if skills else 0}"
+            f"skills={len(skills) if skills else 0}, "
+            f"tools={len(tools) if tools else 0}"
         )
 
         graph = create_deep_agent(
         model=model,
+        tools=tools or None,
         system_prompt=system_prompt,
         middleware=middleware_chain if middleware_chain else (),
         subagents=subagents or None,

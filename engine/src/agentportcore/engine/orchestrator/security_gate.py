@@ -51,7 +51,9 @@ def _load_security_config() -> dict[str, Any]:
                 )
                 row = cur.fetchone()
                 if row and row[0]:
-                    cfg = row[0]
+                    pg_cfg = row[0]
+                    if isinstance(pg_cfg, dict):
+                        cfg.update(pg_cfg)
                     if isinstance(cfg.get("high_risk_actions"), list):
                         cfg["high_risk_actions"] = cfg["high_risk_actions"]
         finally:
