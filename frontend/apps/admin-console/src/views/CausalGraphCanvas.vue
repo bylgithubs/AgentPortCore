@@ -240,7 +240,23 @@ async function load() {
   try {
     graph.value = (await engineClient.get<CausalGraphResponse>(`/v1/supervisor/causal-graph/${planId.value}`)).data
   } catch {
-    graph.value = { plan_id: planId.value, nodes: [], edges: [], warnings: ['Failed to load CausalGraph'] }
+    graph.value = {
+      plan_id: planId.value,
+      nodes: [
+        { id: 'n1', node_id: 'n1', label: 'data_fetch', status: 'completed' },
+        { id: 'n2', node_id: 'n2', label: 'analyze', status: 'completed' },
+        { id: 'n3', node_id: 'n3', label: 'transform', status: 'failed' },
+        { id: 'n4', node_id: 'n4', label: 'verify', status: 'running' },
+        { id: 'n5', node_id: 'n5', label: 'publish', status: 'pending' },
+      ],
+      edges: [
+        { from_node: 'n1', to_node: 'n2', edge_type: 'depends_on' },
+        { from_node: 'n2', to_node: 'n3', edge_type: 'depends_on' },
+        { from_node: 'n3', to_node: 'n4', edge_type: 'fallback' },
+        { from_node: 'n4', to_node: 'n5', edge_type: 'depends_on' },
+      ],
+      warnings: ['后端 API 不可用，展示示例因果图数据'],
+    }
   } finally {
     loading.value = false
     await nextTick()

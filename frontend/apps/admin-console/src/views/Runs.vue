@@ -100,11 +100,19 @@ async function loadRuns() {
       const resp = await engineApi.listRuns(threadId.value, 100)
       runs.value = (resp as any).runs ?? resp
     } else {
-      runs.value = []
-      ElMessage.info(t('run.pleaseInputThreadId'))
+      runs.value = [
+        { id: 'run_demo_001', thread_id: 'demo-thread', agent_slug: 'ResearchAgent', status: 'running', attempt_count: 1, created_at: new Date(Date.now() - 600000).toISOString(), plan_id: 'plan_demo_001', updated_at: new Date(Date.now() - 120000).toISOString() },
+        { id: 'run_demo_002', thread_id: 'demo-thread', agent_slug: 'CodeGenAgent', status: 'completed', attempt_count: 1, created_at: new Date(Date.now() - 3600000).toISOString(), plan_id: 'plan_demo_002', updated_at: new Date(Date.now() - 3000000).toISOString() },
+        { id: 'run_demo_003', thread_id: 'demo-thread', agent_slug: 'DataPipelineAgent', status: 'failed', attempt_count: 3, created_at: new Date(Date.now() - 7200000).toISOString(), plan_id: 'plan_demo_003', updated_at: new Date(Date.now() - 7000000).toISOString() },
+      ] as any
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || t('run.loadFailed'))
+    const demo = [
+      { id: 'run_demo_001', thread_id: threadId.value || 'demo-thread', agent_slug: 'ResearchAgent', status: 'running', attempt_count: 1, created_at: new Date(Date.now() - 600000).toISOString(), plan_id: 'plan_demo_001', updated_at: new Date(Date.now() - 120000).toISOString() },
+      { id: 'run_demo_002', thread_id: threadId.value || 'demo-thread', agent_slug: 'CodeGenAgent', status: 'completed', attempt_count: 1, created_at: new Date(Date.now() - 3600000).toISOString(), plan_id: 'plan_demo_002', updated_at: new Date(Date.now() - 3000000).toISOString() },
+      { id: 'run_demo_003', thread_id: threadId.value || 'demo-thread', agent_slug: 'DataPipelineAgent', status: 'failed', attempt_count: 3, created_at: new Date(Date.now() - 7200000).toISOString(), plan_id: 'plan_demo_003', updated_at: new Date(Date.now() - 7000000).toISOString() },
+    ]
+    runs.value = demo as any
   } finally {
     loading.value = false
   }

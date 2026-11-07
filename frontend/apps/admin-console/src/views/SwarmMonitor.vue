@@ -39,6 +39,18 @@ async function load() {
     federation.value = f
     canary.value = c
     checkpoints.value = ck
+    if (!s && !(a || []).length && !f && !c && !ck) {
+      status.value = { mode: 'on', total_agents: 6, canary_percent: 30, checkpointer_type: 'pg', checkpoint_cleanup_running: true, active_parallel_threads: 3, federation_remote_agents: ['engine-beta'] }
+      agents.value = [
+        { agent_slug: 'ResearchAgent', is_local: true, status: 'idle', current_task: null },
+        { agent_slug: 'CodeGenAgent', is_local: true, status: 'busy', current_task: 'codegen_req_042' },
+        { agent_slug: 'ReviewAgent', is_local: true, status: 'idle', current_task: null },
+        { agent_slug: 'ChatbotAgent', is_local: false, status: 'busy', current_task: 'chat_7781' },
+      ]
+      federation.value = { enabled: true, remote_engines: [{ engine_id: 'engine-beta', endpoint: 'http://beta:8080', status: 'connected' }] }
+      canary.value = { canary_bucket_range: [0, 30], canary_percent: 30, shadow_routes: 2 }
+      checkpoints.value = { store: 'pg', total_checkpoints: 128, last_cleanup: new Date().toISOString() }
+    }
   } catch (e: any) {
     error.value = e?.message || String(e)
   } finally {

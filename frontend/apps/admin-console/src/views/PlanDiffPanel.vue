@@ -66,7 +66,18 @@ async function load() {
   loading.value = true
   try {
     data.value = (await engineClient.get(`/v3/plan/diff/${runId.value}`)).data
-  } catch {}
+  } catch {
+    data.value = {
+      run_id: runId.value,
+      patch_history: [
+        { audit_id: 'patch-001', source: 'replanner', before_version: 'v1', after_version: 'v2', patch_reason: '节点 n3 执行超时，切换至备用 Agent', added_nodes: 1, removed_node_ids: 0, modified_nodes: 1, added_edges: 1, elapsed_ms: 120, success: true },
+        { audit_id: 'patch-002', source: 'cognitive_reflection', before_version: 'v2', after_version: 'v3', patch_reason: '反思洞察建议增加验证节点', added_nodes: 1, removed_node_ids: 0, modified_nodes: 0, added_edges: 2, elapsed_ms: 85, success: true },
+        { audit_id: 'patch-003', source: 'replanner', before_version: 'v3', after_version: 'v4', patch_reason: '下游依赖失败，重写子图', added_nodes: 2, removed_node_ids: 1, modified_nodes: 1, added_edges: 2, elapsed_ms: 210, success: false },
+      ],
+      total_patches: 3,
+      data_source: 'mock_fallback',
+    }
+  }
   loading.value = false
 }
 

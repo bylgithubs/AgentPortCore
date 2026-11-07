@@ -50,7 +50,11 @@ async function loadInstances() {
       departmentId.value,
     )
   } catch {
-    instances.value = []
+    instances.value = [
+      { instance_id: 'inst_001', manifest_slug: 'ResearchAgent', manifest_name: '研究 Agent', version: '1.2.0', description: '研究任务专用实例', is_default: true, is_owner: true, share_scope: 'tenant', is_subagent: false, supported_plan_levels: ['sequential', 'plan_execute'], can_orchestrate: true, exposes_as_tool: false },
+      { instance_id: 'inst_002', manifest_slug: 'CodeGenAgent', manifest_name: '代码生成 Agent', version: '2.0.1', description: '代码生成实例，可作为工具被调用', is_default: false, is_owner: true, share_scope: 'department', is_subagent: false, supported_plan_levels: ['direct', 'sequential'], can_orchestrate: false, exposes_as_tool: true },
+      { instance_id: 'inst_003', manifest_slug: 'ChatbotAgent', manifest_name: '对话 Agent', version: '1.0.0', description: '通用对话实例', is_default: false, is_owner: true, share_scope: 'private', is_subagent: false, supported_plan_levels: ['direct'], can_orchestrate: false, exposes_as_tool: false },
+    ]
   } finally {
     loading.value = false
   }

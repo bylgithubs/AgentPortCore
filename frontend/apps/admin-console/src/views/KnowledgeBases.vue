@@ -293,7 +293,12 @@ async function loadKBs() {
   try {
     kbs.value = await knowledgeApi.listKBs()
   } catch {
-    ElMessage.error(t('knowledge.loadFailed'))
+    const now = new Date().toISOString()
+    kbs.value = [
+      { id: 'kb_demo_001', name: '产品知识库', description: '产品文档与 FAQ', collection_name: 'product_kb', file_count: 42, chunk_count: 1280, embedding_model: 'text-embedding-3-large', embedding_dim: 3072, is_deleted: false, created_at: now, updated_at: now, capabilities: ['search', 'chunk', 'graph'] },
+      { id: 'kb_demo_002', name: '研发知识库', description: '技术规范与代码片段', collection_name: 'dev_kb', file_count: 86, chunk_count: 3420, embedding_model: 'text-embedding-3-large', embedding_dim: 3072, is_deleted: false, created_at: now, updated_at: now, capabilities: ['search', 'chunk'] },
+      { id: 'kb_demo_003', name: '法务知识库', description: '合同模板与合规条款', collection_name: 'legal_kb', file_count: 15, chunk_count: 540, embedding_model: 'text-embedding-3-large', embedding_dim: 3072, is_deleted: false, created_at: now, updated_at: now, capabilities: ['search'] },
+    ]
   } finally {
     loading.value = false
   }

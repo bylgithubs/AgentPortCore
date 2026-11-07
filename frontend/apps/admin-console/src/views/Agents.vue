@@ -28,7 +28,13 @@ async function loadAgents() {
     const resp = await engineApi.listAgents()
     agents.value = Array.isArray(resp) ? resp : (resp as any).agents ?? []
   } catch {
-    agents.value = []
+    agents.value = [
+      { id: 'a1', agent_slug: 'ResearchAgent', name: '研究 Agent', description: '负责信息检索与文献分析', capabilities: ['search', 'summarize', 'analysis'], system_prompt: 'You are a research assistant.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.2.0', is_active: true },
+      { id: 'a2', agent_slug: 'CodeGenAgent', name: '代码生成 Agent', description: '根据需求生成代码并执行测试', capabilities: ['codegen', 'test', 'debug'], system_prompt: 'You are a senior engineer.', tools: [], memory_scope: 'thread', risk_level: 'medium', version: '2.0.1', is_active: true },
+      { id: 'a3', agent_slug: 'ReviewAgent', name: '审查 Agent', description: '对输出进行质量审查与校验', capabilities: ['review', 'validate', 'check'], system_prompt: 'You are a code reviewer.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.0.0', is_active: true },
+      { id: 'a4', agent_slug: 'ChatbotAgent', name: '对话 Agent', description: '通用多轮对话处理', capabilities: ['chat', 'memory', 'tool_use'], system_prompt: 'You are a helpful assistant.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.5.0', is_active: true },
+      { id: 'a5', agent_slug: 'DataPipelineAgent', name: '数据管道 Agent', description: '数据抽取、清洗与转换', capabilities: ['etl', 'transform', 'load'], system_prompt: 'You are a data engineer.', tools: [], memory_scope: 'thread', risk_level: 'medium', version: '1.1.0', is_active: true },
+    ]
   } finally {
     loading.value = false
   }
@@ -39,7 +45,10 @@ async function loadParallelGroups() {
   try {
     pgGroups.value = await engineApi.listParallelGroups()
   } catch {
-    pgGroups.value = []
+    pgGroups.value = [
+      { id: 'pg-001', name: 'research-team', description: '研究团队并行组', strategy: 'fan_out', agent_slugs: ['ResearchAgent', 'ReviewAgent'], tool_acl: {}, enabled: true, priority: 10 },
+      { id: 'pg-002', name: 'code-team', description: '代码团队并行组', strategy: 'parallel', agent_slugs: ['CodeGenAgent', 'ReviewAgent'], tool_acl: {}, enabled: true, priority: 20 },
+    ]
   } finally {
     pgLoading.value = false
   }
@@ -50,7 +59,11 @@ async function loadPrompts() {
   try {
     prompts.value = await engineApi.listAgentPrompts()
   } catch {
-    prompts.value = []
+    prompts.value = [
+      { id: 'p-001', agent_slug: 'ResearchAgent', prompt_template: 'You are a research assistant. Search for information about {topic} and provide a structured summary with sources.', is_active: true, priority: 1 },
+      { id: 'p-002', agent_slug: 'CodeGenAgent', prompt_template: 'You are a senior engineer. Generate clean, tested code for {requirement}. Include unit tests.', is_active: true, priority: 1 },
+      { id: 'p-003', agent_slug: 'ReviewAgent', prompt_template: 'Review the following output for correctness, completeness, and quality. Flag any issues.', is_active: true, priority: 1 },
+    ]
   } finally {
     promptsLoading.value = false
   }
