@@ -78,6 +78,127 @@ class EnhancedOrchestratorCanary:
         return int(h[:8], 16) % 100
 
 
+class AgentVersionCanary:
+    """Agent 版本灰度路由 + 自动回滚 (实施方案 10.8 Agent版本灰度).
+
+    每个 Agent 可配置多个版本 (stable / canary), 按 thread_id hash 决定使用版本.
+    错误率超阈值自动回滚到 stable 版本.
+
+    配置结构 (PG unified_runtime_config.agent_canary):
+    {
+      "agents": {
+        "chatbot": {
+          "stable_version": "v1",
+          "canary_version": "v2",
+          "canary_percent": 10,
+          "error_rate_threshold": 0.1
+        }
+      }
+    }
+    """
+
+    WINDOW_SECONDS = 300
+    ROLLBACK_COOLDOWN = 60
+
+    def __init__(self) -> None:
+        self._error_windows: dict[str, list[tuple[float, bool]]] = {}
+        self._rolled_back_until: dict[str, float] = {}
+
+    def select_version(
+        self,
+        agent_slug: str,
+        thread_id: str,
+        config: dict[str, Any],
+    ) -> str:
+        """为指定 Agent 选择版本.
+
+        Args:
+            agent_slug: Agent 标识
+            thread_id: 用于 hash 灰度
+            config: agent_canary 配置
+
+        Returns:
+            版本标识 (stable_version 或 canary_version)
+        """
+        agent_cfg = (config.get("agents", {}) or {}).get(agent_slug, {})
+        if not agent_cfg:
+            return "stable"
+
+        stable = agent_cfg.get("stable_version", "stable")
+        canary = agent_cfg.get("canary_version")
+        percent = int(agent_cfg.get("canary_percent", 0))
+
+        if not canary or percent <= 0:
+            return stable
+
+        if self._is_rollback_active(agent_slug):
+            return stable
+
+        if self._hash_percent(thread_id) < percent:
+            return canary
+        return stable
+
+    def record_result(self, agent_slug: str, version: str, success: bool) -> None:
+        """记录 Agent 版本执行结果, 触发自动回滚检测."""
+        now = time.monotonic()
+        window = self._error_windows.setdefault(agent_slug, [])
+        window.append((now, success))
+        cutoff = now - self.WINDOW_SECONDS
+        self._error_windows[agent_slug] = [(t, s) for t, s in window if t >= cutoff]
+
+        window = self._error_windows[agent_slug]
+        if not window:
+            return
+
+        error_rate = sum(1 for _, s in window if not s) / len(window)
+        threshold = 0.1
+        if error_rate > threshold and len(window) >= 10:
+            logger.warning(
+                f"[AgentCanary] agent={agent_slug} version={version} "
+                f"error_rate={error_rate:.2%} > {threshold:.0%}, rolling back to stable"
+            )
+            self._rolled_back_until[agent_slug] = now + self.ROLLBACK_COOLDOWN
+
+    def get_stats(self, agent_slug: str | None = None) -> dict[str, Any]:
+        if agent_slug:
+            window = self._error_windows.get(agent_slug, [])
+            total = len(window)
+            errors = sum(1 for _, s in window if not s)
+            return {
+                "agent": agent_slug,
+                "total": total,
+                "errors": errors,
+                "error_rate": (errors / total) if total > 0 else 0.0,
+                "rollback_active": self._is_rollback_active(agent_slug),
+            }
+        return {
+            slug: {
+                "total": len(w),
+                "errors": sum(1 for _, s in w if not s),
+                "error_rate": (sum(1 for _, s in w if not s) / len(w)) if w else 0.0,
+            }
+            for slug, w in self._error_windows.items()
+        }
+
+    def _is_rollback_active(self, agent_slug: str) -> bool:
+        return time.monotonic() < self._rolled_back_until.get(agent_slug, 0.0)
+
+    @staticmethod
+    def _hash_percent(text: str) -> int:
+        h = hashlib.md5(text.encode("utf-8")).hexdigest()
+        return int(h[:8], 16) % 100
+
+
+_agent_canary_instance: AgentVersionCanary | None = None
+
+
+def get_agent_version_canary() -> AgentVersionCanary:
+    global _agent_canary_instance
+    if _agent_canary_instance is None:
+        _agent_canary_instance = AgentVersionCanary()
+    return _agent_canary_instance
+
+
 class CanaryDataIsolation:
     """灰度数据隔离 — canary 流量使用独立 schema/store 命名空间/checkpoint 前缀.
 

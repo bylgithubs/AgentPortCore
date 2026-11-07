@@ -375,14 +375,33 @@ class ExecutionService:
         query: str = "",
         complexity: str = "L2",
         thread_id: str | None = None,
+        progress_callback: Any | None = None,
     ) -> dict[str, Any]:
         """单任务执行 — 生产级增强全链路.
 
         增强链: 熔断检查 → 幂等缓存 → 限流 → Agent调用 → 熔断记录 → PII脱敏 → 大结果摘要
+
+        Args:
+            progress_callback: 可选异步回调, 签名 async (event: dict) -> None,
+                               在执行关键节点推送进度事件.
         """
         task_id = task.get("task_id", "unknown")
         agent_slug = task.get("agent_slug", "primary")
         dependency_results = dependency_results or {}
+
+        async def _emit(event_type: str, **payload: Any) -> None:
+            if progress_callback is None:
+                return
+            try:
+                event = {"task_id": task_id, "agent_slug": agent_slug, "type": event_type, **payload}
+                if asyncio.iscoroutinefunction(progress_callback):
+                    await progress_callback(event)
+                else:
+                    progress_callback(event)
+            except Exception as _exc:
+                logger.debug(f"[ExecutionService] progress_callback emit failed: {_exc}")
+
+        await _emit("started", complexity=complexity)
 
         try:
             from agentportcore.engine.infrastructure.cache.redis_cache import (
@@ -400,6 +419,7 @@ class ExecutionService:
             allowed = await circuit_breaker_check(agent_slug)
             if not allowed:
                 logger.warning(f"[ExecutionService] circuit breaker OPEN for {agent_slug}, task={task_id}")
+                await _emit("skipped", reason="circuit_breaker_open")
                 return {task_id: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}
 
         tenant_id = str(task.get("tenant_id") or "default")
@@ -408,6 +428,7 @@ class ExecutionService:
             logger.warning(
                 f"[ExecutionService] rate limit exceeded for tenant={tenant_id}, task={task_id}"
             )
+            await _emit("skipped", reason="rate_limited", tenant_id=tenant_id)
             return {task_id: f"[SKIPPED] rate limit exceeded for tenant={tenant_id}"}
 
         idem_key = self._idempotency_key(task_id, task, dependency_results)
@@ -467,6 +488,7 @@ class ExecutionService:
         result = None
         for attempt in range(1, max_attempts + 1):
             try:
+                await _emit("invoke", attempt=attempt, max_attempts=max_attempts)
                 result = await asyncio.wait_for(
                     agent_graph.ainvoke(
                         {"messages": [HumanMessage(content=prompt)]},
@@ -481,6 +503,7 @@ class ExecutionService:
                     f"[ExecutionService] agent invoke timed out "
                     f"({self._hard_timeout_seconds}s) for {agent_slug}, task={task_id}, attempt={attempt}"
                 )
+                await _emit("retry", attempt=attempt, reason="timeout")
                 if attempt < max_attempts:
                     await self._sleep_backoff(attempt, base_delay, max_delay, use_jitter)
                     continue
@@ -491,11 +514,13 @@ class ExecutionService:
                     logger.error(
                         f"[ExecutionService] permanent error for {agent_slug}, task={task_id}: {exc}"
                     )
+                    await _emit("error", attempt=attempt, reason="permanent_error", message=str(exc)[:200])
                     break
                 logger.error(
                     f"[ExecutionService] agent invoke failed ({agent_slug}): {exc}, "
                     f"attempt={attempt}/{max_attempts}"
                 )
+                await _emit("retry", attempt=attempt, reason="error", message=str(exc)[:200])
                 if attempt < max_attempts:
                     await self._sleep_backoff(attempt, base_delay, max_delay, use_jitter)
                     continue
@@ -505,6 +530,7 @@ class ExecutionService:
             err_msg = f"[ERROR] {last_exc}" if last_exc else "[ERROR] unknown failure"
             if has_redis:
                 await circuit_breaker_record_failure(agent_slug)
+            await _emit("failed", error=err_msg[:200])
             return {task_id: err_msg}
 
         if has_redis:
@@ -528,6 +554,7 @@ class ExecutionService:
             except Exception:
                 pass
 
+        await _emit("completed", result_length=len(final_text))
         return result_dict
 
     @staticmethod

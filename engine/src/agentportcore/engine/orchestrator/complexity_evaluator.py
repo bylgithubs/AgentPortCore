@@ -155,17 +155,16 @@ class ComplexityEvaluator:
             HumanMessage(content=query),
         ]
 
-        llm_json = llm.bind(response_format={"type": "json_object"})
-
         try:
-            result = await llm_json.ainvoke(messages)
-            text = result.content if hasattr(result, "content") else str(result)
-            obj = self._extract_json(text)
-            if obj is None:
-                return _heuristic_fallback(query)
-            return ComplexityAssessment.model_validate(obj)
+            structured_llm = self._llm_gateway.structured(llm, ComplexityAssessment, force_json_object=False)
+            result = await structured_llm.ainvoke(messages)
+            if isinstance(result, ComplexityAssessment):
+                return result
+            if isinstance(result, dict):
+                return ComplexityAssessment.model_validate(_normalize_assessment_fields(result))
+            return _heuristic_fallback(query)
         except Exception as exc:
-            logger.warning(f"[ComplexityEvaluator] LLM failed, heuristic fallback: {exc}")
+            logger.warning(f"[ComplexityEvaluator] structured output failed, heuristic fallback: {exc}")
             return _heuristic_fallback(query)
 
     @staticmethod

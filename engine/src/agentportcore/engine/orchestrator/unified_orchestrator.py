@@ -131,6 +131,74 @@ class OrchestratorState(TypedDict, total=False):
     run_id: str | None
 
 
+try:
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class OrchestratorStateModel(BaseModel):
+        """Pydantic 状态定义 — 与 TypedDict OrchestratorState 字段对齐, 用于类型校验与结构化输出.
+
+        LangGraph 图内部仍使用 TypedDict (reducer 通道特性), 此 Model 用于:
+          - 输入参数强校验
+          - 状态快照序列化
+          - 对外 API 的结构化响应
+        """
+
+        model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
+
+        query: str | None = None
+        conversation_history: list[Any] = Field(default_factory=list)
+        complexity_level: Literal["L1", "L2", "L3", "L4"] | None = None
+        subtask_count: int = 0
+        needs_parallel: bool = False
+        needs_reflection: bool = False
+        needs_deep_search: bool = False
+        target_agents: list[str] = Field(default_factory=list)
+        complexity_reasoning: str | None = None
+        execution_mode: str | None = None
+        plan: dict[str, Any] = Field(default_factory=dict)
+        task_results: dict[str, Any] = Field(default_factory=dict)
+        dependency_results: dict[str, Any] = Field(default_factory=dict)
+        iteration: int = 0
+        max_iterations: int = 3
+        evaluation_score: float = 0.0
+        evaluation_feedback: str | None = None
+        final_answer: str | None = None
+        nested_results: list[dict[str, Any]] = Field(default_factory=list)
+        clarity_level: str | None = None
+        clarity_score: float = 0.0
+        clarification_questions: list[str] = Field(default_factory=list)
+        clarification_applied: bool = False
+        validation_passed: bool = False
+        validation_summary: str | None = None
+        plan_auto_fixed: bool = False
+        plan_hashes: list[str] = Field(default_factory=list)
+        score_history: list[float] = Field(default_factory=list)
+        executed_tasks: list[str] = Field(default_factory=list)
+        plan_feedback: dict[str, Any] = Field(default_factory=dict)
+        resource_conflicts: list[dict[str, Any]] = Field(default_factory=list)
+        plan_memory_hit: bool = False
+        plan_memory_score: float = 0.0
+        security_passed: bool = False
+        blocked: bool = False
+        block_reason: str | None = None
+        uid: str | None = None
+        project_id: int | None = None
+        thread_id: str | None = None
+        run_id: str | None = None
+
+    def state_dict_to_model(state: dict[str, Any]) -> OrchestratorStateModel:
+        """将 LangGraph TypedDict state 转为 Pydantic Model."""
+        return OrchestratorStateModel(**{k: v for k, v in state.items() if k in OrchestratorStateModel.model_fields})
+
+    def model_to_state_dict(model: OrchestratorStateModel) -> dict[str, Any]:
+        """将 Pydantic Model 转为 LangGraph TypedDict state dict."""
+        return model.model_dump(exclude_none=False)
+
+    _HAS_PYDANTIC_STATE = True
+except Exception:
+    _HAS_PYDANTIC_STATE = False
+
+
 async def _get_agent_factory() -> Any:
     from agentportcore.engine.config_loader import AgentFactory
     return AgentFactory()
@@ -895,13 +963,15 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             success = score >= 7.0
             retriever = PlanMemoryRetriever()
             pm_service = PlanMemoryService(retriever=retriever)
-            await pm_service.write_feedback(
-                plan_id=plan_data.get("plan_id"),
-                success=success,
-                actual_steps=deviation.get("executed_task_count", 0),
-                expected_steps=deviation.get("expected_task_count", 0),
-                error_type=None if success else "low_score",
-                task_type=state.get("complexity_level", "unknown"),
+            asyncio.create_task(
+                pm_service.write_feedback(
+                    plan_id=plan_data.get("plan_id"),
+                    success=success,
+                    actual_steps=deviation.get("executed_task_count", 0),
+                    expected_steps=deviation.get("expected_task_count", 0),
+                    error_type=None if success else "low_score",
+                    task_type=state.get("complexity_level", "unknown"),
+                )
             )
         except Exception as _exc:
             logger.debug(f"[Validate] plan_memory feedback write failed: {_exc}")
@@ -1132,6 +1202,26 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
         logger.info(f"[execute_waves] long plan segmented into {len(segments)} segments")
         plan_dict = segments[0]
     skip_tasks = set(state.get("executed_tasks", [])) | set(completed_tasks)
+
+    worker_id = str(state.get("run_id") or state.get("thread_id") or f"worker_{id(asyncio.get_event_loop())}")
+    try:
+        from agentportcore.engine.infrastructure.postgres.distributed_lock import TaskClaimManager
+        claim_mgr = TaskClaimManager()
+        for task in plan_dict.get("tasks", []):
+            if not isinstance(task, dict):
+                continue
+            tid = task.get("task_id", "")
+            if not tid or tid in skip_tasks:
+                continue
+            claimed, token = await claim_mgr.claim_task(tid, worker_id)
+            if not claimed:
+                logger.info(f"[execute_waves] task={tid} already claimed by another worker, skipping")
+                skip_tasks.add(tid)
+            else:
+                task["_claim_token"] = token
+    except Exception as _exc:
+        logger.debug(f"[execute_waves] distributed task claim skipped: {_exc}")
+
     sends = _build_sends_from_plan(
         plan_dict,
         skip_tasks=skip_tasks,
@@ -1297,16 +1387,11 @@ async def build_unified_orchestrator() -> Any:
     settings = get_settings()
     checkpointer = None
     try:
-        db_url = settings.database_url or ""
-        if db_url.startswith("postgresql"):
-            clean_url = db_url.replace("postgresql+asyncpg://", "postgresql://")
-            clean_url = clean_url.replace("postgresql+psycopg://", "postgresql://")
-            from psycopg import AsyncConnection as _PsyAsyncConn
-            from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
-            _conn = await _PsyAsyncConn.connect(clean_url, cursor_factory=_SlowQueryAsyncCursor)
-            checkpointer = AsyncPostgresSaver(_conn)
-            await checkpointer.setup()
-            logger.info("[UnifiedOrchestrator] AsyncPostgresSaver checkpointer enabled")
+        from agentportcore.engine.infrastructure.checkpoint.shared_checkpointer import (
+            get_shared_checkpointer,
+        )
+        checkpointer = await get_shared_checkpointer()
+        logger.info("[UnifiedOrchestrator] shared checkpointer (pooled) enabled")
     except Exception as exc:
         logger.warning(f"[UnifiedOrchestrator] checkpointer init failed: {exc}, continuing without persistence")
         checkpointer = None
