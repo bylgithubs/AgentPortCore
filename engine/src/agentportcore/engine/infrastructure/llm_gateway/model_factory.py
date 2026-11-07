@@ -5,82 +5,44 @@ from typing import Any
 from loguru import logger
 
 
+_PROVIDER_ALIAS: dict[str, str] = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "deepseek": "openai",
+    "ollama": "ollama",
+    "qwen": "openai",
+    "dashscope": "openai",
+}
+
+_PROVIDER_DEFAULT_BASE_URL: dict[str, str] = {
+    "deepseek": "https://api.deepseek.com",
+    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+}
+
+
 def _instantiate_provider(provider_type: str, model: str, temperature: float, config: Any) -> Any:
-    if provider_type == "openai":
-        from langchain_openai import ChatOpenAI
+    """使用官方 init_chat_model 工厂零硬编码创建 LLM 实例."""
+    from langchain.chat_models import init_chat_model
 
-        kwargs = {"model": model, "temperature": temperature, "streaming": True}
-        base_url = config.get("base_url") if hasattr(config, "get") else None
-        if base_url:
-            kwargs["openai_api_base"] = base_url
-        api_key = config.get("api_key") if hasattr(config, "get") else None
-        if api_key:
-            kwargs["api_key"] = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
-        return ChatOpenAI(**kwargs)
+    model_provider = _PROVIDER_ALIAS.get(provider_type, "openai")
 
-    if provider_type == "anthropic":
-        from langchain_anthropic import ChatAnthropic
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+    }
 
-        kwargs = {"model": model, "temperature": temperature, "streaming": True}
-        api_key = config.get("api_key") if hasattr(config, "get") else None
-        if api_key:
-            kwargs["api_key"] = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
-        return ChatAnthropic(**kwargs)
+    base_url = config.get("base_url") if hasattr(config, "get") else None
+    if not base_url and provider_type in _PROVIDER_DEFAULT_BASE_URL:
+        base_url = _PROVIDER_DEFAULT_BASE_URL[provider_type]
+    if base_url:
+        kwargs["base_url"] = base_url
 
-    if provider_type == "deepseek":
-        from langchain_openai import ChatOpenAI
+    api_key = config.get("api_key") if hasattr(config, "get") else None
+    if api_key:
+        kwargs["api_key"] = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
 
-        base_url = config.get("base_url") if hasattr(config, "get") else None
-        api_key = config.get("api_key") if hasattr(config, "get") else None
-        kwargs = {
-            "model": model,
-            "temperature": temperature,
-            "streaming": True,
-            "openai_api_base": base_url or "https://api.deepseek.com",
-        }
-        if api_key:
-            kwargs["api_key"] = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
-        return ChatOpenAI(**kwargs)
-
-    if provider_type == "ollama":
-        try:
-            from langchain_ollama import ChatOllama
-        except ImportError:
-            from langchain_community.chat_models import ChatOllama  # type: ignore[no-redef]
-
-        kwargs = {"model": model, "temperature": temperature, "streaming": True}
-        base_url = config.get("base_url") if hasattr(config, "get") else None
-        if base_url:
-            kwargs["base_url"] = base_url
-        return ChatOllama(**kwargs)
-
-    if provider_type in ("qwen", "dashscope"):
-        is_qwen_model = model.startswith("qwen")
-        base_url = config.get("base_url") if hasattr(config, "get") else None
-        api_key = config.get("api_key") if hasattr(config, "get") else None
-
-        if is_qwen_model and not base_url:
-            from langchain_community.chat_models.tongyi import ChatTongyi
-
-            kwargs = {"model": model, "temperature": temperature, "streaming": True}
-            if api_key:
-                kwargs["dashscope_api_key"] = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
-            return ChatTongyi(**kwargs)
-
-        from langchain_openai import ChatOpenAI
-
-        kwargs = {
-            "model": model,
-            "temperature": temperature,
-            "streaming": True,
-            "openai_api_base": base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        }
-        if api_key:
-            api_key_str = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else api_key
-            kwargs["api_key"] = api_key_str
-        return ChatOpenAI(**kwargs)
-
-    raise ValueError(f"Unsupported LLM provider type: {provider_type}")
+    return init_chat_model(model_provider=model_provider, **kwargs)
 
 
 def create_llm(

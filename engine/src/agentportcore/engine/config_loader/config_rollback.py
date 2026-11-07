@@ -23,11 +23,11 @@ async def snapshot_config(
     async with db_manager.session() as db:
         result = await db.execute(text(
             "SELECT config_value, version FROM agentportcore.unified_runtime_config "
-            "WHERE config_group = :g AND config_key = :k"
-        ), {"g": config_group, "k": config_key})
+            "WHERE config_group = :g"
+        ), {"g": config_group})
         row = result.fetchone()
         if not row:
-            logger.debug(f"[config_snapshot] no current config for {config_group}.{config_key}")
+            logger.debug(f"[config_snapshot] no current config for {config_group}")
             return snapshot_id
 
         config_value = row[0]
@@ -50,7 +50,7 @@ async def snapshot_config(
         })
         await db.commit()
 
-    logger.info(f"[config_snapshot] saved {config_group}.{config_key} -> {snapshot_id}")
+    logger.info(f"[config_snapshot] saved {config_group} -> {snapshot_id}")
     return snapshot_id
 
 
@@ -79,21 +79,20 @@ async def rollback_to_snapshot(snapshot_id: str) -> bool:
         await db.execute(text(
             "UPDATE agentportcore.unified_runtime_config "
             "SET config_value = cast(:v as jsonb), version = :ver, updated_at = NOW() "
-            "WHERE config_group = :g AND config_key = :k"
+            "WHERE config_group = :g"
         ), {
             "v": json.dumps(config_value, default=str),
             "ver": (version or 1) + 1,
             "g": config_group,
-            "k": config_key,
         })
         await db.commit()
 
-    logger.info(f"[config_rollback] restored {config_group}.{config_key} from snapshot {snapshot_id}")
+    logger.info(f"[config_rollback] restored {config_group} from snapshot {snapshot_id}")
     return True
 
 
 async def get_latest_snapshot(config_group: str, config_key: str) -> dict[str, Any] | None:
-    """获取指定配置项最近一次快照."""
+    """获取指定配置组最近一次快照."""
     from agentportcore.engine.infrastructure.postgres.database import db_manager
     from sqlalchemy import text
 
@@ -101,9 +100,9 @@ async def get_latest_snapshot(config_group: str, config_key: str) -> dict[str, A
         result = await db.execute(text(
             "SELECT snapshot_id, config_value, version, reason, created_at "
             "FROM agentportcore.config_snapshot "
-            "WHERE config_group = :g AND config_key = :k "
+            "WHERE config_group = :g "
             "ORDER BY created_at DESC LIMIT 1"
-        ), {"g": config_group, "k": config_key})
+        ), {"g": config_group})
         row = result.fetchone()
 
     if not row:

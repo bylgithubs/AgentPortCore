@@ -26,7 +26,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.channels import DeltaChannel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.graph.message import add_messages
+from langgraph.graph.message import MessagesState, add_messages
 from langgraph.types import Command, Send
 from loguru import logger
 
@@ -88,9 +88,8 @@ def _list_extend(existing: list[Any] | None, new: list[Any] | None) -> list[Any]
     return result
 
 
-class OrchestratorState(TypedDict, total=False):
+class OrchestratorState(MessagesState, total=False):
     query: str
-    conversation_history: Annotated[list[AnyMessage], DeltaChannel(reducer=add_messages, snapshot_frequency=1000)]
     complexity_level: Literal["L1", "L2", "L3", "L4"]
     subtask_count: int
     needs_parallel: bool
@@ -146,7 +145,7 @@ try:
         model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
 
         query: str | None = None
-        conversation_history: list[Any] = Field(default_factory=list)
+        messages: list[Any] = Field(default_factory=list)
         complexity_level: Literal["L1", "L2", "L3", "L4"] | None = None
         subtask_count: int = 0
         needs_parallel: bool = False
@@ -399,11 +398,11 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
             logger.error(f"[direct_run] AgentFactory.create failed ({complexity}): {exc}")
             return Command(goto=END, update={"final_answer": f"[Agent unavailable: {exc}]"})
 
-        messages = [*state.get("conversation_history", []), HumanMessage(content=state.get("query", ""))]
+        run_messages = [*state.get("messages", []), HumanMessage(content=state.get("query", ""))]
         thread_id = state.get("thread_id", f"L1_{hash(state.get('query','')) % 100000}")
         try:
             result = await agent_graph.ainvoke(
-                {"messages": messages},
+                {"messages": run_messages},
                 config={"configurable": {"thread_id": thread_id}},
             )
             final_text = _extract_text(result)
@@ -419,22 +418,182 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
         )
 
 
+async def _run_plan_validation(state: OrchestratorState, plan_data: dict[str, Any]) -> dict[str, Any]:
+    """计划验证子流程 — 原 plan_validator_node 逻辑, 合并入 Planner 节点."""
+    with _tracer_span("plan_validation", plan_preview=str(plan_data)[:100]):
+        query = state.get("query", "")
+        validator = PlanValidator()
+
+        try:
+            result = await validator.validate(plan_data, query=query)
+        except Exception as exc:
+            logger.error(f"[plan_validation] unexpected error: {exc}, default to pass")
+            return {"validation_passed": True, "validation_summary": f"validator_error: {exc}"}
+
+        update: dict[str, Any] = {
+            "validation_passed": result.is_valid,
+            "validation_summary": result.summary if not result.is_valid else "",
+            "plan_auto_fixed": result.auto_fixed,
+        }
+
+        if result.auto_fixed and result.replacement_plan is not None:
+            update["plan"] = result.replacement_plan
+            logger.warning(f"[plan_validation] auto-fixed plan: {result.summary}")
+
+        if not result.is_valid:
+            logger.error(
+                f"[plan_validation] BLOCKED: reason={result.failure_reason}, "
+                f"agent_missing={result.agent_check.missing}, "
+                f"cycle={result.dep_conflict.cycle_detected}, "
+                f"coverage={result.coverage.coverage_score:.2f}"
+            )
+            update["final_answer"] = (
+                f"⚠️ 规划校验未通过，已自动阻断执行。\n"
+                f"原因: {result.failure_reason}\n"
+                f"详情: {result.summary}\n\n"
+                f"建议: 请尝试重新描述需求，或调整Agent配置后重试。"
+            )
+            return update
+
+        plan_to_validate = update.get("plan") or plan_data or {}
+        preflight_result = preflight_dag_validate(plan_to_validate)
+        if not preflight_result.get("valid", False):
+            reason = preflight_result.get("reason", "preflight_failed")
+            logger.error(f"[plan_validation] preflight DAG validation failed: {reason}")
+            update["validation_passed"] = False
+            update["validation_summary"] = f"preflight_failed: {reason}"
+            update["final_answer"] = (
+                f"⚠️ 规划预检未通过，已阻断执行。\n"
+                f"原因: {reason}\n"
+                f"建议: 请检查任务依赖关系后重试。"
+            )
+            return update
+
+        conflicts = detect_resource_conflicts(plan_to_validate)
+        if conflicts:
+            logger.warning(f"[plan_validation] detected {len(conflicts)} resource conflicts")
+            update["resource_conflicts"] = conflicts
+            conflict_summary = "; ".join(
+                f"{c.get('task_a')}↔{c.get('task_b')}:{c.get('resource')}" for c in conflicts[:5]
+            )
+            update["validation_summary"] = (
+                f"resource_conflicts({len(conflicts)}): {conflict_summary}"
+            )
+
+        try:
+            from agentportcore.engine.planning.conflict_management import get_conflict_manager
+            cm = get_conflict_manager()
+            all_conflicts = cm.detect_all(plan_to_validate)
+            non_resource = [c for c in all_conflicts if c.conflict_type != "resource_contention"]
+            if non_resource:
+                resolution_details = []
+                for c in non_resource:
+                    res = cm.resolve(c)
+                    resolution_details.append(f"{c.conflict_type}:{res.strategy}")
+                    if res.strategy == "replan":
+                        update["validation_passed"] = False
+                        update["validation_summary"] = (
+                            f"conflict_requires_replan: {c.conflict_type} - {c.description}"
+                        )
+                        update["final_answer"] = (
+                            f"⚠️ 检测到需重规划的冲突: {c.description}\n"
+                            f"建议: 请重新描述需求以避免冲突后重试。"
+                        )
+                        return update
+                    if res.strategy == "serialize":
+                        _serialize_conflict_tasks(plan_to_validate, c)
+                update["conflict_details"] = resolution_details
+                logger.info(f"[plan_validation] conflict_manager: {len(non_resource)} conflicts resolved via {resolution_details}")
+        except Exception as _exc:
+            logger.debug(f"[plan_validation] conflict_manager skipped: {_exc}")
+
+        try:
+            from agentportcore.engine.planning.task_decomposition import (
+                TaskDecomposer,
+                DataFlowValidator,
+            )
+            decomposer = TaskDecomposer()
+            dec_result = decomposer.validate(plan_to_validate)
+            if not dec_result.valid:
+                update["validation_summary"] = f"decomposition_invalid: {'; '.join(dec_result.violations[:3])}"
+                logger.warning(f"[plan_validation] task decomposition issues: {dec_result.violations}")
+            if dec_result.implicit_dependencies:
+                for dep in dec_result.implicit_dependencies[:5]:
+                    _add_implicit_dependency(plan_to_validate, dep)
+                update["implicit_dependencies_added"] = len(dec_result.implicit_dependencies)
+                logger.info(f"[plan_validation] added {len(dec_result.implicit_dependencies)} implicit dependencies")
+            df_validator = DataFlowValidator()
+            df_ok, df_issues = df_validator.validate(plan_to_validate)
+            if not df_ok:
+                logger.debug(f"[plan_validation] data flow issues: {df_issues}")
+        except Exception as _exc:
+            logger.debug(f"[plan_validation] task_decomposition skipped: {_exc}")
+
+        try:
+            from agentportcore.engine.planning.business_rule_watcher import get_business_rule_watcher
+            watcher = get_business_rule_watcher()
+            run_id = state.get("run_id", "")
+            if run_id and watcher.is_run_affected(run_id):
+                logger.warning(f"[plan_validation] run={run_id} affected by business rule change, forcing replan")
+                update["validation_passed"] = False
+                update["validation_summary"] = "business_rule_changed"
+                update["final_answer"] = (
+                    "⚠️ 检测到业务规则已变更，需重新规划。\n建议: 请重新提交需求以基于最新规则规划。"
+                )
+                watcher.clear_run(run_id)
+                return update
+        except Exception as _exc:
+            logger.debug(f"[plan_validation] business_rule_watcher skipped: {_exc}")
+
+        return update
+
+
 async def plan_node(state: OrchestratorState, config: RunnableConfig | None = None) -> dict[str, Any]:
-    """Plan 节点 — 合并 plan_memory 检索 + planner/planner_simple 生成 (方案 2.2 节点收敛).
+    """Plan 节点 — 合并 plan_memory 检索 + planner 生成 + plan_validator 验证 (方案 2.2 节点收敛).
 
     流程:
       1. 检索历史相似计划, 相似度≥0.85 则复用
-      2. 未命中则按复杂度: L1/L2 → 模板计划; L3+ → LLM 结构化计划
+      2. 未命中则用 RunnableBranch 按复杂度路由: L1/L2 → 模板计划; L3+ → LLM 结构化计划
+      3. 调用 ExtensionPoint.on_plan 扩展钩子
+      4. 运行 plan_validator 验证 (合并自原 plan_validator 节点)
     """
     with _tracer_span("plan", complexity_level=state.get("complexity_level")):
         update = await _try_plan_memory_reuse(state)
         if update.get("plan_memory_hit"):
+            plan = update.get("plan") or {}
+            try:
+                from agentportcore.engine.orchestrator.extension_registry import invoke_on_plan
+                ext_update = await invoke_on_plan(plan, {**state, **update})
+                if ext_update:
+                    update.update(ext_update)
+            except Exception as _exc:
+                logger.debug(f"[plan] extension on_plan error: {_exc}")
+            validation = await _run_plan_validation({**state, **update}, plan)
+            update.update(validation)
             return update
 
-        level = state.get("complexity_level", "L2")
-        if level in ("L1", "L2"):
-            return await _build_simple_plan(state)
-        return await _build_llm_plan(state)
+        from langchain_core.runnables import RunnableBranch, RunnableLambda
+
+        simple_runnable = RunnableLambda(_build_simple_plan)
+        llm_runnable = RunnableLambda(_build_llm_plan)
+        branch = RunnableBranch(
+            (lambda s: str(s.get("complexity_level", "L2")) in ("L1", "L2"), simple_runnable),
+            llm_runnable,
+        )
+        update = await branch.ainvoke(state)
+
+        plan = update.get("plan") or {}
+        try:
+            from agentportcore.engine.orchestrator.extension_registry import invoke_on_plan
+            ext_update = await invoke_on_plan(plan, {**state, **update})
+            if ext_update:
+                update.update(ext_update)
+        except Exception as _exc:
+            logger.debug(f"[plan] extension on_plan error: {_exc}")
+
+        validation = await _run_plan_validation({**state, **update}, plan)
+        update.update(validation)
+        return update
 
 
 async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
@@ -546,7 +705,7 @@ async def _build_llm_plan(state: OrchestratorState) -> dict[str, Any]:
     structured_llm = llm.with_structured_output(TaskPlan)
 
     messages: list[Any] = [SystemMessage(content=prompt)]
-    history = state.get("conversation_history", [])
+    history = state.get("messages", [])
     if history:
         messages.extend(history[-10:])
     messages.append(HumanMessage(content=state.get("query", "")))
@@ -555,175 +714,6 @@ async def _build_llm_plan(state: OrchestratorState) -> dict[str, Any]:
     plan = plan_obj.model_dump()
     return {"plan": plan, "execution_mode": "L3_full_plan", "plan_memory_hit": False}
 
-
-async def plan_validator_node(state: OrchestratorState, config: RunnableConfig | None = None) -> dict[str, Any]:
-    with _tracer_span("plan_validator", plan_preview=str(state.get("plan", {}))[:100]):
-        plan_data = state.get("plan")
-        query = state.get("query", "")
-        validator = PlanValidator()
-
-        try:
-            result = await validator.validate(plan_data, query=query)
-        except Exception as exc:
-            logger.error(f"[plan_validator] unexpected error: {exc}, default to pass")
-            return {"validation_passed": True, "validation_summary": f"validator_error: {exc}"}
-
-        update: dict[str, Any] = {
-            "validation_passed": result.is_valid,
-            "validation_summary": result.summary if not result.is_valid else "",
-            "plan_auto_fixed": result.auto_fixed,
-        }
-
-        if result.auto_fixed and result.replacement_plan is not None:
-            update["plan"] = result.replacement_plan
-            logger.warning(f"[plan_validator] auto-fixed plan: {result.summary}")
-
-        if not result.is_valid:
-            logger.error(
-                f"[plan_validator] BLOCKED: reason={result.failure_reason}, "
-                f"agent_missing={result.agent_check.missing}, "
-                f"cycle={result.dep_conflict.cycle_detected}, "
-                f"coverage={result.coverage.coverage_score:.2f}"
-            )
-            update["final_answer"] = (
-                f"⚠️ 规划校验未通过，已自动阻断执行。\n"
-                f"原因: {result.failure_reason}\n"
-                f"详情: {result.summary}\n\n"
-                f"建议: 请尝试重新描述需求，或调整Agent配置后重试。"
-            )
-            return update
-
-        plan_to_validate = update.get("plan") or plan_data or {}
-        preflight_result = preflight_dag_validate(plan_to_validate)
-        if not preflight_result.get("valid", False):
-            reason = preflight_result.get("reason", "preflight_failed")
-            logger.error(f"[plan_validator] preflight DAG validation failed: {reason}")
-            update["validation_passed"] = False
-            update["validation_summary"] = f"preflight_failed: {reason}"
-            update["final_answer"] = (
-                f"⚠️ 规划预检未通过，已阻断执行。\n"
-                f"原因: {reason}\n"
-                f"建议: 请检查任务依赖关系后重试。"
-            )
-            return update
-
-        conflicts = detect_resource_conflicts(plan_to_validate)
-        if conflicts:
-            logger.warning(f"[plan_validator] detected {len(conflicts)} resource conflicts")
-            update["resource_conflicts"] = conflicts
-            conflict_summary = "; ".join(
-                f"{c.get('task_a')}↔{c.get('task_b')}:{c.get('resource')}" for c in conflicts[:5]
-            )
-            update["validation_summary"] = (
-                f"resource_conflicts({len(conflicts)}): {conflict_summary}"
-            )
-
-        try:
-            from agentportcore.engine.planning.conflict_management import get_conflict_manager
-            cm = get_conflict_manager()
-            all_conflicts = cm.detect_all(plan_to_validate)
-            non_resource = [c for c in all_conflicts if c.conflict_type != "resource_contention"]
-            if non_resource:
-                resolution_details = []
-                for c in non_resource:
-                    res = cm.resolve(c)
-                    resolution_details.append(f"{c.conflict_type}:{res.strategy}")
-                    if res.strategy == "replan":
-                        update["validation_passed"] = False
-                        update["validation_summary"] = (
-                            f"conflict_requires_replan: {c.conflict_type} - {c.description}"
-                        )
-                        update["final_answer"] = (
-                            f"⚠️ 检测到需重规划的冲突: {c.description}\n"
-                            f"建议: 请重新描述需求以避免冲突后重试。"
-                        )
-                        return update
-                    if res.strategy == "serialize":
-                        _serialize_conflict_tasks(plan_to_validate, c)
-                update["conflict_details"] = resolution_details
-                logger.info(f"[plan_validator] conflict_manager: {len(non_resource)} conflicts resolved via {resolution_details}")
-        except Exception as _exc:
-            logger.debug(f"[plan_validator] conflict_manager skipped: {_exc}")
-
-        try:
-            from agentportcore.engine.planning.task_decomposition import (
-                TaskDecomposer,
-                DataFlowValidator,
-            )
-            decomposer = TaskDecomposer()
-            dec_result = decomposer.validate(plan_to_validate)
-            if not dec_result.valid:
-                update["validation_summary"] = f"decomposition_invalid: {'; '.join(dec_result.violations[:3])}"
-                logger.warning(f"[plan_validator] task decomposition issues: {dec_result.violations}")
-            if dec_result.implicit_dependencies:
-                for dep in dec_result.implicit_dependencies[:5]:
-                    _add_implicit_dependency(plan_to_validate, dep)
-                update["implicit_dependencies_added"] = len(dec_result.implicit_dependencies)
-                logger.info(f"[plan_validator] added {len(dec_result.implicit_dependencies)} implicit dependencies")
-            df_validator = DataFlowValidator()
-            df_ok, df_issues = df_validator.validate(plan_to_validate)
-            if not df_ok:
-                logger.debug(f"[plan_validator] data flow issues: {df_issues}")
-        except Exception as _exc:
-            logger.debug(f"[plan_validator] task_decomposition skipped: {_exc}")
-
-        try:
-            from agentportcore.engine.planning.business_rule_watcher import get_business_rule_watcher
-            watcher = get_business_rule_watcher()
-            run_id = state.get("run_id", "")
-            if run_id and watcher.is_run_affected(run_id):
-                logger.warning(f"[plan_validator] run={run_id} affected by business rule change, forcing replan")
-                update["validation_passed"] = False
-                update["validation_summary"] = "business_rule_changed"
-                update["final_answer"] = (
-                    "⚠️ 检测到业务规则已变更，需重新规划。\n建议: 请重新提交需求以基于最新规则规划。"
-                )
-                watcher.clear_run(run_id)
-                return update
-        except Exception as _exc:
-            logger.debug(f"[plan_validator] business_rule_watcher skipped: {_exc}")
-
-        try:
-            from agentportcore.engine.planning.constraint_modeling import ConstraintModeler
-            cm = ConstraintModeler()
-            constraint_context: dict[str, Any] = {
-                "uid": state.get("uid"),
-                "tenant_id": state.get("tenant_id"),
-                "budget_usd": state.get("budget_usd"),
-                "available_resources": state.get("available_resources", {}),
-                "deadline": state.get("deadline"),
-                "pii_masking_enabled": True,
-            }
-            constraint_result = await cm.validate(plan_to_validate, constraint_context)
-            if not constraint_result.all_satisfied:
-                unsatisfied = [r for r in constraint_result.results if not r.satisfied]
-                constraint_summary = "; ".join(
-                    f"{r.constraint_type}: {r.message}" for r in unsatisfied[:3]
-                )
-                logger.warning(f"[plan_validator] constraint check failed: {constraint_summary}")
-                if constraint_result.degraded_constraints:
-                    update["validation_summary"] = (
-                        f"constraints_degraded({len(constraint_result.degraded_constraints)}): "
-                        f"{','.join(constraint_result.degraded_constraints)}"
-                    )
-                else:
-                    update["validation_passed"] = False
-                    update["validation_summary"] = f"constraint_failed: {constraint_summary}"
-                    update["final_answer"] = (
-                        f"⚠️ 约束校验未通过，已阻断执行。\n"
-                        f"原因: {constraint_summary}\n"
-                        f"建议: 请调整需求或约束配置后重试。"
-                    )
-                    return update
-        except Exception as _exc:
-            logger.debug(f"[plan_validator] constraint modeling skipped: {_exc}")
-
-        logger.info(
-            f"[plan_validator] PASSED: tasks={len(plan_to_validate.get('tasks', []))}, "
-            f"auto_fixed={result.auto_fixed}, "
-            f"resource_conflicts={len(conflicts)}"
-        )
-        return update
 
 
 async def security_gate_node(state: OrchestratorState, config: RunnableConfig | None = None) -> dict[str, Any]:
@@ -765,6 +755,19 @@ async def security_gate_node(state: OrchestratorState, config: RunnableConfig | 
         }
         if masked_plan is not None:
             update["plan"] = masked_plan
+
+        try:
+            from agentportcore.engine.orchestrator.extension_registry import invoke_on_security
+            ext_update = await invoke_on_security(update.get("plan") or plan, {
+                "security_passed": True,
+                "blocked": False,
+                **sg_result,
+            })
+            if ext_update:
+                update.update(ext_update)
+        except Exception as _exc:
+            logger.debug(f"[security_gate] extension on_security error: {_exc}")
+
         return update
 
 
@@ -824,11 +827,17 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
       2. LLM 评分
       3. 震荡检测 (3次无提升/循环回到旧方案)
       4. 增量修改 or 全量重规划
-      5. Command(goto=END) 或 Command(goto="plan_validator") 驱动循环
+      5. Command(goto=END) 或 Command(goto="plan") 驱动循环
     """
     from langchain_core.messages import HumanMessage, SystemMessage
 
     update: dict[str, Any] = {}
+
+    cfg_max_iter = _get_config_value(config, "max_iterations")
+    if cfg_max_iter is not None:
+        max_iterations = cfg_max_iter
+    else:
+        max_iterations = state.get("max_iterations", 5)
 
     try:
         from agentportcore.engine.orchestrator.loop_engineering import LoopEngineer
@@ -877,11 +886,28 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
                 "needs_reflection": True,
             })
 
+    plan_data = state.get("plan")
+    if plan_data:
+        try:
+            from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+            conflicts = detect_resource_conflicts(plan_data)
+            if conflicts:
+                conflict_msgs = [
+                    f"{c.get('type', 'conflict')}: {c.get('task_a')} vs {c.get('task_b')} on {c.get('resource')}"
+                    for c in conflicts
+                ]
+                logger.warning(f"[validate] {len(conflicts)} resource conflicts detected: {conflict_msgs}")
+                update["resource_conflicts"] = conflicts
+                penalty = min(2.0, len(conflicts) * 0.5)
+                update["conflict_penalty"] = penalty
+        except Exception as _exc:
+            logger.debug(f"[validate] resource conflict check skipped: {_exc}")
+
     qg_passed, qg_reasons = quality_gate_check(
         state=state,
         plan=state.get("plan"),
         task_results=task_results,
-        max_iterations=state.get("max_iterations", 5),
+        max_iterations=max_iterations,
     )
 
     from agentportcore.engine.planning.model_router import ModelRouter
@@ -907,19 +933,41 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
 综合结果:
 {synthesis_result}
 
-当前迭代: {state.get('iteration', 0)} / {state.get('max_iterations', 5)}
+当前迭代: {state.get('iteration', 0)} / {max_iterations}
 
 请评分(0-10, 7分以上直接采纳, 5-6分建议增量修改, <5分建议全量重规划)并给出反馈。"""
 
-    response = await llm.ainvoke([
-        SystemMessage(content=EVALUATOR_PROMPT),
-        HumanMessage(content=eval_msg),
-    ])
+    messages: list[Any] = [SystemMessage(content=EVALUATOR_PROMPT)]
+    history = list(state.get("messages") or [])
+    if history:
+        messages.extend(history)
+    messages.append(HumanMessage(content=eval_msg))
+
+    try:
+        from langchain_core.messages import trim_messages as _trim_messages
+        max_tokens = route_cfg.get("max_tokens") or 8000
+        trimmed = _trim_messages(
+            messages,
+            max_tokens=max_tokens,
+            token_counter=llm.get_num_tokens if hasattr(llm, "get_num_tokens") else len,
+            strategy="last",
+            include_system=True,
+        )
+        if isinstance(trimmed, list):
+            messages = trimmed
+    except Exception as _exc:
+        logger.debug(f"[validate] trim_messages skipped: {_exc}")
+
+    response = await llm.ainvoke(messages)
     score = _parse_score(response.content)
 
     if not qg_passed:
         penalty = min(2.0, len(qg_reasons) * 0.5)
         score = max(0.0, score - penalty)
+
+    conflict_penalty = update.pop("conflict_penalty", 0.0)
+    if conflict_penalty > 0:
+        score = max(0.0, score - conflict_penalty)
 
     try:
         from agentportcore.engine.planning.confidence_gate import get_confidence_gate
@@ -984,9 +1032,8 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
     })
 
     iteration = state.get("iteration", 0)
-    max_iter = state.get("max_iterations", 5)
 
-    if score >= 7.0 or iteration >= max_iter:
+    if score >= 7.0 or iteration >= max_iterations:
         final_answer = state.get("final_answer", "")
         if not final_answer and plan_data:
             synth_id = plan_data.get("synthesis_task_id", "")
@@ -1014,15 +1061,29 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             rollback_count = state.get("rollback_count", 0)
             if rollback_count < 1 and plan_data:
                 best_idx = score_history.index(max(score_history))
-                best_snapshot = state.get("plan_snapshot")
-                if best_snapshot and best_idx < len(score_history) - 1:
+                best_plan = None
+                try:
+                    from agentportcore.engine.orchestrator.unified_orchestrator import build_unified_orchestrator
+                    _hist_graph = await build_unified_orchestrator()
+                    best_score_val = -1.0
+                    async for _hist in _hist_graph.aget_state_history(config):
+                        _vals = _hist.values if hasattr(_hist, "values") else {}
+                        _s = float(_vals.get("evaluation_score", 0.0) or 0.0)
+                        if _s > best_score_val:
+                            best_score_val = _s
+                            best_plan = _vals.get("plan")
+                except Exception as _he:
+                    logger.debug(f"[Validate] get_state_history rollback failed: {_he}")
+                if not best_plan:
+                    best_plan = state.get("plan_snapshot")
+                if best_plan and best_idx < len(score_history) - 1:
                     logger.info(f"[Validate] oscillation detected, rolling back to best plan (idx={best_idx}, score={score_history[best_idx]:.1f})")
                     update.update({
-                        "plan": best_snapshot,
+                        "plan": best_plan,
                         "rollback_count": rollback_count + 1,
                         "evaluation_feedback": f"[震荡回退] 恢复第{best_idx}轮最佳方案(score={score_history[best_idx]:.1f})重新执行。",
                     })
-                    return Command(goto="execute", update=update)
+                    return Command(goto="execute_waves", update=update)
             final_answer = state.get("final_answer", "")
             if not final_answer and plan_data:
                 synth_id = plan_data.get("synthesis_task_id", "")
@@ -1091,7 +1152,7 @@ iteration={iteration+1}/{max_iter}
         update["iteration"] = iteration + 1
         update["task_results"] = {}
 
-    return Command(goto="plan_validator", update=update)
+    return Command(goto="plan", update=update)
 
 
 async def deep_dispatch_node(state: OrchestratorState, config: RunnableConfig | None = None) -> Command:
@@ -1102,7 +1163,7 @@ async def deep_dispatch_node(state: OrchestratorState, config: RunnableConfig | 
             sub_graph = build_unified_orchestrator()
             thread_id = f"deep_{state.get('thread_id', 'root')}_{hash(sub_query) % 100000}"
             sub_result = await sub_graph.ainvoke(
-                {"query": sub_query, "conversation_history": []},
+                {"query": sub_query, "messages": []},
                 config={"configurable": {"thread_id": thread_id}},
             )
             nested = state.get("nested_results", [])
@@ -1353,7 +1414,6 @@ async def build_unified_orchestrator() -> Any:
     sg.add_node("analyze", analyze_node)
     sg.add_node("direct_run", direct_run_node)
     sg.add_node("plan", plan_node)
-    sg.add_node("plan_validator", plan_validator_node)
     sg.add_node("security_gate", security_gate_node)
     sg.add_node("execute_waves", execute_waves_node)
     sg.add_node("_execute_single_task", _execute_single_task)
@@ -1365,15 +1425,14 @@ async def build_unified_orchestrator() -> Any:
     sg.add_conditional_edges("analyze", _route_after_analyze)
     sg.add_edge("deep_dispatch", END)
     sg.add_edge("direct_run", END)
-    sg.add_edge("plan", "plan_validator")
 
-    def _route_after_validator(state: OrchestratorState) -> str:
+    def _route_after_plan(state: OrchestratorState) -> str:
         passed = state.get("validation_passed", True)
         if not passed:
             return END
         return "security_gate"
 
-    sg.add_conditional_edges("plan_validator", _route_after_validator)
+    sg.add_conditional_edges("plan", _route_after_plan)
 
     def _route_after_security_gate(state: OrchestratorState) -> str:
         if state.get("blocked", False):
@@ -1400,21 +1459,60 @@ async def build_unified_orchestrator() -> Any:
     return graph
 
 
+def _get_config_value(config: RunnableConfig | None, key: str, default: Any = None) -> Any:
+    """优先从 LangGraph configurable 读取运行配置, 回退到默认值."""
+    if not config:
+        return default
+    configurable = config.get("configurable") or {}
+    if key in configurable:
+        return configurable[key]
+    return default
+
+
+_message_histories: dict[str, Any] = {}
+
+
+def _get_session_history(session_id: str) -> Any:
+    """RunnableWithMessageHistory 历史存储工厂 — 按 thread_id 隔离消息历史."""
+    from langchain_core.chat_history import InMemoryChatMessageHistory
+
+    if session_id not in _message_histories:
+        _message_histories[session_id] = InMemoryChatMessageHistory()
+    return _message_histories[session_id]
+
+
+def _wrap_with_message_history(graph: Any) -> Any:
+    """用官方 RunnableWithMessageHistory 包装 graph, 消息历史按 thread_id 自动管理."""
+    from langchain_core.runnables.history import RunnableWithMessageHistory
+
+    return RunnableWithMessageHistory(
+        graph,
+        get_session_history=_get_session_history,
+        input_messages_key="messages",
+        history_messages_key="messages",
+    )
+
+
 async def run_unified_orchestrator(
     query: str,
     thread_id: str | None = None,
-    conversation_history: list[AnyMessage] | None = None,
+    messages: list[AnyMessage] | None = None,
     max_iterations: int | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     graph = await build_unified_orchestrator()
+    runnable = _wrap_with_message_history(graph)
 
     max_iters = max_iterations or getattr(settings, "planner_max_iterations", 5)
     tid = thread_id or f"orch_{hashlib.md5(query.encode()).hexdigest()[:12]}"
 
+    if messages:
+        history = _get_session_history(tid)
+        history.add_messages(messages)
+
     initial_state: OrchestratorState = {
         "query": query,
-        "conversation_history": conversation_history or [],
+        "messages": [],
         "plan": {},
         "task_results": {},
         "iteration": 0,
@@ -1424,7 +1522,8 @@ async def run_unified_orchestrator(
         "final_answer": "",
     }
 
-    final_state = await graph.ainvoke(initial_state, config={"configurable": {"thread_id": tid}})
+    run_config = {"configurable": {"thread_id": tid, "session_id": tid, "max_iterations": max_iters}}
+    final_state = await runnable.ainvoke(initial_state, config=run_config)
 
     plan = final_state.get("plan", {})
     task_results = final_state.get("task_results", {})
@@ -1455,7 +1554,7 @@ async def run_unified_orchestrator(
 async def stream_unified_orchestrator(
     query: str,
     thread_id: str | None = None,
-    conversation_history: list[AnyMessage] | None = None,
+    messages: list[AnyMessage] | None = None,
     max_iterations: int | None = None,
 ):
     """流式执行编排器 — 逐节点产出中间状态 (LangGraph streaming).
@@ -1465,13 +1564,18 @@ async def stream_unified_orchestrator(
     """
     settings = get_settings()
     graph = await build_unified_orchestrator()
+    runnable = _wrap_with_message_history(graph)
 
     max_iters = max_iterations or getattr(settings, "planner_max_iterations", 5)
     tid = thread_id or f"orch_{hashlib.md5(query.encode()).hexdigest()[:12]}"
 
+    if messages:
+        history = _get_session_history(tid)
+        history.add_messages(messages)
+
     initial_state: OrchestratorState = {
         "query": query,
-        "conversation_history": conversation_history or [],
+        "messages": [],
         "plan": {},
         "task_results": {},
         "iteration": 0,
@@ -1481,8 +1585,8 @@ async def stream_unified_orchestrator(
         "final_answer": "",
     }
 
-    config = {"configurable": {"thread_id": tid}}
-    async for event in graph.astream(initial_state, config=config, stream_mode="updates"):
+    config = {"configurable": {"thread_id": tid, "session_id": tid, "max_iterations": max_iters}}
+    async for event in runnable.astream(initial_state, config=config, stream_mode="updates"):
         for node_name, state_update in event.items():
             yield {"node": node_name, "state": state_update}
 

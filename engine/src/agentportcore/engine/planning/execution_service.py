@@ -69,8 +69,8 @@ def _load_pii_patterns() -> list[tuple[re.Pattern, str]]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_value FROM agentportcore.unified_runtime_config "
-                    "WHERE config_group = 'security' AND config_key = 'pii_patterns'"
+                    "SELECT config_value->'pii_patterns' FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'security'"
                 )
                 row = cur.fetchone()
                 if row and isinstance(row[0], dict) and row[0]:
@@ -122,14 +122,12 @@ def _load_tool_execution_config() -> dict[str, Any]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "SELECT config_value FROM agentportcore.unified_runtime_config "
                     "WHERE config_group = 'tool_execution'"
                 )
-                for row in cur.fetchall():
-                    key, value = row[0], row[1]
-                    if isinstance(value, dict):
-                        cfg[key] = value
-                    else:
+                row = cur.fetchone()
+                if row and row[0]:
+                    for key, value in row[0].items():
                         cfg[key] = value
         finally:
             conn.close()
@@ -153,12 +151,12 @@ def _load_resilience_failure_prediction_config() -> dict[str, Any]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
-                    "WHERE config_group = 'resilience' AND config_key = 'failure_prediction'"
+                    "SELECT config_value->'failure_prediction' FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'resilience'"
                 )
                 row = cur.fetchone()
-                if row and isinstance(row[1], dict):
-                    cfg = row[1]
+                if row and isinstance(row[0], dict):
+                    cfg = row[0]
         finally:
             conn.close()
     except Exception:

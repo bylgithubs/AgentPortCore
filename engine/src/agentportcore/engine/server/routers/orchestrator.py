@@ -135,7 +135,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
             from agentportcore.engine.orchestrator import build_enhanced_orchestrator
             enhanced_graph = await build_enhanced_orchestrator()
             result = await enhanced_graph.ainvoke(
-                {"query": req.query, "conversation_history": history},
+                {"query": req.query, "messages": history},
                 config={"configurable": {"thread_id": thread_id}},
             )
             canary.record_result(success=True)
@@ -144,7 +144,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
             result = await run_unified_orchestrator(
                 query=req.query,
                 thread_id=thread_id,
-                conversation_history=history,
+                messages=history,
             )
     except Exception as exc:
         logger.error(f"[orchestrator_run] failed: {exc}")
@@ -195,9 +195,10 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
     async def _gen():
         try:
             from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
-            from agentportcore.engine.orchestrator.unified_orchestrator import build_unified_orchestrator
+            from agentportcore.engine.orchestrator.unified_orchestrator import build_unified_orchestrator, _wrap_with_message_history, _get_session_history
 
             graph = await build_unified_orchestrator()
+            runnable = _wrap_with_message_history(graph)
             history = []
             if req.conversation_history:
                 _msg_map = {"human": HumanMessage, "user": HumanMessage, "ai": AIMessage, "assistant": AIMessage, "system": SystemMessage}
@@ -206,16 +207,20 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
                     cls = _msg_map.get(role, HumanMessage)
                     history.append(cls(content=m.get("content", "")))
 
+            if history:
+                sess = _get_session_history(thread_id)
+                sess.add_messages(history)
+
             initial = {
                 "query": req.query,
-                "conversation_history": history,
+                "messages": [],
                 "iteration": 0,
                 "max_iterations": getattr(req, "max_iterations", 5),
                 "task_results": {},
                 "plan": {},
                 "evaluation_score": 0.0,
             }
-            config = {"configurable": {"thread_id": thread_id}}
+            config = {"configurable": {"thread_id": thread_id, "session_id": thread_id}}
 
             yield f"event: start\ndata: {OrchestratorStreamEvent(type='start', data={'thread_id': thread_id}).model_dump_json()}\n\n"
 
@@ -231,7 +236,7 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
                 "validate": "evaluate",
                 "deep_dispatch": "deep",
             }
-            async for event in graph.astream(initial, config=config, stream_mode="updates"):
+            async for event in runnable.astream(initial, config=config, stream_mode="updates"):
                 for node_name, node_output in event.items():
                     etype = _TYPE_MAP.get(node_name, "task_done")
                     yield f"event: {etype}\ndata: {OrchestratorStreamEvent(type=etype, data=node_output if isinstance(node_output, dict) else {'output': str(node_output)[:500]}).model_dump_json()}\n\n"

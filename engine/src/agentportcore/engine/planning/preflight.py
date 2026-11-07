@@ -44,15 +44,12 @@ def _load_preflight_config() -> dict[str, Any]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "SELECT config_value FROM agentportcore.unified_runtime_config "
                     "WHERE config_group = 'preflight'"
                 )
-                for row in cur.fetchall():
-                    key, value = row[0], row[1]
-                    if isinstance(value, dict):
-                        cfg[key] = value
-                    else:
-                        cfg[key] = value
+                row = cur.fetchone()
+                if row and row[0]:
+                    cfg = dict(row[0])
         finally:
             conn.close()
     except Exception:

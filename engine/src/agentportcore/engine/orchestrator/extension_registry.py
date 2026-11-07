@@ -27,8 +27,8 @@ async def load_extensions_from_config() -> list[ExtensionPoint]:
     """从 unified_runtime_config.extensions 加载启用的扩展点。
 
     配置格式：
-      config_group='extensions', config_key='enabled',
-      config_value='["rag", "file_pipeline"]'
+      config_group='extensions',
+      config_value='{"enabled": ["rag", "file_pipeline"]}'
     或：
       config_value='[{"name": "rag", "module": "agentportcore...RAGExtension"}]'
     """
@@ -38,8 +38,8 @@ async def load_extensions_from_config() -> list[ExtensionPoint]:
 
         async with db_manager.session() as db:
             result = await db.execute(text(
-                "SELECT config_value FROM agentportcore.unified_runtime_config "
-                "WHERE config_group = 'extensions' AND config_key = 'enabled'"
+                "SELECT config_value->'enabled' FROM agentportcore.unified_runtime_config "
+                "WHERE config_group = 'extensions'"
             ))
             row = result.fetchone()
     except Exception as exc:

@@ -58,13 +58,13 @@ class FederationRegistry:
         if self.pg_pool is not None:
             try:
                 async with self.pg_pool.acquire() as conn:
-                    rows = await conn.fetch(
-                        "SELECT config_value FROM unified_runtime_config "
-                        "WHERE config_group = 'federation' AND config_key = 'agents'"
+                    row = await conn.fetchrow(
+                        "SELECT config_value->'agents' AS agents FROM unified_runtime_config "
+                        "WHERE config_group = 'federation'"
                     )
-                    if rows and rows[0]["config_value"]:
+                    if row and row["agents"]:
                         self._agents = {}
-                        for a in rows[0]["config_value"]:
+                        for a in row["agents"]:
                             slug = a.get("slug")
                             if slug:
                                 self._agents[slug] = {
@@ -149,11 +149,11 @@ class FederationRegistry:
                 await conn.execute(
                     """
                     INSERT INTO unified_runtime_config
-                        (config_group, config_key, config_value, version)
-                    VALUES ('federation', 'agents', $1, version + 1)
-                    ON CONFLICT (config_group, config_key)
-                    DO UPDATE SET config_value = EXCLUDED.config_value,
-                                  version = EXCLUDED.version
+                        (config_group, config_value, version)
+                    VALUES ('federation', jsonb_build_object('agents', $1::jsonb), 1)
+                    ON CONFLICT (config_group)
+                    DO UPDATE SET config_value = jsonb_set(unified_runtime_config.config_value, '{agents}', $1::jsonb),
+                                  version = unified_runtime_config.version + 1
                     """,
                     json.dumps(agents_list, default=str),
                 )

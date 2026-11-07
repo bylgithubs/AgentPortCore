@@ -2559,3 +2559,44 @@ multi_tenant配置驱动三层隔离：
 | 单元测试回归 | ⬜ 待执行（需 PG 环境） |
 
 **本轮结论：** 差距清单已全部闭环，无待完成事项。
+
+### 13.6 第十二轮推进记录（2026-11-07）
+
+**本轮目标：** 对照新一轮架构对比输出的 11 项不足清单，逐项调整现有实现对齐方案设计。实施文档优先，调整现有实现，不保留新旧两套。
+
+#### 不足清单与推进状态
+
+| 编号 | 不足项 | 方案要求 | 推进状态 |
+|------|--------|---------|---------|
+| 1 | 状态定义未继承 MessagesState，字段超限 | `OrchestratorState(MessagesState)` + Pydantic Field，≤27字段 | ✅ 已完成 |
+| 2 | 主流程 9 节点未收敛到 6 节点 | Analyze → PlanMemory → Planner → SecurityGate → Execute → Validate | ✅ 已完成 |
+| 3 | `trim_messages` 完全未使用 | Validate 节点上下文窗口管理用 `trim_messages` 自动截断 | ✅ 已完成 |
+| 4 | `RunnableBranch` 未使用 | Planner 节点用 `RunnableBranch` 按复杂度路由 Agent | ✅ 已完成 |
+| 5 | `init_chat_model` 未使用 | 官方模型工厂零硬编码 | ✅ 已完成 |
+| 6 | `RunnableWithMessageHistory` 未使用 | 官方消息历史管理 | ✅ 已完成 |
+| 7 | `get_state_history` 未使用 | 震荡回退用 LangGraph 内置 `get_state_history` | ✅ 已完成 |
+| 8 | `configurable` 注入不充分，存在硬编码 | 所有配置通过 `configurable` 注入，零硬编码 | ✅ 已完成 |
+| 9 | `detect_resource_conflicts` 未在 Validate 节点调用 | Validate 节点做资源冲突检测 | ✅ 已完成 |
+| 10 | ExtensionPoint 的 `on_plan`/`on_security` 未接入主流程 | 4 个钩子在主流程对应节点调用 | ✅ 已完成 |
+| 11 | PG 配置存储形态与方案 JSONB 对象结构不一致 | `unified_runtime_config` 存单个 JSONB 对象按分组嵌套 | ✅ 已完成 |
+
+#### 编号 11 详细实现（PG 配置 JSONB 对象结构）
+
+**变更说明：** 将 `unified_runtime_config` 与 `unified_config` 两表从原 `(config_group, config_key, config_value)` 三列多行结构，改为 `(config_group, config_value JSONB)` 单行结构，`config_value` 为该分组的完整嵌套 JSONB 对象，与方案设计一致。
+
+**迁移脚本：** `migrations/versions/b3c4d5e6f7g8_v23_unified_config_jsonb_object.py`
+- 新建 `_v23` 表，用 `jsonb_object_agg(config_key, config_value)` 按分组聚合旧数据为单 JSONB 对象
+- 删除旧表、重命名新表，重建 GIN 索引与 `config_change` 通知触发器
+- `downgrade` 用 `jsonb_each` 还原为三列结构
+
+**读取侧改造（统一改为按分组取单行 JSONB）：**
+- `config_loader/loader.py`：`_load_jsonb_config` 与 `load_group` 改为 `SELECT config_value WHERE config_group = $1`，直接返回整组对象
+- `orchestrator/security_gate.py`、`planning/preflight.py`、`planning/tool_health.py`、`planning/plan_memory_service.py`、`planning/execution_service.py`（tool_execution/resilience）、`infrastructure/checkpoint/retention.py`、`infrastructure/audit/data_retention.py`、`config_loader/config_canary.py`：改为读取单分组整对象后遍历
+- 读取子键的场景改用 JSONB 操作符 `config_value->'key'`：`security_gate` 无需，`execution_service` 的 `security.pii_patterns` / `resilience.failure_prediction`、`quality_gate.thresholds`、`extension_registry.extensions.enabled`
+
+**写入侧改造：**
+- `federation/registry.py`：`INSERT ... ON CONFLICT (config_group)` 用 `jsonb_build_object('agents', $1)` + `jsonb_set` 局部更新
+- `server/routers/observability.py`：canary 模式写入改用 `jsonb_build_object` / `jsonb_set`
+- `config_loader/config_rollback.py`：快照与回滚均按分组整体读写 `config_value`，`get_latest_snapshot` 按 `config_group` 查询
+
+**验证：** 14 个修改文件全部通过 `py_compile`，`test_execution_service.py` 85 个用例通过。

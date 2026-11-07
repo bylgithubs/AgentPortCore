@@ -264,7 +264,7 @@ class TestLoadPreflightConfig:
         _preflight_config_cache["value"] = None
         fake_cur = MagicMock()
         fake_cur.__enter__.return_value = fake_cur
-        fake_cur.fetchall = MagicMock(return_value=[("enabled", False), ("nested", {"a": 1})])
+        fake_cur.fetchone = MagicMock(return_value=({"enabled": False, "nested": {"a": 1}},))
         fake_conn = MagicMock()
         fake_conn.cursor = MagicMock(return_value=fake_cur)
         fake_settings = MagicMock()

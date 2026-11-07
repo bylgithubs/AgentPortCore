@@ -16,8 +16,8 @@ def _load_plan_memory_config() -> dict[str, Any]:
         "enabled": True,
         "reuse_threshold": 0.85,
         "candidate_limit": 50,
-        "min_similarity": 0.55,
-        "top_k": 5,
+        "min_similarity": 0.85,
+        "top_k": 50,
         "embedding_cache": {"enabled": True, "ttl_seconds": 3600.0},
     }
     try:
@@ -32,19 +32,20 @@ def _load_plan_memory_config() -> dict[str, Any]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "SELECT config_value FROM agentportcore.unified_runtime_config "
                     "WHERE config_group = 'plan_memory'"
                 )
-                for row in cur.fetchall():
-                    key, value = row[0], row[1]
-                    if key == "reuse_threshold" and isinstance(value, (int, float)):
-                        cfg["min_similarity"] = float(value)
-                    elif key == "candidate_limit" and isinstance(value, int):
-                        cfg["top_k"] = value
-                    elif isinstance(value, dict):
-                        cfg[key] = value
-                    else:
-                        cfg[key] = value
+                row = cur.fetchone()
+                if row and row[0]:
+                    for key, value in row[0].items():
+                        if key == "reuse_threshold" and isinstance(value, (int, float)):
+                            cfg["min_similarity"] = float(value)
+                        elif key == "candidate_limit" and isinstance(value, int):
+                            cfg["top_k"] = value
+                        elif isinstance(value, dict):
+                            cfg[key] = value
+                        else:
+                            cfg[key] = value
                 emb_cache = cfg.get("embedding_cache", {})
                 if isinstance(emb_cache, dict):
                     ttl = emb_cache.get("ttl_seconds")
@@ -80,8 +81,8 @@ class PlanMemoryService:
         retriever: Any,
         plan_learning: Any | None = None,
         embedder: Callable[[str], Any] | None = None,
-        min_similarity: float = 0.55,
-        top_k: int = 5,
+        min_similarity: float = 0.85,
+        top_k: int = 50,
         redis_client: Any | None = None,
     ) -> None:
         self.retriever = retriever
@@ -102,7 +103,7 @@ class PlanMemoryService:
     ) -> "PlanMemoryService":
         """从 PG unified_runtime_config.plan_memory 加载配置创建实例.
 
-        配置加载失败时回退到默认值 (min_similarity=0.55, top_k=5).
+        配置加载失败时回退到默认值 (min_similarity=0.85, top_k=50).
         """
         cfg = _load_plan_memory_config()
         return cls(

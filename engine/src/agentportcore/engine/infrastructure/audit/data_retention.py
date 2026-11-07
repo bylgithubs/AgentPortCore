@@ -38,16 +38,17 @@ def _load_retention_policies() -> dict[str, dict[str, Any]]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_key, config_value FROM agentportcore.unified_runtime_config "
+                    "SELECT config_value FROM agentportcore.unified_runtime_config "
                     "WHERE config_group = 'data_retention'"
                 )
-                for row in cur.fetchall():
-                    key, value = row[0], row[1]
-                    if isinstance(value, dict):
-                        if key in policies:
-                            policies[key].update(value)
-                        else:
-                            policies[key] = value
+                row = cur.fetchone()
+                if row and row[0]:
+                    for key, value in row[0].items():
+                        if isinstance(value, dict):
+                            if key in policies:
+                                policies[key].update(value)
+                            else:
+                                policies[key] = value
         finally:
             conn.close()
     except Exception:

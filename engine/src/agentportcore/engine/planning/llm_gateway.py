@@ -71,9 +71,9 @@ class LLMGateway:
         return model
 
     def _create_model(self, provider: str, kwargs: dict[str, Any]) -> Any:
-        from langchain_openai import ChatOpenAI
+        from langchain.chat_models import init_chat_model
 
-        return ChatOpenAI(**kwargs)
+        return init_chat_model(model_provider=provider, **kwargs)
 
     _CHEAPER_MODEL_MAP: dict[str, str] = {
         "gpt-4o": "gpt-4o-mini",

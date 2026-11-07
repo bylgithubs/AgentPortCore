@@ -325,17 +325,19 @@ async def canary_set_mode(config_group: str, body: dict):
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO agentportcore.unified_runtime_config (config_group, config_key, config_value, version) "
-                    "VALUES (%s, 'mode', %s, 1) "
-                    "ON CONFLICT (config_group, config_key) DO UPDATE SET config_value = EXCLUDED.config_value, version = unified_runtime_config.version + 1",
-                    (config_group, mode),
+                    "INSERT INTO agentportcore.unified_runtime_config (config_group, config_value, version) "
+                    "VALUES (%s, jsonb_build_object('mode', %s::text), 1) "
+                    "ON CONFLICT (config_group) DO UPDATE SET "
+                    "config_value = jsonb_set(unified_runtime_config.config_value, '{mode}', to_jsonb(%s::text)), "
+                    "version = unified_runtime_config.version + 1",
+                    (config_group, mode, mode),
                 )
                 if mode == "canary":
                     cur.execute(
-                        "INSERT INTO agentportcore.unified_runtime_config (config_group, config_key, config_value, version) "
-                        "VALUES (%s, 'canary_percent', %s, 1) "
-                        "ON CONFLICT (config_group, config_key) DO UPDATE SET config_value = EXCLUDED.config_value, version = unified_runtime_config.version + 1",
-                        (config_group, str(canary._config["canary_percent"])),
+                        "UPDATE agentportcore.unified_runtime_config SET "
+                        "config_value = jsonb_set(config_value, '{canary_percent}', to_jsonb(%s::text)), "
+                        "version = version + 1 WHERE config_group = %s",
+                        (str(canary._config["canary_percent"]), config_group),
                     )
             conn.commit()
         finally:

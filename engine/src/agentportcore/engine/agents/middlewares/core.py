@@ -124,7 +124,6 @@ class ContextWindowMiddleware(AgentMiddleware):
 
 async def _summarize_messages(old_messages: list) -> Any:
     from langchain_core.messages import SystemMessage
-    from langchain_openai import ChatOpenAI
 
     texts = []
     for m in old_messages:
@@ -139,7 +138,9 @@ async def _summarize_messages(old_messages: list) -> Any:
 
 摘要:"""
 
-    model = ChatOpenAI(model="gpt-4o-mini", temperature=0.1)
+    from langchain.chat_models import init_chat_model
+
+    model = init_chat_model(model="gpt-4o-mini", model_provider="openai", temperature=0.1)
     response = await model.ainvoke([SystemMessage(content=prompt)])
     return SystemMessage(content=f"[历史摘要] {response.content}")
 

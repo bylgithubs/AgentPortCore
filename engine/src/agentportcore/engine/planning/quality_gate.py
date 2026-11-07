@@ -59,8 +59,8 @@ def _load_quality_gate_config() -> dict[str, Any]:
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT config_value FROM agentportcore.unified_runtime_config "
-                    "WHERE config_group = 'quality_gate' AND config_key = 'thresholds'"
+                    "SELECT config_value->'thresholds' FROM agentportcore.unified_runtime_config "
+                    "WHERE config_group = 'quality_gate'"
                 )
                 row = cur.fetchone()
                 if row and isinstance(row[0], dict):

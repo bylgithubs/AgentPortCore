@@ -158,15 +158,14 @@ class ConfigDomainLoaderV5:
         try:
             async with self.cfg.pg_pool.acquire() as conn:
                 rows = await conn.fetch(
-                    f"SELECT config_group, config_key, config_value FROM {table} "
+                    f"SELECT config_group, config_value FROM {table} "
                     f"WHERE config_group = ANY($1)",
                     list(groups),
                 )
             for row in rows:
                 grp = row["config_group"]
-                key = row["config_key"]
-                val = row["config_value"]
-                result.setdefault(grp, {})[key] = val
+                val = row["config_value"] or {}
+                result[grp] = val
         except Exception as exc:
             logger.warning(f"[ConfigDomainLoader] {table} load failed: {exc}")
 
@@ -182,12 +181,12 @@ class ConfigDomainLoaderV5:
         if self.cfg.pg_pool is not None:
             try:
                 async with self.cfg.pg_pool.acquire() as conn:
-                    rows = await conn.fetch(
-                        f"SELECT config_key, config_value FROM {table} WHERE config_group = $1",
+                    row = await conn.fetchrow(
+                        f"SELECT config_value FROM {table} WHERE config_group = $1",
                         group,
                     )
-                for row in rows:
-                    result[row["config_key"]] = row["config_value"]
+                if row:
+                    result = row["config_value"] or {}
             except Exception as exc:
                 logger.warning(f"[ConfigDomainLoader] group {group} load failed: {exc}")
 
