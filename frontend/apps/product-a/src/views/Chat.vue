@@ -97,7 +97,13 @@ const router = useRouter()
 
 const agentSlug = ref<string | null>(null)
 const selectedInstanceId = ref<string | null>(null)
-const threadId = ref((route.query.thread as string) || `thread-product-a-${Date.now()}`)
+const LS_THREAD_ID = 'agentportcore:productA:threadId'
+const LS_SELECTED_KB = 'agentportcore:selectedKbId'
+const threadId = ref(
+  (route.query.thread as string)
+  || localStorage.getItem(LS_THREAD_ID)
+  || `thread-product-a-${Date.now()}`,
+)
 const uid = ref('default-user')
 const inputText = ref('')
 const sending = ref(false)
@@ -139,12 +145,15 @@ function regenerateThread() {
   if (closeStream) { closeStream(); closeStream = null }
   threadId.value = id
   messages.value = []
+  localStorage.setItem(LS_THREAD_ID, id)
   router.replace({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
 
 watch(selectedKbs, (ids) => {
   if (ids.length) {
-    localStorage.setItem('agentportcore:selectedKbId', ids[0])
+    localStorage.setItem(LS_SELECTED_KB, ids[0])
+  } else {
+    localStorage.removeItem(LS_SELECTED_KB)
   }
 })
 
@@ -813,6 +822,7 @@ async function sendMessage() {
   } finally {
     sending.value = false
     scrollToBottom()
+    localStorage.setItem(LS_THREAD_ID, threadId.value)
     router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
   }
 }
@@ -836,19 +846,17 @@ const statusText = (s?: string) => {
   }
 }
 
-const LS_SELECTED_KB = 'agentportcore:selectedKbId'
-
 function applySmartKB() {
   if (!availableKBs.value.length) return
   const queryKbId = (route.query.kb_id as string) || ''
   const savedKbId = localStorage.getItem(LS_SELECTED_KB) || ''
-  const candidate =
-    availableKBs.value.find((k) => k.id === queryKbId) ||
-    availableKBs.value.find((k) => k.id === savedKbId && k.chunk_count > 0) ||
-    availableKBs.value.find((k) => k.chunk_count > 0) ||
-    availableKBs.value.find((k) => k.file_count > 0) ||
-    availableKBs.value[0]
-  selectedKbs.value = [candidate.id]
+  if (queryKbId && availableKBs.value.some((k) => k.id === queryKbId)) {
+    selectedKbs.value = [queryKbId]
+  } else if (savedKbId && availableKBs.value.some((k) => k.id === savedKbId)) {
+    selectedKbs.value = [savedKbId]
+  } else {
+    selectedKbs.value = []
+  }
 }
 
 window.addEventListener('storage', (e) => {

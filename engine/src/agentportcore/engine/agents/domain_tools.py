@@ -1,7 +1,40 @@
 from __future__ import annotations
 
 
-def get_knowledge_tools(*, uid: str = "tool-kb-search", skip: set[str] | None = None) -> list:
+def _rank_kbs_by_relevance(kbs: list, query: str) -> list[str]:
+    q = (query or "").lower().strip()
+    if not q:
+        return [kb.id for kb in kbs]
+
+    q_chars = set(q)
+    q_terms = set()
+    for n in (2, 3, 4):
+        for i in range(len(q) - n + 1):
+            q_terms.add(q[i:i + n])
+
+    def score(kb) -> float:
+        name = (getattr(kb, "name", "") or "").lower()
+        desc = (getattr(kb, "description", "") or "").lower()
+        text = f"{name} {desc}"
+        if not text:
+            return 0.0
+        char_hits = sum(1 for c in q_chars if c in text)
+        char_score = char_hits / len(q_chars) if q_chars else 0.0
+        term_hits = sum(1 for t in q_terms if t in text)
+        term_score = term_hits / len(q_terms) if q_terms else 0.0
+        name_bonus = sum(0.2 for t in q_terms if t and t in name)
+        return char_score * 0.4 + term_score * 0.6 + name_bonus
+
+    ranked = sorted(kbs, key=score, reverse=True)
+    return [kb.id for kb in ranked]
+
+
+def get_knowledge_tools(
+    *,
+    uid: str = "tool-kb-search",
+    skip: set[str] | None = None,
+    default_kb_ids: list[str] | None = None,
+) -> list:
     from langchain_core.tools import tool as lc_tool
 
     skipped = skip or set()
@@ -33,7 +66,17 @@ def get_knowledge_tools(*, uid: str = "tool-kb-search", skip: set[str] | None = 
                 if kb_id and kb_id not in resolved_kb_ids:
                     resolved_kb_ids.insert(0, kb_id)
                 if not resolved_kb_ids:
-                    resolved_kb_ids = ["default"]
+                    if default_kb_ids:
+                        resolved_kb_ids = list(default_kb_ids)
+                    else:
+                        try:
+                            all_kbs = await knowledge_base.list_kbs(uid=uid)
+                            if all_kbs:
+                                resolved_kb_ids = _rank_kbs_by_relevance(all_kbs, query)
+                            else:
+                                resolved_kb_ids = ["default"]
+                        except Exception:
+                            resolved_kb_ids = ["default"]
 
                 valid = {"vector", "bm25", "hybrid", "hybrid_rerank", "graph", "hybrid_graph"}
                 resolved = retrieval_strategy if retrieval_strategy in valid else "hybrid_rerank"
@@ -103,7 +146,7 @@ def get_knowledge_tools(*, uid: str = "tool-kb-search", skip: set[str] | None = 
             from agentportcore.engine.application.deps import knowledge_base
 
             try:
-                kbs = await knowledge_base.list_knowledge_bases(uid=uid)
+                kbs = await knowledge_base.list_kbs(uid=uid)
                 if not kbs:
                     return "(当前无可用知识库)"
                 lines = []

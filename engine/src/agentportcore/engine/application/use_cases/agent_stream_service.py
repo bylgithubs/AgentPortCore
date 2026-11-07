@@ -134,7 +134,16 @@ class AgentStreamService:
         from agentportcore.engine.config_loader import AgentFactory
         from agentportcore.engine.agents.domain_tools import get_knowledge_tools
 
-        kb_tools = get_knowledge_tools(uid=getattr(run, "uid", "default-user"))
+        uid = getattr(run, "uid", "default-user")
+        ctx_kb_ids = agent_context.get("kb_ids")
+        if isinstance(ctx_kb_ids, str) and ctx_kb_ids:
+            default_kb_ids = [x.strip() for x in ctx_kb_ids.split(",") if x.strip()]
+        elif isinstance(ctx_kb_ids, list) and ctx_kb_ids:
+            default_kb_ids = list(ctx_kb_ids)
+        else:
+            default_kb_ids = None
+
+        kb_tools = get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids)
 
         af = AgentFactory()
         graph = await af.create(
@@ -142,7 +151,10 @@ class AgentStreamService:
             user_input=str(agent_context.get("query", "")),
             tools=kb_tools,
         )
-        logger.info(f"[AgentStream] AgentFactory deep_agent used (complexity={complexity}, kb_tools={len(kb_tools)})")
+        logger.info(
+            f"[AgentStream] AgentFactory deep_agent used (complexity={complexity}, "
+            f"kb_tools={len(kb_tools)}, default_kb_ids={default_kb_ids})"
+        )
         return graph
 
     async def consume_stream(

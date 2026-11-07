@@ -177,6 +177,18 @@ class AgentFactory:
 
         system_prompt = await self._resolve_system_prompt(complexity, user_input)
 
+        if tools:
+            tool_names = {getattr(t, "name", "") for t in tools}
+            if "kb_search" in tool_names:
+                system_prompt = (
+                    f"{system_prompt}\n\n"
+                    "【知识库检索指引】\n"
+                    "当用户询问事实性信息、公司/产品/人物资料、文档内容等问题时，"
+                    "必须优先使用 kb_search 工具检索知识库，不要使用文件系统工具(ls/read_file/glob/grep)去查找这些信息。"
+                    "若未指定 kb_id/kb_ids，kb_search 会自动检索你可见的全部知识库并按相关性排序。"
+                    "检索到内容后，基于检索结果回答用户问题；若知识库无匹配内容，再如实告知用户。"
+                )
+
         middleware_chain = await self._build_middleware(complexity, all_cfg)
 
         subagents = await self._resolve_subagents(complexity, all_cfg, fuzzy_turns)
