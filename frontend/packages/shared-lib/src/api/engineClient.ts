@@ -37,7 +37,12 @@ export const engineApi = {
 
   listRuns: (threadId: string, limit = 50) =>
     engineClient
-      .get<{ runs: RunSummary[]; count: number }>('/v1/runs', { params: { thread_id: threadId, limit } })
+      .get<{ runs: RunSummary[] }>(`/v1/threads/${threadId}/runs`)
+      .then(r => r.data),
+
+  listAllRuns: (uid?: string, limit = 50) =>
+    engineClient
+      .get<{ runs: RunSummary[]; count: number }>('/v1/runs', { params: { uid, limit } })
       .then(r => r.data),
 
   cancelRun: (id: string, reason?: string) =>
@@ -47,8 +52,8 @@ export const engineApi = {
 
   listRunEvents: (id: string, limit = 100) =>
     engineClient
-      .get<RunEventItem[]>(`/v1/runs/${id}/events`, { params: { limit } })
-      .then(r => r.data),
+      .get<{ events: RunEventItem[]; total_events: number }>(`/v1/runs/${id}/events/replay`, { params: { limit } })
+      .then(r => r.data.events ?? []),
 
   listAgents: () =>
     engineClient.get<AgentInfo[]>('/v1/agents').then(r => r.data),

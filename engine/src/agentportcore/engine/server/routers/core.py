@@ -1038,7 +1038,7 @@ async def get_dag_state(run_id: str):
     return JSONResponse(content=state)
 
 
-@router.get("/runs/{run_id}/events")
+@router.get("/runs/{run_id}/events/replay")
 async def replay_run_events(
     run_id: str,
     from_seq: int = Query(default=0, ge=0),

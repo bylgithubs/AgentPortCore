@@ -42,9 +42,9 @@ async function analyze() {
 
   try {
     const resp: RunResponse = await engineApi.createRun({
-      conversation_thread_id: threadId.value,
+      thread_id: threadId.value,
       uid: uid.value,
-      input: { query: text },
+      message: text,
     })
 
     runStatus.value = resp.status

@@ -57,7 +57,7 @@ onMounted(loadRuns)
         <el-table-column prop="created_at" :label="$t('common.createTime')" width="200" />
         <el-table-column :label="$t('common.operation')" width="100">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click="router.push({ name: 'Chat', query: { thread: row.conversation_thread_id } })">
+            <el-button size="small" link type="primary" @click="router.push({ name: 'Chat', query: { thread: row.thread_id } })">
               {{ $t('common.open') }}
             </el-button>
           </template>

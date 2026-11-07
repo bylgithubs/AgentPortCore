@@ -21,7 +21,7 @@ export type RunStatus =
 
 export interface RunResponse {
   id: string
-  conversation_thread_id: string
+  thread_id: string | null
   uid: string
   agent_slug: string
   instance_id?: string | null
@@ -38,14 +38,14 @@ export interface RunResponse {
   error_type: string | null
   error_message: string | null
   started_at: string | null
-  ended_at: string | null
+  finished_at: string | null
   created_at: string
   updated_at: string
 }
 
 export interface RunSummary {
   id: string
-  conversation_thread_id: string
+  thread_id: string | null
   agent_slug: string
   status: RunStatus
   attempt_count: number
@@ -53,16 +53,17 @@ export interface RunSummary {
 }
 
 export interface RunRequest {
-  conversation_thread_id: string
   uid: string
+  message: string | Record<string, any>[]
+  thread_id?: string | null
   instance_id?: string | null
   agent_slug?: string | null
-  input: Record<string, any>
   project_id?: number | null
-  runtime_scope_id?: string | null
-  max_retries?: number | null
-  parent_run_id?: string | null
-  parent_thread_id?: string | null
+  plan_type?: 'direct' | 'sequential' | 'plan_execute' | 'full_orchestration' | null
+  plan_data?: Record<string, any> | null
+  agent_context?: Record<string, any> | null
+  content_blocks?: Record<string, any>[] | null
+  metadata?: Record<string, any> | null
 }
 
 export interface AgentConfigInstance {
