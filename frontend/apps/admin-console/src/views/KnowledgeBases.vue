@@ -1490,8 +1490,9 @@ onUnmounted(() => stopPolling())
   <el-table-column prop="chunk_count" :label="$t('knowledge.chunks')" width="75" align="right" />
   <el-table-column prop="token_count" label="Token" width="90" align="right" />
   <el-table-column prop="version" :label="$t('knowledge.version')" width="65" align="center" />
-  <el-table-column :label="$t('common.operation')" width="340" fixed="right">
+  <el-table-column :label="$t('common.operation')" min-width="240" fixed="right" align="right" header-align="center">
     <template #default="{ row }">
+      <div class="kb-ops-cell">
       <template v-if="row.is_folder">
         <el-button v-if="canWrite" size="small" link type="primary" @click="openCreateFolderDialog(row.id, row.filename)">+ 子文件夹</el-button>
         <el-button v-if="canWrite" size="small" link type="success" @click="triggerRowUpload(row.id)" :loading="uploadingFolderId === row.id">
@@ -1514,6 +1515,7 @@ onUnmounted(() => stopPolling())
         <el-button size="small" link type="info" @click="openChunks(row)">{{ $t("knowledge.chunks") }}</el-button>
         <el-button v-if="canWrite" size="small" link type="danger" @click="handleDeleteFile(row)">{{ $t('common.delete') }}</el-button>
       </template>
+      </div>
     </template>
   </el-table-column>
 </el-table>
@@ -2293,6 +2295,8 @@ onUnmounted(() => stopPolling())
 .kb-list-card { min-height: 0; }
 .kb-folder-bar { flex-shrink: 0; }
 .kb-table-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.kb-ops-cell { display: inline-flex; flex-wrap: nowrap; }
+.kb-ops-cell .el-button { padding: 0 4px; margin: 0; }
 .stat-card { text-align: center; }
 .webhook-response {
   max-height: 240px;
