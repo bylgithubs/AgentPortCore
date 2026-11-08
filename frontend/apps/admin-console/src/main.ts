@@ -8,8 +8,10 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
 import { installErrorHandler, installI18n, getElementPlusLocale } from '@agentportcore/engine-ui-kit'
-import { setErrorHandler } from '@agentportcore/shared-lib'
+import { setErrorHandler, getAccessToken } from '@agentportcore/shared-lib'
+import { useAuthStore } from './stores/auth'
 
+const REQUIRE_LOGIN = import.meta.env.VITE_REQUIRE_LOGIN !== 'false'
 
 const app = createApp(App)
 
@@ -33,4 +35,21 @@ setErrorHandler((message) => {
   })
 })
 
-app.mount('#app')
+async function autoLogin() {
+  if (REQUIRE_LOGIN || getAccessToken()) return
+  try {
+    const authStore = useAuthStore()
+    await authStore.login({
+      identifier: 'admin123',
+      password: 'admin123',
+      client: 'console',
+    })
+  } catch {
+    // 自动登录失败时降级到正常登录流程
+  }
+}
+
+;(async () => {
+  await autoLogin()
+  app.mount('#app')
+})()
