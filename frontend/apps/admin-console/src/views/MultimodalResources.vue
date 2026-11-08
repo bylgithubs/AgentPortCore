@@ -62,7 +62,6 @@ async function handleUpload() {
     uploadFiles.value = []
     loadObjects()
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.uploadFailed'))
   } finally {
     uploading.value = false
   }
@@ -90,7 +89,6 @@ async function handleOcr(obj: any) {
       confirmButtonText: t('common.close'),
     })
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.ocrFailed'))
   }
 }
 
@@ -107,7 +105,6 @@ async function doVisionAnalyze() {
     const res = await multimodalApi.visionAnalyze(analyzeForm.value.url, analyzeForm.value.prompt)
     analyzeResult.value = res?.result || t('multimodal.noResult')
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.visionFailed'))
   } finally {
     analyzing.value = false
   }

@@ -67,17 +67,17 @@ class VerificationCodeService:
             生成的验证码 (仅开发模式下返回明文, 生产环境应返回空串)
         """
         if purpose not in CODE_PURPOSES:
-            raise ValueError(f"invalid purpose: {purpose}, must be one of {sorted(CODE_PURPOSES)}")
+            raise ValueError(f"无效的验证码用途: {purpose}, 必须是 {sorted(CODE_PURPOSES)} 之一")
 
         if not self._is_valid_target(target):
-            raise ValueError(f"invalid target: {target}, must be phone or email")
+            raise ValueError("请输入正确的手机号或邮箱")
 
         if purpose == "register" and self._is_email(target) and not self._settings.email_verification_enabled:
-            raise ValueError("email verification is disabled")
+            raise ValueError("邮箱验证功能未启用")
 
         # 每日发送上限检查
         if not self._check_daily_limit(target):
-            raise ValueError(f"daily send limit exceeded for {target}")
+            raise ValueError("今日验证码发送次数已达上限")
 
         # 重发间隔检查
         existing = self._store.get(self._store_key(target, purpose))
@@ -85,7 +85,7 @@ class VerificationCodeService:
             elapsed = time.time() - existing.created_at
             if elapsed < self._settings.verification_code_resend_interval:
                 wait = self._settings.verification_code_resend_interval - int(elapsed)
-                raise ValueError(f"please wait {wait}s before requesting a new code")
+                raise ValueError(f"请等待 {wait} 秒后再获取验证码")
 
         code = self.generate_code()
         now = time.time()

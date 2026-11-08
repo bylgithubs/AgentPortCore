@@ -366,7 +366,6 @@ async function submitCreateFolder() {
     }
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.createFailed'))
   }
 }
 
@@ -423,7 +422,7 @@ async function deleteFolder(f: KnowledgeFile) {
     ElMessage.success(t('knowledge.folderDeleted') + (total > 0 ? ` (${total} ${t('knowledge.descendantsLabel')})` : ''))
     await loadTree()
     if (selectedNodeId.value === f.id) selectedNodeId.value = null
-  } catch (e: any) { if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.deleteFailed')) }
+  } catch (e: any) {}
 }
 
 async function submitIngestQueue() {
@@ -440,7 +439,7 @@ async function submitIngestQueue() {
     showIngestQueueDialog.value = false
     ingestQueueForm.value = { file_path: '', chunking_strategy: '' }
     await loadTasks()
-  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.queueSubmitted')) }
+  } catch (e: any) {}
   finally { ingestQueueSubmitting.value = false }
 }
 
@@ -456,7 +455,7 @@ async function submitGraphExtract() {
     ElMessage.success(t('knowledge.extractSuccess', {entities: resp?.entities?.length ?? 0, relations: resp?.relations?.length ?? 0}))
     showGraphExtractDialog.value = false
     graphExtractForm.value = { source: 'text', text: '', file_path: '' }
-  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.extractFailed')) }
+  } catch (e: any) {}
   finally { graphExtractSubmitting.value = false }
 }
 
@@ -516,7 +515,7 @@ async function submitCreateChunk() {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
     await loadStats()
-  } catch (e: any) { ElMessage.error(e?.message || t('knowledge.createFailed')) }
+  } catch (e: any) {}
 }
 
 async function submitWebhook() {
@@ -530,7 +529,7 @@ async function submitWebhook() {
     webhookResult.value = await knowledgeApi.webhook(payload)
     ElMessage.success(t('knowledge.webhookTriggered'))
     await loadStats()
-  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed')) }
+  } catch (e: any) {}
   finally { webhookSubmitting.value = false }
 }
 
@@ -555,7 +554,6 @@ async function retryTask(row: KnowledgeIngestTask) {
     ElMessage.success(t('knowledge.submitRetry'))
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -568,7 +566,6 @@ async function cancelTask(row: KnowledgeIngestTask) {
     ElMessage.success(t('knowledge.submitRetry'))
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -601,7 +598,6 @@ async function grantAcl() {
     aclGrantForm.value = { grantee_uid: '', role: 'read' }
     await loadAcls()
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   } finally {
     aclGranting.value = false
   }
@@ -617,7 +613,6 @@ async function revokeAcl(granteeUid: string) {
     ElMessage.success(t('knowledge.revoke'))
     await loadAcls()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -646,7 +641,6 @@ async function saveChunkEdit() {
     }
     editingChunkId.value = null
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.createFailed'))
   }
 }
 
@@ -662,7 +656,6 @@ async function deleteChunk(chunk: { id: string }) {
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.deleteFailed'))
   }
 }
 
@@ -675,7 +668,6 @@ async function openChunkVersions(chunk: { id: string }) {
     chunkVersions.value = await knowledgeApi.listChunkVersions(selectedKbId.value, chunk.id) || []
   } catch (e: any) {
     chunkVersions.value = []
-    ElMessage.error(e?.message || t('knowledge.loadFailed'))
   } finally {
     chunkVersionsLoading.value = false
   }
@@ -692,7 +684,6 @@ async function restoreChunkVersion(version: { chunk_id: string; id: string; vers
       chunks.value = await knowledgeApi.listFileChunks(selectedKbId.value, chunksFileId.value) || []
     }
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -746,7 +737,6 @@ async function openPreview(file: KnowledgeFile) {
   try {
     previewResult.value = await knowledgeApi.previewFile(selectedKbId.value, file.id)
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.loadFailed'))
     previewResult.value = {
       kb_id: selectedKbId.value,
       file_id: file.id,
@@ -790,7 +780,6 @@ async function openGraphDialog() {
     graphNodes.value = nodes
     graphEdges.value = edges
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.loadFailed'))
     graphNodes.value = []
     graphEdges.value = []
   } finally {
@@ -816,7 +805,6 @@ async function runBenchmark() {
       ElMessage.success(t('knowledge.generatedQuestions', {count: benchmarkResult.value?.total_questions || 0}))
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
   } finally {
     benchmarkLoading.value = false
   }
@@ -853,7 +841,6 @@ async function runSearch() {
       ElMessage.info(t('knowledge.noResultsFound'))
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || t('knowledge.triggerFailed'))
     searchResults.value = []
   } finally {
     searchLoading.value = false
@@ -894,7 +881,6 @@ async function submitEdit() {
     showEditDialog.value = false
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('knowledge.createFailed'))
   } finally {
     editSubmitting.value = false
   }
@@ -922,7 +908,6 @@ async function submitCreate() {
     showCreateDialog.value = false
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('knowledge.createFailed'))
   } finally {
     createSubmitting.value = false
   }
@@ -952,7 +937,6 @@ async function handleExportKB(kb: KnowledgeBase, format: 'mindmap' | 'markdown')
     URL.revokeObjectURL(url)
     ElMessage.success(`Exported ${filename}`)
   } catch (e: any) {
-    ElMessage.error(`Export failed: ${e?.message || ''}`)
   }
 }
 
@@ -976,7 +960,6 @@ async function handleDeleteKB(kb: KnowledgeBase) {
     }
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('knowledge.deleteFailed'))
   }
 }
 
@@ -1002,7 +985,6 @@ async function uploadToFolder(files: File[], folderId: string | null) {
     await loadTasks()
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('knowledge.uploadFailed'))
   } finally {
     uploadingFolderId.value = null
   }
@@ -1068,7 +1050,6 @@ async function handleDeleteFile(file: KnowledgeFile) {
     await loadTree()
     await loadKBs()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || t('knowledge.deleteFailed'))
   }
 }
 
@@ -1102,7 +1083,6 @@ async function handleReindex() {
     }
     await loadTasks()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed'))
   }
 }
 
@@ -1135,7 +1115,6 @@ async function submitUrlIngest() {
     await loadTasks()
     await loadTree()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || e?.message || t('knowledge.triggerFailed'))
   } finally {
     urlSubmitting.value = false
   }
@@ -1153,7 +1132,6 @@ async function handleExportMindmap() {
     URL.revokeObjectURL(a.href)
     ElMessage.success('MindMap exported')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || 'Export failed')
   }
 }
 
@@ -1169,7 +1147,6 @@ async function handleExportMarkdown() {
     URL.revokeObjectURL(a.href)
     ElMessage.success('Markdown exported')
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || 'Export failed')
   }
 }
 
@@ -1190,7 +1167,6 @@ async function handleGenerateBenchmark() {
     URL.revokeObjectURL(a.href)
     ElMessage.success(t('knowledge.generatedQuestions', {count: data.total_questions}))
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || 'Generation failed')
   }
 }
 

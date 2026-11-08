@@ -45,15 +45,14 @@ async function sendCode() {
   }
   sendingCode.value = true
   try {
-    await authApi.sendCode({ target: form.identifier, purpose: 'login' })
+    await authApi.sendCode({ target: form.identifier, purpose: 'login', client: 'console' })
     ElMessage.success('验证码已发送')
     countdown.value = 60
     timer = setInterval(() => {
       countdown.value--
       if (countdown.value <= 0) clearInterval(timer)
     }, 1000)
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '发送失败')
+  } catch {
   } finally {
     sendingCode.value = false
   }

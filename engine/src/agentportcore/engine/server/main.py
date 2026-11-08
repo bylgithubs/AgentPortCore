@@ -164,11 +164,11 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
     logger.exception(f"Unhandled exception on {request.method} {request.url.path}: {exc}")
     return JSONResponse(
         status_code=500,
-        content={
-            "code": "INTERNAL_ERROR",
-            "message": "Internal server error",
-            "request_id": req_id,
-        },
+        content=StandardError(
+            code="INTERNAL_ERROR",
+            message="服务器内部错误",
+            request_id=req_id,
+        ).model_dump(),
     )
 
 
@@ -176,15 +176,50 @@ from fastapi.exceptions import RequestValidationError as _RequestValidationError
 from starlette.exceptions import HTTPException as _HTTPException
 
 
+_PYDANTIC_MSG_MAP = {
+    "Field required": "该字段必填",
+    "Input should be a valid string": "请输入有效的字符串",
+    "Input should be a valid integer": "请输入有效的整数",
+    "Input should be a valid number": "请输入有效的数字",
+    "Input should be a valid boolean": "请输入有效的布尔值",
+    "Input should be a valid list": "请输入有效的列表",
+    "Input should be a valid dictionary": "请输入有效的字典",
+    "Input should be a valid email address": "请输入有效的邮箱地址",
+    "String should have at least": "字符串长度不能少于",
+    "String should have at most": "字符串长度不能超过",
+}
+
+
+def _translate_pydantic_msg(msg: str) -> str:
+    for en, zh in _PYDANTIC_MSG_MAP.items():
+        if msg == en:
+            return zh
+        if msg.startswith(en):
+            return zh + msg[len(en):]
+    return msg
+
+
 @app.exception_handler(_RequestValidationError)
 async def validation_exception_handler(request: Request, exc: _RequestValidationError) -> JSONResponse:
     req_id = getattr(request.state, "request_id", None)
+    errors = []
+    for e in exc.errors():
+        msg = e.get("msg", "")
+        if msg.startswith("Value error, "):
+            msg = msg[len("Value error, "):]
+        msg = _translate_pydantic_msg(msg)
+        errors.append({
+            "loc": list(e.get("loc", [])),
+            "msg": msg,
+            "type": e.get("type", ""),
+        })
+    first_msg = errors[0]["msg"] if errors else "请求参数校验失败"
     return JSONResponse(
         status_code=422,
         content={
             "code": "VALIDATION_ERROR",
-            "message": "Request validation failed",
-            "detail": exc.errors(),
+            "message": first_msg,
+            "detail": errors,
             "request_id": req_id,
         },
     )

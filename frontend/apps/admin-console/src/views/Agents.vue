@@ -95,7 +95,6 @@ async function saveParallelGroup() {
     groupDialogVisible.value = false
     await loadParallelGroups()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail ?? String(e))
   }
 }
 
@@ -105,7 +104,6 @@ async function toggleGroupEnabled(group: any) {
     ElMessage.success(`Group ${group.name} ${group.enabled ? 'disabled' : 'enabled'}`)
     await loadParallelGroups()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail ?? String(e))
   }
 }
 
@@ -131,7 +129,6 @@ async function savePrompt() {
     promptDialogVisible.value = false
     await loadPrompts()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail ?? String(e))
   }
 }
 

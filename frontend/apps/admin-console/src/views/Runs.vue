@@ -125,7 +125,6 @@ async function handleCancel(run: RunSummary) {
     ElMessage.success(t('run.cancelRequested'))
     loadRuns()
   } catch (e: any) {
-    ElMessage.error(e?.message || t('run.cancelFailed'))
   }
 }
 
@@ -136,7 +135,6 @@ async function inspectEvents(runId: string) {
   try {
     eventsModal.value = await engineApi.listRunEvents(runId, 50)
   } catch (e: any) {
-    ElMessage.error(e?.message || t('run.loadEventsFailed'))
   } finally {
     eventsLoading.value = false
   }
@@ -166,7 +164,6 @@ async function handleRollback(runId: string) {
     await portApi.rollback({ plan_id: runId, checkpoint: 'manual-rollback' })
     ElMessage.success(t('run.rollbackSubmitted'))
   } catch (e: any) {
-    ElMessage.error(e?.message || t('run.rollbackFailed'))
   }
 }
 
@@ -194,7 +191,6 @@ async function submitFeedback() {
     ElMessage.success('✅ Feedback 已提交，将影响后续相似 Plan 的推荐排序')
     showFeedbackDialog.value = false
   } catch (e: any) {
-    ElMessage.error(e?.message || 'Feedback 提交失败（PlanMemory 可能未启用）')
   } finally {
     feedbackLoading.value = false
   }

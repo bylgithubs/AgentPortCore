@@ -1,6 +1,39 @@
 import axios from 'axios'
+import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 
 const TOKEN_KEY = 'apc_access_token'
+
+type ErrorHandler = (message: string, error: AxiosError) => void
+
+let errorHandler: ErrorHandler | null = null
+
+export function setErrorHandler(handler: ErrorHandler | null): void {
+  errorHandler = handler
+}
+
+export function extractErrorMessage(error: unknown): string {
+  const e = error as AxiosError<any>
+  if (e?.response) {
+    const data = e.response.data
+    if (data) {
+      if (typeof data.message === 'string' && data.message) return data.message
+      if (typeof data.detail === 'string' && data.detail) return data.detail
+      if (Array.isArray(data.detail) && data.detail.length > 0) {
+        const first = data.detail[0]
+        if (first?.msg) return first.msg
+        if (typeof first === 'string') return first
+      }
+      if (data.code) return String(data.code)
+    }
+    return `请求失败 (${e.response.status})`
+  }
+  if (e?.message) {
+    if (e.message === 'Network Error') return '网络连接失败，请检查网络'
+    if (e.code === 'ECONNABORTED') return '请求超时，请稍后重试'
+    return e.message
+  }
+  return '请求失败'
+}
 
 export const engineClient = axios.create({
   baseURL: '/api/engine',
@@ -22,13 +55,30 @@ engineClient.interceptors.request.use((config) => {
 
 engineClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  (error: AxiosError) => {
+    const config = error.config as InternalAxiosRequestConfig & { silent?: boolean }
+    const silent = config?.silent === true
+
     if (error.response?.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem('apc_user')
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
         window.location.href = '/login'
       }
+    } else if (!silent && errorHandler) {
+      errorHandler(extractErrorMessage(error), error)
+    }
+    return Promise.reject(error)
+  },
+)
+
+productClient.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError) => {
+    const config = error.config as InternalAxiosRequestConfig & { silent?: boolean }
+    const silent = config?.silent === true
+    if (!silent && errorHandler) {
+      errorHandler(extractErrorMessage(error), error)
     }
     return Promise.reject(error)
   },

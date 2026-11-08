@@ -1,11 +1,12 @@
 import { createApp } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElNotification } from 'element-plus'
 import 'element-plus/dist/index.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
 import { installErrorHandler, installI18n, getElementPlusLocale } from '@agentportcore/engine-ui-kit'
+import { setErrorHandler } from '@agentportcore/shared-lib'
 
 const app = createApp(App)
 
@@ -18,4 +19,9 @@ installErrorHandler(app)
 
 app.use(ElementPlus, { locale: getElementPlusLocale() })
 app.use(router)
+
+setErrorHandler((message) => {
+  ElNotification.error({ title: '请求失败', message, duration: 3000 })
+})
+
 app.mount('#app')

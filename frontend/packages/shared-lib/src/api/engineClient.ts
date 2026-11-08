@@ -711,6 +711,7 @@ export interface AuthResponse {
 export interface SendCodeRequest {
   target: string
   purpose: 'register' | 'login' | 'reset_password'
+  client?: 'console' | `product-${string}`
 }
 
 export interface SendCodeResponse {
@@ -741,6 +742,7 @@ export interface ResetPasswordRequest {
   code: string
   new_password: string
   tenant_id?: string
+  client?: 'console' | `product-${string}`
 }
 
 export const authApi = {

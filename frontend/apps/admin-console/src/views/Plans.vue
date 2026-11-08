@@ -96,7 +96,6 @@ async function openDetail(planId: string) {
   try {
     detail.value = await portApi.getPlanDetail(planId)
   } catch (e: any) {
-    ElMessage.error(e?.message || t('run.loadPlanDetailFailed'))
   } finally {
     detailLoading.value = false
   }

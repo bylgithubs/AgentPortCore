@@ -18,12 +18,24 @@ def _is_phone(value: str) -> bool:
 class SendCodeRequest(BaseModel):
     target: str = Field(..., description="手机号或邮箱")
     purpose: str = Field(..., description="用途: register / login / reset_password")
+    tenant_id: str | None = Field(default=None)
+    client: str = Field(
+        default="console",
+        description="客户端类型: console=控制台, product-a/product-b/...=各产品端",
+    )
 
     @field_validator("purpose")
     @classmethod
     def _validate_purpose(cls, v: str) -> str:
         if v not in {"register", "login", "reset_password"}:
-            raise ValueError("purpose must be one of: register, login, reset_password")
+            raise ValueError("用途必须是 register、login 或 reset_password 之一")
+        return v
+
+    @field_validator("client")
+    @classmethod
+    def _validate_client(cls, v: str) -> str:
+        if not CLIENT_PATTERN.match(v or ""):
+            raise ValueError('client 必须是 "console" 或 "product-<name>" 格式（如 product-a、product-b）')
         return v
 
     @field_validator("target")
@@ -33,7 +45,7 @@ class SendCodeRequest(BaseModel):
             try:
                 EmailStr._validate(v)
             except Exception:
-                raise ValueError("target must be a valid phone number or email")
+                raise ValueError("请输入有效的手机号或邮箱")
         return v
 
 
@@ -55,7 +67,7 @@ class RegisterRequest(BaseModel):
     @classmethod
     def _validate_client(cls, v: str) -> str:
         if not CLIENT_PATTERN.match(v or ""):
-            raise ValueError('client must be "console" or "product-<name>" (e.g. product-a, product-b)')
+            raise ValueError('client 必须是 "console" 或 "product-<name>" 格式（如 product-a、product-b）')
         return v
 
     @field_validator("password")
@@ -72,7 +84,7 @@ class RegisterRequest(BaseModel):
             try:
                 EmailStr._validate(self.target)
             except Exception:
-                raise ValueError("target must be a valid phone number or email")
+                raise ValueError("请输入有效的手机号或邮箱")
         return self
 
 
@@ -93,13 +105,13 @@ class LoginRequest(BaseModel):
     @classmethod
     def _validate_client(cls, v: str) -> str:
         if not CLIENT_PATTERN.match(v or ""):
-            raise ValueError('client must be "console" or "product-<name>" (e.g. product-a, product-b)')
+            raise ValueError('client 必须是 "console" 或 "product-<name>" 格式（如 product-a、product-b）')
         return v
 
     @model_validator(mode="after")
     def _validate_login_method(self):
         if self.password is None and self.code is None:
-            raise ValueError("password or code is required")
+            raise ValueError("密码或验证码必填")
         return self
 
 
@@ -108,6 +120,17 @@ class ResetPasswordRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=8, description="验证码")
     new_password: str = Field(..., min_length=8, max_length=256, description="新密码")
     tenant_id: str | None = Field(default=None)
+    client: str = Field(
+        default="console",
+        description="客户端类型: console=控制台, product-a/product-b/...=各产品端",
+    )
+
+    @field_validator("client")
+    @classmethod
+    def _validate_client(cls, v: str) -> str:
+        if not CLIENT_PATTERN.match(v or ""):
+            raise ValueError('client 必须是 "console" 或 "product-<name>" 格式（如 product-a、product-b）')
+        return v
 
     @field_validator("new_password")
     @classmethod
@@ -123,7 +146,7 @@ class ResetPasswordRequest(BaseModel):
             try:
                 EmailStr._validate(self.target)
             except Exception:
-                raise ValueError("target must be a valid phone number or email")
+                raise ValueError("请输入有效的手机号或邮箱")
         return self
 
 

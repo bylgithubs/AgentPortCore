@@ -26,7 +26,7 @@ async def get_current_user(
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing authentication credentials",
+            detail="缺少认证凭证",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -36,7 +36,7 @@ async def get_current_user(
     if payload is None or payload.get("type") != "access":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="令牌无效或已过期",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -44,7 +44,7 @@ async def get_current_user(
     if not uid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token payload",
+            detail="令牌内容无效",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -53,7 +53,7 @@ async def get_current_user(
     if user is None or not user.is_active or user.is_deleted:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or deactivated",
+            detail="用户不存在或已被禁用",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
@@ -89,7 +89,7 @@ def require_role(*allowed_roles: str) -> Callable:
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"role '{current_user.role}' is not allowed, required one of: {list(allowed_roles)}",
+                detail=f"角色 '{current_user.role}' 无权限，需要角色之一：{list(allowed_roles)}",
             )
         return current_user
 
@@ -109,7 +109,7 @@ def require_min_role(min_role: str) -> Callable:
         if not is_at_least(current_user.role, min_role):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"role '{current_user.role}' is below required '{min_role}'",
+                detail=f"角色 '{current_user.role}' 权限不足，需要 '{min_role}' 及以上",
             )
         return current_user
 
@@ -129,7 +129,7 @@ def require_system_action(action: str) -> Callable:
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"user does not have permission to {action}",
+                detail=f"无权限执行操作：{action}",
             )
         return current_user
 

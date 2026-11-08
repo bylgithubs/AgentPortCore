@@ -31,7 +31,7 @@ def _resolve_tenant_id(tenant_id: str | None) -> str:
     if not tenant_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="tenant_id is required in multi-tenant mode",
+            detail="多租户模式下 tenant_id 必填",
         )
     return tenant_id
 
@@ -66,7 +66,7 @@ async def register(req: RegisterRequest) -> AuthResponse:
     if not settings.allow_public_registration:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Public registration is disabled",
+            detail="当前未开放公开注册",
         )
 
     tenant_id = _resolve_tenant_id(req.tenant_id)
@@ -75,7 +75,7 @@ async def register(req: RegisterRequest) -> AuthResponse:
     if not svc.verify_code(req.target, "register", req.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired verification code",
+            detail="验证码错误或已过期",
         )
 
     repo = UserRepository()
@@ -85,7 +85,7 @@ async def register(req: RegisterRequest) -> AuthResponse:
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username already taken",
+            detail="用户名已被注册",
         )
 
     if _is_phone(req.target):
@@ -93,14 +93,14 @@ async def register(req: RegisterRequest) -> AuthResponse:
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Phone already registered",
+                detail="该手机号已被注册",
             )
     else:
         existing = await repo.get_by_email(req.target, tenant_id, app_id=req.client)
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Email already registered",
+                detail="该邮箱已被注册",
             )
 
     password_hash = auth_service.hash_password(req.password)
@@ -118,7 +118,7 @@ async def register(req: RegisterRequest) -> AuthResponse:
     except IntegrityError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="User already exists",
+            detail="用户已存在",
         ) from None
 
     access_token = auth_service.create_access_token(
@@ -146,7 +146,7 @@ async def login(req: LoginRequest) -> AuthResponse:
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
+            detail="账号不存在或密码错误",
         )
 
     if req.code is not None:
@@ -154,25 +154,25 @@ async def login(req: LoginRequest) -> AuthResponse:
         if not target:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No phone or email bound to this account for code login",
+                detail="该账号未绑定手机号或邮箱，无法使用验证码登录",
             )
         svc = get_verification_code_service()
         if not svc.verify_code(target, "login", req.code):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired verification code",
+                detail="验证码错误或已过期",
             )
     else:
         if not auth_service.verify_password(req.password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
+                detail="账号不存在或密码错误",
             )
 
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is deactivated",
+            detail="账号已被禁用",
         )
 
     if req.client == "console" and user.role != "super_admin":
@@ -208,21 +208,21 @@ async def reset_password(req: ResetPasswordRequest):
 
     repo = UserRepository()
     if _is_phone(req.target):
-        user = await repo.get_by_phone(req.target, tenant_id)
+        user = await repo.get_by_phone(req.target, tenant_id, app_id=req.client)
     else:
-        user = await repo.get_by_email(req.target, tenant_id)
+        user = await repo.get_by_email(req.target, tenant_id, app_id=req.client)
 
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found",
+            detail="该手机号或邮箱未注册",
         )
 
     svc = get_verification_code_service()
     if not svc.verify_code(req.target, "reset_password", req.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired verification code",
+            detail="验证码错误或已过期",
         )
 
     auth_service = get_auth_service()
@@ -238,7 +238,7 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
     if payload is None or payload.get("type") != "refresh":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token",
+            detail="刷新令牌无效或已过期",
         )
 
     uid = payload.get("sub")
@@ -246,7 +246,7 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
     if not uid or not tenant_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token payload",
+            detail="刷新令牌无效",
         )
 
     repo = UserRepository()
@@ -254,7 +254,7 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
     if user is None or not user.is_active or user.is_deleted:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or deactivated",
+            detail="用户不存在或已被禁用",
         )
 
     access_token = auth_service.create_access_token(
