@@ -176,6 +176,7 @@ export default {
     defaultScope: 'Default',
     myScopeLabel: 'Mine',
     noInstances: 'No agent instances',
+    editInstance: 'Edit Instance',
     sharedScope: 'Share scope',
     privateOnly: 'PRIVATE',
     deptShared: 'DEPARTMENT',

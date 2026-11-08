@@ -122,6 +122,9 @@ async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
 
             manifest = getattr(agent_registry, "_manifests", {}).get(i.manifest_slug)
             if manifest is not None:
+                manifest_meta["manifest_name"] = getattr(manifest, "name", i.manifest_slug)
+                manifest_meta["description"] = getattr(i, "description", None) or getattr(manifest, "description", None)
+                manifest_meta["capabilities"] = list(getattr(manifest, "capabilities", ()))
                 manifest_meta["supported_plan_levels"] = list(getattr(manifest, "supported_plan_levels", ("direct",)))
                 manifest_meta["can_orchestrate"] = getattr(manifest, "can_orchestrate", False)
                 manifest_meta["is_subagent_capable"] = getattr(manifest, "is_subagent_capable", True)
@@ -134,13 +137,13 @@ async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
                 "instance_id": str(i.instance_id),
                 "manifest_slug": i.manifest_slug,
                 "version": i.version,
-                "description": getattr(i, "description", None),
+                "description": manifest_meta.pop("description", getattr(i, "description", None)),
                 "icon_url": getattr(i, "icon_url", None),
                 "is_default": getattr(i, "is_default", False),
                 "is_owner": getattr(i, "owner_user_id", None) == req.user_id,
                 "share_scope": scope_str,
                 "is_subagent": getattr(i, "is_subagent", False),
-                "manifest_name": i.manifest_slug,
+                "manifest_name": manifest_meta.pop("manifest_name", i.manifest_slug),
                 **manifest_meta,
             }
         )

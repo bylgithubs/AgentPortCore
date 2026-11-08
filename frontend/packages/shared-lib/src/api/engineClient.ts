@@ -78,8 +78,27 @@ export const engineApi = {
   }) =>
     engineClient.post<AgentConfigInstance>('/v1/agent-configs', payload).then(r => r.data),
 
+  getInstance: (instanceId: string) =>
+    engineClient.get<{
+      instance_id: string
+      manifest_slug: string
+      tenant_id: string
+      owner_user_id: string
+      config_overrides: Record<string, any>
+      version: string
+      share_scope: string
+      is_default: boolean
+    }>(`/v1/agent-configs/${instanceId}`).then(r => r.data),
+
   deleteInstance: (instanceId: string) =>
     engineClient.delete(`/v1/agent-configs/${instanceId}`).then(r => r.data),
+
+  updateInstance: (instanceId: string, payload: {
+    config_overrides?: Record<string, any>
+    share_scope?: 'private' | 'department' | 'tenant' | 'public'
+    expected_version?: string
+  }) =>
+    engineClient.put<{ instance_id: string; version: string }>(`/v1/agent-configs/${instanceId}`, payload).then(r => r.data),
 
   setDefaultInstance: (tenantId: string, instanceId: string) =>
     engineClient.put(`/v1/agent-configs/${instanceId}/set-default`, { tenant_id: tenantId }).then(r => r.data),

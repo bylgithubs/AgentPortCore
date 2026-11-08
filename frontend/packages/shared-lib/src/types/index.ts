@@ -77,6 +77,7 @@ export interface AgentConfigInstance {
   is_owner: boolean
   share_scope: 'private' | 'department' | 'tenant' | 'public'
   is_subagent: boolean
+  capabilities?: string[]
   supported_plan_levels?: string[]
   can_orchestrate?: boolean
   is_subagent_capable?: boolean

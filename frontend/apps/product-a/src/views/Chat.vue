@@ -882,10 +882,34 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     <div class="chat-main">
       <div ref="scrollRef" class="chat-body">
         <div v-if="messages.length === 0" class="empty-state">
-          <div class="empty-icon">💬</div>
-          <div class="empty-title">{{ $t('chat.agentSwitched') }}: {{ selectedInstanceDisplay }}</div>
-          <div class="empty-desc">{{ $t('chat.placeholder') }}</div>
-          <div class="quick-prompts">
+          <template v-if="currentInstance">
+            <div class="agent-intro-card">
+              <div class="agent-intro-header">
+                <span class="agent-intro-name">{{ currentInstance.manifest_name }}</span>
+                <span class="agent-intro-slug">{{ currentInstance.manifest_slug }}</span>
+                <span style="flex: 1"></span>
+                <el-tag v-if="currentInstance.is_default" size="small" type="primary">{{ $t("productA.defaultTag") }}</el-tag>
+              </div>
+              <div v-if="currentInstance.description" class="agent-intro-desc">
+                {{ currentInstance.description }}
+              </div>
+              <div v-if="currentInstance.supported_plan_levels?.length" class="agent-intro-tags">
+                <el-tag
+                  v-for="lv in currentInstance.supported_plan_levels"
+                  :key="lv"
+                  size="small"
+                  effect="plain"
+                >{{ lv }}</el-tag>
+                <el-tag v-if="currentInstance.can_orchestrate" size="small" type="success" effect="dark">Orchestrator</el-tag>
+                <el-tag v-if="currentInstance.exposes_as_tool" size="small" type="warning" effect="plain">AsTool</el-tag>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="empty-icon">💬</div>
+            <div class="empty-title">{{ $t('chat.placeholder') }}</div>
+          </template>
+          <div class="quick-prompts" v-if="currentInstance">
             <el-button
               v-for="p in ($t('productA.promptSuggestions') as unknown as string[])"
               :key="p"
@@ -1099,7 +1123,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             size="small"
             clearable
             :placeholder="$t('productA.autoRouteHint')"
-            style="width: 200px"
+            style="width: 320px"
           >
             <template #prefix>
               <el-icon><Cpu /></el-icon>
@@ -1107,11 +1131,11 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             <el-option
               v-for="inst in availableInstances"
               :key="inst.instance_id"
-              :label="inst.description || inst.manifest_name"
+              :label="inst.description ? `${inst.manifest_name}: ${inst.description}` : inst.manifest_name"
               :value="inst.instance_id"
             >
               <div style="display: flex; justify-content: space-between; width: 100%">
-                <span>{{ inst.description || inst.manifest_name }}</span>
+                <span>{{ inst.description ? `${inst.manifest_name}: ${inst.description}` : inst.manifest_name }}</span>
                 <span style="color: #c0c4cc; font-size: 12px">
                   <el-tag v-if="inst.is_default" size="small" type="primary" style="margin-right: 4px">{{ $t("productA.defaultTag") }}</el-tag>
                   <el-tag v-if="inst.is_owner" size="small" type="success" style="margin-right: 4px">{{ $t("productA.mineTag") }}</el-tag>
@@ -1250,6 +1274,42 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     .empty-title { font-size: 18px; font-weight: 500; color: #606266; margin-bottom: 6px; }
     .empty-desc { margin-bottom: 16px; }
     .quick-prompts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .agent-intro-card {
+      width: 100%;
+      max-width: 560px;
+      padding: 20px 24px;
+      border: 1px solid #ebeef5;
+      border-radius: 12px;
+      background: #fafbfc;
+      text-align: left;
+      margin-bottom: 20px;
+    }
+    .agent-intro-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .agent-intro-name {
+      font-size: 18px;
+      font-weight: 600;
+      color: #303133;
+    }
+    .agent-intro-slug {
+      font-size: 12px;
+      color: #909399;
+    }
+    .agent-intro-desc {
+      font-size: 14px;
+      color: #606266;
+      line-height: 1.6;
+      margin-bottom: 12px;
+    }
+    .agent-intro-tags {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
   }
 
   .message {

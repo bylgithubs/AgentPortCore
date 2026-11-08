@@ -42,6 +42,15 @@ const createForm = ref({
   config_overrides: '{}',
 })
 
+const showEditDialog = ref(false)
+const editingId = ref<string | null>(null)
+const editForm = ref({
+  manifest_slug: '',
+  share_scope: 'private' as 'private' | 'department' | 'tenant' | 'public',
+  config_overrides: '{}',
+})
+const editLoading = ref(false)
+
 async function loadInstances() {
   loading.value = true
   try {
@@ -84,6 +93,39 @@ async function loadSkeletons() {
   } catch (err) {
     console.error('Load skeletons failed:', err)
     skeletons.value = []
+  }
+}
+
+async function handleEdit(row: AgentConfigInstance) {
+  editingId.value = row.instance_id
+  editForm.value.manifest_slug = row.manifest_slug
+  editForm.value.share_scope = row.share_scope
+  editForm.value.config_overrides = '{}'
+  showEditDialog.value = true
+  try {
+    const detail = await engineApi.getInstance(row.instance_id)
+    editForm.value.config_overrides = JSON.stringify(detail.config_overrides || {}, null, 2)
+    editForm.value.share_scope = detail.share_scope as 'private' | 'department' | 'tenant' | 'public'
+  } catch (err) {
+    console.error('Load instance detail failed:', err)
+  }
+}
+
+async function handleUpdate() {
+  if (!editingId.value) return
+  try {
+    const overrides = JSON.parse(editForm.value.config_overrides || '{}')
+    editLoading.value = true
+    await engineApi.updateInstance(editingId.value, {
+      config_overrides: overrides,
+      share_scope: editForm.value.share_scope,
+    })
+    showEditDialog.value = false
+    await loadInstances()
+  } catch (err) {
+    console.error('Update instance failed:', err)
+  } finally {
+    editLoading.value = false
   }
 }
 
@@ -160,8 +202,11 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="version" :label="$t('common.version')" width="80" />
-        <el-table-column :label="$t('common.operation')" width="220" fixed="right">
+        <el-table-column :label="$t('common.operation')" width="260" fixed="right">
           <template #default="{ row }">
+            <el-button size="small" type="primary" link @click="handleEdit(row)">
+              {{ $t('common.edit') }}
+            </el-button>
             <el-button size="small" type="primary" link @click="handleSetDefault(row)" :disabled="row.is_default">
               {{ $t('agent.setDefault') }}
             </el-button>
@@ -215,6 +260,29 @@ onMounted(() => {
       <template #footer>
         <el-button @click="showCreateDialog = false">{{ $t('common.cancel') }}</el-button>
         <el-button type="primary" @click="handleCreate">{{ $t('common.create') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="showEditDialog" :title="$t('agent.editInstance')" width="520px">
+      <el-form :model="editForm" label-width="110px">
+        <el-form-item :label="$t('agent.skeleton') + ' Slug'">
+          <el-input v-model="editForm.manifest_slug" disabled />
+        </el-form-item>
+        <el-form-item :label="$t('agent.sharedScope')">
+          <el-select v-model="editForm.share_scope">
+            <el-option :label="$t('agent.privateOnly')" value="private" />
+            <el-option :label="$t('agent.deptShared')" value="department" />
+            <el-option :label="$t('agent.tenantShared')" value="tenant" />
+            <el-option :label="$t('agent.publicLabel')" value="public" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="config_overrides (JSON)">
+          <el-input v-model="editForm.config_overrides" type="textarea" :rows="8" placeholder='{"temperature": 0.7}' />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showEditDialog = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="editLoading" @click="handleUpdate">{{ $t('common.save') }}</el-button>
       </template>
     </el-dialog>
   </div>

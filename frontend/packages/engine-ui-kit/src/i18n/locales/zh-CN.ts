@@ -176,6 +176,7 @@ export default {
     defaultScope: '默认',
     myScopeLabel: '我的',
     noInstances: '暂无 Agent 实例',
+    editInstance: '编辑实例',
     sharedScope: '共享范围',
     privateOnly: 'PRIVATE（仅自己）',
     deptShared: 'DEPARTMENT（部门共享）',
