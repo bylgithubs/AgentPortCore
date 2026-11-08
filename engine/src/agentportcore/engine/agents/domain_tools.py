@@ -53,7 +53,9 @@ def get_knowledge_tools(
         ) -> str:
             """从知识库检索相关内容（内置语义去重 + token 预算压缩）。
             kb_ids 可传列表或逗号分隔字符串，kb_id 为单库简写；
-            retrieval_strategy 可选: vector / bm25 / hybrid / hybrid_rerank / graph / hybrid_graph。"""
+            retrieval_strategy 可选: vector / bm25 / hybrid / hybrid_rerank / graph / hybrid_graph。
+            若用户手动选择了知识库，会优先检索所选库，其余可见库按相关性倒序追加。
+            返回结果中标注了每条内容的来源知识库名称，请在回答末尾标注「来源：知识库A、知识库B」。"""
             from agentportcore.engine.application.deps import knowledge_base
 
             try:
@@ -65,13 +67,25 @@ def get_knowledge_tools(
                         resolved_kb_ids = list(kb_ids)
                 if kb_id and kb_id not in resolved_kb_ids:
                     resolved_kb_ids.insert(0, kb_id)
+
+                kb_name_map: dict[str, str] = {}
                 if not resolved_kb_ids:
                     if default_kb_ids:
                         resolved_kb_ids = list(default_kb_ids)
+                        try:
+                            all_kbs = await knowledge_base.list_kbs(uid=uid)
+                            if all_kbs:
+                                kb_name_map = {kb.id: kb.name for kb in all_kbs}
+                                other_kbs = [kb for kb in all_kbs if kb.id not in default_kb_ids]
+                                ranked_others = _rank_kbs_by_relevance(other_kbs, query)
+                                resolved_kb_ids.extend(ranked_others)
+                        except Exception:
+                            pass
                     else:
                         try:
                             all_kbs = await knowledge_base.list_kbs(uid=uid)
                             if all_kbs:
+                                kb_name_map = {kb.id: kb.name for kb in all_kbs}
                                 resolved_kb_ids = _rank_kbs_by_relevance(all_kbs, query)
                             else:
                                 resolved_kb_ids = ["default"]
@@ -90,6 +104,20 @@ def get_knowledge_tools(
                 if not results:
                     return f"(kb_ids={resolved_kb_ids}) 无匹配内容"
 
+                if not kb_name_map:
+                    try:
+                        all_kbs = await knowledge_base.list_kbs(uid=uid)
+                        if all_kbs:
+                            kb_name_map = {kb.id: kb.name for kb in all_kbs}
+                    except Exception:
+                        pass
+
+                def _kb_label(kb_id: str | None) -> str:
+                    if not kb_id:
+                        return ""
+                    name = kb_name_map.get(kb_id)
+                    return f"{name}({kb_id})" if name else kb_id
+
                 try:
                     from agentportcore.engine.infrastructure.knowledge.compression import (
                         compress_search_results,
@@ -107,7 +135,7 @@ def get_knowledge_tools(
                     for i, c in enumerate(compressed):
                         parts = [f"[{i + 1}] (score={c.score:.4f}"]
                         if c.kb_id:
-                            parts.append(f"kb={c.kb_id}")
+                            parts.append(f"kb={_kb_label(c.kb_id)}")
                         if c.file_id:
                             parts.append(f"file={c.file_id}")
                         if c.original_count > 1:
@@ -127,7 +155,7 @@ def get_knowledge_tools(
                             f"[{i + 1}] (score={r.final_score or r.rrf_score or r.dense_score or 0:.4f}, src={r.source})"
                         ]
                         if r.kb_id:
-                            parts.append(f"kb={r.kb_id}")
+                            parts.append(f"kb={_kb_label(r.kb_id)}")
                         if r.file_id:
                             parts.append(f"file={r.file_id}")
                         content_preview = (r.content or "")[:800]
