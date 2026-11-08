@@ -23,7 +23,12 @@ app.use(router)
 app.use(ElementPlus, { locale: getElementPlusLocale() })
 
 setErrorHandler((message) => {
-  ElNotification.error({ title: '请求失败', message, duration: 3000 })
+  ElNotification.error({
+    message,
+    duration: 3000,
+    showClose: false,
+    customClass: 'apc-error-notification',
+  })
 })
 
 app.mount('#app')

@@ -17,7 +17,9 @@ body {
   box-sizing: border-box;
 }
 
-.apc-error-notification {
+/* ===== 统一弹窗样式 ===== */
+
+.el-notification {
   top: 15vh !important;
   left: 50% !important;
   right: auto !important;
@@ -28,15 +30,68 @@ body {
   max-width: 80vw !important;
   padding: 0 !important;
   background: #ffffff !important;
-  border: 1px solid #fee2e2 !important;
-  --el-notification-text-color: #ef4444 !important;
+  border: 1px solid #e5e7eb !important;
   box-shadow:
-    0 12px 32px -6px rgba(239, 68, 68, 0.2),
+    0 12px 32px -6px rgba(0, 0, 0, 0.12),
     0 4px 12px -4px rgba(0, 0, 0, 0.08) !important;
   overflow: hidden;
 }
 
-.apc-error-notification .el-notification__content {
+.el-message {
+  top: 15vh !important;
+  border-radius: 12px !important;
+  min-width: 0 !important;
+  padding: 8px 14px !important;
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow:
+    0 12px 32px -6px rgba(0, 0, 0, 0.12),
+    0 4px 12px -4px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 错误/警告 → 红色 */
+.apc-error-notification .el-notification__content,
+.apc-error-notification .el-notification__content p,
+.el-notification:has(.el-notification--error) .el-notification__content,
+.el-notification:has(.el-notification--error) .el-notification__content p,
+.el-notification:has(.el-notification--warning) .el-notification__content,
+.el-notification:has(.el-notification--warning) .el-notification__content p,
+.el-message--error,
+.el-message--error .el-message__content,
+.el-message--warning,
+.el-message--warning .el-message__content {
+  color: #ef4444 !important;
+}
+
+.apc-error-notification { --el-notification-content-color: #ef4444; }
+.el-message--error { --el-message-text-color: #ef4444; }
+.el-message--warning { --el-message-text-color: #ef4444; }
+
+/* 成功/信息 → 绿色 */
+.el-notification:has(.el-notification--success) .el-notification__content,
+.el-notification:has(.el-notification--success) .el-notification__content p,
+.el-notification:has(.el-notification--info) .el-notification__content,
+.el-notification:has(.el-notification--info) .el-notification__content p,
+.el-message--success,
+.el-message--success .el-message__content,
+.el-message--info,
+.el-message--info .el-message__content {
+  color: #10b981 !important;
+}
+
+.el-message--success { --el-message-text-color: #10b981; }
+.el-message--info { --el-message-text-color: #10b981; }
+
+/* 隐藏标题、图标、关闭按钮 */
+.el-notification__title,
+.el-notification__icon,
+.el-notification__closeBtn,
+.el-message__icon,
+.el-message__closeBtn {
+  display: none !important;
+}
+
+.el-notification__content {
   padding: 8px 14px !important;
   display: flex !important;
   align-items: center !important;
@@ -44,7 +99,7 @@ body {
   width: auto !important;
 }
 
-.apc-error-notification .el-notification__group {
+.el-notification__group {
   margin: 0 !important;
   display: flex !important;
   align-items: center !important;
@@ -53,16 +108,7 @@ body {
   width: auto !important;
 }
 
-.apc-error-notification .el-notification__title {
-  display: none !important;
-}
-
-.apc-error-notification,
-.apc-error-notification * {
-  color: #ef4444 !important;
-}
-
-.apc-error-notification .el-notification__message {
+.el-notification__message {
   font-size: 14px !important;
   line-height: 1.4 !important;
   white-space: nowrap !important;
@@ -72,25 +118,41 @@ body {
   text-align: center !important;
 }
 
-.apc-error-notification .el-notification__closeBtn {
-  display: none !important;
+.el-message__content {
+  font-size: 14px !important;
+  line-height: 1.4 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  text-align: center !important;
 }
 
-.apc-error-notification .el-notification__icon {
-  display: none !important;
-}
-
-.apc-error-notification.el-notification-fade-enter-active,
-.apc-error-notification.el-notification-fade-leave-active {
+.el-notification-fade-enter-active,
+.el-notification-fade-leave-active {
   transition: opacity 1s ease, transform 1s ease !important;
 }
 
-.apc-error-notification.el-notification-fade-enter-from {
+.el-notification-fade-enter-from {
   opacity: 0 !important;
   transform: translateX(-50%) translateY(-12px) !important;
 }
 
-.apc-error-notification.el-notification-fade-leave-to {
+.el-notification-fade-leave-to {
   opacity: 0 !important;
   transform: translateX(-50%) translateY(-8px) !important;
+}
+
+.el-message-fade-enter-active,
+.el-message-fade-leave-active {
+  transition: opacity 1s ease, transform 1s ease !important;
+}
+
+.el-message-fade-enter-from {
+  opacity: 0 !important;
+  transform: translateY(-12px) !important;
+}
+
+.el-message-fade-leave-to {
+  opacity: 0 !important;
+  transform: translateY(-8px) !important;
 }
