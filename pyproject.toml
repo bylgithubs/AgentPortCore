@@ -10,6 +10,7 @@ members = [
 
 [tool.uv]
 package = false
+default-groups = ["dev", "workspace"]
 
 [tool.uv.sources]
 agentportcore-contracts = { workspace = true }

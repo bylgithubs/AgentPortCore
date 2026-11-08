@@ -72,7 +72,7 @@ dev = [
     "basedpyright>=1.22",
 ]
 all = [
-    "agentportcore-engine[observe,docs,ocr,chunking,cache,skills,dev]",
+    "agentportcore-engine[observe,ocr,chunking,cache,skills,dev]",
 ]
 
 [project.scripts]
