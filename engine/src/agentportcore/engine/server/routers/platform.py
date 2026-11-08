@@ -61,7 +61,7 @@ async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
     total_kbs = 0
 
     try:
-        async with db_manager.read_session() as db:
+        async with db_manager.session() as db:
             r1 = await db.execute(select(func.count()).select_from(AgentRun))
             total_runs = r1.scalar() or 0
             r2 = await db.execute(select(func.count(func.distinct(AgentRun.uid))).select_from(AgentRun))
@@ -130,7 +130,7 @@ async def get_config(_=Depends(require_min_role("ops"))):
 
 @router.get("/parallel-groups")
 async def list_parallel_groups(_=Depends(require_min_role("ops"))):
-    async with db_manager.read_session() as db:
+    async with db_manager.session() as db:
         rows = (await db.execute(text(
             "SELECT id, name, description, strategy, agent_slugs, tool_acl, enabled, priority, created_at, updated_at "
             "FROM agentportcore.parallel_groups_v20 ORDER BY priority DESC, name ASC"
@@ -178,7 +178,7 @@ async def update_parallel_group(group_id: str, payload: dict, _=Depends(require_
     sets.append("updated_at = now()")
     sql = f"UPDATE agentportcore.parallel_groups_v20 SET {', '.join(sets)} WHERE id = :id RETURNING *"
 
-    async with db_manager.write_session() as db:
+    async with db_manager.session() as db:
         row = (await db.execute(text(sql), params)).mappings().first()
         if row is None:
             raise HTTPException(status_code=404, detail=f"parallel_group {group_id} not found")
@@ -194,10 +194,11 @@ async def update_parallel_group(group_id: str, payload: dict, _=Depends(require_
 
 @router.get("/agent-prompts")
 async def list_agent_prompts(_=Depends(require_min_role("ops"))):
-    async with db_manager.read_session() as db:
+    async with db_manager.session() as db:
         rows = (await db.execute(text(
-            "SELECT id, agent_slug, prompt_template, is_active, priority, created_at, updated_at "
-            "FROM agentportcore.agent_prompts_v20 ORDER BY agent_slug ASC, priority DESC"
+            "SELECT id, agent_slug, system_prompt AS prompt_template, "
+            "swarm_enabled AS is_active, updated_at "
+            "FROM agentportcore.agent_prompts_v20 ORDER BY agent_slug ASC"
         ))).mappings().all()
         return [dict(r) for r in rows]
 
@@ -206,27 +207,29 @@ async def list_agent_prompts(_=Depends(require_min_role("ops"))):
 async def update_agent_prompt(prompt_id: str, payload: dict, _=Depends(require_system_action("config:manage"))):
     prompt_template = payload.get("prompt_template")
     is_active = payload.get("is_active")
-    priority = payload.get("priority")
 
     sets = []
     params: dict = {"id": prompt_id}
     if prompt_template is not None:
-        sets.append("prompt_template = :prompt_template")
-        params["prompt_template"] = prompt_template
+        sets.append("system_prompt = :system_prompt")
+        params["system_prompt"] = prompt_template
     if is_active is not None:
-        sets.append("is_active = :is_active")
-        params["is_active"] = is_active
-    if priority is not None:
-        sets.append("priority = :priority")
-        params["priority"] = priority
+        sets.append("swarm_enabled = :swarm_enabled")
+        params["swarm_enabled"] = is_active
 
     if not sets:
         raise HTTPException(status_code=400, detail="No fields to update")
 
     sets.append("updated_at = now()")
-    sql = f"UPDATE agentportcore.agent_prompts_v20 SET {', '.join(sets)} WHERE id = :id RETURNING *"
+    sql = (
+        "UPDATE agentportcore.agent_prompts_v20 SET "
+        + ", ".join(sets)
+        + " WHERE id = :id "
+        + "RETURNING id, agent_slug, system_prompt AS prompt_template, "
+        + "swarm_enabled AS is_active, updated_at"
+    )
 
-    async with db_manager.write_session() as db:
+    async with db_manager.session() as db:
         row = (await db.execute(text(sql), params)).mappings().first()
         if row is None:
             raise HTTPException(status_code=404, detail=f"agent_prompt {prompt_id} not found")

@@ -57,9 +57,9 @@ async function loadPrompts() {
     prompts.value = await engineApi.listAgentPrompts()
   } catch {
     prompts.value = [
-      { id: 'p-001', agent_slug: 'ResearchAgent', prompt_template: 'You are a research assistant. Search for information about {topic} and provide a structured summary with sources.', is_active: true, priority: 1 },
-      { id: 'p-002', agent_slug: 'CodeGenAgent', prompt_template: 'You are a senior engineer. Generate clean, tested code for {requirement}. Include unit tests.', is_active: true, priority: 1 },
-      { id: 'p-003', agent_slug: 'ReviewAgent', prompt_template: 'Review the following output for correctness, completeness, and quality. Flag any issues.', is_active: true, priority: 1 },
+      { id: 'p-001', agent_slug: 'ResearchAgent', prompt_template: 'You are a research assistant. Search for information about {topic} and provide a structured summary with sources.', is_active: true },
+      { id: 'p-002', agent_slug: 'CodeGenAgent', prompt_template: 'You are a senior engineer. Generate clean, tested code for {requirement}. Include unit tests.', is_active: true },
+      { id: 'p-003', agent_slug: 'ReviewAgent', prompt_template: 'Review the following output for correctness, completeness, and quality. Flag any issues.', is_active: true },
     ]
   } finally {
     promptsLoading.value = false
@@ -113,7 +113,6 @@ function openPromptDialog(prompt: any) {
     agent_slug: prompt.agent_slug,
     prompt_template: prompt.prompt_template,
     is_active: prompt.is_active,
-    priority: prompt.priority,
   })
   promptDialogVisible.value = true
 }
@@ -123,7 +122,6 @@ async function savePrompt() {
     await engineApi.updateAgentPrompt(editingPrompt.id, {
       prompt_template: editingPrompt.prompt_template,
       is_active: editingPrompt.is_active,
-      priority: editingPrompt.priority,
     })
     ElMessage.success(`Prompt for ${editingPrompt.agent_slug} saved — hot reload triggered`)
     promptDialogVisible.value = false
@@ -258,7 +256,6 @@ onMounted(() => {
                 <el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '✓' : '—' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="priority" label="Priority" width="80" />
             <el-table-column label="Actions" width="120">
               <template #default="{ row }">
                 <el-button size="small" link type="primary" @click="openPromptDialog(row)">Edit</el-button>
@@ -278,9 +275,6 @@ onMounted(() => {
             </el-form-item>
             <el-form-item label="Active">
               <el-switch v-model="editingPrompt.is_active" />
-            </el-form-item>
-            <el-form-item label="Priority">
-              <el-input-number v-model="editingPrompt.priority" :min="0" :max="999" />
             </el-form-item>
           </el-form>
           <template #footer>

@@ -205,7 +205,7 @@ export const engineApi = {
     engineClient.get<any[]>('/v1/agent-prompts').then(r => r.data),
 
   updateAgentPrompt: (promptId: string, payload: {
-    prompt_template?: string; is_active?: boolean; priority?: number;
+    prompt_template?: string; is_active?: boolean;
   }) => engineClient.put<any>(`/v1/agent-prompts/${promptId}`, payload).then(r => r.data),
 }
 export const flowApi = {
