@@ -81,7 +81,7 @@ async def register(req: RegisterRequest) -> AuthResponse:
     repo = UserRepository()
     auth_service = get_auth_service()
 
-    existing_user = await repo.get_by_username(req.username, tenant_id)
+    existing_user = await repo.get_by_username(req.username, tenant_id, app_id=req.client)
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -89,14 +89,14 @@ async def register(req: RegisterRequest) -> AuthResponse:
         )
 
     if _is_phone(req.target):
-        existing = await repo.get_by_phone(req.target, tenant_id)
+        existing = await repo.get_by_phone(req.target, tenant_id, app_id=req.client)
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Phone already registered",
             )
     else:
-        existing = await repo.get_by_email(req.target, tenant_id)
+        existing = await repo.get_by_email(req.target, tenant_id, app_id=req.client)
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -104,12 +104,14 @@ async def register(req: RegisterRequest) -> AuthResponse:
             )
 
     password_hash = auth_service.hash_password(req.password)
+    role = "super_admin" if req.client == "console" else "member"
     try:
         user = await repo.create(
             username=req.username,
             password_hash=password_hash,
             tenant_id=tenant_id,
-            role="member",
+            role=role,
+            app_id=req.client,
             email=None if _is_phone(req.target) else req.target,
             phone=req.target if _is_phone(req.target) else None,
         )
@@ -140,7 +142,7 @@ async def login(req: LoginRequest) -> AuthResponse:
     repo = UserRepository()
     auth_service = get_auth_service()
 
-    user = await repo.find_by_identifier(req.identifier, tenant_id)
+    user = await repo.find_by_identifier(req.identifier, tenant_id, app_id=req.client)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -171,6 +173,17 @@ async def login(req: LoginRequest) -> AuthResponse:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated",
+        )
+
+    if req.client == "console" and user.role != "super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="该账号无权登录控制台",
+        )
+    if req.client.startswith("product-") and user.role != "member":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="该账号无权登录产品端",
         )
 
     await repo.update_last_login(user.id)

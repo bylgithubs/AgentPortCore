@@ -8,6 +8,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 from agentportcore.engine.config.settings import get_settings
 
 PHONE_PATTERN = re.compile(r"^1[3-9]\d{9}$")
+CLIENT_PATTERN = re.compile(r"^(console|product-[a-z0-9][a-z0-9-]*)$")
 
 
 def _is_phone(value: str) -> bool:
@@ -45,6 +46,17 @@ class RegisterRequest(BaseModel):
         default=None,
         description="租户ID；多租户模式下必填，单租户模式下使用默认 global",
     )
+    client: str = Field(
+        default="console",
+        description="客户端类型: console=控制台, product-a/product-b/...=各产品端",
+    )
+
+    @field_validator("client")
+    @classmethod
+    def _validate_client(cls, v: str) -> str:
+        if not CLIENT_PATTERN.match(v or ""):
+            raise ValueError('client must be "console" or "product-<name>" (e.g. product-a, product-b)')
+        return v
 
     @field_validator("password")
     @classmethod
@@ -72,6 +84,17 @@ class LoginRequest(BaseModel):
         default=None,
         description="租户ID；多租户模式下必填，单租户模式下使用默认 global",
     )
+    client: str = Field(
+        default="console",
+        description="客户端类型: console=控制台, product-a/product-b/...=各产品端",
+    )
+
+    @field_validator("client")
+    @classmethod
+    def _validate_client(cls, v: str) -> str:
+        if not CLIENT_PATTERN.match(v or ""):
+            raise ValueError('client must be "console" or "product-<name>" (e.g. product-a, product-b)')
+        return v
 
     @model_validator(mode="after")
     def _validate_login_method(self):
@@ -115,6 +138,7 @@ class UserResponse(BaseModel):
     phone: str | None = None
     tenant_id: str
     role: str
+    app_id: str | None = None
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None = None

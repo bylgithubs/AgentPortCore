@@ -93,6 +93,7 @@ async function handleRegister() {
       target: form.target,
       code: form.code,
       password: form.password,
+      client: 'console',
     }
     if (form.tenant_id) payload.tenant_id = form.tenant_id
     await authStore.register(payload)

@@ -68,7 +68,7 @@ async function handleLogin() {
   }
   loading.value = true
   try {
-    const payload: any = { identifier: form.identifier }
+    const payload: any = { identifier: form.identifier, client: 'product-a' }
     if (loginMethod.value === 'password') {
       payload.password = form.password
     } else {

@@ -27,6 +27,7 @@ class AppUser(Base):
     phone = Column(String(32), nullable=True, index=True)
     password_hash = Column(String(256), nullable=True)
     role = Column(String(32), nullable=False, default="member", server_default="member")
+    app_id = Column(String(64), nullable=True, index=True)
     is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)

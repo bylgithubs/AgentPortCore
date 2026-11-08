@@ -1,7 +1,7 @@
 """初始化默认用户账号.
 
-- 控制台管理员: admin123 / admin123 (super_admin)
-- 产品用户:   user123  / user123  (member)
+- 控制台管理员: admin123 / admin123 (super_admin, app_id=console)
+- 产品A用户:  user123  / user123  (member, app_id=product-a)
 """
 from __future__ import annotations
 
@@ -20,12 +20,14 @@ async def init_default_users() -> None:
             "username": "admin123",
             "password": "admin123",
             "role": "super_admin",
+            "app_id": "console",
             "email": "admin@agentport.local",
         },
         {
             "username": "user123",
             "password": "user123",
             "role": "member",
+            "app_id": "product-a",
             "email": "user@agentport.local",
         },
     ]
@@ -33,7 +35,13 @@ async def init_default_users() -> None:
     for item in defaults:
         existing = await repo.get_by_username(item["username"], "global")
         if existing:
-            logger.debug(f"[init-users] user already exists: {item['username']}")
+            if existing.app_id is None:
+                await repo.update_app_id(existing.uid, item["app_id"])
+                logger.info(
+                    f"[init-users] backfill app_id={item['app_id']} for existing user: {item['username']}"
+                )
+            else:
+                logger.debug(f"[init-users] user already exists: {item['username']}")
             continue
         password_hash = auth_service.hash_password(item["password"])
         await repo.create(
@@ -41,9 +49,10 @@ async def init_default_users() -> None:
             password_hash=password_hash,
             tenant_id="global",
             role=item["role"],
+            app_id=item["app_id"],
             email=item["email"],
         )
         logger.info(
             f"[init-users] created default user: {item['username']} "
-            f"(role={item['role']}, password={item['password']})"
+            f"(role={item['role']}, app_id={item['app_id']}, password={item['password']})"
         )

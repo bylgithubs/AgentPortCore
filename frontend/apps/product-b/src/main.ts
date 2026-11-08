@@ -4,8 +4,8 @@ import 'element-plus/dist/index.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
+import router from './router'
 import { installErrorHandler, installI18n, getElementPlusLocale } from '@agentportcore/engine-ui-kit'
-
 
 const app = createApp(App)
 
@@ -17,4 +17,5 @@ installI18n(app)
 installErrorHandler(app)
 
 app.use(ElementPlus, { locale: getElementPlusLocale() })
+app.use(router)
 app.mount('#app')

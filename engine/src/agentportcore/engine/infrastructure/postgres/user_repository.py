@@ -24,51 +24,60 @@ class UserRepository:
             row = await session.execute(select(AppUser).where(AppUser.uid == uid))
             return row.scalar_one_or_none()
 
-    async def get_by_email(self, email: str, tenant_id: str = "global") -> AppUser | None:
-        async with db_manager.read_session() as session:
-            row = await session.execute(
-                select(AppUser).where(
-                    AppUser.email == email,
-                    AppUser.tenant_id == tenant_id,
-                    AppUser.is_deleted.is_(False),
-                )
-            )
-            return row.scalar_one_or_none()
-
-    async def get_by_username(self, username: str, tenant_id: str = "global") -> AppUser | None:
-        async with db_manager.read_session() as session:
-            row = await session.execute(
-                select(AppUser).where(
-                    AppUser.username == username,
-                    AppUser.tenant_id == tenant_id,
-                    AppUser.is_deleted.is_(False),
-                )
-            )
-            return row.scalar_one_or_none()
-
-    async def get_by_phone(self, phone: str, tenant_id: str = "global") -> AppUser | None:
-        async with db_manager.read_session() as session:
-            row = await session.execute(
-                select(AppUser).where(
-                    AppUser.phone == phone,
-                    AppUser.tenant_id == tenant_id,
-                    AppUser.is_deleted.is_(False),
-                )
-            )
-            return row.scalar_one_or_none()
-
     async def find_by_identifier(
-        self, identifier: str, tenant_id: str = "global"
+        self, identifier: str, tenant_id: str = "global", app_id: str | None = None
     ) -> AppUser | None:
         """通过用户名/邮箱/手机号查找用户 (登录时自动识别)."""
         repo = UserRepository()
-        user = await repo.get_by_username(identifier, tenant_id)
+        user = await repo.get_by_username(identifier, tenant_id, app_id=app_id)
         if user:
             return user
-        user = await repo.get_by_email(identifier, tenant_id)
+        user = await repo.get_by_email(identifier, tenant_id, app_id=app_id)
         if user:
             return user
-        return await repo.get_by_phone(identifier, tenant_id)
+        return await repo.get_by_phone(identifier, tenant_id, app_id=app_id)
+
+    async def get_by_email(
+        self, email: str, tenant_id: str = "global", app_id: str | None = None
+    ) -> AppUser | None:
+        async with db_manager.read_session() as session:
+            stmt = select(AppUser).where(
+                AppUser.email == email,
+                AppUser.tenant_id == tenant_id,
+                AppUser.is_deleted.is_(False),
+            )
+            if app_id is not None:
+                stmt = stmt.where(AppUser.app_id == app_id)
+            row = await session.execute(stmt)
+            return row.scalar_one_or_none()
+
+    async def get_by_username(
+        self, username: str, tenant_id: str = "global", app_id: str | None = None
+    ) -> AppUser | None:
+        async with db_manager.read_session() as session:
+            stmt = select(AppUser).where(
+                AppUser.username == username,
+                AppUser.tenant_id == tenant_id,
+                AppUser.is_deleted.is_(False),
+            )
+            if app_id is not None:
+                stmt = stmt.where(AppUser.app_id == app_id)
+            row = await session.execute(stmt)
+            return row.scalar_one_or_none()
+
+    async def get_by_phone(
+        self, phone: str, tenant_id: str = "global", app_id: str | None = None
+    ) -> AppUser | None:
+        async with db_manager.read_session() as session:
+            stmt = select(AppUser).where(
+                AppUser.phone == phone,
+                AppUser.tenant_id == tenant_id,
+                AppUser.is_deleted.is_(False),
+            )
+            if app_id is not None:
+                stmt = stmt.where(AppUser.app_id == app_id)
+            row = await session.execute(stmt)
+            return row.scalar_one_or_none()
 
     async def create(
         self,
@@ -77,6 +86,7 @@ class UserRepository:
         password_hash: str,
         tenant_id: str = "global",
         role: str = "member",
+        app_id: str | None = None,
         email: str | None = None,
         phone: str | None = None,
     ) -> AppUser:
@@ -89,6 +99,7 @@ class UserRepository:
             phone=phone,
             password_hash=password_hash,
             role=role,
+            app_id=app_id,
             is_active=True,
             is_deleted=False,
             created_at=now,
@@ -138,6 +149,18 @@ class UserRepository:
             if user is None:
                 return None
             user.role = role
+            user.updated_at = datetime.now(UTC)
+            await session.commit()
+            await session.refresh(user)
+            return user
+
+    async def update_app_id(self, uid: str, app_id: str | None) -> AppUser | None:
+        async with db_manager.session() as session:
+            row = await session.execute(select(AppUser).where(AppUser.uid == uid))
+            user = row.scalar_one_or_none()
+            if user is None:
+                return None
+            user.app_id = app_id
             user.updated_at = datetime.now(UTC)
             await session.commit()
             await session.refresh(user)
