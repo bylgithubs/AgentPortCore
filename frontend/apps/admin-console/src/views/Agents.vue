@@ -29,11 +29,8 @@ async function loadAgents() {
     agents.value = Array.isArray(resp) ? resp : (resp as any).agents ?? []
   } catch {
     agents.value = [
-      { id: 'a1', agent_slug: 'ResearchAgent', name: '研究 Agent', description: '负责信息检索与文献分析', capabilities: ['search', 'summarize', 'analysis'], system_prompt: 'You are a research assistant.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.2.0', is_active: true },
-      { id: 'a2', agent_slug: 'CodeGenAgent', name: '代码生成 Agent', description: '根据需求生成代码并执行测试', capabilities: ['codegen', 'test', 'debug'], system_prompt: 'You are a senior engineer.', tools: [], memory_scope: 'thread', risk_level: 'medium', version: '2.0.1', is_active: true },
-      { id: 'a3', agent_slug: 'ReviewAgent', name: '审查 Agent', description: '对输出进行质量审查与校验', capabilities: ['review', 'validate', 'check'], system_prompt: 'You are a code reviewer.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.0.0', is_active: true },
-      { id: 'a4', agent_slug: 'ChatbotAgent', name: '对话 Agent', description: '通用多轮对话处理', capabilities: ['chat', 'memory', 'tool_use'], system_prompt: 'You are a helpful assistant.', tools: [], memory_scope: 'thread', risk_level: 'low', version: '1.5.0', is_active: true },
-      { id: 'a5', agent_slug: 'DataPipelineAgent', name: '数据管道 Agent', description: '数据抽取、清洗与转换', capabilities: ['etl', 'transform', 'load'], system_prompt: 'You are a data engineer.', tools: [], memory_scope: 'thread', risk_level: 'medium', version: '1.1.0', is_active: true },
+      { id: 'ResearchAgent', agent_slug: 'researcher', name: '研究 Agent', description: '负责信息检索与文献分析', capabilities: ['search', 'summarize', 'analysis'], supported_plan_levels: ['sequential', 'plan_execute'], can_orchestrate: true, is_subagent_capable: false, exposes_as_tool: true, max_subagent_depth: 2 },
+      { id: 'ChatbotAgent', agent_slug: 'chatbot', name: '对话 Agent', description: '通用多轮对话处理', capabilities: ['chat', 'memory', 'tool_use'], supported_plan_levels: ['direct'], can_orchestrate: false, is_subagent_capable: false, exposes_as_tool: false, max_subagent_depth: 0 },
     ]
   } finally {
     loading.value = false

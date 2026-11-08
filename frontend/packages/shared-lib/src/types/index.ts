@@ -95,12 +95,11 @@ export interface AgentInfo {
   name: string
   description: string
   capabilities: string[]
-  system_prompt: string
-  tools: any[]
-  memory_scope: string
-  risk_level: string
-  version: string
-  is_active: boolean
+  supported_plan_levels: string[]
+  can_orchestrate: boolean
+  is_subagent_capable: boolean
+  exposes_as_tool: boolean
+  max_subagent_depth: number
 }
 
 export interface RunEventItem {

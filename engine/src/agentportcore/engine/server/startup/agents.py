@@ -18,27 +18,85 @@ async def init_agents() -> None:
 async def _seed_default_instances() -> None:
     from agentportcore.engine.application.deps import get_agent_config_service
     from agentportcore.engine.domain.entities.share import SharePolicy, ShareScope
+    from agentportcore.engine.agents.registry import agent_registry
 
     DEFAULT_TENANT = "default-tenant"
     DEFAULT_USER = "default-user"
+    DEFAULT_DEPT = "default-dept"
+
+    seed_specs = [
+        {
+            "manifest_slug": "ChatbotAgent",
+            "share_scope": ShareScope.PRIVATE,
+            "is_default": True,
+            "config_overrides": {},
+        },
+        {
+            "manifest_slug": "DeepResearcherAgent",
+            "share_scope": ShareScope.TENANT,
+            "is_default": False,
+            "config_overrides": {},
+        },
+        {
+            "manifest_slug": "CriticAgent",
+            "share_scope": ShareScope.TENANT,
+            "is_default": False,
+            "config_overrides": {},
+        },
+        {
+            "manifest_slug": "LegalReviewerAgent",
+            "share_scope": ShareScope.TENANT,
+            "is_default": False,
+            "config_overrides": {},
+        },
+        {
+            "manifest_slug": "RiskAssessorAgent",
+            "share_scope": ShareScope.TENANT,
+            "is_default": False,
+            "config_overrides": {},
+        },
+        {
+            "manifest_slug": "SwarmV20Agent",
+            "share_scope": ShareScope.TENANT,
+            "is_default": False,
+            "config_overrides": {},
+        },
+    ]
 
     try:
         svc = get_agent_config_service()
-        existing = await svc.list_visible(DEFAULT_TENANT, DEFAULT_USER, "default-dept")
-        if any(getattr(i, "manifest_slug", None) == "ChatbotAgent" and not getattr(i, "is_subagent", False) for i in existing):
-            logger.debug("Default ChatbotAgent instance already exists, skip seeding")
-            return
+        existing = await svc.list_visible(DEFAULT_TENANT, DEFAULT_USER, DEFAULT_DEPT)
+        existing_slugs = {
+            getattr(i, "manifest_slug", None)
+            for i in existing
+            if not getattr(i, "is_subagent", False)
+        }
 
-        instance = await svc.create_instance(
-            manifest_slug="ChatbotAgent",
-            tenant_id=DEFAULT_TENANT,
-            owner_user_id=DEFAULT_USER,
-            config_overrides={},
-            share_policy=SharePolicy(scope=ShareScope.PRIVATE),
-            is_subagent=False,
-        )
-        await svc.set_default_instance(DEFAULT_TENANT, str(instance.instance_id))
-        logger.info(f"Seeded default ChatbotAgent instance: {instance.instance_id} (tenant={DEFAULT_TENANT})")
+        registered_ids = set(agent_registry.get_enabled_ids())
+
+        for spec in seed_specs:
+            slug = spec["manifest_slug"]
+            if slug not in registered_ids:
+                logger.debug(f"Seed skipped: {slug} not registered")
+                continue
+            if slug in existing_slugs:
+                logger.debug(f"Seed skipped: {slug} instance already exists")
+                continue
+
+            instance = await svc.create_instance(
+                manifest_slug=slug,
+                tenant_id=DEFAULT_TENANT,
+                owner_user_id=DEFAULT_USER,
+                config_overrides=spec["config_overrides"],
+                share_policy=SharePolicy(scope=spec["share_scope"]),
+                is_subagent=False,
+            )
+            if spec["is_default"]:
+                await svc.set_default_instance(DEFAULT_TENANT, str(instance.instance_id))
+            logger.info(
+                f"Seeded default {slug} instance: {instance.instance_id} "
+                f"(tenant={DEFAULT_TENANT}, scope={spec['share_scope'].value})"
+            )
     except Exception as exc:
         logger.warning(f"Seed default instances skipped (db may not be ready): {exc}")
 

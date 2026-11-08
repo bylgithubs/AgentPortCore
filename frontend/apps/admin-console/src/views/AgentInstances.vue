@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { engineApi } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
-import type { AgentConfigInstance } from '@agentportcore/shared-lib'
+import type { AgentConfigInstance, AgentInfo } from '@agentportcore/shared-lib'
 
 const { t } = useAppI18n()
 
@@ -28,6 +28,7 @@ function planTagStyle(level: string) {
 }
 
 const instances = ref<AgentConfigInstance[]>([])
+const skeletons = ref<AgentInfo[]>([])
 const loading = ref(false)
 const tenantId = ref('default-tenant')
 const userId = ref('default-user')
@@ -77,6 +78,15 @@ async function handleCreate() {
   }
 }
 
+async function loadSkeletons() {
+  try {
+    skeletons.value = await engineApi.listAgents()
+  } catch (err) {
+    console.error('Load skeletons failed:', err)
+    skeletons.value = []
+  }
+}
+
 async function handleDelete(row: AgentConfigInstance) {
   try {
     await engineApi.deleteInstance(row.instance_id)
@@ -95,7 +105,10 @@ async function handleSetDefault(row: AgentConfigInstance) {
   }
 }
 
-onMounted(loadInstances)
+onMounted(() => {
+  loadInstances()
+  loadSkeletons()
+})
 </script>
 
 <template>
@@ -164,7 +177,22 @@ onMounted(loadInstances)
     <el-dialog v-model="showCreateDialog"  :title="$t('knowledge.createInstanceTitle')" width="520px">
       <el-form :model="createForm" label-width="110px">
         <el-form-item :label="$t('agent.skeleton') + ' Slug'">
-          <el-input v-model="createForm.manifest_slug" placeholder="ChatbotAgent / ResearchAgent ..." />
+          <el-select v-model="createForm.manifest_slug" placeholder="Select skeleton" filterable style="width: 100%">
+            <el-option
+              v-for="sk in skeletons"
+              :key="sk.id"
+              :label="`${sk.name} (${sk.id})`"
+              :value="sk.id"
+            >
+              <span style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                <span>{{ sk.name }} <span class="muted">({{ sk.id }})</span></span>
+                <span style="display: flex; gap: 4px;">
+                  <el-tag v-if="sk.can_orchestrate" size="small" type="success" effect="dark">Orchestrator</el-tag>
+                  <el-tag v-if="sk.exposes_as_tool" size="small" type="warning" effect="plain">AsTool</el-tag>
+                </span>
+              </span>
+            </el-option>
+          </el-select>
         </el-form-item>
         <el-form-item :label="$t('common.tenant') + ' ID'">
           <el-input v-model="createForm.tenant_id" />

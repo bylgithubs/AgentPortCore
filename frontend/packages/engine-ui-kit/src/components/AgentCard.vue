@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { AgentInfo } from '@agentportcore/shared-lib'
 
 const props = defineProps<{
   agent: AgentInfo
   selected?: boolean
 }>()
-
-const riskColor = computed(() => {
-  const map: Record<string, string> = { low: 'success', medium: 'warning', high: 'danger' }
-  return map[props.agent.risk_level] || 'info'
-})
 </script>
 
 <template>
   <div class="agent-card" :class="{ selected }">
     <div class="agent-header">
       <span class="agent-slug">{{ agent.agent_slug }}</span>
-      <el-tag :type="riskColor" size="small" effect="plain">{{ agent.risk_level }}</el-tag>
+      <span style="display: flex; gap: 4px;">
+        <el-tag v-if="agent.can_orchestrate" size="small" type="success" effect="dark">Orchestrator</el-tag>
+        <el-tag v-if="agent.exposes_as_tool" size="small" type="warning" effect="plain">AsTool</el-tag>
+      </span>
     </div>
     <div class="agent-desc">{{ agent.description || '无描述' }}</div>
     <div class="agent-meta">
