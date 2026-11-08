@@ -1,0 +1,49 @@
+"""初始化默认用户账号.
+
+- 控制台管理员: admin123 / admin123 (super_admin)
+- 产品用户:   user123  / user123  (member)
+"""
+from __future__ import annotations
+
+from loguru import logger
+
+
+async def init_default_users() -> None:
+    from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
+    from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
+
+    repo = UserRepository()
+    auth_service = get_auth_service()
+
+    defaults = [
+        {
+            "username": "admin123",
+            "password": "admin123",
+            "role": "super_admin",
+            "email": "admin@agentport.local",
+        },
+        {
+            "username": "user123",
+            "password": "user123",
+            "role": "member",
+            "email": "user@agentport.local",
+        },
+    ]
+
+    for item in defaults:
+        existing = await repo.get_by_username(item["username"], "global")
+        if existing:
+            logger.debug(f"[init-users] user already exists: {item['username']}")
+            continue
+        password_hash = auth_service.hash_password(item["password"])
+        await repo.create(
+            username=item["username"],
+            password_hash=password_hash,
+            tenant_id="global",
+            role=item["role"],
+            email=item["email"],
+        )
+        logger.info(
+            f"[init-users] created default user: {item['username']} "
+            f"(role={item['role']}, password={item['password']})"
+        )

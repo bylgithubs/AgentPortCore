@@ -691,6 +691,7 @@ export interface AuthUser {
   uid: string
   username: string
   email: string | null
+  phone: string | null
   tenant_id: string
   role: string
   is_active: boolean
@@ -706,25 +707,51 @@ export interface AuthResponse {
   user: AuthUser
 }
 
+export interface SendCodeRequest {
+  target: string
+  purpose: 'register' | 'login' | 'reset_password'
+}
+
+export interface SendCodeResponse {
+  sent: boolean
+  expires_in: number
+  resend_after: number
+}
+
 export interface RegisterRequest {
   username: string
-  email: string
+  target: string
+  code: string
   password: string
   tenant_id?: string
 }
 
 export interface LoginRequest {
-  email: string
-  password: string
+  identifier: string
+  password?: string
+  code?: string
+  tenant_id?: string
+}
+
+export interface ResetPasswordRequest {
+  target: string
+  code: string
+  new_password: string
   tenant_id?: string
 }
 
 export const authApi = {
+  sendCode: (req: SendCodeRequest) =>
+    engineClient.post<SendCodeResponse>('/v1/auth/send-code', req).then(r => r.data),
+
   register: (req: RegisterRequest) =>
     engineClient.post<AuthResponse>('/v1/auth/register', req).then(r => r.data),
 
   login: (req: LoginRequest) =>
     engineClient.post<AuthResponse>('/v1/auth/login', req).then(r => r.data),
+
+  resetPassword: (req: ResetPasswordRequest) =>
+    engineClient.post<{ reset: boolean; uid: string }>('/v1/auth/reset-password', req).then(r => r.data),
 
   refresh: (refreshToken: string) =>
     engineClient.post<AuthResponse>('/v1/auth/refresh', { refresh_token: refreshToken }).then(r => r.data),

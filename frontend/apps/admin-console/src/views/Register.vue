@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
+import { authApi } from '@agentportcore/shared-lib'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -11,16 +12,33 @@ const authStore = useAuthStore()
 const formRef = ref<FormInstance>()
 const form = reactive({
   username: '',
-  email: '',
+  target: '',
+  code: '',
   password: '',
   confirm: '',
   tenant_id: '',
 })
 const loading = ref(false)
+const sendingCode = ref(false)
+const countdown = ref(0)
+let timer: any = null
+
+const isPhone = computed(() => /^1[3-9]\d{9}$/.test(form.target))
+const isEmail = computed(() => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.target))
 
 const validateConfirm = (_rule: any, value: string, callback: any) => {
   if (value !== form.password) {
     callback(new Error('两次输入的密码不一致'))
+  } else {
+    callback()
+  }
+}
+
+const validateTarget = (_rule: any, value: string, callback: any) => {
+  if (!value) {
+    callback(new Error('请输入手机号或邮箱'))
+  } else if (!isPhone.value && !isEmail.value) {
+    callback(new Error('请输入正确的手机号或邮箱'))
   } else {
     callback()
   }
@@ -31,15 +49,34 @@ const rules: FormRules = {
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 3, max: 128, message: '用户名长度 3-128', trigger: 'blur' },
   ],
-  email: [
-    { required: true, message: '请输入邮箱', trigger: 'blur' },
-    { type: 'email', message: '请输入正确的邮箱格式', trigger: 'blur' },
-  ],
+  target: [{ validator: validateTarget, trigger: 'blur' }],
+  code: [{ required: true, message: '请输入验证码', trigger: 'blur' }],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 8, message: '密码长度至少 8 位', trigger: 'blur' },
   ],
   confirm: [{ validator: validateConfirm, trigger: 'blur' }],
+}
+
+async function sendCode() {
+  if (!form.target || (!isPhone.value && !isEmail.value)) {
+    ElMessage.warning('请先输入正确的手机号或邮箱')
+    return
+  }
+  sendingCode.value = true
+  try {
+    await authApi.sendCode({ target: form.target, purpose: 'register' })
+    ElMessage.success('验证码已发送')
+    countdown.value = 60
+    timer = setInterval(() => {
+      countdown.value--
+      if (countdown.value <= 0) clearInterval(timer)
+    }, 1000)
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '发送失败')
+  } finally {
+    sendingCode.value = false
+  }
 }
 
 async function handleRegister() {
@@ -53,7 +90,8 @@ async function handleRegister() {
   try {
     const payload: any = {
       username: form.username,
-      email: form.email,
+      target: form.target,
+      code: form.code,
       password: form.password,
     }
     if (form.tenant_id) payload.tenant_id = form.tenant_id
@@ -89,8 +127,22 @@ async function handleRegister() {
           <el-input v-model="form.username" placeholder="请输入用户名" clearable />
         </el-form-item>
 
-        <el-form-item label="邮箱" prop="email">
-          <el-input v-model="form.email" placeholder="请输入邮箱" type="email" clearable />
+        <el-form-item label="手机号 / 邮箱" prop="target">
+          <el-input v-model="form.target" placeholder="请输入手机号或邮箱" clearable />
+        </el-form-item>
+
+        <el-form-item label="验证码" prop="code">
+          <div class="code-row">
+            <el-input v-model="form.code" placeholder="请输入验证码" clearable />
+            <el-button
+              type="primary"
+              plain
+              :disabled="sendingCode || countdown > 0"
+              @click="sendCode"
+            >
+              {{ countdown > 0 ? `${countdown}s` : '获取验证码' }}
+            </el-button>
+          </div>
         </el-form-item>
 
         <el-form-item label="密码" prop="password">
@@ -170,9 +222,12 @@ async function handleRegister() {
   }
 }
 .auth-form {
-  :deep(.el-form-item__label) {
-    font-weight: 500;
-  }
+  :deep(.el-form-item__label) { font-weight: 500; }
+}
+.code-row {
+  display: flex;
+  gap: 8px;
+  .el-input { flex: 1; }
 }
 .auth-btn {
   width: 100%;

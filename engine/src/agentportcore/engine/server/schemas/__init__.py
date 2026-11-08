@@ -12,6 +12,9 @@ from agentportcore.engine.server.schemas.auth_schemas import (
     MeResponse,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
+    SendCodeRequest,
+    SendCodeResponse,
     UserResponse,
 )
 from agentportcore.engine.server.schemas.checkpoint_schemas import (

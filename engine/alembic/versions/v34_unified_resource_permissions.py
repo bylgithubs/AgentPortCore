@@ -32,42 +32,44 @@ def _table_exists(table_name: str) -> bool:
 
 def upgrade() -> None:
     # ── 阶段一: 建表 ──────────────────────────────────────────────
-    op.create_table(
-        "departments",
-        sa.Column("id", sa.String(64), primary_key=True),
-        sa.Column("tenant_id", sa.String(64), nullable=False),
-        sa.Column("name", sa.String(256), nullable=False),
-        sa.Column("parent_id", sa.String(64), nullable=True),
-        sa.Column("is_deleted", sa.Boolean, nullable=False, server_default=sa.text("false")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.Index("ix_departments_tenant_id", "tenant_id"),
-        sa.Index("ix_departments_parent_id", "parent_id"),
-        sa.Index("ix_departments_tenant_deleted", "tenant_id", "is_deleted"),
-    )
+    if not _table_exists("departments"):
+        op.create_table(
+            "departments",
+            sa.Column("id", sa.String(64), primary_key=True),
+            sa.Column("tenant_id", sa.String(64), nullable=False),
+            sa.Column("name", sa.String(256), nullable=False),
+            sa.Column("parent_id", sa.String(64), nullable=True),
+            sa.Column("is_deleted", sa.Boolean, nullable=False, server_default=sa.text("false")),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.Index("ix_departments_tenant_id", "tenant_id"),
+            sa.Index("ix_departments_parent_id", "parent_id"),
+            sa.Index("ix_departments_tenant_deleted", "tenant_id", "is_deleted"),
+        )
 
-    op.create_table(
-        "resource_permissions",
-        sa.Column("id", sa.String(64), primary_key=True),
-        sa.Column("resource_type", sa.String(32), nullable=False),
-        sa.Column("resource_id", sa.String(64), nullable=False),
-        sa.Column("subject_type", sa.String(16), nullable=False),
-        sa.Column("subject_id", sa.String(64), nullable=False),
-        sa.Column("role", sa.String(16), nullable=False, server_default="viewer"),
-        sa.Column("tenant_id", sa.String(64), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.Index("ix_resource_permissions_resource_type", "resource_type"),
-        sa.Index("ix_resource_permissions_resource_id", "resource_id"),
-        sa.Index("ix_resource_permissions_subject_type", "subject_type"),
-        sa.Index("ix_resource_permissions_subject_id", "subject_id"),
-        sa.Index("ix_resource_permissions_tenant_id", "tenant_id"),
-        sa.Index(
-            "ix_resource_permissions_resource_subject",
-            "resource_type", "resource_id", "subject_type", "subject_id",
-            unique=True,
-        ),
-        sa.Index("ix_resource_permissions_subject", "subject_type", "subject_id"),
-    )
+    if not _table_exists("resource_permissions"):
+        op.create_table(
+            "resource_permissions",
+            sa.Column("id", sa.String(64), primary_key=True),
+            sa.Column("resource_type", sa.String(32), nullable=False),
+            sa.Column("resource_id", sa.String(64), nullable=False),
+            sa.Column("subject_type", sa.String(16), nullable=False),
+            sa.Column("subject_id", sa.String(64), nullable=False),
+            sa.Column("role", sa.String(16), nullable=False, server_default="viewer"),
+            sa.Column("tenant_id", sa.String(64), nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.Index("ix_resource_permissions_resource_type", "resource_type"),
+            sa.Index("ix_resource_permissions_resource_id", "resource_id"),
+            sa.Index("ix_resource_permissions_subject_type", "subject_type"),
+            sa.Index("ix_resource_permissions_subject_id", "subject_id"),
+            sa.Index("ix_resource_permissions_tenant_id", "tenant_id"),
+            sa.Index(
+                "ix_resource_permissions_resource_subject",
+                "resource_type", "resource_id", "subject_type", "subject_id",
+                unique=True,
+            ),
+            sa.Index("ix_resource_permissions_subject", "subject_type", "subject_id"),
+        )
 
     # ── 阶段二: 为 projects / knowledge_bases 补 tenant_id ───────
     if not _column_exists("projects", "tenant_id"):

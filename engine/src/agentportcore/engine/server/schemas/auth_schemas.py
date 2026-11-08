@@ -1,15 +1,45 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from agentportcore.engine.config.settings import get_settings
+
+PHONE_PATTERN = re.compile(r"^1[3-9]\d{9}$")
+
+
+def _is_phone(value: str) -> bool:
+    return bool(PHONE_PATTERN.match(value or ""))
+
+
+class SendCodeRequest(BaseModel):
+    target: str = Field(..., description="手机号或邮箱")
+    purpose: str = Field(..., description="用途: register / login / reset_password")
+
+    @field_validator("purpose")
+    @classmethod
+    def _validate_purpose(cls, v: str) -> str:
+        if v not in {"register", "login", "reset_password"}:
+            raise ValueError("purpose must be one of: register, login, reset_password")
+        return v
+
+    @field_validator("target")
+    @classmethod
+    def _validate_target(cls, v: str) -> str:
+        if not _is_phone(v):
+            try:
+                EmailStr._validate(v)
+            except Exception:
+                raise ValueError("target must be a valid phone number or email")
+        return v
 
 
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=128, description="用户名")
-    email: EmailStr = Field(..., description="登录邮箱")
+    target: str = Field(..., description="手机号或邮箱 (注册凭证)")
+    code: str = Field(..., min_length=4, max_length=8, description="验证码")
     password: str = Field(..., min_length=8, max_length=256, description="密码")
     tenant_id: str | None = Field(
         default=None,
@@ -24,14 +54,54 @@ class RegisterRequest(BaseModel):
             raise ValueError(f"密码长度不能少于 {settings.password_min_length} 位")
         return v
 
+    @model_validator(mode="after")
+    def _validate_target(self):
+        if not _is_phone(self.target):
+            try:
+                EmailStr._validate(self.target)
+            except Exception:
+                raise ValueError("target must be a valid phone number or email")
+        return self
+
 
 class LoginRequest(BaseModel):
-    email: EmailStr = Field(..., description="登录邮箱")
-    password: str = Field(..., description="密码")
+    identifier: str = Field(..., description="用户名/手机号/邮箱")
+    password: str | None = Field(default=None, description="密码 (密码登录时必填)")
+    code: str | None = Field(default=None, min_length=4, max_length=8, description="验证码 (验证码登录时必填)")
     tenant_id: str | None = Field(
         default=None,
         description="租户ID；多租户模式下必填，单租户模式下使用默认 global",
     )
+
+    @model_validator(mode="after")
+    def _validate_login_method(self):
+        if self.password is None and self.code is None:
+            raise ValueError("password or code is required")
+        return self
+
+
+class ResetPasswordRequest(BaseModel):
+    target: str = Field(..., description="手机号或邮箱")
+    code: str = Field(..., min_length=4, max_length=8, description="验证码")
+    new_password: str = Field(..., min_length=8, max_length=256, description="新密码")
+    tenant_id: str | None = Field(default=None)
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_password(cls, v: str) -> str:
+        settings = get_settings()
+        if len(v) < settings.password_min_length:
+            raise ValueError(f"密码长度不能少于 {settings.password_min_length} 位")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_target(self):
+        if not _is_phone(self.target):
+            try:
+                EmailStr._validate(self.target)
+            except Exception:
+                raise ValueError("target must be a valid phone number or email")
+        return self
 
 
 class RefreshTokenRequest(BaseModel):
@@ -42,6 +112,7 @@ class UserResponse(BaseModel):
     uid: str
     username: str
     email: str | None
+    phone: str | None = None
     tenant_id: str
     role: str
     is_active: bool
@@ -61,3 +132,9 @@ class AuthResponse(BaseModel):
 
 class MeResponse(UserResponse):
     pass
+
+
+class SendCodeResponse(BaseModel):
+    sent: bool = True
+    expires_in: int = Field(description="验证码过期秒数")
+    resend_after: int = Field(description="重发间隔秒数")

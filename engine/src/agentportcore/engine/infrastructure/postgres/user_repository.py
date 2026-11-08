@@ -3,9 +3,10 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from agentportcore.engine.domain.value_objects.roles import validate_role
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import AppUser
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 
 def _new_uid() -> str:
@@ -45,14 +46,39 @@ class UserRepository:
             )
             return row.scalar_one_or_none()
 
+    async def get_by_phone(self, phone: str, tenant_id: str = "global") -> AppUser | None:
+        async with db_manager.read_session() as session:
+            row = await session.execute(
+                select(AppUser).where(
+                    AppUser.phone == phone,
+                    AppUser.tenant_id == tenant_id,
+                    AppUser.is_deleted.is_(False),
+                )
+            )
+            return row.scalar_one_or_none()
+
+    async def find_by_identifier(
+        self, identifier: str, tenant_id: str = "global"
+    ) -> AppUser | None:
+        """通过用户名/邮箱/手机号查找用户 (登录时自动识别)."""
+        repo = UserRepository()
+        user = await repo.get_by_username(identifier, tenant_id)
+        if user:
+            return user
+        user = await repo.get_by_email(identifier, tenant_id)
+        if user:
+            return user
+        return await repo.get_by_phone(identifier, tenant_id)
+
     async def create(
         self,
         *,
         username: str,
-        email: str,
         password_hash: str,
         tenant_id: str = "global",
         role: str = "member",
+        email: str | None = None,
+        phone: str | None = None,
     ) -> AppUser:
         now = datetime.now(UTC)
         user = AppUser(
@@ -60,6 +86,7 @@ class UserRepository:
             tenant_id=tenant_id,
             username=username,
             email=email,
+            phone=phone,
             password_hash=password_hash,
             role=role,
             is_active=True,
@@ -80,3 +107,72 @@ class UserRepository:
             if user:
                 user.last_login_at = datetime.now(UTC)
                 await session.commit()
+
+    async def list_by_tenant(
+        self, tenant_id: str, *, limit: int = 100, offset: int = 0
+    ) -> list[AppUser]:
+        async with db_manager.read_session() as session:
+            row = await session.execute(
+                select(AppUser)
+                .where(AppUser.tenant_id == tenant_id, AppUser.is_deleted.is_(False))
+                .order_by(AppUser.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            return list(row.scalars().all())
+
+    async def count_by_tenant(self, tenant_id: str) -> int:
+        async with db_manager.read_session() as session:
+            row = await session.execute(
+                select(func.count(AppUser.id)).where(
+                    AppUser.tenant_id == tenant_id, AppUser.is_deleted.is_(False)
+                )
+            )
+            return row.scalar_one() or 0
+
+    async def update_role(self, uid: str, role: str) -> AppUser | None:
+        validate_role(role)
+        async with db_manager.session() as session:
+            row = await session.execute(select(AppUser).where(AppUser.uid == uid))
+            user = row.scalar_one_or_none()
+            if user is None:
+                return None
+            user.role = role
+            user.updated_at = datetime.now(UTC)
+            await session.commit()
+            await session.refresh(user)
+            return user
+
+    async def set_active(self, uid: str, is_active: bool) -> AppUser | None:
+        async with db_manager.session() as session:
+            row = await session.execute(select(AppUser).where(AppUser.uid == uid))
+            user = row.scalar_one_or_none()
+            if user is None:
+                return None
+            user.is_active = is_active
+            user.updated_at = datetime.now(UTC)
+            await session.commit()
+            await session.refresh(user)
+            return user
+
+    async def soft_delete(self, uid: str) -> bool:
+        async with db_manager.session() as session:
+            result = await session.execute(
+                update(AppUser)
+                .where(AppUser.uid == uid, AppUser.is_deleted.is_(False))
+                .values(is_deleted=True, is_active=False, updated_at=datetime.now(UTC))
+            )
+            await session.commit()
+            return result.rowcount > 0
+
+    async def update_password(self, uid: str, password_hash: str) -> AppUser | None:
+        async with db_manager.session() as session:
+            row = await session.execute(select(AppUser).where(AppUser.uid == uid))
+            user = row.scalar_one_or_none()
+            if user is None:
+                return None
+            user.password_hash = password_hash
+            user.updated_at = datetime.now(UTC)
+            await session.commit()
+            await session.refresh(user)
+            return user

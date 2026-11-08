@@ -9,9 +9,12 @@ from agentportcore.engine.infrastructure.audit import audit_logger
 from agentportcore.engine.infrastructure.observability.metrics import metrics
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.lease_manager import reconcile_expired_run_leases
+from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.constants import SERVER_START_TIME as START_TIME
+from agentportcore.engine.server.deps.auth import require_min_role, require_system_action
 from agentportcore.engine.server.schemas import AdminStatsResponse, GraphStatsResponse, SecurityHealthResponse
-from fastapi import APIRouter, HTTPException
+from agentportcore.engine.server.schemas.auth_schemas import UserResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from loguru import logger
 from sqlalchemy import func, select, text
@@ -43,7 +46,7 @@ async def security_health_check() -> SecurityHealthResponse:
 
 
 @router.get("/admin/stats", response_model=AdminStatsResponse)
-async def admin_stats() -> AdminStatsResponse:
+async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
 
     from agentportcore.engine.agents.base import graph_registry
     from agentportcore.engine.infrastructure.postgres.models import AgentRun
@@ -89,12 +92,12 @@ async def admin_stats() -> AdminStatsResponse:
 
 
 @router.get("/admin/metrics/snapshot")
-async def metrics_snapshot():
+async def metrics_snapshot(_=Depends(require_min_role("ops"))):
     return metrics.snapshot()
 
 
 @router.get("/config")
-async def get_config():
+async def get_config(_=Depends(require_min_role("ops"))):
     settings = get_settings()
     return {
         "tenant_mode": settings.tenant_mode,
@@ -126,7 +129,7 @@ async def get_config():
 
 
 @router.get("/parallel-groups")
-async def list_parallel_groups():
+async def list_parallel_groups(_=Depends(require_min_role("ops"))):
     async with db_manager.read_session() as db:
         rows = (await db.execute(text(
             "SELECT id, name, description, strategy, agent_slugs, tool_acl, enabled, priority, created_at, updated_at "
@@ -136,7 +139,7 @@ async def list_parallel_groups():
 
 
 @router.put("/parallel-groups/{group_id}")
-async def update_parallel_group(group_id: str, payload: dict):
+async def update_parallel_group(group_id: str, payload: dict, _=Depends(require_system_action("config:manage"))):
     agent_slugs = payload.get("agent_slugs")
     tool_acl = payload.get("tool_acl")
     enabled = payload.get("enabled")
@@ -190,7 +193,7 @@ async def update_parallel_group(group_id: str, payload: dict):
 
 
 @router.get("/agent-prompts")
-async def list_agent_prompts():
+async def list_agent_prompts(_=Depends(require_min_role("ops"))):
     async with db_manager.read_session() as db:
         rows = (await db.execute(text(
             "SELECT id, agent_slug, prompt_template, is_active, priority, created_at, updated_at "
@@ -200,7 +203,7 @@ async def list_agent_prompts():
 
 
 @router.put("/agent-prompts/{prompt_id}")
-async def update_agent_prompt(prompt_id: str, payload: dict):
+async def update_agent_prompt(prompt_id: str, payload: dict, _=Depends(require_system_action("config:manage"))):
     prompt_template = payload.get("prompt_template")
     is_active = payload.get("is_active")
     priority = payload.get("priority")
@@ -290,7 +293,7 @@ async def protocol_info():
 
 
 @router.get("/scheduler/stats")
-async def scheduler_stats():
+async def scheduler_stats(_=Depends(require_min_role("ops"))):
     from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _scheduler
 
     stats = _scheduler.stats()
@@ -299,7 +302,7 @@ async def scheduler_stats():
 
 
 @router.post("/scheduler/leases/reconcile")
-async def scheduler_reconcile_leases():
+async def scheduler_reconcile_leases(_=Depends(require_system_action("config:manage"))):
     try:
         reconciled = await reconcile_expired_run_leases()
         metrics.incr("lease_reconcile_triggered")
@@ -317,6 +320,7 @@ async def audit_events(
     action: str | None = None,
     resource_type: str | None = None,
     limit: int = 100,
+    _=Depends(require_system_action("audit:view")),
 ):
     events = audit_logger.list(
         actor_id=actor_id,
@@ -328,13 +332,13 @@ async def audit_events(
 
 
 @router.get("/audit/security")
-async def audit_security_events(limit: int = 50):
+async def audit_security_events(limit: int = 50, _=Depends(require_system_action("audit:view"))):
     events = audit_logger.security_events(limit=limit)
     return JSONResponse(content={"security_events": [e.to_dict() for e in events], "count": len(events)})
 
 
 @router.get("/tokens/stats")
-async def token_stats():
+async def token_stats(_=Depends(require_min_role("ops"))):
     total = _get_token_budget_mgr().get_total_usage()
     budgets = {
         rid: {
@@ -492,7 +496,7 @@ async def list_skills(source: str | None = None, include_inactive: bool = False)
 
 
 @router.post("/skills/register")
-async def register_skill(req: dict):
+async def register_skill(req: dict, _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.application.use_cases.skill_market import SkillManifest, skill_market
 
     manifest = SkillManifest(
@@ -512,7 +516,7 @@ async def register_skill(req: dict):
 
 
 @router.patch("/skills/{skill_id}")
-async def toggle_skill(skill_id: str, req: dict):
+async def toggle_skill(skill_id: str, req: dict, _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.application.use_cases.skill_market import skill_market
 
     is_active = bool(req.get("is_active", True))
@@ -529,7 +533,7 @@ async def toggle_skill(skill_id: str, req: dict):
 
 
 @router.delete("/skills/{skill_id}")
-async def unregister_skill(skill_id: str):
+async def unregister_skill(skill_id: str, _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.application.use_cases.skill_market import skill_market
 
     ok = await skill_market.unregister(skill_id)
@@ -565,7 +569,7 @@ async def list_manifests(uid: str | None = None):
 
 
 @router.post("/manifests/save")
-async def save_manifest(req: dict):
+async def save_manifest(req: dict, _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.application.use_cases.manifest_service import AgentManifestConfig, save_manifest
 
     config = AgentManifestConfig.from_dict(req)
@@ -606,7 +610,7 @@ async def get_manifest(agent_id: str, uid: str = "platform"):
 
 
 @router.post("/webhooks/subscriptions")
-async def create_webhook_subscription(req: dict):
+async def create_webhook_subscription(req: dict, _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.interfaces.webhook.service import create_subscription
 
     sid = await create_subscription(
@@ -642,7 +646,7 @@ async def list_webhook_subscriptions(event_type: str | None = None):
 
 
 @router.delete("/webhooks/subscriptions/{sub_id}")
-async def delete_webhook_subscription(sub_id: str, uid: str = "platform"):
+async def delete_webhook_subscription(sub_id: str, uid: str = "platform", _=Depends(require_system_action("config:manage"))):
     from agentportcore.engine.interfaces.webhook.service import delete_subscription
 
     ok = await delete_subscription(sub_id, uid=uid)
@@ -669,5 +673,55 @@ async def test_webhook(req: dict):
 
 
 # ═══════════════════════════════════════════════════════════
-# Phase 1 新增：Memory Auto-Orchestrator 控制端点
+# 控制台用户管理 (user:view / user:manage)
 # ═══════════════════════════════════════════════════════════
+
+
+@router.get("/admin/users", response_model=list[UserResponse])
+async def list_tenant_users(
+    tenant_id: str = Query(..., description="租户 ID"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    _=Depends(require_system_action("user:view")),
+):
+    repo = UserRepository()
+    users = await repo.list_by_tenant(tenant_id, limit=limit, offset=offset)
+    return [UserResponse.model_validate(u) for u in users]
+
+
+@router.get("/admin/users/{uid}", response_model=UserResponse)
+async def get_user_detail(uid: str, _=Depends(require_system_action("user:view"))):
+    repo = UserRepository()
+    user = await repo.get_by_uid(uid)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return UserResponse.model_validate(user)
+
+
+@router.patch("/admin/users/{uid}/role", response_model=UserResponse)
+async def update_user_role(uid: str, role: str, _=Depends(require_system_action("user:manage"))):
+    repo = UserRepository()
+    user = await repo.update_role(uid, role)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return UserResponse.model_validate(user)
+
+
+@router.patch("/admin/users/{uid}/active", response_model=UserResponse)
+async def set_user_active(
+    uid: str, is_active: bool, _=Depends(require_system_action("user:manage"))
+):
+    repo = UserRepository()
+    user = await repo.set_active(uid, is_active)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return UserResponse.model_validate(user)
+
+
+@router.delete("/admin/users/{uid}")
+async def delete_user(uid: str, _=Depends(require_system_action("user:manage"))):
+    repo = UserRepository()
+    ok = await repo.soft_delete(uid)
+    if not ok:
+        raise HTTPException(status_code=404, detail="User not found")
+    return JSONResponse(content={"deleted": True, "uid": uid})

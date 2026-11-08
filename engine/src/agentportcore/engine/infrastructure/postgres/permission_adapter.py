@@ -3,24 +3,24 @@ from __future__ import annotations
 import uuid
 
 from agentportcore.engine.domain.ports.acl import ACLPort, ResourceAccess
+from agentportcore.engine.domain.value_objects.roles import (
+    RESOURCE_ROLE_PERMISSIONS,
+    is_at_least,
+    system_action_allowed,
+)
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
+    AppUser,
     KnowledgeBase,
     ResourcePermission,
 )
 
-ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "owner": {"read", "write", "delete", "share", "manage"},
-    "editor": {"read", "write"},
-    "viewer": {"read"},
-}
-
-RESOURCE_TYPES = frozenset({"kb", "project", "agent_instance"})
+RESOURCE_TYPES = frozenset({"kb", "project", "agent_instance", "system", "tenant"})
 SUBJECT_TYPES = frozenset({"user", "department", "tenant"})
 
 
 def _role_allows(role: str, action: str) -> bool:
-    return action in ROLE_PERMISSIONS.get(role or "viewer", set())
+    return action in RESOURCE_ROLE_PERMISSIONS.get(role or "viewer", frozenset())
 
 
 class PostgresPermissionAdapter(ACLPort):
@@ -114,6 +114,20 @@ class PostgresPermissionAdapter(ACLPort):
         row = (await db.execute(stmt)).first()
         return row[0] if row and row[0] is not None else None
 
+    async def check_system_action(self, uid: str, action: str) -> bool:
+        """控制台系统级权限校验 — 基于 users.role 全局身份.
+
+        action 取值见 SYSTEM_ACTION_ROLES (system:manage, user:manage 等).
+        """
+        from sqlalchemy import select
+
+        async with db_manager.read_session() as db:
+            row = await db.execute(select(AppUser.role).where(AppUser.uid == uid))
+            role = row.scalar_one_or_none()
+        if not role:
+            return False
+        return system_action_allowed(action, role)
+
     async def authorize(
         self,
         resource_type: str,
@@ -124,6 +138,11 @@ class PostgresPermissionAdapter(ACLPort):
         tenant_id: str = "",
         department_id: str = "",
     ) -> bool:
+        if resource_type == "system":
+            return await self.check_system_action(uid, action)
+        if resource_type == "tenant":
+            return await self._authorize_tenant(uid, resource_id, action, tenant_id=tenant_id)
+
         roles = await self._resolve_user_roles(
             resource_type, resource_id, uid, tenant_id=tenant_id, department_id=department_id
         )
@@ -146,6 +165,27 @@ class PostgresPermissionAdapter(ACLPort):
                 pass
             return False
         return any(_role_allows(role, action) for role in roles)
+
+    async def _authorize_tenant(
+        self, uid: str, target_tenant_id: str, action: str, *, tenant_id: str = ""
+    ) -> bool:
+        """租户级权限校验 — 系统角色可跨租户, 产品角色仅限本租户."""
+        from sqlalchemy import select
+
+        async with db_manager.read_session() as db:
+            row = await db.execute(
+                select(AppUser.role, AppUser.tenant_id).where(AppUser.uid == uid)
+            )
+            user_role, user_tenant = row.first() or (None, None)
+        if not user_role:
+            return False
+
+        if is_at_least(user_role, "support"):
+            return system_action_allowed(action, user_role)
+
+        if user_tenant != target_tenant_id:
+            return False
+        return system_action_allowed(action, user_role)
 
     async def filter_readable(
         self,

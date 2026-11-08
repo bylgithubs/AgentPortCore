@@ -22,3 +22,10 @@ async def init_database() -> None:
         logger.info("ParadeDB vector + pg_search extensions verified")
     except Exception as exc:
         logger.warning(f"ParadeDB knowledge extensions not available, vector search disabled: {exc}")
+
+    try:
+        from agentportcore.engine.server.startup.init_users import init_default_users
+
+        await init_default_users()
+    except Exception as exc:
+        logger.warning(f"Default users initialization failed: {exc}")

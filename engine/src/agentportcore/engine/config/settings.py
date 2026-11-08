@@ -151,6 +151,26 @@ class Settings(BaseSettings):
         default=True,
         description="是否允许公开注册，生产环境建议关闭后通过邀请制",
     )
+    # ── 验证码 (短信/邮箱) ────────────────────────────────────────
+    verification_code_length: int = Field(default=6, ge=4, le=8, description="验证码位数")
+    verification_code_expire_seconds: int = Field(
+        default=300, ge=60, le=1800, description="验证码过期时间（秒），默认 5 分钟"
+    )
+    verification_code_max_attempts: int = Field(
+        default=5, ge=1, le=20, description="单条验证码最大验证尝试次数"
+    )
+    verification_code_daily_limit: int = Field(
+        default=10, ge=1, le=100, description="同一手机号/邮箱每日发送上限"
+    )
+    verification_code_resend_interval: int = Field(
+        default=60, ge=10, le=600, description="同一目标重发间隔（秒），默认 60 秒"
+    )
+    sms_provider: str = Field(
+        default="log", description="短信服务商: log(开发模式打印日志) / aliyun / tencent"
+    )
+    email_verification_enabled: bool = Field(
+        default=True, description="是否启用邮箱验证码"
+    )
 
     # ── LLM ───────────────────────────────────────────────────────────
     default_llm_provider: str = Field(default="dashscope")
