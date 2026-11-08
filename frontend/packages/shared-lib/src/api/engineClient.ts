@@ -686,3 +686,48 @@ export const ingestStreamApi = {
     return () => es.close()
   },
 }
+
+export interface AuthUser {
+  uid: string
+  username: string
+  email: string | null
+  tenant_id: string
+  role: string
+  is_active: boolean
+  created_at: string
+  last_login_at: string | null
+}
+
+export interface AuthResponse {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+  user: AuthUser
+}
+
+export interface RegisterRequest {
+  username: string
+  email: string
+  password: string
+  tenant_id?: string
+}
+
+export interface LoginRequest {
+  email: string
+  password: string
+  tenant_id?: string
+}
+
+export const authApi = {
+  register: (req: RegisterRequest) =>
+    engineClient.post<AuthResponse>('/v1/auth/register', req).then(r => r.data),
+
+  login: (req: LoginRequest) =>
+    engineClient.post<AuthResponse>('/v1/auth/login', req).then(r => r.data),
+
+  refresh: (refreshToken: string) =>
+    engineClient.post<AuthResponse>('/v1/auth/refresh', { refresh_token: refreshToken }).then(r => r.data),
+
+  me: () => engineClient.get<AuthUser>('/v1/auth/me').then(r => r.data),
+}

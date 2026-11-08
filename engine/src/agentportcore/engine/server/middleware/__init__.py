@@ -154,8 +154,18 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
             current_tenant.reset(token)
 
     async def _resolve(self, request: Request) -> Tenant:
-        api_key = request.headers.get("X-API-Key") or request.headers.get("Authorization", "").replace("Bearer ", "")
+        api_key = request.headers.get("X-API-Key")
+        auth_header = request.headers.get("Authorization", "")
         tenant_id = request.headers.get("X-Tenant-ID")
+
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+            jwt_tenant = await self._resolve_tenant_from_jwt(token)
+            if jwt_tenant:
+                return jwt_tenant
+            if not api_key:
+                api_key = token
+
         if api_key:
             key_hash = hash_api_key(api_key)
             tenant = await tenant_repository.get_by_api_key(key_hash)
@@ -166,6 +176,25 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
             if tenant:
                 return tenant
         return await tenant_repository.get_by_id("default") or Tenant(tenant_id="default", name="Default")
+
+    @staticmethod
+    async def _resolve_tenant_from_jwt(token: str) -> Tenant | None:
+        if token.count(".") != 2:
+            return None
+        try:
+            from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
+
+            auth_service = get_auth_service()
+            payload = auth_service.decode_token(token)
+            if payload is None:
+                return None
+            tid = payload.get("tenant_id")
+            if not tid:
+                return None
+            tenant = await tenant_repository.get_by_id(tid)
+            return tenant
+        except Exception:
+            return None
 
 
 def get_current_tenant() -> Tenant:

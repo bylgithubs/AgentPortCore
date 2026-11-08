@@ -1,15 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from './stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
 const { t } = useAppI18n()
 const currentTitle = computed(() => t((route.meta.title as string) || 'admin.engineStatus'))
+const isPublic = computed(() => route.meta.public === true)
+
+function handleLogout() {
+  authStore.logout()
+  ElMessage.success('已退出登录')
+  router.replace('/login')
+}
 </script>
 
 <template>
-  <el-container class="admin-shell">
+  <router-view v-if="isPublic" />
+  <el-container v-else class="admin-shell">
     <el-aside width="220px" class="a-sidebar">
       <div class="logo">
         <el-icon size="20" color="#909399"><Connection /></el-icon>
@@ -68,7 +80,6 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
         <el-menu-item index="/admin/checkpoints">
           <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpointReplayPanel') }}</span>
         </el-menu-item>
-        <!-- Phase 31 V3 Console -->
         <el-menu-item index="/admin/v3-console">
           <el-icon><Monitor /></el-icon><span>V3 控制台</span>
         </el-menu-item>
@@ -86,7 +97,23 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
     <el-container>
       <el-header class="a-header">
         <span class="a-title">{{ currentTitle }}</span>
-        <el-tag type="info" effect="plain" size="small">{{ $t('admin.opsView') }}</el-tag>
+        <div class="a-header-right">
+          <el-tag v-if="authStore.user" type="info" effect="plain" size="small">
+            {{ authStore.user.tenant_id }}
+          </el-tag>
+          <el-dropdown v-if="authStore.user" @command="(cmd: string) => { if (cmd === 'logout') handleLogout() }">
+            <span class="user-trigger">
+              <el-avatar :size="24" style="background:#409eff">{{ authStore.user.username.charAt(0).toUpperCase() }}</el-avatar>
+              <span class="username">{{ authStore.user.username }}</span>
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </el-header>
       <el-main class="a-main">
         <router-view v-slot="{ Component }">
@@ -134,6 +161,14 @@ const currentTitle = computed(() => t((route.meta.title as string) || 'admin.eng
   height: 56px !important;
   flex-shrink: 0 !important;
   .a-title { font-size: 16px; font-weight: 500; }
+}
+.a-header-right {
+  display: flex; align-items: center; gap: 12px;
+  .user-trigger {
+    display: inline-flex; align-items: center; gap: 6px;
+    cursor: pointer;
+    .username { font-size: 13px; color: #606266; }
+  }
 }
 .a-main {
   background: #f5f7fa;

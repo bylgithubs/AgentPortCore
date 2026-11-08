@@ -32,7 +32,7 @@ dependencies = [
     # MinIO
     "minio>=7.2",
     # Utils
-    "pydantic>=2.9",
+    "pydantic[email]>=2.9",
     "pydantic-settings>=2.5",
     "loguru>=0.7",
     "tenacity>=9.0",

@@ -21,9 +21,21 @@ class AppUser(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     uid = Column(String(64), unique=True, index=True, nullable=False)
+    tenant_id = Column(String(64), index=True, nullable=False, default="global", server_default="global")
     username = Column(String(128), nullable=False)
+    email = Column(String(256), nullable=True, index=True)
+    password_hash = Column(String(256), nullable=True)
+    role = Column(String(32), nullable=False, default="member", server_default="member")
+    is_active = Column(Boolean, default=True, nullable=False, server_default="true")
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
+        UniqueConstraint("tenant_id", "username", name="uq_users_tenant_username"),
+    )
 
 
 class Project(Base):

@@ -1,6 +1,7 @@
 from .advanced import router as advanced_router
 from .a2a_tasks import router as a2a_tasks_router
 from .agent_config import router as agent_config_router
+from .auth import router as auth_router
 from .core import router as core_router
 from .dag_canvas import router as dag_canvas_router
 from .flows import router as flows_router
@@ -15,6 +16,7 @@ from .swarm_status import router as swarm_status_router
 from .tools import router as tools_router
 
 API_ROUTERS = [
+    auth_router,
     core_router,
     orchestrator_router,
     agent_config_router,

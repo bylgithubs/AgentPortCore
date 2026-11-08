@@ -6,6 +6,14 @@ from agentportcore.engine.server.schemas.agent_schemas import (
     AgentRegistrationRequest,
     AgentRegistrationResponse,
 )
+from agentportcore.engine.server.schemas.auth_schemas import (
+    AuthResponse,
+    LoginRequest,
+    MeResponse,
+    RefreshTokenRequest,
+    RegisterRequest,
+    UserResponse,
+)
 from agentportcore.engine.server.schemas.checkpoint_schemas import (
     CheckpointDeleteRequest,
     CheckpointLoadRequest,
@@ -121,6 +129,7 @@ __all__ = [
     "AgentRegisterRequest",
     "AgentRegistrationRequest",
     "AgentRegistrationResponse",
+    "AuthResponse",
     "BoundedCollaborationConfigSchema",
     "CancelRunResponse",
     "CheckpointDeleteRequest",
@@ -165,7 +174,9 @@ __all__ = [
     "KnowledgeSearchResponse",
     "ListMessagesResponse",
     "ListRunsByThreadResponse",
+    "LoginRequest",
     "McpToolSchema",
+    "MeResponse",
     "PlanDetailResponse",
     "PlanListItem",
     "PlanListResponse",
@@ -176,6 +187,8 @@ __all__ = [
     "PlanStateResponse",
     "PlanStepDetail",
     "RateLimitSchema",
+    "RefreshTokenRequest",
+    "RegisterRequest",
     "RegisteredTool",
     "RollbackRequest",
     "RollbackResponse",
@@ -198,5 +211,6 @@ __all__ = [
     "ToolboxListResponse",
     "ToolboxVersionsResponse",
     "ToolsListResponse",
+    "UserResponse",
     "WaveProgressResponse",
 ]

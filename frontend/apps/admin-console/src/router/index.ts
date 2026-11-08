@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { getAccessToken } from '@agentportcore/shared-lib'
 
 const Dashboard = () => import('../views/Dashboard.vue')
 const Runs = () => import('../views/Runs.vue')
@@ -20,10 +21,14 @@ const PlanDiffPanel = () => import('../views/PlanDiffPanel.vue')
 const WaveGanttPanel = () => import('../views/WaveGanttPanel.vue')
 const ReflectionInsightsPanel = () => import('../views/ReflectionInsightsPanel.vue')
 const SwarmMonitor = () => import('../views/SwarmMonitor.vue')
+const Login = () => import('../views/Login.vue')
+const Register = () => import('../views/Register.vue')
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'Login', component: Login, meta: { title: '登录', public: true } },
+    { path: '/register', name: 'Register', component: Register, meta: { title: '注册', public: true } },
     { path: '/admin', redirect: '/admin/dashboard' },
     { path: '/admin/dashboard', name: 'Dashboard', component: Dashboard, meta: { title: 'admin.engineStatus' } },
     { path: '/admin/runs', name: 'Runs', component: Runs, meta: { title: 'admin.runMonitor' } },
@@ -47,6 +52,17 @@ const router = createRouter({
     { path: '/admin/swarm-monitor', name: 'SwarmMonitor', component: SwarmMonitor, meta: { title: 'admin.swarmMonitor' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],
+})
+
+router.beforeEach((to) => {
+  const token = getAccessToken()
+  const isPublic = to.meta.public === true
+  if (!isPublic && !token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (isPublic && token) {
+    return { path: '/admin' }
+  }
 })
 
 export default router

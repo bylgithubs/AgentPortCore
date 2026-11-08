@@ -127,6 +127,31 @@ class Settings(BaseSettings):
     schema_isolation_enabled: bool = Field(default=True)
     product_schemas: list[str] = Field(default_factory=lambda: ["agentportcore", "product_a", "product_b"])
 
+    # ── Auth (JWT + Argon2id) ──────────────────────────────────────
+    jwt_secret: str = Field(
+        default="change-me-in-production-please-use-a-long-random-string",
+        description="JWT 签名密钥，生产环境必须通过环境变量覆盖",
+    )
+    jwt_algorithm: str = Field(default="HS256", description="JWT 签名算法")
+    jwt_access_expire_minutes: int = Field(
+        default=60 * 24,
+        ge=1,
+        description="Access Token 过期时间（分钟），默认 24 小时",
+    )
+    jwt_refresh_expire_days: int = Field(
+        default=7,
+        ge=1,
+        description="Refresh Token 过期时间（天）",
+    )
+    argon2_time_cost: int = Field(default=3, ge=1, description="Argon2id 时间成本")
+    argon2_memory_cost: int = Field(default=65536, ge=1024, description="Argon2id 内存成本（KB）")
+    argon2_parallelism: int = Field(default=4, ge=1, description="Argon2id 并行度")
+    password_min_length: int = Field(default=8, ge=6, description="密码最小长度")
+    allow_public_registration: bool = Field(
+        default=True,
+        description="是否允许公开注册，生产环境建议关闭后通过邀请制",
+    )
+
     # ── LLM ───────────────────────────────────────────────────────────
     default_llm_provider: str = Field(default="dashscope")
     llm_providers: dict[str, LLMProviderConfig] = Field(default_factory=_default_llm_providers)
