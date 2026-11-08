@@ -4,6 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
 
 interface CreateRunResponse {
   run_id: string
@@ -104,7 +107,7 @@ const threadId = ref(
   || localStorage.getItem(LS_THREAD_ID)
   || `thread-product-a-${Date.now()}`,
 )
-const uid = ref('default-user')
+const uid = computed(() => auth.user.value?.uid ?? 'default-user')
 const inputText = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])

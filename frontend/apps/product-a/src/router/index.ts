@@ -1,11 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { getAccessToken } from '@agentportcore/shared-lib'
 
 const Chat = () => import('../views/Chat.vue')
 const History = () => import('../views/History.vue')
+const Login = () => import('../views/Login.vue')
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'Login', component: Login, meta: { title: '登录', public: true } },
     {
       path: '/',
       name: 'Chat',
@@ -23,6 +26,17 @@ const router = createRouter({
       redirect: '/',
     },
   ],
+})
+
+router.beforeEach((to) => {
+  const token = getAccessToken()
+  const isPublic = to.meta.public === true
+  if (!isPublic && !token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (isPublic && token) {
+    return { path: '/' }
+  }
 })
 
 export default router

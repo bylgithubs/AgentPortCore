@@ -1,0 +1,218 @@
+<script setup lang="ts">
+import { ref, reactive, computed } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import { useAuthStore } from '../stores/auth'
+import { authApi } from '@agentportcore/shared-lib'
+
+const router = useRouter()
+const route = useRoute()
+const { login } = useAuthStore()
+
+const formRef = ref<FormInstance>()
+const loginMethod = ref<'password' | 'code'>('password')
+const form = reactive({
+  identifier: '',
+  password: '',
+  code: '',
+  tenant_id: '',
+})
+const loading = ref(false)
+const sendingCode = ref(false)
+const countdown = ref(0)
+let timer: any = null
+
+const isPhone = computed(() => /^1[3-9]\d{9}$/.test(form.identifier))
+const isEmail = computed(() => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.identifier))
+
+const rules: FormRules = {
+  identifier: [
+    { required: true, message: '请输入用户名 / 手机号 / 邮箱', trigger: 'blur' },
+  ],
+  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+  code: [{ required: true, message: '请输入验证码', trigger: 'blur' }],
+}
+
+async function sendCode() {
+  if (!form.identifier) {
+    ElMessage.warning('请先输入手机号或邮箱')
+    return
+  }
+  if (!isPhone.value && !isEmail.value) {
+    ElMessage.warning('请输入正确的手机号或邮箱')
+    return
+  }
+  sendingCode.value = true
+  try {
+    await authApi.sendCode({ target: form.identifier, purpose: 'login' })
+    ElMessage.success('验证码已发送')
+    countdown.value = 60
+    timer = setInterval(() => {
+      countdown.value--
+      if (countdown.value <= 0) clearInterval(timer)
+    }, 1000)
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '发送失败')
+  } finally {
+    sendingCode.value = false
+  }
+}
+
+async function handleLogin() {
+  if (!formRef.value) return
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+  loading.value = true
+  try {
+    const payload: any = { identifier: form.identifier }
+    if (loginMethod.value === 'password') {
+      payload.password = form.password
+    } else {
+      payload.code = form.code
+    }
+    if (form.tenant_id) payload.tenant_id = form.tenant_id
+    await login(payload)
+    ElMessage.success('登录成功')
+    const redirect = (route.query.redirect as string) || '/'
+    router.replace(redirect)
+  } catch {
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="auth-page">
+    <el-card class="auth-card">
+      <div class="auth-header">
+        <div class="auth-logo">A</div>
+        <h2 class="auth-title">Product A</h2>
+        <p class="auth-subtitle">智能助手产品端</p>
+      </div>
+
+      <el-form
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-position="top"
+        class="auth-form"
+        @keyup.enter="handleLogin"
+      >
+        <el-form-item label="用户名 / 手机号 / 邮箱" prop="identifier">
+          <el-input v-model="form.identifier" placeholder="支持用户名、手机号、邮箱" clearable />
+        </el-form-item>
+
+        <el-form-item>
+          <el-radio-group v-model="loginMethod" size="small">
+            <el-radio-button value="password">密码登录</el-radio-button>
+            <el-radio-button value="code">验证码登录</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item v-if="loginMethod === 'password'" label="密码" prop="password">
+          <el-input
+            v-model="form.password"
+            placeholder="请输入密码"
+            type="password"
+            show-password
+            clearable
+          />
+        </el-form-item>
+
+        <el-form-item v-else label="验证码" prop="code">
+          <div class="code-row">
+            <el-input v-model="form.code" placeholder="请输入验证码" clearable />
+            <el-button
+              type="primary"
+              plain
+              :disabled="sendingCode || countdown > 0"
+              @click="sendCode"
+            >
+              {{ countdown > 0 ? `${countdown}s` : '获取验证码' }}
+            </el-button>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="租户 ID" prop="tenant_id">
+          <el-input
+            v-model="form.tenant_id"
+            placeholder="多租户模式必填，单租户留空"
+            clearable
+          />
+        </el-form-item>
+
+        <el-button
+          type="primary"
+          class="auth-btn"
+          :loading="loading"
+          @click="handleLogin"
+        >
+          登录
+        </el-button>
+      </el-form>
+    </el-card>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #f0f4f8 0%, #e6ecf3 100%);
+  padding: 20px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  border: none;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.08);
+}
+.auth-header {
+  text-align: center;
+  margin-bottom: 24px;
+  .auth-logo {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #409eff, #66b1ff);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 22px;
+  }
+  .auth-title {
+    font-size: 22px;
+    font-weight: 600;
+    margin: 0 0 4px;
+    color: #303133;
+  }
+  .auth-subtitle {
+    font-size: 13px;
+    color: #909399;
+    margin: 0;
+  }
+}
+.auth-form {
+  :deep(.el-form-item__label) { font-weight: 500; }
+}
+.code-row {
+  display: flex;
+  gap: 8px;
+  .el-input { flex: 1; }
+}
+.auth-btn {
+  width: 100%;
+  height: 40px;
+  margin-top: 8px;
+}
+</style>

@@ -3,10 +3,12 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { engineApi } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
+import { useAuthStore } from './stores/auth'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useAppI18n()
+const auth = useAuthStore()
 
 interface Session {
   thread_id: string
@@ -16,16 +18,17 @@ interface Session {
   agent_slug?: string
 }
 
-const uid = 'default-user'
+const uid = computed(() => auth.user.value?.uid ?? 'default-user')
 const sessions = ref<Session[]>([])
 const loadingSessions = ref(false)
 
 const currentTitle = computed(() => route.query.thread as string || '')
+const isPublicPage = computed(() => route.meta.public === true)
 
 async function loadSessions() {
   loadingSessions.value = true
   try {
-    const data = await engineApi.listThreads(uid, 50)
+    const data = await engineApi.listThreads(uid.value, 50)
     sessions.value = (data?.threads || []).sort(
       (a: any, b: any) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime(),
     )
@@ -41,6 +44,13 @@ function newSession() {
   router.push({ name: 'Chat', query: { thread: id, _new: '1' } })
 }
 
+function handleCommand(cmd: string) {
+  if (cmd === 'logout') {
+    auth.logout()
+    router.replace('/login')
+  }
+}
+
 function displayTitle(s: Session): string {
   if (s.title && s.title.startsWith('Thread-') === false) return s.title
   const preview = (s as any)._preview || ''
@@ -52,7 +62,7 @@ async function enrichSessionTitles() {
   for (const s of sessions.value.slice(0, 10)) {
     if (s.title && !s.title.startsWith('Thread-')) continue
     try {
-      const msgs = await engineApi.listThreadMessages(s.thread_id, uid)
+      const msgs = await engineApi.listThreadMessages(s.thread_id, uid.value)
       const first = (msgs?.messages || []).find((m: any) => m.role === 'user')
       if (first) {
         ;(s as any)._preview = (first.content || '').replace(/\n/g, ' ').slice(0, 30)
@@ -64,13 +74,15 @@ async function enrichSessionTitles() {
 }
 
 onMounted(async () => {
+  if (isPublicPage.value) return
   await loadSessions()
   await enrichSessionTitles()
 })
 
 watch(
-  () => route.query.thread,
+  () => [route.query.thread, isPublicPage.value],
   async () => {
+    if (isPublicPage.value) return
     await loadSessions()
     await enrichSessionTitles()
   },
@@ -78,7 +90,12 @@ watch(
 </script>
 
 <template>
-  <el-container class="app-shell">
+  <router-view v-if="isPublicPage" v-slot="{ Component }">
+    <transition name="fade" mode="out-in">
+      <component :is="Component" />
+    </transition>
+  </router-view>
+  <el-container v-else class="app-shell">
     <el-aside width="240px" class="p-sidebar">
       <div class="brand">
         <div class="brand-logo">A</div>
@@ -113,6 +130,18 @@ watch(
           <template v-if="route.query.thread">{{ $t('productA.session') }}</template>
           <template v-else>Product A</template>
         </span>
+        <el-dropdown class="user-menu" @command="handleCommand">
+          <span class="user-info">
+            <el-icon><UserFilled /></el-icon>
+            <span class="user-name">{{ auth.user.value?.username }}</span>
+            <el-icon><ArrowDown /></el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </el-header>
       <el-main class="p-main">
         <router-view v-slot="{ Component }">
@@ -179,8 +208,15 @@ watch(
 }
 .p-header {
   background: #fff; border-bottom: 1px solid #ebeef5;
-  display: flex; align-items: center; flex-shrink: 0 !important; height: 56px !important;
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0 !important; height: 56px !important;
   .p-title { font-size: 15px; font-weight: 500; }
+  .user-menu {
+    cursor: pointer;
+    .user-info {
+      display: flex; align-items: center; gap: 6px; font-size: 13px; color: #606266;
+      .user-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+  }
 }
 .p-main {
   padding: 0; background: #f5f7fa; overflow: hidden !important;
