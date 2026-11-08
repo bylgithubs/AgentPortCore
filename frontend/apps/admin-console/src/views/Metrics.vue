@@ -49,7 +49,7 @@ interface OtelSpan {
 
 async function loadOtelMeta() {
   try {
-    const resp = await fetch('/api/engine/v1/observability/otel/step-spans')
+    const resp = await fetch('/api/engine/v1/otel/step-spans')
     otelMeta.value = await resp.json()
   } catch { /* silently ignore */ }
 }
@@ -61,7 +61,7 @@ async function loadOtelTrace() {
   otelError.value = ''
   otelSpans.value = []
   try {
-    const resp = await fetch(`/api/engine/v1/observability/otel/traces/${encodeURIComponent(tid)}`)
+    const resp = await fetch(`/api/engine/v1/otel/traces/${encodeURIComponent(tid)}`)
     if (!resp.ok) { otelError.value = `HTTP ${resp.status}: ${resp.statusText}`; return }
     const data = await resp.json()
     otelSpans.value = (data.spans || []) as OtelSpan[]

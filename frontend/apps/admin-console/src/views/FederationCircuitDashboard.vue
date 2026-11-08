@@ -256,7 +256,7 @@ const phase24FeaturesLoading = ref(false)
 async function loadPhase24Features() {
   phase24FeaturesLoading.value = true
   try {
-    const res = await engineClient.get<any>('/v1/protocol/phase24/features')
+    const res = await engineClient.get<any>('/phase24/features')
     phase24Features.value = res.data || res
   } catch {
     phase24Features.value = null

@@ -631,6 +631,23 @@ async def graph_extract(
     return result
 
 
+@router.get("/kbs/{kb_id}/acl-check")
+async def check_kb_acl(
+    kb_id: str,
+    capability: str = "read",
+    uid: str = "default-user",
+) -> dict[str, Any]:
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+    granted = await get_permission_adapter().authorize(
+        resource_type="kb",
+        resource_id=kb_id,
+        uid=uid,
+        action=capability,
+    )
+    return {"kb_id": kb_id, "capability": capability, "granted": granted}
+
+
 @router.post("/kbs/{kb_id}/acls", response_model=KnowledgeACLResponse)
 async def grant_acl(
     kb_id: str,
