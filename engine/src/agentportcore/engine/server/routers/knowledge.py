@@ -637,13 +637,21 @@ async def grant_acl(
     req: KnowledgeACLGrantRequest,
     uid: str = "default-user",
 ) -> KnowledgeACLResponse:
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import grant_kb_permission
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    await grant_kb_permission(kb_id, uid, req.grantee_uid, req.role)
+    await get_permission_adapter().grant(
+        resource_type="kb",
+        resource_id=kb_id,
+        subject_type=req.subject_type,
+        subject_id=req.grantee_uid,
+        role=req.role,
+        tenant_id="global",
+    )
     metrics.incr("knowledge_acl_granted")
     return KnowledgeACLResponse(
         kb_id=kb_id,
         grantee_uid=req.grantee_uid,
+        subject_type=req.subject_type,
         role=req.role,
         created_at="",
     )
@@ -651,18 +659,16 @@ async def grant_acl(
 
 @router.get("/kbs/{kb_id}/acls", response_model=list[KnowledgeACLResponse])
 async def list_acls(kb_id: str, uid: str = "default-user") -> list[KnowledgeACLResponse]:
-    from agentportcore.engine.infrastructure.postgres.database import db_manager
-    from agentportcore.engine.infrastructure.postgres.models import KnowledgeBaseACL
-    from sqlalchemy import select
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    async with db_manager.read_session(uid=uid) as db:
-        rows = (await db.execute(select(KnowledgeBaseACL).where(KnowledgeBaseACL.kb_id == kb_id))).scalars().all()
+    rows = await get_permission_adapter().list_permissions("kb", kb_id)
     return [
         KnowledgeACLResponse(
-            kb_id=r.kb_id,
-            grantee_uid=r.grantee_uid,
-            role=r.role,
-            created_at=r.created_at.isoformat() if r.created_at else "",
+            kb_id=kb_id,
+            grantee_uid=r["subject_id"],
+            subject_type=r["subject_type"],
+            role=r["role"],
+            created_at=r["created_at"].isoformat() if r["created_at"] else "",
         )
         for r in rows
     ]
@@ -670,9 +676,9 @@ async def list_acls(kb_id: str, uid: str = "default-user") -> list[KnowledgeACLR
 
 @router.delete("/kbs/{kb_id}/acls/{grantee_uid}")
 async def revoke_acl(kb_id: str, grantee_uid: str, uid: str = "default-user"):
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import revoke_kb_permission
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    await revoke_kb_permission(kb_id, grantee_uid)
+    await get_permission_adapter().revoke("kb", kb_id, "user", grantee_uid)
     metrics.incr("knowledge_acl_revoked")
     return {"revoked": True, "grantee_uid": grantee_uid}
 

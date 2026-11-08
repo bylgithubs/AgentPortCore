@@ -20,9 +20,9 @@ async def _is_trusted(uid: str) -> bool:
 async def require_kb_access(kb_id: str, uid: str, *, capability: str = "read") -> None:
     if await _is_trusted(uid):
         return
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    ok = await get_acl_adapter().authorize_kb(kb_id, uid, action=capability)
+    ok = await get_permission_adapter().authorize("kb", kb_id, uid, action=capability)
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -36,9 +36,9 @@ async def filter_kbs_by_access(kb_ids: Iterable[str], uid: str, *, capability: s
         return []
     if await _is_trusted(uid):
         return id_list
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    return await get_acl_adapter().filter_readable_kbs(id_list, uid, capability=capability)
+    return await get_permission_adapter().filter_readable("kb", id_list, uid, action=capability)
 
 
 async def batch_check_kb_access(kb_ids: Iterable[str], uid: str, *, capability: str = "read") -> dict[str, bool]:
@@ -48,10 +48,10 @@ async def batch_check_kb_access(kb_ids: Iterable[str], uid: str, *, capability: 
     if await _is_trusted(uid):
         return dict.fromkeys(id_list, True)
 
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import get_acl_adapter
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    adapter = get_acl_adapter()
+    adapter = get_permission_adapter()
     result: dict[str, bool] = {}
     for kb_id in id_list:
-        result[kb_id] = await adapter.authorize_kb(kb_id, uid, action=capability)
+        result[kb_id] = await adapter.authorize("kb", kb_id, uid, action=capability)
     return result

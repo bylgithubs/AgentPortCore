@@ -234,12 +234,14 @@ class KnowledgeStatsResponse(BaseModel):
 
 class KnowledgeACLGrantRequest(BaseModel):
     grantee_uid: str = Field(..., min_length=1)
+    subject_type: Literal["user", "department", "tenant"] = "user"
     role: Literal["owner", "editor", "viewer"] = "viewer"
 
 
 class KnowledgeACLResponse(BaseModel):
     kb_id: str
     grantee_uid: str
+    subject_type: str
     role: str
     created_at: str
 

@@ -4,7 +4,6 @@ import logging
 from typing import Any
 
 from agentportcore.engine.domain.entities.agent import AgentConfigInstance
-from agentportcore.engine.domain.entities.share import SharePolicy
 from agentportcore.engine.domain.ports.agent_config_instance import (
     AgentConfigVersionConflictError,
 )
@@ -38,7 +37,6 @@ class InMemoryAgentConfigInstanceRepo:
         tenant_id: str,
         owner_user_id: str,
         config_overrides: dict[str, Any],
-        share_policy: SharePolicy | None = None,
         is_subagent: bool = False,
         referenced_subagents: list[str] | None = None,
     ) -> AgentConfigInstance:
@@ -47,7 +45,6 @@ class InMemoryAgentConfigInstanceRepo:
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
             config_overrides=config_overrides,
-            share_policy=share_policy or SharePolicy(),
             is_subagent=is_subagent,
             referenced_subagents=referenced_subagents or [],
         )
@@ -76,7 +73,6 @@ class InMemoryAgentConfigInstanceRepo:
         self,
         instance_id: str,
         config_overrides: dict[str, Any] | None = None,
-        share_policy: SharePolicy | None = None,
         expected_version: str | None = None,
     ) -> AgentConfigInstance:
         inst = self._store.get(str(instance_id))
@@ -89,8 +85,6 @@ class InMemoryAgentConfigInstanceRepo:
             )
         if config_overrides is not None:
             inst.config_overrides.update(config_overrides)
-        if share_policy is not None:
-            inst.share_policy = share_policy
         inst.bump_version()
         self._store[str(instance_id)] = inst
         return inst

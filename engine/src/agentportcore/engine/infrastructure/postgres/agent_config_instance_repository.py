@@ -5,7 +5,6 @@ import logging
 from typing import Any
 
 from agentportcore.engine.domain.entities.agent import AgentConfigInstance
-from agentportcore.engine.domain.entities.share import SharePolicy, ShareScope
 from agentportcore.engine.domain.ports.agent_config_instance import AgentConfigVersionConflictError
 
 
@@ -36,24 +35,12 @@ class PostgresAgentConfigInstanceRepo:
         config_overrides = json.loads(row.config_overrides_json or "{}") if isinstance(
             row.config_overrides_json, str
         ) else row.config_overrides_json or {}
-        share_scope = row.share_scope or ShareScope.PRIVATE.value
-        share_allowed_users = json.loads(row.share_allowed_users_json or "[]") if isinstance(
-            row.share_allowed_users_json, str
-        ) else row.share_allowed_users_json or []
-        share_allowed_depts = json.loads(row.share_allowed_depts_json or "[]") if isinstance(
-            row.share_allowed_depts_json, str
-        ) else row.share_allowed_depts_json or []
         return AgentConfigInstance(
             manifest_slug=row.manifest_slug,
             tenant_id=row.tenant_id,
             owner_user_id=row.owner_user_id,
             instance_id=row.id,
             config_overrides=config_overrides,
-            share_policy=SharePolicy(
-                scope=ShareScope(share_scope),
-                allowed_user_ids=list(share_allowed_users),
-                allowed_department_ids=list(share_allowed_depts),
-            ),
             is_subagent=bool(row.is_subagent),
             referenced_subagents=list(row.referenced_subagents or []),
             version=row.version or "1.0.0",
@@ -70,7 +57,6 @@ class PostgresAgentConfigInstanceRepo:
         tenant_id: str,
         owner_user_id: str,
         config_overrides: dict[str, Any],
-        share_policy: SharePolicy | None = None,
         is_subagent: bool = False,
         referenced_subagents: list[str] | None = None,
     ) -> AgentConfigInstance:
@@ -80,7 +66,6 @@ class PostgresAgentConfigInstanceRepo:
                 tenant_id=tenant_id,
                 owner_user_id=owner_user_id,
                 config_overrides=config_overrides,
-                share_policy=share_policy,
                 is_subagent=is_subagent,
                 referenced_subagents=referenced_subagents,
             )
@@ -89,9 +74,9 @@ class PostgresAgentConfigInstanceRepo:
 
         from agentportcore.engine.infrastructure.postgres.database import db_manager, utc_now
         from agentportcore.engine.infrastructure.postgres.models import AgentConfigInstance as DBModel
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
         inst_id = uuid.uuid4()
-        sp = share_policy or SharePolicy()
         async with db_manager.session() as db:
             row = DBModel(
                 id=str(inst_id),
@@ -99,9 +84,6 @@ class PostgresAgentConfigInstanceRepo:
                 tenant_id=tenant_id,
                 owner_user_id=owner_user_id,
                 config_overrides_json=json.dumps(config_overrides or {}, ensure_ascii=False),
-                share_scope=sp.scope.value,
-                share_allowed_users_json=json.dumps(sp.allowed_user_ids, ensure_ascii=False),
-                share_allowed_depts_json=json.dumps(sp.allowed_department_ids, ensure_ascii=False),
                 is_subagent=is_subagent,
                 referenced_subagents=list(referenced_subagents or []),
                 version="1.0.0",
@@ -110,13 +92,22 @@ class PostgresAgentConfigInstanceRepo:
                 updated_at=utc_now(),
             )
             db.add(row)
+
+        await get_permission_adapter().grant(
+            resource_type="agent_instance",
+            resource_id=str(inst_id),
+            subject_type="user",
+            subject_id=owner_user_id,
+            role="owner",
+            tenant_id=tenant_id,
+        )
+
         return AgentConfigInstance(
             manifest_slug=manifest_slug,
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
             instance_id=inst_id,
             config_overrides=config_overrides or {},
-            share_policy=sp,
             is_subagent=is_subagent,
             referenced_subagents=list(referenced_subagents or []),
         )
@@ -165,20 +156,32 @@ class PostgresAgentConfigInstanceRepo:
             )
             rows = list(result.scalars().all())
             instances = [self._row_to_instance(r) for r in rows]
-            return [inst for inst in instances if inst.check_visible(user_id, department_id, tenant_id)]
+
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+        adapter = get_permission_adapter()
+        visible: list[AgentConfigInstance] = []
+        for inst in instances:
+            if await adapter.authorize(
+                "agent_instance",
+                str(inst.instance_id),
+                user_id,
+                action="read",
+                tenant_id=tenant_id,
+                department_id=department_id,
+            ):
+                visible.append(inst)
+        return visible
 
     async def update_config(
         self,
         instance_id: str,
         config_overrides: dict[str, Any] | None = None,
-        share_policy: SharePolicy | None = None,
         expected_version: str | None = None,
     ) -> AgentConfigInstance:
         _iid = str(instance_id)
         if not self._db_available and self._auto_fallback:
-            return self._fallback.update_config(
-                _iid, config_overrides, share_policy, expected_version
-            )
+            return self._fallback.update_config(_iid, config_overrides, expected_version)
         from agentportcore.engine.infrastructure.postgres.database import db_manager, utc_now
         from agentportcore.engine.infrastructure.postgres.models import AgentConfigInstance as DBModel
 
@@ -195,14 +198,6 @@ class PostgresAgentConfigInstanceRepo:
                 existing = json.loads(row.config_overrides_json or "{}")
                 existing.update(config_overrides)
                 row.config_overrides_json = json.dumps(existing, ensure_ascii=False)
-            if share_policy is not None:
-                row.share_scope = share_policy.scope.value
-                row.share_allowed_users_json = json.dumps(
-                    share_policy.allowed_user_ids, ensure_ascii=False
-                )
-                row.share_allowed_depts_json = json.dumps(
-                    share_policy.allowed_department_ids, ensure_ascii=False
-                )
             row.updated_at = utc_now()
         fetched = await self.get(_iid)
         if fetched is None:

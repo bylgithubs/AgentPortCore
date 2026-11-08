@@ -53,6 +53,6 @@ def test_no_adapter_extra_public_methods():
 
 def test_acl_adapter_also_runtime_checkable():
     from agentportcore.engine.domain.ports.acl import ACLPort
-    from agentportcore.engine.infrastructure.knowledge.acl_adapter import PostgresACLAdapter
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import PostgresPermissionAdapter
 
-    assert isinstance(PostgresACLAdapter(), ACLPort)
+    assert isinstance(PostgresPermissionAdapter(), ACLPort)

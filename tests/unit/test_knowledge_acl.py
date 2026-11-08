@@ -15,12 +15,12 @@ def _mock_settings(monkeypatch, trusted_uids: list[str] | None = None):
 
 
 def _mock_acl_adapter(monkeypatch, authorize_results=None, filter_results=None):
-    from agentportcore.engine.infrastructure.knowledge import acl_adapter
+    from agentportcore.engine.infrastructure.postgres import permission_adapter
 
     adapter = MagicMock()
-    adapter.authorize_kb = AsyncMock(side_effect=authorize_results or [])
-    adapter.filter_readable_kbs = AsyncMock(return_value=filter_results or [])
-    monkeypatch.setattr(acl_adapter, "get_acl_adapter", lambda: adapter)
+    adapter.authorize = AsyncMock(side_effect=authorize_results or [])
+    adapter.filter_readable = AsyncMock(return_value=filter_results or [])
+    monkeypatch.setattr(permission_adapter, "get_permission_adapter", lambda: adapter)
     return adapter
 
 
@@ -106,8 +106,8 @@ class TestKnowledgeAuth:
         assert "kb4" in result
         assert "kb5" not in result
 
-        adapter.filter_readable_kbs.assert_called_once_with(
-            ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", capability="read"
+        adapter.filter_readable.assert_called_once_with(
+            "kb", ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", action="read"
         )
 
     @pytest.mark.asyncio

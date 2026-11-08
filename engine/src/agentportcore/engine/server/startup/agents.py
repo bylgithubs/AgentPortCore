@@ -17,7 +17,6 @@ async def init_agents() -> None:
 
 async def _seed_default_instances() -> None:
     from agentportcore.engine.application.deps import get_agent_config_service
-    from agentportcore.engine.domain.entities.share import SharePolicy, ShareScope
     from agentportcore.engine.agents.registry import agent_registry
 
     DEFAULT_TENANT = "default-tenant"
@@ -27,37 +26,37 @@ async def _seed_default_instances() -> None:
     seed_specs = [
         {
             "manifest_slug": "ChatbotAgent",
-            "share_scope": ShareScope.PRIVATE,
+            "tenant_shared": False,
             "is_default": True,
             "config_overrides": {},
         },
         {
             "manifest_slug": "DeepResearcherAgent",
-            "share_scope": ShareScope.TENANT,
+            "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},
         },
         {
             "manifest_slug": "CriticAgent",
-            "share_scope": ShareScope.TENANT,
+            "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},
         },
         {
             "manifest_slug": "LegalReviewerAgent",
-            "share_scope": ShareScope.TENANT,
+            "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},
         },
         {
             "manifest_slug": "RiskAssessorAgent",
-            "share_scope": ShareScope.TENANT,
+            "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},
         },
         {
             "manifest_slug": "SwarmV20Agent",
-            "share_scope": ShareScope.TENANT,
+            "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},
         },
@@ -88,14 +87,24 @@ async def _seed_default_instances() -> None:
                 tenant_id=DEFAULT_TENANT,
                 owner_user_id=DEFAULT_USER,
                 config_overrides=spec["config_overrides"],
-                share_policy=SharePolicy(scope=spec["share_scope"]),
                 is_subagent=False,
             )
             if spec["is_default"]:
                 await svc.set_default_instance(DEFAULT_TENANT, str(instance.instance_id))
+            if spec["tenant_shared"]:
+                from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+                await get_permission_adapter().grant(
+                    resource_type="agent_instance",
+                    resource_id=str(instance.instance_id),
+                    subject_type="tenant",
+                    subject_id=DEFAULT_TENANT,
+                    role="viewer",
+                    tenant_id=DEFAULT_TENANT,
+                )
             logger.info(
                 f"Seeded default {slug} instance: {instance.instance_id} "
-                f"(tenant={DEFAULT_TENANT}, scope={spec['share_scope'].value})"
+                f"(tenant={DEFAULT_TENANT}, tenant_shared={spec['tenant_shared']})"
             )
     except Exception as exc:
         logger.warning(f"Seed default instances skipped (db may not be ready): {exc}")

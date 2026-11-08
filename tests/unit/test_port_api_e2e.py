@@ -308,15 +308,19 @@ class TestAgentConfigAPI:
 
         api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug1, "tenant_id": tenant, "owner_user_id": mine,
-            "share_scope": "private",
         })
-        api_client.post("/v1/agent-configs", json={
+        inst2 = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug2, "tenant_id": tenant, "owner_user_id": mine,
-            "share_scope": "public",
-        })
-        api_client.post("/v1/agent-configs", json={
+        }).json()["instance_id"]
+        inst3 = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug3, "tenant_id": tenant, "owner_user_id": other,
-            "share_scope": "public",
+        }).json()["instance_id"]
+
+        api_client.post(f"/v1/agent-configs/{inst2}/share", json={
+            "subject_type": "tenant", "subject_id": tenant, "role": "viewer",
+        })
+        api_client.post(f"/v1/agent-configs/{inst3}/share", json={
+            "subject_type": "tenant", "subject_id": tenant, "role": "viewer",
         })
 
         resp = api_client.post("/v1/agent-configs/list-visible", json={
@@ -334,13 +338,15 @@ class TestAgentConfigAPI:
         slugs2 = {i["manifest_slug"] for i in resp2.json()}
         assert slugs2 == {slug2, slug3}
 
-    def test_share_scope_tenant_all_same_tenant_visible(self, api_client):
+    def test_share_tenant_all_same_tenant_visible(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
         slug = _uniq("tenant-vis")
-        api_client.post("/v1/agent-configs", json={
+        inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
-            "share_scope": "tenant",
+        }).json()["instance_id"]
+        api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
+            "subject_type": "tenant", "subject_id": tenant, "role": "viewer",
         })
 
         same_tenant_stranger = self._uniq_user()
@@ -350,14 +356,16 @@ class TestAgentConfigAPI:
         assert resp.status_code == 200
         assert slug in {i["manifest_slug"] for i in resp.json()}
 
-    def test_share_scope_tenant_cross_tenant_not_visible(self, api_client):
+    def test_share_tenant_cross_tenant_not_visible(self, api_client):
         tenant_a = self._uniq_user()
         tenant_b = self._uniq_user()
         owner = self._uniq_user()
         slug = _uniq("tenant-cross")
-        api_client.post("/v1/agent-configs", json={
+        inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant_a, "owner_user_id": owner,
-            "share_scope": "tenant",
+        }).json()["instance_id"]
+        api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
+            "subject_type": "tenant", "subject_id": tenant_a, "role": "viewer",
         })
 
         resp = api_client.post("/v1/agent-configs/list-visible", json={
@@ -366,17 +374,18 @@ class TestAgentConfigAPI:
         assert resp.status_code == 200
         assert slug not in {i["manifest_slug"] for i in resp.json()}
 
-    def test_share_scope_department_visible_to_member(self, api_client):
+    def test_share_department_visible_to_member(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
         dept_a = _uniq("dept-a")
         dept_b = _uniq("dept-b")
         slug = _uniq("dept-vis")
 
-        api_client.post("/v1/agent-configs", json={
+        inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
-            "share_scope": "department",
-            "share_allowed_depts": [dept_a],
+        }).json()["instance_id"]
+        api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
+            "subject_type": "department", "subject_id": dept_a, "role": "viewer",
         })
 
         member_resp = api_client.post("/v1/agent-configs/list-visible", json={
@@ -389,16 +398,17 @@ class TestAgentConfigAPI:
         })
         assert slug not in {i["manifest_slug"] for i in outsider_resp.json()}
 
-    def test_share_scope_department_requires_nonempty_department_id(self, api_client):
+    def test_share_department_requires_nonempty_department_id(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
         dept = _uniq("dept-empty")
         slug = _uniq("dept-emp")
 
-        api_client.post("/v1/agent-configs", json={
+        inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
-            "share_scope": "department",
-            "share_allowed_depts": [dept],
+        }).json()["instance_id"]
+        api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
+            "subject_type": "department", "subject_id": dept, "role": "viewer",
         })
 
         empty_resp = api_client.post("/v1/agent-configs/list-visible", json={
@@ -406,17 +416,18 @@ class TestAgentConfigAPI:
         })
         assert slug not in {i["manifest_slug"] for i in empty_resp.json()}
 
-    def test_share_scope_private_only_owner_sees(self, api_client):
+    def test_share_private_only_owner_sees(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
         allowed = self._uniq_user()
         stranger = self._uniq_user()
         slug = _uniq("priv-vis")
 
-        api_client.post("/v1/agent-configs", json={
+        inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
-            "share_scope": "private",
-            "share_allowed_users": [allowed],
+        }).json()["instance_id"]
+        api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
+            "subject_type": "user", "subject_id": allowed, "role": "viewer",
         })
 
         owner_resp = api_client.post("/v1/agent-configs/list-visible", json={

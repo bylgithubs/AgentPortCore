@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 
 from agentportcore.engine.domain.entities.context import BaseContext
 from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
-from agentportcore.engine.domain.entities.share import SharePolicy
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.value_objects.agent_capability import AgentCapability
@@ -250,7 +249,6 @@ class AgentManifest:
         tenant_id: str,
         owner_user_id: str,
         config_overrides: dict[str, Any] | None = None,
-        share_policy: SharePolicy | None = None,
         is_subagent: bool = False,
     ) -> AgentConfigInstance:
         return AgentConfigInstance(
@@ -258,7 +256,6 @@ class AgentManifest:
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
             config_overrides=config_overrides or {},
-            share_policy=share_policy or SharePolicy(),
             is_subagent=is_subagent,
             referenced_subagents=list(self.referenced_subagents),
         )
@@ -281,8 +278,6 @@ class AgentConfigInstance:
     instance_id: UUID = field(default_factory=uuid4)
     config_overrides: dict[str, Any] = field(default_factory=dict)
     resolved_context: BaseContext | None = None
-
-    share_policy: SharePolicy = field(default_factory=lambda: SharePolicy())
 
     is_subagent: bool = False
     referenced_subagents: list[str] = field(default_factory=list)
@@ -383,9 +378,7 @@ class AgentConfigInstance:
         return errors
 
     def check_visible(self, user_id: str, dept_id: str, tenant_id: str) -> bool:
-        if self.owner_user_id == user_id:
-            return True
-        return self.share_policy.is_visible_to(user_id, dept_id, tenant_id)
+        return self.owner_user_id == user_id
 
     def bump_version(self) -> None:
         parts = self.version.split(".")

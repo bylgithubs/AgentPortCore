@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentConfigInstance
-    from agentportcore.engine.domain.entities.share import SharePolicy
 
 
 class AgentConfigVersionConflictError(Exception):
@@ -22,7 +21,6 @@ class AgentConfigInstancePort(Protocol):
         tenant_id: str,
         owner_user_id: str,
         config_overrides: dict,
-        share_policy: SharePolicy | None = None,
         is_subagent: bool = False,
         referenced_subagents: list[str] | None = None,
     ) -> AgentConfigInstance: ...
@@ -42,7 +40,6 @@ class AgentConfigInstancePort(Protocol):
         self,
         instance_id: str,
         config_overrides: dict | None = None,
-        share_policy: SharePolicy | None = None,
         expected_version: str | None = None,
     ) -> AgentConfigInstance: ...
 

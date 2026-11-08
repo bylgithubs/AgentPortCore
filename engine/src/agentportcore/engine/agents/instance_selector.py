@@ -33,6 +33,45 @@ def _scope_priority(scope: str) -> float:
     return {"private": 0.0, "department": 0.3, "tenant": 0.6, "public": 0.9}.get(scope, 0.9)
 
 
+async def _derive_scopes(
+    instance_ids: list[str],
+    *,
+    tenant_id: str,
+    department_id: str,
+) -> dict[str, str]:
+    """批量推导每个 agent_instance 的可见范围 (private/department/tenant)."""
+    if not instance_ids:
+        return {}
+    from sqlalchemy import or_, select
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import ResourcePermission
+
+    subject_filters = [
+        (ResourcePermission.subject_type == "tenant") & (ResourcePermission.subject_id == tenant_id)
+    ]
+    if department_id:
+        subject_filters.append(
+            (ResourcePermission.subject_type == "department")
+            & (ResourcePermission.subject_id == department_id)
+        )
+    subject_clause = or_(*subject_filters)
+
+    scopes: dict[str, str] = {iid: "private" for iid in instance_ids}
+    async with db_manager.read_session() as db:
+        stmt = select(ResourcePermission.resource_id, ResourcePermission.subject_type).where(
+            ResourcePermission.resource_type == "agent_instance",
+            ResourcePermission.resource_id.in_(instance_ids),
+            subject_clause,
+        )
+        for rid, stype in (await db.execute(stmt)).fetchall():
+            if stype == "tenant":
+                scopes[rid] = "tenant"
+            elif stype == "department" and scopes[rid] != "tenant":
+                scopes[rid] = "department"
+    return scopes
+
+
 async def select_best_instances_for_agents(
     agent_slugs: list[str],
     *,
@@ -71,6 +110,13 @@ async def select_best_instances_for_agents(
 
     result: dict[str, InstanceCandidate] = {}
 
+    all_ids = [str(i.instance_id) for i in all_visible if i.instance_id]
+    try:
+        scope_map = await _derive_scopes(all_ids, tenant_id=tenant_id, department_id=department_id)
+    except Exception as exc:
+        logger.debug(f"[Layer B] scope derivation failed: {exc}, defaulting to private")
+        scope_map = {iid: "private" for iid in all_ids}
+
     for slug in agent_slugs:
         same_manifest = [i for i in all_visible if i.manifest_slug == slug]
 
@@ -91,7 +137,7 @@ async def select_best_instances_for_agents(
             base_score = 0.0
             base_score += 2.0 if inst.is_default else 0.0
             base_score += 1.5 if str(inst.owner_user_id) == uid else 0.0
-            scope_val = inst.share_policy.scope.value
+            scope_val = scope_map.get(str(inst.instance_id), "private")
             base_score -= _scope_priority(scope_val) * 0.3
 
             inst_id_str = str(inst.instance_id) if inst.instance_id else None
@@ -111,20 +157,21 @@ async def select_best_instances_for_agents(
 
         scored.sort(key=lambda x: x[1], reverse=True)
         best, best_score, best_sr, best_load = scored[0]
+        best_scope = scope_map.get(str(best.instance_id), "private")
 
         result[slug] = InstanceCandidate(
             manifest_slug=slug,
             instance_id=str(best.instance_id),
             instance_score=best_score,
             is_default=best.is_default,
-            share_scope=best.share_policy.scope.value,
+            share_scope=best_scope,
             success_rate_7d=best_sr,
             runtime_available=best_load < 0.9,
         )
         logger.debug(
             f"[Layer B] {slug} → instance={result[slug].instance_id} "
             f"(score={best_score}, default={best.is_default}, "
-            f"scope={best.share_policy.scope.value}, sr={best_sr:.2f}, load={best_load:.2f})"
+            f"scope={best_scope}, sr={best_sr:.2f}, load={best_load:.2f})"
         )
 
     return result

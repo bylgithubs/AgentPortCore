@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from agentportcore.engine.domain.entities.agent import AgentManifest
     from agentportcore.engine.domain.entities.context import BaseContext
-    from agentportcore.engine.domain.entities.share import SharePolicy
 
 
 class AgentConfigService:
@@ -15,7 +14,7 @@ class AgentConfigService:
     职责:
     - 创建/检索/更新 AgentConfigInstance (骨架 + config + 权限 → 实例)
     - 合并 manifest.default_config + instance.config_overrides → 最终 Context
-    - 列表按 SharePolicy 过滤（ACL 原生协作）
+    - 列表按统一权限模型 (resource_permissions) 过滤
     - 实例版本 bump
     """
 
@@ -39,7 +38,6 @@ class AgentConfigService:
         tenant_id: str,
         owner_user_id: str,
         config_overrides: dict[str, Any] | None = None,
-        share_policy: SharePolicy | None = None,
         is_subagent: bool = False,
     ) -> Any:
         return await self._instance_port.create(
@@ -47,7 +45,6 @@ class AgentConfigService:
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
             config_overrides=config_overrides or {},
-            share_policy=share_policy,
             is_subagent=is_subagent,
         )
 
@@ -66,13 +63,11 @@ class AgentConfigService:
         self,
         instance_id: str,
         config_overrides: dict[str, Any] | None = None,
-        share_policy: Any | None = None,
         expected_version: str | None = None,
     ) -> Any:
         return await self._instance_port.update_config(
             str(instance_id),
             config_overrides,
-            share_policy,
             expected_version,
         )
 

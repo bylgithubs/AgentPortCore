@@ -10,7 +10,6 @@ from agentportcore.engine.domain.entities.execution_mode import (
     ExecutionModeConfig,
     get_default_config,
 )
-from agentportcore.engine.domain.entities.share import SharePolicy, ShareScope
 
 
 class TestExecutionMode:
@@ -55,28 +54,6 @@ class TestBaseContext:
         ctx = BaseContext(max_tokens=4096)
         filtered = ctx.filter_by_role("user")
         assert filtered.max_tokens is None
-
-
-class TestSharePolicy:
-    def test_private_visible_to_owner(self):
-        p = SharePolicy(scope=ShareScope.PRIVATE, allowed_user_ids=["u1"])
-        assert p.is_visible_to("u1", "d1", "t1") is True
-        assert p.is_visible_to("u2", "d1", "t1") is False
-
-    def test_public_visible_to_all(self):
-        p = SharePolicy(scope=ShareScope.PUBLIC)
-        assert p.is_visible_to("any", "any", "any") is True
-
-    def test_department_scope(self):
-        p = SharePolicy(scope=ShareScope.DEPARTMENT, allowed_department_ids=["d1"])
-        assert p.is_visible_to("u1", "d1", "t1") is True
-        assert p.is_visible_to("u1", "d2", "t1") is False
-
-    def test_builder_methods(self):
-        p = SharePolicy(scope=ShareScope.PRIVATE)
-        p2 = p.with_user("u1").with_user("u1").with_department("d1")
-        assert "u1" in p2.allowed_user_ids
-        assert "d1" in p2.allowed_department_ids
 
 
 class TestAgentManifestEnhanced:

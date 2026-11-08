@@ -43,6 +43,7 @@ class Project(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     uid = Column(String(64), index=True, nullable=False)
+    tenant_id = Column(String(64), index=True, nullable=False, default="global", server_default="global")
     name = Column(String(256), nullable=False)
     description = Column(Text, nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
@@ -153,6 +154,7 @@ class KnowledgeBase(Base):
 
     id = Column(String(64), primary_key=True)
     uid = Column(String(64), index=True, nullable=False)
+    tenant_id = Column(String(64), index=True, nullable=False, default="global", server_default="global")
     project_id = Column(Integer, index=True, nullable=True)
 
     name = Column(String(256), nullable=False)
@@ -277,17 +279,55 @@ class KnowledgeChunk(Base):
     )
 
 
-class KnowledgeBaseACL(Base):
-    __tablename__ = "knowledge_base_acls"
+class Department(Base):
+    """部门表 — 为 resource_permissions 的 department 主体提供实体支撑."""
+
+    __tablename__ = "departments"
 
     id = Column(String(64), primary_key=True)
-    kb_id = Column(String(64), index=True, nullable=False)
-    owner_uid = Column(String(64), nullable=False)
-    grantee_uid = Column(String(64), index=True, nullable=False)
-    role = Column(String(16), default="viewer", nullable=False)
+    tenant_id = Column(String(64), index=True, nullable=False)
+    name = Column(String(256), nullable=False)
+    parent_id = Column(String(64), nullable=True, index=True)
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (Index("ix_departments_tenant_deleted", "tenant_id", "is_deleted"),)
+
+
+class ResourcePermission(Base):
+    """统一资源权限表 (ReBAC).
+
+    替代 KnowledgeBaseACL 与 AgentConfigInstance.share_* 字段.
+    一条记录表示: 某主体(subject) 对 某资源(resource) 拥有某角色(role).
+    """
+
+    __tablename__ = "resource_permissions"
+
+    id = Column(String(64), primary_key=True)
+    resource_type = Column(String(32), nullable=False, index=True)
+    resource_id = Column(String(64), nullable=False, index=True)
+    subject_type = Column(String(16), nullable=False, index=True)
+    subject_id = Column(String(64), nullable=False, index=True)
+    role = Column(String(16), nullable=False, default="viewer")
+    tenant_id = Column(String(64), index=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
-    __table_args__ = (Index("ix_knowledge_base_acls_kb_grantee", "kb_id", "grantee_uid", unique=True),)
+    __table_args__ = (
+        Index(
+            "ix_resource_permissions_resource_subject",
+            "resource_type",
+            "resource_id",
+            "subject_type",
+            "subject_id",
+            unique=True,
+        ),
+        Index(
+            "ix_resource_permissions_subject",
+            "subject_type",
+            "subject_id",
+        ),
+    )
 
 
 class KnowledgeChunkVersion(Base):
@@ -746,10 +786,6 @@ class AgentConfigInstance(Base):
     owner_user_id = Column(String(64), nullable=False, index=True)
 
     config_overrides_json = Column(JSONB, default=dict, nullable=False)
-
-    share_scope = Column(String(32), nullable=False, default="private")
-    share_allowed_users_json = Column(JSONB, default=list, nullable=False)
-    share_allowed_depts_json = Column(JSONB, default=list, nullable=False)
 
     is_subagent = Column(Boolean, nullable=False, default=False)
     referenced_subagents = Column(JSONB, default=list, nullable=False)
