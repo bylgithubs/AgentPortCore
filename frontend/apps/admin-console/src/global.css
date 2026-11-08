@@ -16,3 +16,81 @@ body {
 * {
   box-sizing: border-box;
 }
+
+.apc-error-notification {
+  top: 15vh !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  border-radius: 12px !important;
+  min-width: 0 !important;
+  width: auto !important;
+  max-width: 80vw !important;
+  padding: 0 !important;
+  background: #ffffff !important;
+  border: 1px solid #fee2e2 !important;
+  --el-notification-text-color: #ef4444 !important;
+  box-shadow:
+    0 12px 32px -6px rgba(239, 68, 68, 0.2),
+    0 4px 12px -4px rgba(0, 0, 0, 0.08) !important;
+  overflow: hidden;
+}
+
+.apc-error-notification .el-notification__content {
+  padding: 8px 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+}
+
+.apc-error-notification .el-notification__group {
+  margin: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  width: auto !important;
+}
+
+.apc-error-notification .el-notification__title {
+  display: none !important;
+}
+
+.apc-error-notification,
+.apc-error-notification * {
+  color: #ef4444 !important;
+}
+
+.apc-error-notification .el-notification__message {
+  font-size: 14px !important;
+  line-height: 1.4 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  margin: 0 !important;
+  text-align: center !important;
+}
+
+.apc-error-notification .el-notification__closeBtn {
+  display: none !important;
+}
+
+.apc-error-notification .el-notification__icon {
+  display: none !important;
+}
+
+.apc-error-notification.el-notification-fade-enter-active,
+.apc-error-notification.el-notification-fade-leave-active {
+  transition: opacity 1s ease, transform 1s ease !important;
+}
+
+.apc-error-notification.el-notification-fade-enter-from {
+  opacity: 0 !important;
+  transform: translateX(-50%) translateY(-12px) !important;
+}
+
+.apc-error-notification.el-notification-fade-leave-to {
+  opacity: 0 !important;
+  transform: translateX(-50%) translateY(-8px) !important;
+}
