@@ -65,7 +65,9 @@ engineClient.interceptors.response.use(
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
         window.location.href = '/login'
       }
-    } else if (!silent && errorHandler) {
+    }
+
+    if (!silent && errorHandler) {
       errorHandler(extractErrorMessage(error), error)
     }
     return Promise.reject(error)
@@ -77,6 +79,15 @@ productClient.interceptors.response.use(
   (error: AxiosError) => {
     const config = error.config as InternalAxiosRequestConfig & { silent?: boolean }
     const silent = config?.silent === true
+
+    if (error.response?.status === 401) {
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem('apc_user')
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login'
+      }
+    }
+
     if (!silent && errorHandler) {
       errorHandler(extractErrorMessage(error), error)
     }
