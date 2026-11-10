@@ -24,6 +24,14 @@ class TaskSpec(BaseModel):
         default=None,
         description="期望产出说明 (可选, 帮助 Agent 聚焦)",
     )
+    tool: str | None = Field(
+        default=None,
+        description="任务调用的工具名 (可选, 用于风险分级评估)",
+    )
+    tool_args: dict[str, Any] | None = Field(
+        default=None,
+        description="工具调用参数摘要 (可选, 用于参数阈值风险检测)",
+    )
 
 
 class TaskPlan(BaseModel):

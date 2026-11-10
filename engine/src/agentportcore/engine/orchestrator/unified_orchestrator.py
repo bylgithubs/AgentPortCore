@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.orchestrator.clarify import QueryClarityDetector
+from agentportcore.engine.orchestrator.collaboration_node import collaboration_consensus_node
+from agentportcore.engine.orchestrator.plan_review_node import plan_review_node
 from agentportcore.engine.orchestrator.security_gate import build_security_gate
 from agentportcore.engine.planning.execution_service import ExecutionService
 from agentportcore.engine.planning.llm_gateway import llm_gateway
@@ -845,6 +847,7 @@ async def security_gate_node(state: OrchestratorState, config: RunnableConfig | 
                 "project_id": state.get("project_id"),
                 "thread_id": state.get("thread_id"),
                 "run_id": state.get("run_id"),
+                "complexity_level": state.get("complexity_level"),
             }
             sg_result = await sg.ainvoke(sg_input, config=config)
         except Exception as exc:
@@ -1359,8 +1362,16 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
             f"{c['type']}: {c['task_a']} vs {c['task_b']} on {c['resource']}"
             for c in conflicts
         ]
-        logger.warning(f"[execute_waves] {len(conflicts)} resource conflicts, serializing: {conflict_warnings}")
-        _serialize_conflicting_tasks(plan_dict, conflicts)
+        logger.warning(f"[execute_waves] {len(conflicts)} resource conflicts: {conflict_warnings}")
+        from agentportcore.engine.orchestrator.conflict_negotiation import negotiate_conflicts
+        negotiated_plan, ok = await negotiate_conflicts(
+            plan_dict, conflicts, query=state.get("query", "")
+        )
+        if ok and negotiated_plan is plan_dict:
+            logger.info("[execute_waves] conflicts resolved via negotiation")
+        else:
+            logger.warning("[execute_waves] negotiation failed, falling back to serialize")
+            _serialize_conflicting_tasks(plan_dict, conflicts)
 
     try:
         from agentportcore.engine.planning.tool_health import get_tool_health_checker, get_schema_watcher
@@ -1440,9 +1451,9 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
         all_tasks = [t.get("task_id") for t in plan_dict.get("tasks", []) if isinstance(t, dict)]
         if all_tasks and all(tid in executed_set for tid in all_tasks if tid):
             logger.info(f"[execute_waves] all {len(all_tasks)} tasks completed, proceeding to validate")
-            return Command(goto="validate")
+            return Command(goto="collaboration_consensus")
         logger.info(f"[execute_waves] no ready tasks (executed={len(executed_set)}), proceeding to validate")
-        return Command(goto="validate")
+        return Command(goto="collaboration_consensus")
     logger.info(f"[execute_waves] dispatching {len(sends)} parallel sends (executed={len(executed_set)}, skipped={len(skip_tasks)})")
     return Command(goto=sends)
 
@@ -1567,10 +1578,12 @@ async def build_unified_orchestrator() -> Any:
     sg.add_node("analyze", analyze_node)
     sg.add_node("direct_run", direct_run_node)
     sg.add_node("plan", plan_node)
+    sg.add_node("plan_review", plan_review_node)
     sg.add_node("security_gate", security_gate_node)
     sg.add_node("execute_waves", execute_waves_node)
     sg.add_node("_execute_single_task", _execute_single_task)
     sg.add_node("validate", validate_node)
+    sg.add_node("collaboration_consensus", collaboration_consensus_node)
     sg.add_node("deep_dispatch", deep_dispatch_node)
 
     sg.add_edge(START, "analyze")
@@ -1583,9 +1596,16 @@ async def build_unified_orchestrator() -> Any:
         passed = state.get("validation_passed", True)
         if not passed:
             return END
-        return "security_gate"
+        return "plan_review"
 
     sg.add_conditional_edges("plan", _route_after_plan)
+
+    def _route_after_plan_review(state: OrchestratorState) -> str:
+        if state.get("needs_replan"):
+            return "plan"
+        return "security_gate"
+
+    sg.add_conditional_edges("plan_review", _route_after_plan_review)
 
     def _route_after_security_gate(state: OrchestratorState) -> str:
         if state.get("blocked", False):
@@ -1593,6 +1613,19 @@ async def build_unified_orchestrator() -> Any:
         return "execute_waves"
 
     sg.add_conditional_edges("security_gate", _route_after_security_gate)
+
+    def _route_after_collaboration(state: OrchestratorState) -> str:
+        if state.get("collaboration_skipped"):
+            return "validate"
+        if state.get("collaboration_consensus"):
+            return "validate"
+        if state.get("collaboration_fallback"):
+            return "validate"
+        if state.get("needs_replan"):
+            return "plan"
+        return "validate"
+
+    sg.add_conditional_edges("collaboration_consensus", _route_after_collaboration)
 
     sg.add_edge("_execute_single_task", "execute_waves")
 

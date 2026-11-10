@@ -10,6 +10,11 @@ from langgraph.types import interrupt
 from loguru import logger
 
 from agentportcore.engine.planning.execution_service import ExecutionService
+from agentportcore.engine.planning.risk_governance import (
+    RiskLevel,
+    get_risk_governance_engine,
+    load_governance_config_from_pg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +37,6 @@ _DEFAULT_HIGH_RISK_ACTIONS: list[str] = [
 
 
 def _load_security_config() -> dict[str, Any]:
-    """从 PG unified_runtime_config.security 加载安全配置, 失败回退默认值."""
     cfg: dict[str, Any] = {"high_risk_actions": list(_DEFAULT_HIGH_RISK_ACTIONS)}
     try:
         from agentportcore.engine.config.settings import get_settings
@@ -64,7 +68,6 @@ def _load_security_config() -> dict[str, Any]:
 
 
 def _build_dangerous_patterns(high_risk_actions: list[str]) -> list[re.Pattern]:
-    """将高危动作关键词列表编译为正则模式."""
     if not high_risk_actions:
         return list(_DEFAULT_DANGEROUS_TASK_PATTERNS)
     patterns: list[re.Pattern] = []
@@ -80,7 +83,10 @@ class SecurityGateState(TypedDict, total=False):
     project_id: int | None
     thread_id: str | None
     run_id: str | None
+    complexity_level: str | None
     high_risk_tasks: list[str]
+    risk_levels: list[dict[str, Any]]
+    max_risk_level: int
     pii_masked: bool
     permission_passed: bool
     needs_human_review: bool
@@ -94,12 +100,6 @@ def _detect_high_risk_tasks(
     plan: dict[str, Any],
     patterns: list[re.Pattern] | None = None,
 ) -> list[str]:
-    """检测高危任务 — 返回匹配危险模式的 task_id 列表.
-
-    Args:
-        plan: 任务计划
-        patterns: 可选, 高危模式列表 (None 则从 PG 加载)
-    """
     if patterns is None:
         sec_cfg = _load_security_config()
         patterns = _build_dangerous_patterns(sec_cfg.get("high_risk_actions", []))
@@ -117,24 +117,77 @@ def _detect_high_risk_tasks(
     return high_risk
 
 
-async def high_risk_detect_node(state: SecurityGateState) -> dict[str, Any]:
-    """高危意图检测节点."""
+async def risk_assess_node(state: SecurityGateState) -> dict[str, Any]:
+    """分级风险评估节点 — 替代原 high_risk_detect.
+
+    对每个 task 调用 RiskGovernanceEngine.assess_tool，结合复杂度等级
+    计算最终风险等级，输出 risk_levels 列表与 max_risk_level。
+    """
     plan = state.get("plan", {})
-    high_risk = _detect_high_risk_tasks(plan)
+    tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
+    complexity_level = state.get("complexity_level")
+
+    engine = get_risk_governance_engine()
+    gov_cfg = await load_governance_config_from_pg()
+    if gov_cfg:
+        engine.load_config(gov_cfg)
+
+    assessments = engine.assess_plan(tasks, complexity_level)
+
+    desc_high_risk = _detect_high_risk_tasks(plan)
+    for a in assessments:
+        if a.task_id in desc_high_risk and a.risk_level < RiskLevel.L2_APPROVAL:
+            a.risk_level = RiskLevel.L2_APPROVAL
+            a.requires_approval = True
+            a.reason = (a.reason + "; description high-risk pattern") if a.reason else "description high-risk pattern"
+
+    high_risk_tasks = [a.task_id for a in assessments if a.risk_level >= RiskLevel.L2_APPROVAL]
+    max_level = max((a.risk_level.value for a in assessments), default=RiskLevel.L0_AUTO.value)
+
+    risk_levels_serialized = [
+        {
+            "task_id": a.task_id,
+            "tool_name": a.tool_name,
+            "risk_level": a.risk_level.value,
+            "risk_name": a.risk_level.name,
+            "reason": a.reason,
+            "requires_approval": a.requires_approval,
+            "requires_review": a.requires_review,
+        }
+        for a in assessments
+    ]
+
     log_entry = {
-        "stage": "high_risk_detect",
-        "high_risk_count": len(high_risk),
-        "high_risk_tasks": high_risk,
+        "stage": "risk_assess",
+        "complexity_level": complexity_level,
+        "total_tasks": len(assessments),
+        "high_risk_count": len(high_risk_tasks),
+        "max_risk_level": max_level,
+        "high_risk_tasks": high_risk_tasks,
     }
-    logger.info(f"[SecurityGate] high_risk_detect: {len(high_risk)} tasks flagged")
+    logger.info(
+        f"[SecurityGate] risk_assess: max_level={RiskLevel(max_level).name} "
+        f"high_risk={len(high_risk_tasks)}/{len(assessments)}"
+    )
+
     return {
-        "high_risk_tasks": high_risk,
+        "high_risk_tasks": high_risk_tasks,
+        "risk_levels": risk_levels_serialized,
+        "max_risk_level": max_level,
         "security_log": [log_entry],
     }
 
 
+async def high_risk_detect_node(state: SecurityGateState) -> dict[str, Any]:
+    """兼容旧接口 — 委托给 risk_assess_node."""
+    result = await risk_assess_node(state)
+    return {
+        "high_risk_tasks": result["high_risk_tasks"],
+        "security_log": result["security_log"],
+    }
+
+
 async def pii_mask_node(state: SecurityGateState) -> dict[str, Any]:
-    """PII 脱敏节点 — 对 plan 中所有任务描述进行脱敏."""
     plan = state.get("plan", {})
     tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     masked_count = 0
@@ -167,7 +220,6 @@ async def pii_mask_node(state: SecurityGateState) -> dict[str, Any]:
 
 
 async def permission_check_node(state: SecurityGateState) -> dict[str, Any]:
-    """权限校验节点 — 四层门禁 (user/project/conversation/run)."""
     uid = state.get("uid", "")
     project_id = state.get("project_id")
     thread_id = state.get("thread_id")
@@ -216,23 +268,66 @@ async def permission_check_node(state: SecurityGateState) -> dict[str, Any]:
 
 
 async def human_review_node(state: SecurityGateState) -> dict[str, Any]:
-    """人工审批节点 — 高危任务触发 interrupt 等待人工确认."""
+    """分级人工审批节点.
+
+    L0_AUTO (0)      → 自动通过，无需审批
+    L1_THRESHOLD (1) → 自动通过（参数阈值内安全）
+    L2_APPROVAL (2)  → 仅审批高危 task
+    L3_REVIEW (3)    → 全量 review，interrupt 等待人工确认
+    """
     high_risk = state.get("high_risk_tasks", [])
+    has_risk_data = "max_risk_level" in state or "risk_levels" in state
+    if has_risk_data:
+        max_level = state.get("max_risk_level", RiskLevel.L0_AUTO.value)
+    elif high_risk:
+        max_level = RiskLevel.L2_APPROVAL.value
+    else:
+        max_level = RiskLevel.L0_AUTO.value
+
+    if max_level <= RiskLevel.L1_THRESHOLD.value:
+        log_entry = {
+            "stage": "human_review",
+            "max_risk_level": max_level,
+            "approved": True,
+            "mode": "auto_pass",
+        }
+        logger.info(f"[SecurityGate] human_review: auto_pass (max_level={max_level})")
+        return {
+            "needs_human_review": False,
+            "human_approved": True,
+            "security_log": [log_entry],
+        }
+
     if not high_risk:
         return {"needs_human_review": False, "human_approved": True}
 
     plan = state.get("plan", {})
-    review_payload = {
-        "high_risk_tasks": high_risk,
-        "plan_summary": {
-            "task_count": len(plan.get("tasks", [])),
-            "synthesis_task_id": plan.get("synthesis_task_id", ""),
-        },
-        "message": (
-            f"检测到 {len(high_risk)} 个高危任务需要人工审批: {high_risk}. "
-            "回复 {\"approved\": true} 继续执行, {\"approved\": false} 终止."
-        ),
-    }
+    risk_levels = state.get("risk_levels", [])
+
+    if max_level >= RiskLevel.L3_REVIEW.value:
+        review_payload = {
+            "mode": "full_review",
+            "high_risk_tasks": high_risk,
+            "risk_levels": risk_levels,
+            "plan_summary": {
+                "task_count": len(plan.get("tasks", [])),
+                "synthesis_task_id": plan.get("synthesis_task_id", ""),
+            },
+            "message": (
+                f"[L3 REVIEW] 检测到 {len(high_risk)} 个高危任务需全量审核: {high_risk}. "
+                "回复 {\"approved\": true} 继续执行, {\"approved\": false} 终止."
+            ),
+        }
+    else:
+        review_payload = {
+            "mode": "approval",
+            "high_risk_tasks": high_risk,
+            "risk_levels": [r for r in risk_levels if r.get("task_id") in high_risk],
+            "message": (
+                f"[L2 APPROVAL] 检测到 {len(high_risk)} 个高危任务需审批: {high_risk}. "
+                "回复 {\"approved\": true} 继续执行, {\"approved\": false} 终止."
+            ),
+        }
 
     human_response = interrupt(review_payload)
 
@@ -251,9 +346,11 @@ async def human_review_node(state: SecurityGateState) -> dict[str, Any]:
     log_entry = {
         "stage": "human_review",
         "high_risk_count": len(high_risk),
+        "max_risk_level": max_level,
         "approved": approved,
+        "mode": review_payload["mode"],
     }
-    logger.info(f"[SecurityGate] human_review: approved={approved}")
+    logger.info(f"[SecurityGate] human_review: mode={review_payload['mode']} approved={approved}")
     return {
         "needs_human_review": True,
         "human_approved": approved,
@@ -279,18 +376,17 @@ def build_security_gate() -> Any:
     """构建 SecurityGate 子图.
 
     流程:
-      START → high_risk_detect → pii_mask → permission_check → human_review → END
-                                    ↓ (blocked)
-                                   END
+      START → risk_assess → pii_mask → permission_check → human_review → END
     """
     sg = StateGraph(SecurityGateState)
+    sg.add_node("risk_assess", risk_assess_node)
     sg.add_node("high_risk_detect", high_risk_detect_node)
     sg.add_node("pii_mask", pii_mask_node)
     sg.add_node("permission_check", permission_check_node)
     sg.add_node("human_review", human_review_node)
 
-    sg.add_edge(START, "high_risk_detect")
-    sg.add_edge("high_risk_detect", "pii_mask")
+    sg.add_edge(START, "risk_assess")
+    sg.add_edge("risk_assess", "pii_mask")
     sg.add_edge("pii_mask", "permission_check")
     sg.add_conditional_edges("permission_check", _route_after_permission)
     sg.add_conditional_edges("human_review", _route_after_human_review)
@@ -301,6 +397,7 @@ def build_security_gate() -> Any:
 __all__ = [
     "SecurityGateState",
     "build_security_gate",
+    "risk_assess_node",
     "high_risk_detect_node",
     "pii_mask_node",
     "permission_check_node",
