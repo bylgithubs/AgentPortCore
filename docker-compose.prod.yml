@@ -50,7 +50,8 @@ x-worker-base: &worker-base
 
 services:
   postgres:
-    image: paradedb/paradedb:pg18
+    # original: paradedb/paradedb:pg18
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
     environment:
       POSTGRES_DB: agentportcore_prod
       POSTGRES_USER: ${DB_USER:-agentportcore}
@@ -80,7 +81,8 @@ services:
           cpus: '1.0'
 
   redis:
-    image: redis:7-alpine
+    # original: redis:7-alpine
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/redis:7-alpine
     command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
     volumes:
       - redis-data-prod:/data
@@ -214,7 +216,8 @@ services:
 
 
   minio:
-    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    # original: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/minio:alpine-20251015
     user: "0:0"
     container_name: prod-minio
     ports:

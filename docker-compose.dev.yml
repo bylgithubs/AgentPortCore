@@ -1,6 +1,7 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    # original: pgvector/pgvector:pg16
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
     container_name: agentportcore-postgres
     environment:
       POSTGRES_USER: agentportcore
@@ -18,7 +19,8 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    # original: redis:7-alpine
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/redis:7-alpine
     container_name: agentportcore-redis
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-agentportcore}

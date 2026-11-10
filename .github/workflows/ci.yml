@@ -249,7 +249,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: paradedb/paradedb:pg18
+        # original: paradedb/paradedb:pg18
+        image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
         env:
           POSTGRES_USER: agentportcore
           POSTGRES_PASSWORD: agentportcore
@@ -343,7 +344,8 @@ jobs:
     needs: [test-integration]
     services:
       postgres:
-        image: paradedb/paradedb:pg18
+        # original: paradedb/paradedb:pg18
+        image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
         env:
           POSTGRES_USER: agentportcore
           POSTGRES_PASSWORD: agentportcore

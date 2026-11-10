@@ -27,13 +27,10 @@ checkpoint:
   store: postgres
   mode: delta
 database:
-  # Postgres image (可选 ParadeDB pg18 = 原生 pgvector + pg_search)
-  # 默认 postgres:18, 推荐 paradedb/paradedb:pg18
+  # original: paradedb/paradedb:pg18
   image:
-    repository: postgres
+    repository: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb
     tag: "18"
-    # repository: paradedb/paradedb
-    # tag: pg18
   host: postgres
   port: 5432
   database: agentportcore
@@ -247,7 +244,7 @@ frontend:
 # ═══════════════════════════════════════════════════════════════════════
 # 基础设施备注
 # ═══════════════════════════════════════════════════════════════════════
-# Postgres 扩展: 推荐 ParadeDB pg18 (paradedb/paradedb:pg18) 原生含 pgvector + pg_search
+# Postgres 扩展: 推荐 ParadeDB pg18 (registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18) 原生含 pgvector + pg_search
 #               标准 Postgres 需在 initdb job 里额外 `CREATE EXTENSION vector; CREATE EXTENSION pg_search;`
 #               生产环境未装 pgvector 时，create_all 会自动降级 Vector 列为 FLOAT ARRAY，功能不变（仅向量搜索精度略降）
 #
