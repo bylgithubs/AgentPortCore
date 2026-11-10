@@ -49,11 +49,11 @@
 
 | Layer | 名称 | 物理目录 | 变化速率 | 铁律约束 |
 |-------|------|---------|---------|---------|
-| **4** | 产品消费层 | `apps/product_a/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
-| **3** | 适配器层 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`adapters/` | 技术栈级 | Rule 1-3 |
+| **4** | 产品消费层 | `apps/product_a/`、`apps/product_b/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
+| **3** | 适配器层 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`adapters/`、`orchestrator/`、`planning/` | 技术栈级 | Rule 1-3 |
 | **2** | 应用门面层 | `application/`、`apps/product_b/facade.py` | 业务流级 | Rule 4-6 |
-| **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-8 |
-| **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 9（Core 不能反向依赖） |
+| **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-9 |
+| **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 10（Core 不能反向依赖） |
 
 依赖方向：`Layer 4 → 3 → 2 → 1 → 0`（单调递减）
 
@@ -159,15 +159,51 @@ engine/src/agentportcore/engine/
 │   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
 │   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...
 │   └── value_objects/
-└── infrastructure/           # Layer 3 适配器层: 出站方向
-    ├── postgres/
-    ├── event_bus/
-    └── ...
+├── orchestrator/             # ★ Layer 3 编排运行时 — UnifiedOrchestrator (LangGraph StateGraph)
+│   ├── unified_orchestrator.py   #   L1-L4 复杂度路由 + 10 节点 StateGraph
+│   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定
+│   ├── security_gate.py          #   四层安全闸门
+│   ├── collaboration_node.py     #   协作共识节点
+│   ├── plan_review_node.py       #   计划评审节点
+│   └── state.py / multiagent_state.py / canary.py / clarify.py / ...
+├── planning/                 # ★ Layer 3 规划管道 — 25+ 模块
+│   ├── execution_service.py  llm_gateway.py  models.py
+│   ├── preflight.py  validator.py  quality_gate.py
+│   ├── plan_memory_service.py  task_decomposition.py  bounded_collaboration.py
+│   └── ...
+├── infrastructure/           # Layer 3 适配器层: 出站方向
+│   ├── postgres/             #   CAS Lease / RunRepository / SQLAlchemy / Alembic
+│   ├── event_bus/            #   PG LISTEN/NOTIFY 事件流
+│   ├── langgraph/            #   LangGraph runtime 注册
+│   ├── knowledge/            #   RAG 全管道
+│   ├── llm_gateway/          #   多 Provider LLM 网关
+│   ├── asyncio_scheduler/    #   自研 Asyncio 调度器
+│   ├── checkpoint/           #   LangGraph AsyncPostgresSaver
+│   ├── object_store/         #   本地/MinIO/S3 对象存储
+│   ├── multimodal/           #   OCR / Vision / Image Gen
+│   ├── observability/        #   OTel + Prometheus
+│   ├── federation/           #   跨节点联邦
+│   └── cache/ audit/ sandbox/ webhook/ embeddings/ rerankers/ document/ memory/ repo/ pg_listen/
+├── protocol/                 # ★ Layer 3 协议暴露层 — AG-UI / A2A / MCP 三层协议栈
+│   ├── mcp_server.py         #   MCP Server (Streamable HTTP / SSE / stdio)
+│   ├── mcp_stdio.py          #   MCP 本地嵌入式 stdio 传输
+│   ├── a2a.py                #   A2A Agent ↔ Agent Task 协议 + Agent Card
+│   ├── a2a_trace.py          #   A2A 分布式追踪上下文
+│   ├── ag_ui.py              #   AG-UI Agent ↔ User 事件流
+│   └── protocol_aligner.py   #   协议对齐器
+├── interfaces/               # Layer 3 适配器层: 驱动侧接口 (CLI + MCP Client)
+├── server/                   #   FastAPI Control Plane
+│   ├── routers/              #   14 个 API Router
+│   └── startup/              #   启动编排
+├── worker/                   #   Data Plane Worker
+├── config/                   #   pydantic-settings 配置
+├── sdk/                      #   Python SDK Client
+└── architecture_boundary_checker.py  # 架构铁律静态检查器
 
 contracts/ + shared/          # Layer 0 跨包契约层 (地基层)
 ```
 
-### 依赖规则（硬边界 v2.0 — 九条铁律）
+### 依赖规则（硬边界 v2.0 — 十条铁律）
 
 > 由 `architecture_boundary_checker.py` 在编译期静态验证，CI 门禁强制执行。
 
@@ -183,8 +219,9 @@ contracts/ + shared/          # Layer 0 跨包契约层 (地基层)
 │ ─────────────────────────────────────────────────────────── │
 │ Rule 7  stable_no_dynamic                                   │
 │ Rule 8  dynamic_no_stable_internal                          │
+│ Rule 9  core_no_domain_services_top                        │
 │ ─────────────────────────────────────────────────────────── │
-│ Rule 9  core_no_contracts_infra                              │
+│ Rule 10 core_no_contracts_infra                             │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -199,14 +236,15 @@ contracts/ + shared/          # Layer 0 跨包契约层 (地基层)
 - **Rule 4**: Application 层禁止直接 `import domain.*.services.*` 内部实现
 - **Rule 5/6**: 禁止从 domain 顶层 re-export Service 类。**唯一合法路径**：`application/deps.py` 工厂函数
 
-#### Core 内部 stable/dynamic 隔离（Rule 7–8）
+#### Core 内部 stable/dynamic 隔离（Rule 7–9）
 
 - **Rule 7**: stable 层禁止 import dynamic 层任何符号
 - **Rule 8**: dynamic 层禁止 import stable 层 `services.*` 内部实现（只能通过 `CoreFacadePort` 间接访问）
+- **Rule 9**: stable/dynamic 内部禁止 import `domain.services.*` 老顶层路径 — 必须分流到 `stable.services` 或 `dynamic.services`
 
-#### Core ↔ Contracts（Rule 9）
+#### Core ↔ Contracts（Rule 10）
 
-- **Rule 9**: Core 内部禁止 import `contracts.llm/storage/auth/knowledge` 等基础设施模块
+- **Rule 10**: Core 内部禁止 import `contracts.llm/storage/auth/knowledge` 等基础设施模块
 - ✅ 唯一豁免：`contracts.observability`（Prometheus 指标，横切关注点）
 
 #### 合理豁免路径

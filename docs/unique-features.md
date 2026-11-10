@@ -74,10 +74,14 @@ waves = build_waves(dag_plan)
 ### 实现细节
 
 ```
-orchestrator/src/agentportcore/orchestrator/dag_executor.py
+# 老 DagExecutor（Wave 拓扑排序执行）
+engine/src/agentportcore/engine/application/dag_executor.py
     ├── build_waves(dag) → list[list[NodeId]]
     ├── execute_wave(session, wave_nodes) → dict[node_id, result]
     └── run_dag(session, dag_plan) → DagResult
+
+# 新 UnifiedOrchestrator（LangGraph StateGraph + Command/Send 并行）
+engine/src/agentportcore/engine/orchestrator/unified_orchestrator.py
 ```
 
 ### 失败处理

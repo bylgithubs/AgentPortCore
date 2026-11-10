@@ -11,14 +11,14 @@
   本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
 
 层编号约定（数字越小越基础/越被依赖，Layer 0 = 地基）：
-  Layer 4 产品消费层 (apps/)
-  Layer 3 适配器层 (server/ agents/ interfaces/ infrastructure/ protocol/ adapters/)
+  Layer 4 产品消费层 (apps/ frontend/)
+  Layer 3 适配器层 (server/ agents/ interfaces/ infrastructure/ protocol/ adapters/ orchestrator/ planning/)
   Layer 2 应用门面层 (EngineOrchestrator + deps.py + use_cases/)
   Layer 1 领域核心层 (domain/stable/ + domain/dynamic/ + domain/ports/ + domain/entities/)
   Layer 0 跨包契约层 (contracts/ + shared/)
 
 
-九条铁律（1.0 → 2.0 迭代后）：
+十条铁律（1.0 → 2.0 迭代后）：
 
   Adapter ↔ Core
   ──────────────────────────────────────────
@@ -36,10 +36,11 @@
   ──────────────────────────────────────────
   Rule 7  stable_no_dynamic
   Rule 8  dynamic_no_stable_internal
+  Rule 9  core_no_domain_services_top
 
   Core ↔ Contracts
   ──────────────────────────────────────────
-  Rule 9  core_no_contracts_infra
+  Rule 10 core_no_contracts_infra
 
 合理豁免：
   - startup/ 目录：Service 注册 bootstrap（set_logger 等）

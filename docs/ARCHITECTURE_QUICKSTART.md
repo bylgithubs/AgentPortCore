@@ -2,7 +2,7 @@
 
 ## 一句话定位
 
-**双核心六边形架构（DCHA）** — Core 内部 stable + dynamic 双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，9 条架构铁律守护边界。
+**双核心六边形架构（DCHA）** — Core 内部 stable + dynamic 双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，10 条架构铁律守护边界。
 
 > 别名：双核心端口-适配器架构。全名：契约优先的双核心六边形架构（CFDCHA）。
 > "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）。
@@ -12,11 +12,11 @@
 
 | Layer | 角色 | 物理目录 | 铁律违规范围 |
 |-------|------|---------|-------------|
-| **4（最外）** | 产品消费层（可选） | `apps/product_a/`、`frontend/` | 铁律不约束 |
-| **3（外围）** | 适配器层（入站 + 出站方向） | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/` | Rule 1-3 |
+| **4（最外）** | 产品消费层（可选） | `apps/product_a/`、`apps/product_b/`、`frontend/` | 铁律不约束 |
+| **3（外围）** | 适配器层（入站 + 出站方向） | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`orchestrator/`、`planning/` | Rule 1-3 |
 | **2（中间）** | 应用门面层（统一编排） | `application/`、`apps/product_b/facade.py` | Rule 4-6 |
-| **1（最内）** | 领域核心层（stable + dynamic 双核心） | `domain/stable/`、`domain/dynamic/`、`domain/ports/` | Rule 7-8 |
-| **0（地基）** | 跨包契约层 | `contracts/`、`shared/` | Rule 9（Core 不能反向依赖） |
+| **1（最内）** | 领域核心层（stable + dynamic 双核心） | `domain/stable/`、`domain/dynamic/`、`domain/ports/` | Rule 7-9 |
+| **0（地基）** | 跨包契约层 | `contracts/`、`shared/` | Rule 10（Core 不能反向依赖） |
 
 ---
 
@@ -35,7 +35,7 @@
 └────────────────────────┬───────────────────┘
                          │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐
-│ Layer 1: 领域核心层 (最内，双核心域)         │  ← Rule 7-8：内部硬隔离
+│ Layer 1: 领域核心层 (最内，双核心域)         │  ← Rule 7-9：内部硬隔离
 │ ┌─ stable/ ─────┐ ┌─ dynamic/ ─────────┐  │
 │ │ 6 Port 组     │ │ 4 Port 组 + Bundle │  │
 │ │ + CoreFacade  │ │ + LangGraph StateGraph│  │
@@ -96,6 +96,7 @@ from agentportcore.engine.domain.dynamic.services.plan_builder import DagPlanBui
 # 本地 pre-commit hook 已集成，每次提交自动运行
 uv run python -m agentportcore.engine.architecture_boundary_checker .
 # → BOUNDARY CHECK: PASSED (0 violations)
+# → BOUNDARY CHECK: FAILED (N violations)  违规项会列出文件:行号 -> import 语句
 ```
 
 ## Port 组速查表
@@ -120,19 +121,21 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 | SemanticPort | Intent 分类 + 复杂度评估 | ComplexityEstimator + SemanticRouter |
 | InterventionPort | L1/L2/L3 三层评估 + 人工评审 | eval_engine + HumanReviewQueue |
 
-## 九铁律开发 Checklist
+## 十铁律开发 Checklist
 
-写代码前问自己这 9 个问题：
+写代码前问自己这 10 个问题（对应 Rule 1–10）：
 
-- [ ] 我在 `server/` / `agents/` / `adapters/` / `protocol/` 下？→ 不能 import domain.*.services
-- [ ] 我在 `application/` 下？→ 只能 import Port 协议 + CoreFacade/DynamicPortBundle
-- [ ] 我从 domain.dynamic 顶层 import 了 DagPlanBuilder 等 Service？→ 违规！用 bundle.planning
-- [ ] 我从 domain.stable 顶层 import 了 GovernanceEngine 等？→ 违规！用 facade.tool_risk
-- [ ] 我在 stable/ 下？→ 不能 import dynamic/
-- [ ] 我在 dynamic/ 下？→ 不能 import stable/services/（用 CoreFacadePort）
-- [ ] 我在 domain/ 下 import 了 domain.services 老路径？→ 分流到 stable.services 或 dynamic.services
-- [ ] 我在 domain/ 下 import 了 contracts.observability 等？→ 违规！Core 不能依赖基础设施层
-- [ ] 我在 TYPE_CHECKING 块里放了 services import？→ 仍违规！只允许 Port 协议
+- [ ] **Rule 1** 我在 `server/` / `agents/` / `adapters/` / `protocol/` / `infrastructure/` / `orchestrator/` / `planning/` 下？→ 不能 import domain.*.services
+- [ ] **Rule 2** 我从 domain.dynamic 顶层 import 了 DagPlanBuilder 等 Service？→ 违规！用 bundle.planning
+- [ ] **Rule 3** 我从 domain.stable 顶层 import 了 GovernanceEngine 等？→ 违规！用 facade.tool_risk
+- [ ] **Rule 4** 我在 `application/` 下？→ 只能 import Port 协议 + CoreFacade/DynamicPortBundle
+- [ ] **Rule 5** 我在 application 下从 domain.dynamic 顶层 import Service？→ 违规
+- [ ] **Rule 6** 我在 application 下从 domain.stable 顶层 import Service？→ 违规
+- [ ] **Rule 7** 我在 stable/ 下？→ 不能 import dynamic/
+- [ ] **Rule 8** 我在 dynamic/ 下？→ 不能 import stable/services/（用 CoreFacadePort）
+- [ ] **Rule 9** 我在 domain/ 下 import 了 domain.services 老路径？→ 分流到 stable.services 或 dynamic.services
+- [ ] **Rule 10** 我在 domain/ 下 import 了 contracts.llm/storage/auth/knowledge？→ 违规！Core 不能依赖基础设施层（唯 contracts.observability 豁免）
+- [ ] 附加：我在 TYPE_CHECKING 块里放了 services import？→ 仍违规！只允许 Port 协议
 
 ## UnifiedOrchestrator 统一编排（2026-11-04 落地）
 
