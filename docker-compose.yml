@@ -148,7 +148,8 @@ services:
         condition: service_healthy
     restart: on-failure:3
   prometheus:
-    image: prom/prometheus:v2.54
+    # original: prom/prometheus:v2.54
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0
     ports:
     - 9090:9090
     volumes:
@@ -170,7 +171,8 @@ services:
         condition: service_healthy
     restart: always
   grafana:
-    image: grafana/grafana:11.6
+    # original: grafana/grafana:11.6
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim
     ports:
     - 3000:3000
     environment:

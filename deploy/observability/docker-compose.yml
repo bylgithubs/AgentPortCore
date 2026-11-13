@@ -1,6 +1,7 @@
 services:
   prometheus:
-    image: prom/prometheus:latest
+    # original: prom/prometheus:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0
     container_name: agentportcore-prometheus
     ports:
       - "9090:9090"
@@ -20,7 +21,8 @@ services:
       retries: 3
 
   grafana:
-    image: grafana/grafana:latest
+    # original: grafana/grafana:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim
     container_name: agentportcore-grafana
     ports:
       - "3000:3000"
