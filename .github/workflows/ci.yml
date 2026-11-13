@@ -288,6 +288,7 @@ jobs:
       - name: helm lint
         run: helm lint deploy/helm/agentportcore --set database.password=ci_secret
       - name: helm template render
+        run: helm template ci-test deploy/helm/agentportcore --set database.password=ci_secret > /dev/null
       - name: Validate checkpoint config fields
         run: |
           python3 << 'EOF'
