@@ -6,7 +6,7 @@
 
 当前编排引擎以单张 LangGraph（`unified_orchestrator`）承载从触发、分析、规划、安全门禁、执行、校验到协同的全链路。该实现存在以下结构性问题：
 
-- **确定性骨架与自主规划混杂**：规划器可通过 `DagPlanPatch.apply_to` 修改任意 DAG 节点（`dag.py:62`），缺乏"主流程不可变"的机制保证。`DagPlanPatch` 虽已具备 `patch_id` / `expected_version` / `applied` 等版本化字段，但无作用域校验。
+- **确定性骨架与自主规划混杂**：主链路重规划（`Replanner.replan_on_failure`，`replanner.py:236`）直接产出全新 `DagPlan` 替换 `current_plan`（`dag_exec.py:362`），缺乏"主流程不可变"的机制保证。`DagPlanPatch` / `DagPlanPatchApplicatorV2`（`patch_applicator.py`）虽已具备版本化与应用能力，但主链路未走 Patch 路径，且均无作用域校验。
 - **SLA 与审批逻辑散落**：超时逻辑仅存在于 `ApprovalRequest.timeout_at`（`hitl_service.py:29`）与 `asyncio_scheduler`，未作为主流程一等节点统一管理。
 - **标准化 SOP 无法复用**：规划器只能产出 `DagNode`（`dag.py:169`），`FlowNodeType` 仅支持 START/END/AGENT/CODE/CONDITION/PARALLEL/LOOP（`flow.py:11`），缺乏调用固定子流程模板的能力，导致订单、请假、调度等重复流程每次都重新规划。
 - **人工审批与安全门禁耦合**：`security_gate` 模块直接 `from langgraph.types import interrupt`（`security_gate.py:9`），将人工等待写死在门禁内，风险判定与人工审批流程无法独立演进。
@@ -20,7 +20,7 @@
 - 主 Workflow 固定 DAG 骨架，承载触发、SLA 计时、人工审批、合规闭环；
 - Plan 内核自主拆解复杂目标、动态生成 `DagPlan`，可按需调用子 Workflow（SOP 模板）；
 - Plan 不能修改主 Workflow 骨架（由 `scope` 作用域机制强制保证）；
-- 所有执行统一走 `DagExecutorV2`，事件收敛到统一事件总线与人工操作台。
+- 所有执行统一走主链路执行器 `_execute_dag_waves` + `run_dag_node`（执行模式路由增强），事件收敛到统一事件总线与人工操作台。
 
 ### 1.3 适用场景
 
@@ -53,7 +53,7 @@
 "Plan 不能修改外层骨架"由机制保证，而非约定：
 
 1. 每个 `FlowNode` / `DagNode` 带 `scope` 字段（`outer` / `kernel`）；
-2. `DagPlanPatchApplicator` 在应用 patch 前校验，若 patch 目标节点 `scope == outer` 则直接拒绝并记录审计；
+2. `ScopeGuard` 在 `Replanner` 产出新 `DagPlan` 后校验，若新 plan 修改/删除了 `scope == outer` 的节点则直接拒绝并记录审计；
 3. 主 Workflow 骨架节点在 `FlowDefinition.validate()` 中校验必须全部为 `scope="outer"`；
 4. Plan 内核产出的 `DagPlan` 中所有节点自动标记 `scope="kernel"`。
 
@@ -65,7 +65,7 @@
 |---------|--------|---------|
 | `FlowDefinition` / `FlowNode` / `FlowEdge` | 外壳层 | 主 Workflow 骨架的实体化载体 |
 | `DagPlan` / `DagNode` / `DagPlanPatch` | 内核层 | Plan 动态规划产物与重规划载体 |
-| `DagExecutorV2`（五种执行模式） | 统一底座 | execute 节点执行内核 DagPlan |
+| `_execute_dag_waves` + `run_dag_node`（五种执行模式路由待接入） | 统一底座 | execute 节点执行内核 DagPlan（主链路当前执行器） |
 | `PlanCompiler`（四校验三优化） | 内核层 | Plan 产出 DagPlan 后的编译校验 |
 | `HITLApprovalService` | 外壳层 | approval 节点的审批闭环服务 |
 | `EventBusPort` / `pg_event_bus` | 统一底座 | 事件总线，增加命名空间分层 |
@@ -92,24 +92,28 @@
 │              主 Workflow 外壳层 (Deterministic Shell)                         │
 │              FlowDefinition · scope="outer" · 启动后骨架不可变                │
 │                                                                              │
-│  ┌──────────┐   ┌──────────┐   ┌──────────────┐   ┌──────────┐             │
-│  │ trigger  │──▶│   plan   │──▶│security_gate │──▶│ approval │             │
-│  │ (START)  │   │ (PLAN)   │   │ (risk_level) │   │ (HITL)   │             │
-│  └──────────┘   └────┬─────┘   └──────────────┘   └────┬─────┘             │
-│                      │ 拉起内核                         │ approved            │
-│                      ▼                                  ▼                    │
-│              ┌───────────────┐           ┌──────────────────┐               │
-│              │ Plan 内核模块 │           │    execute       │               │
-│              │ (自主内核)    │           │ (调用 dag_exec)  │               │
-│              └───────────────┘           └────────┬─────────┘               │
-│                                                   │                          │
-│  ┌──────────┐   ┌──────────┐   ┌──────────────┐   │                          │
-│  │   end    │◀──│ closure  │◀──│ sla_monitor  │◀──┘                          │
-│  │  (END)   │   │ (合规闭环)│   │  (SLA计时)   │                              │
-│  └──────────┘   └──────────┘   └──────────────┘                              │
+│  ┌──────────┐   ┌──────────────────┐   ┌──────────────┐   ┌──────────────┐  │
+│  │ trigger  │──▶│      plan        │──▶│security_gate │──▶│   approval   │  │
+│  │ (START)  │   │  拉起内核(PLAN)  │   │ 风险分级     │   │ HITL 闭环    │  │
+│  │          │   │                  │   │ (复用风险检测)│   │(HITLApproval)│  │
+│  └──────────┘   └───────┬──────────┘   └──────────────┘   └──────┬───────┘  │
+│                          │ 拉起内核                                │ approved │
+│                          ▼                                        ▼          │
+│              ┌─────────────────┐                  ┌──────────────────────┐  │
+│              │  Plan 内核模块   │                  │       execute        │  │
+│              │  (自主内核)      │                  │ 调用 _execute_dag_   │  │
+│              └─────────────────┘                  │ waves + run_dag_node │  │
+│                                                   └──────────┬───────────┘  │
+│                                                              │              │
+│  ┌──────────┐   ┌──────────┐   ┌──────────────┐             │              │
+│  │   end    │◀──│ closure  │◀──│ sla_monitor  │◀────────────┘              │
+│  │  (END)   │   │ (合规闭环)│   │  (SLA计时)   │                            │
+│  └──────────┘   └──────────┘   └──────────────┘                            │
 │                                                                              │
 │  外壳状态命名空间: state.outer.{run_id, query, risk_level, approval_result,  │
 │                              sla_deadline, compliance_status}                │
+│                                                                              │
+│  安全门禁: security_gateway.verify_four_layer_gate() (函数调用, 四层校验)      │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
                                    ▼
@@ -118,20 +122,40 @@
 │              DagPlan · scope="kernel" · 可动态重规划                          │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │  Planner → PlanCompiler(四校验三优化) → DagPlan 输出                │    │
-│  │    ↑ 校验失败/执行异常                                                │    │
-│  │  Replanner(S1-S6) ←── DagPlanPatch 增量修改                          │    │
+│  │  规划入口 (build_plan_from_query, dag_plan.py:57)                    │    │
+│  │  ├─ L1/L2: 模板规划 (纯模板, 已存在)                                  │    │
+│  │  └─ L3+:  LLM 规划 (复用 _build_llm_plan / planner_agent)            │    │
+│  │                          │                                            │    │
+│  │                          ▼                                            │    │
+│  │  PlanCompiler.compile()  (四校验三优化, 需接入主链路)                  │    │
+│  │  ├─ Topology / Capability / Causal / Security 校验                    │    │
+│  │  └─ WaveBalance / Cost / Latency 优化                                 │    │
+│  │                          │ 通过                                       │    │
+│  │                          ▼                                            │    │
+│  │                  DagPlan 输出 (scope=kernel)                          │    │
+│  │                          │                                            │    │
+│  │            校验失败/执行异常 │                                            │    │
+│  │                          ▼                                            │    │
+│  │  Replanner.replan_on_failure (S1-S6 策略, replanner.py:236)          │    │
+│  │  产出: 全新 DagPlan (非 Patch)                                        │    │
+│  │                          │                                            │    │
+│  │                          ▼                                            │    │
+│  │  ScopeGuard.validate_replan() (新增, 作用域校验)                       │    │
+│  │  ├─ outer 节点不可被删除/修改                                          │    │
+│  │  └─ outer 节点依赖边不可变                                             │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
 │                                                                              │
 │  内核状态命名空间: state.kernel.{dag_plan, plan_metadata, replan_round,      │
 │                              node_results, blackboard}                       │
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │  DagPlan 节点类型:                                                   │    │
+│  │  DagPlan 节点类型 (执行: _execute_dag_waves + run_dag_node)          │    │
 │  │  ├─ DagNode (agent_slug, execution_mode, depends_on, causes)         │    │
+│  │  │   execution_mode 路由: ISOLATED/COLLABORATIVE/FEDERATED/          │    │
+│  │  │                       HANDOFF/CONDITIONAL (待接入 run_dag_node)   │    │
 │  │  └─ SubflowNode (subflow_id, input_mapping, output_key)              │    │
-│  │       │                                                              │    │
-│  │       ▼ 递归拉起                                                     │    │
+│  │       │  递归拉起 SOP 模板                                            │    │
+│  │       ▼                                                              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
@@ -148,25 +172,33 @@
 │        └──────────────┴──────┬───────┴──────────────┘                       │
 │                              ▼                                                │
 │              FlowRepositoryPort 持久化 (save/get/list_all)                    │
+│              当前: InMemoryFlowRepository → 需补 PostgresFlowRepository      │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
                                    ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │              统一底座层 (Unified Foundation)                                  │
 │                                                                              │
-│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐          │
-│  │ DagExecutorV2    │  │ EventBusPort     │  │ StateStore       │          │
-│  │ 五种执行模式     │  │ wf/kernel 命名空间│  │ 外壳/内核隔离    │          │
-│  │ ISOLATED/COLLAB  │  │ pg_event_bus     │  │ PostgreSQL/Redis │          │
-│  │ FEDERATED/HANDOF │  │                  │  │                  │          │
-│  │ CONDITIONAL      │  │                  │  │                  │          │
-│  └──────────────────┘  └──────────────────┘  └──────────────────┘          │
+│  ┌──────────────────────┐  ┌──────────────────┐  ┌──────────────────┐      │
+│  │ 主链路 DAG 执行器    │  │ EventBusPort     │  │ StateStore       │      │
+│  │ _execute_dag_waves   │  │ wf/kernel 命名空间│  │ 外壳/内核隔离    │      │
+│  │ + run_dag_node       │  │ pg_event_bus     │  │ PostgreSQL/Redis │      │
+│  │ ExecutionMode 路由   │  │                  │  │                  │      │
+│  │ (待接入五种模式)     │  │                  │  │                  │      │
+│  └──────────────────────┘  └──────────────────┘  └──────────────────┘      │
 │                                                                              │
-│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐          │
-│  │ AuditLogger      │  │ Agent 调度集群   │  │ 观测/HITL操作台  │          │
-│  │ 哈希链防篡改     │  │ SubagentExecutor │  │ 外壳+内核双视图  │          │
-│  │ chain_hash       │  │ Blackboard       │  │                  │          │
-│  └──────────────────┘  └──────────────────┘  └──────────────────┘          │
+│  ┌──────────────────────┐  ┌──────────────────┐  ┌──────────────────┐      │
+│  │ PlanCompiler         │  │ AuditLogger      │  │ Agent 调度集群   │      │
+│  │ 四校验三优化         │  │ 哈希链防篡改     │  │ SubagentExecutor │      │
+│  │ (需接入主链路)       │  │ chain_hash       │  │ Blackboard       │      │
+│  └──────────────────────┘  └──────────────────┘  └──────────────────┘      │
+│                                                                              │
+│  ┌──────────────────────┐  ┌──────────────────┐  ┌──────────────────┐      │
+│  │ security_gateway     │  │ HITLApprovalSvc  │  │ 观测/HITL操作台  │      │
+│  │ 四层门禁校验         │  │ 审批闭环         │  │ 外壳+内核双视图  │      │
+│  │ verify_four_layer_   │  │ pending/approved │  │                  │      │
+│  │ gate() (函数调用)    │  │ /rejected/timeout│  │                  │      │
+│  └──────────────────────┘  └──────────────────┘  └──────────────────┘      │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -178,7 +210,7 @@
 | plan | PLAN | outer | 拉起 Plan 内核，接收 DagPlan | query, context | dag_plan_ref, plan_metadata | 否 |
 | security_gate | SECURITY_GATE | outer | 风险分级，产出 risk_level | dag_plan_ref | risk_level(LOW/MEDIUM/HIGH/CRITICAL) | 否 |
 | approval | APPROVAL | outer | 按 risk_level 走 HITL 审批闭环 | risk_level | approval_result(approved/rejected/timeout) | 否 |
-| execute | EXECUTE | outer | 执行内核 DagPlan，调用 dag_exec | dag_plan_ref, approval_result | execution_result | 否 |
+| execute | EXECUTE | outer | 执行内核 DagPlan，调用 _execute_dag_waves | dag_plan_ref, approval_result | execution_result | 否 |
 | sla_monitor | SLA | outer | 计时、超时降级/终止 | sla_deadline | sla_expired | 否 |
 | closure | CLOSURE | outer | 审计、脱敏、资源释放、合规校验 | 全量状态 | compliance_status | 否 |
 | end | END | outer | 流程结束 | — | — | 否 |
@@ -209,7 +241,7 @@ T0  trigger     初始化 run 上下文，设置 sla_deadline
 T1  plan        拉起 Plan 内核 → 内核产出 DagPlan(scope=kernel) → 写内核状态
 T2  security_gate  读 DagPlan → 风险分级 → risk_level
 T3  approval    读 risk_level → HITL 闭环 → approval_result
-T4  execute     读 DagPlan + approval_result → DagExecutorV2 执行 → 写执行结果
+T4  execute     读 DagPlan + approval_result → _execute_dag_waves 执行 → 写执行结果
 T5  sla_monitor 全程计时，超时发 SLA_TIMEOUT → 降级到 closure
 T6  closure     审计落库 → 脱敏清理 → 资源释放 → 合规校验
 T7  end         流程结束
@@ -335,6 +367,19 @@ MAIN_WORKFLOW = FlowDefinition(
 
 主 Workflow 的 `plan` 节点是拉起 Plan 内核的唯一入口。
 
+**当前主链路现状（`run_executor.execute_run` → `_execute_dag_plan`）：**
+
+- 规划入口是 `build_plan_from_query(complexity_level, plan_type, primary_agent, sub_agents, need_verify)`（`dag_plan.py:57`），**纯模板化**：L1 单节点、L2 两步串行、L3 analyze→implement→integrate、L4 并行 implement_a/b；
+- 无 LLM 参与规划，无 `PlanCompiler` 校验，`DagPlan` 直接进入执行；
+- `PlanCompiler`（`plan_compiler.py`）代码已存在但**未被主链路调用**。
+
+**本方案改造目标：**
+
+1. 保留 `build_plan_from_query` 作为 L1/L2 简单场景的快速模板规划；
+2. L3/L4 及复杂场景接入 LLM 规划（可复用 `unified_orchestrator.py` 的 `_build_llm_plan` 或 `planner_agent`）；
+3. 所有 `DagPlan` 产出后统一经过 `PlanCompiler.compile()` 四校验三优化，校验失败则触发重规划或上交人工；
+4. 规划逻辑限制在内核状态命名空间内。
+
 **输入契约：**
 
 ```python
@@ -343,7 +388,7 @@ class PlanNodeInput:
     query: str                    # 用户目标
     context: dict[str, Any]       # 运行上下文（run_id, thread_id, project_id 等）
     kernel_state_handle: KernelStateRef  # 内核状态句柄（独立命名空间）
-    complexity_level: str = "L2"  # 复杂度等级，驱动规划策略
+    complexity_level: str = "L2"  # 复杂度等级，驱动规划策略（L1/L2 模板，L3+ LLM）
 ```
 
 **输出契约：**
@@ -351,7 +396,7 @@ class PlanNodeInput:
 ```python
 @dataclass
 class PlanNodeOutput:
-    dag_plan: DagPlan             # 内核域动态 DAG（所有节点 scope="kernel"）
+    dag_plan: DagPlan             # 内核域动态 DAG（所有节点 scope="kernel"，经 PlanCompiler 校验）
     plan_metadata: dict[str, Any] # 规划元信息（轮次、置信度、约束清单、planner_source）
 ```
 
@@ -360,7 +405,8 @@ class PlanNodeOutput:
 - Plan 内核只能读写 `state.kernel.*` 命名空间，不能触及 `state.outer.*` 字段；
 - Plan 产出的 `DagPlan` 中所有节点 `scope` 必须为 `kernel`；
 - Plan 不能直接操作主 Workflow 的 `FlowEdge` / `FlowNode`；
-- Plan 产出的 `DagPlan` 需经过 `PlanCompiler` 四校验三优化后才能返回。
+- Plan 产出的 `DagPlan` 需经过 `PlanCompiler.compile()` 四校验（Topology/Capability/Causal/Security）三优化（WaveBalance/Cost/Latency）后才能返回；
+- L1/L2 可走模板规划（`build_plan_from_query`），L3+ 走 LLM 规划，但两者产出的 `DagPlan` 都必须经 `PlanCompiler` 校验。
 
 **内核状态命名空间隔离：**
 
@@ -385,13 +431,22 @@ class KernelStateRef:
 **落地步骤：**
 
 1. 定义 `KernelStateRef`，持有内核状态的读写接口，前缀 `kernel.{run_id}`；
-2. `plan` 节点调用现有 `plan_node` 逻辑，但状态读写限制在内核命名空间；
-3. 输出 `DagPlan` 时自动标记所有节点 `scope="kernel"`；
-4. `DagPlan` 经 `PlanCompiler.compile()` 校验通过后才写入内核状态。
+2. `plan` 节点调用 `build_plan_from_query`（L1/L2）或 LLM 规划（L3+），状态读写限制在内核命名空间；
+3. 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 校验，校验通过才写入内核状态；
+4. 输出 `DagPlan` 时自动标记所有节点 `scope="kernel"`；
+5. 校验失败时触发重规划或上交人工（遵循提升点 9 震荡抑制）。
 
-### 4.3 作用域强制：DagPlanPatch 边界校验
+### 4.3 作用域强制：重规划边界校验
 
-在 `DagPlanPatch.apply_to`（`dag.py:62`）之上的 `PatchApplicator` 增加作用域校验。
+**当前主链路现状：**
+
+- `Replanner.replan_on_failure`（`replanner.py:236`）产出的是**新的 `DagPlan`**（直接替换 `current_plan`），而非 `DagPlanPatch`；
+- `dag_exec.py:362` `current_plan = plan`，重规划后 `current_plan = new_plan`，无作用域校验；
+- `DagPlanPatch` / `DagPlanPatchApplicatorV2`（`patch_applicator.py`）已存在，但主链路重规划未走 Patch 路径。
+
+**本方案改造目标：**
+
+在 `Replanner` 产出新 `DagPlan` 后、替换 `current_plan` 前，增加作用域校验：确保 `scope="outer"` 的骨架节点未被重规划修改、删除或改变依赖关系。
 
 **扩展 `DagNode`（`dag.py:169`）增加 scope 字段：**
 
@@ -404,82 +459,84 @@ class DagNode:
     # ... 其余字段不变
 ```
 
-**`DagPlanPatchApplicator` 实现：**
+**`ScopeGuard` 作用域校验器（在 `_execute_dag_with_replan_inner` 中调用）：**
 
 ```python
 class ScopeViolationError(Exception):
-    """作用域违规：内核试图修改外层节点"""
+    """作用域违规：重规划试图修改外层节点"""
 
-class DagPlanPatchApplicator:
-    """DagPlanPatch 应用器 — 封装 apply + 作用域校验 + 审计"""
+class ScopeGuard:
+    """重规划作用域校验器 — 对比新旧 DagPlan，确保 outer 节点不可变"""
 
     def __init__(self, audit_logger: AuditLogger):
         self._audit = audit_logger
 
-    async def apply(self, patch: DagPlanPatch, dag_plan: DagPlan) -> DagPlan:
-        # 1. 版本号校验（复用 DagPlanPatch.expected_version）
-        if patch.expected_version is not None:
-            if dag_plan.version != patch.expected_version:
-                raise VersionConflictError(
-                    f"版本冲突: expected={patch.expected_version}, actual={dag_plan.version}"
-                )
+    async def validate_replan(self, old_plan: DagPlan, new_plan: DagPlan) -> None:
+        old_map = {n.node_id: n for n in old_plan.nodes}
+        new_map = {n.node_id: n for n in new_plan.nodes}
 
-        # 2. 作用域校验：不允许修改 outer 节点
-        node_map = dag_plan.node_map
-        for nid in patch.removed_node_ids:
-            node = node_map.get(nid)
-            if node and getattr(node, "scope", "kernel") == "outer":
+        # 1. outer 节点不可被删除
+        for nid, node in old_map.items():
+            if getattr(node, "scope", "kernel") == "outer" and nid not in new_map:
                 await self._audit.log(
                     actor_id="kernel",
                     action="scope_violation_remove",
                     resource_type="dag_node",
                     resource_id=nid,
-                    metadata={"patch_id": patch.patch_id, "reason": patch.patch_reason},
                     is_security_event=True,
                 )
-                raise ScopeViolationError(f"Patch 试图删除外层节点 {nid}")
+                raise ScopeViolationError(f"重规划试图删除外层节点 {nid}")
 
-        for node_id in patch.modified_nodes:
-            node = node_map.get(node_id)
-            if node and getattr(node, "scope", "kernel") == "outer":
-                await self._audit.log(
-                    actor_id="kernel",
-                    action="scope_violation_modify",
-                    resource_type="dag_node",
-                    resource_id=node_id,
-                    is_security_event=True,
+        # 2. outer 节点不可被修改（agent_slug / depends_on 等关键字段）
+        for nid, old_node in old_map.items():
+            if getattr(old_node, "scope", "kernel") != "outer":
+                continue
+            new_node = new_map.get(nid)
+            if new_node is None:
+                continue
+            if new_node.agent_slug != old_node.agent_slug:
+                raise ScopeViolationError(
+                    f"重规划试图修改外层节点 {nid} 的 agent_slug: "
+                    f"{old_node.agent_slug} -> {new_node.agent_slug}"
                 )
-                raise ScopeViolationError(f"Patch 试图修改外层节点 {node_id}")
+            if list(new_node.depends_on) != list(old_node.depends_on):
+                raise ScopeViolationError(
+                    f"重规划试图修改外层节点 {nid} 的 depends_on"
+                )
 
-        # 3. 边校验：不允许添加/删除关联 outer 节点的边
-        outer_node_ids = {nid for nid, n in node_map.items()
-                          if getattr(n, "scope", "kernel") == "outer"}
-        for from_id, to_id in patch.added_edges + patch.removed_edges:
-            if from_id in outer_node_ids or to_id in outer_node_ids:
-                raise ScopeViolationError(f"Patch 试图修改关联外层节点的边 {from_id}->{to_id}")
+        # 3. outer 节点的依赖边不可被改变
+        old_outer_ids = {nid for nid, n in old_map.items()
+                         if getattr(n, "scope", "kernel") == "outer"}
+        old_edges = self._collect_edges(old_plan)
+        new_edges = self._collect_edges(new_plan)
+        for edge in old_edges:
+            from_id, to_id = edge
+            if from_id in old_outer_ids or to_id in old_outer_ids:
+                if edge not in new_edges:
+                    raise ScopeViolationError(
+                        f"重规划试图删除关联外层节点的边 {from_id}->{to_id}"
+                    )
+```
 
-        # 4. 应用 patch（复用 DagPlanPatch.apply_to，版本号自动递增）
-        new_plan = patch.apply_to(dag_plan)
+**接入位置（`dag_exec.py` `_execute_dag_with_replan_inner`）：**
 
-        # 5. 审计记录
-        await self._audit.log(
-            actor_id="kernel",
-            action="dag_plan_patch_applied",
-            resource_type="dag_plan",
-            resource_id=f"v{dag_plan.version}->v{new_plan.version}",
-            metadata={"patch_id": patch.patch_id, "reason": patch.patch_reason,
-                      "strategy": patch.replan_strategy},
-        )
-        return new_plan
+```python
+# 重规划返回新 DagPlan 后
+new_plan, strategy = await _try_replanner_v2(...)
+if new_plan is not None:
+    # 作用域校验：确保 outer 节点未被修改
+    await scope_guard.validate_replan(current_plan, new_plan)
+    current_plan = new_plan  # 校验通过才替换
 ```
 
 **落地步骤：**
 
 1. `DagNode` 增加 `scope` 字段，默认 `"kernel"`；
-2. 新增 `DagPlanPatchApplicator`，封装版本校验 + 作用域校验 + 审计 + apply；
+2. 新增 `ScopeGuard`，封装新旧 `DagPlan` 对比 + 作用域校验 + 审计；
 3. 新增 `ScopeViolationError` 异常；
-4. 替换所有直接调用 `patch.apply_to` 的位置，统一走 `Applicator.apply()`；
-5. 违反时抛 `ScopeViolationError` 并写入 `AuditLogger`（`is_security_event=True`）。
+4. 在 `_execute_dag_with_replan_inner` 中，`Replanner` 产出新 `DagPlan` 后调用 `ScopeGuard.validate_replan()`；
+5. 校验通过才替换 `current_plan`，违反时抛 `ScopeViolationError` 并写入 `AuditLogger`（`is_security_event=True`）；
+6. 可选演进：后续可将 `Replanner` 产物从"全新 `DagPlan`"改为"`DagPlanPatch`"，复用 `DagPlanPatchApplicatorV2`，但当前阶段保持 `DagPlan` 替换 + `ScopeGuard` 校验，改动最小。
 
 ### 4.4 子 Workflow（SOP 模板）调用
 
@@ -500,11 +557,13 @@ class SubflowNode(DagNode):
 
 **执行语义：**
 
-1. `DagExecutorV2` 遇到 `SUBFLOW` 节点时，从 `FlowRepositoryPort.get(subflow_id)` 加载 SOP 模板；
+1. 主链路执行器 `_execute_dag_waves`（`dag_exec.py:75`）遇到 `SUBFLOW` 节点时，从 `FlowRepositoryPort.get(subflow_id)` 加载 SOP 模板；
 2. 子 Workflow 作为独立 run 执行，事件带上 `parent_run_id`；
 3. 子流程内部骨架节点 `scope="outer"`，不可被子流程内的 Plan 修改；
 4. 子 Workflow 完成后，输出按 `output_key` 写回内核状态；
 5. 子流程内同样可嵌套 `SUBFLOW`，但嵌套深度受限。
+
+> **说明**：当前主链路执行器是 `dag_exec.py` 的 `_execute_dag_waves`（按 wave 并行 + `run_dag_node` 执行单节点），而非 `DagExecutorV2`。`DagExecutorV2` 代码已存在但未接入主链路。SUBFLOW 分支应加在 `_execute_dag_waves` 的单节点执行路径中（`run_dag_node` 入口处判断节点类型），后续若切换到 `DagExecutorV2` 再迁移。
 
 **嵌套深度与循环检测：**
 
@@ -538,7 +597,7 @@ def validate_subflow_chain(subflow_id: str, visited: list[str], depth: int) -> N
 
 1. 扩展 `FlowNodeType` 增加 `SUBFLOW`；
 2. 定义 `SubflowNode`，继承 `DagNode`，增加 `subflow_id` / `input_mapping` / `output_key` / `nested_depth`；
-3. `DagExecutorV2.execute_wave` 增加 `SUBFLOW` 分支，递归执行子 `FlowDefinition`；
+3. 在 `_execute_dag_waves` 的单节点执行路径（`run_dag_node` 入口）增加 `SUBFLOW` 分支，递归执行子 `FlowDefinition`；
 4. 增加嵌套深度上限（默认 3 层）与循环调用检测；
 5. SOP 模板通过 `FlowRepositoryPort` 持久化，支持版本化；
 6. 子流程事件带 `parent_run_id`，操作台可展开查看。
@@ -602,6 +661,16 @@ async def sla_monitor_node(state: dict) -> dict:
 5. SLA 命中指标写入 `AuditLogger`。
 
 ### 4.6 审批节点与安全门禁解耦
+
+**当前主链路现状：**
+
+- 主链路（`run_executor.execute_run`）的安全门禁是 `security_gateway.verify_four_layer_gate()`（`run_executor.py:75`）函数调用，做四层门禁校验（身份/权限/配额/风控），通过后直接进入规划执行；
+- `security_gate.py` 的 LangGraph 子图（含 `human_review_node` + `interrupt`）是在 `unified_orchestrator.py:835` 中被调用的，**非主链路**；
+- 主链路的人工审批散落在 `HITLApprovalService` 中，与安全门禁无显式解耦。
+
+**本方案改造目标：**
+
+将风险判定（security_gate）与人工审批（approval）拆分为两个独立外壳节点。security_gate 仅判风险等级，approval 负责人工闭环。
 
 当前 HITL 嵌在 `security_gate` 内（`security_gate.py:9` 直接 import interrupt）。拆分为两个独立节点。
 
@@ -1061,8 +1130,6 @@ flow_loader = FlowLoader()
 |------|------|---------|
 | `FlowDefinition` / `FlowNode` / `FlowEdge` | `domain/entities/flow.py` | 主 Workflow 外壳实体化 |
 | `DagPlan` / `DagNode` / `DagPlanPatch` | `domain/entities/dag.py` | 内核动态规划 + 重规划 |
-| `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 五种执行模式（ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL） |
-| `PlanCompiler` | `domain/dynamic/services/plan_compiler.py` | 四校验三优化（Topology/Capability/Causal/Security + WaveBalance/Cost/Latency） |
 | `HITLApprovalService` | `application/use_cases/hitl_service.py` | 审批闭环（pending/approved/rejected/timeout/cancelled） |
 | `EventBusPort` | `domain/ports/event_bus.py` | 事件总线，增加命名空间分层 |
 | `AuditLogger` | `infrastructure/audit/audit_logger.py` | 哈希链审计（`chain_hash`） |
@@ -1070,8 +1137,21 @@ flow_loader = FlowLoader()
 | `flows.py` Router | `server/routers/flows.py` | Flow CRUD API，需从内存切换到 PG |
 | `dag_canvas.py` Router | `server/routers/dag_canvas.py` | G6 DAG 可视化，复用其渲染模式做 Workflow Designer |
 | `FlowNodeSchema` / `FlowEdgeSchema` | `server/schemas/flow_schemas.py` | 前端节点/边数据契约 |
-| `Replanner` | `domain/dynamic/services/replanner.py` | S1-S6 重规划策略 |
-| `ExecutionMode` | `domain/entities/execution_mode.py` | DagNode 执行模式配置 |
+| `Replanner` | `domain/dynamic/services/replanner.py` | S1-S6 重规划策略（当前产出新 `DagPlan`，需在输出后加作用域校验） |
+| `build_plan_from_query` | `application/use_cases/dag_plan.py` | 主链路规划入口（当前纯模板 L1~L4，需增强接入 LLM + PlanCompiler） |
+| `_execute_dag_waves` / `execute_dag_with_replan` | `application/use_cases/dag_exec.py` | 主链路 DAG 执行器（按 wave 并行 + 失败重规划），SUBFLOW 分支加在此处 |
+| `run_dag_node` | `application/use_cases/agent_stream_service.py` | 单节点执行（当前不区分 execution_mode，需增加五种模式路由） |
+| `security_gateway.verify_four_layer_gate` | `application/use_cases/run_executor.py` 调用 | 四层安全门禁（函数调用，非 LangGraph 子图） |
+
+### 已具备、需接入主链路的构件
+
+以下构件代码已存在，但**未接入主执行链路**（`run_executor.execute_run` → `_execute_dag_plan`），需在本方案中接入：
+
+| 构件 | 位置 | 当前状态 | 接入方式 |
+|------|------|---------|---------|
+| `PlanCompiler` | `domain/dynamic/services/plan_compiler.py` | 仅自身定义，无调用方 | 在 `build_plan_from_query` 产出 `DagPlan` 后调用 `compile()` 做四校验三优化 |
+| `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 仅在 `port_group_impl.py` 引用，主链路用 `_execute_dag_waves` | 评估是否替换 `_execute_dag_waves`，或先在 `_execute_dag_waves` 中复用其执行模式路由逻辑 |
+| `ExecutionMode` 五种模式路由 | `domain/entities/execution_mode.py` | `run_dag_node` 未按模式分支，所有节点走统一路径 | 在 `run_dag_node` 中按 `node.execution_mode` 路由到 ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL |
 
 ---
 
@@ -1079,21 +1159,23 @@ flow_loader = FlowLoader()
 
 ### 阶段一：骨架落地（提升点 1、2、6）
 
-**目标**：主 Workflow 外壳与 Plan 内核的边界机制跑通。
+**目标**：主 Workflow 外壳与 Plan 内核的边界机制跑通，`PlanCompiler` 接入主链路。
 
 **任务：**
 
 1. `FlowNode` 增加 `scope` 字段，`FlowNodeType` 增加 PLAN/SECURITY_GATE/APPROVAL/EXECUTE/SLA/CLOSURE；
 2. `DagNode` 增加 `scope` 字段，默认 `"kernel"`；
 3. 提供 `MainWorkflowBuilder` 固化主外壳骨架；
-4. 新增 `DagPlanPatchApplicator`，实现版本校验 + 作用域校验 + 审计；
+4. 新增 `ScopeGuard`，在 `Replanner` 产出新 `DagPlan` 后做作用域校验（对比新旧 plan，outer 节点不可变）+ 审计；
 5. 定义 `KernelStateRef`，内核状态命名空间隔离；
-6. 规划节点输入输出契约化。
+6. 规划节点输入输出契约化；
+7. **`PlanCompiler` 接入主链路**：在 `build_plan_from_query` 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 做四校验三优化，校验失败触发重规划或上交人工。
 
 **验收**：
 
 - 主 Workflow 可启动，按 trigger → plan → security_gate → approval → execute → closure → end 流转；
-- Plan 产出的 `DagPlan` 尝试修改 outer 节点时，`DagPlanPatchApplicator` 拒绝并记录审计；
+- Plan 产出的 `DagPlan` 经 `PlanCompiler` 校验，校验失败时不进入执行；
+- 重规划产出的新 `DagPlan` 尝试修改 outer 节点时，`ScopeGuard` 拒绝并记录审计；
 - 内核状态与外壳状态隔离，内核无法读写 `state.outer.*`。
 
 ### 阶段二：SOP 子流程 + PG 持久化（提升点 3、10、11-后端）
@@ -1103,7 +1185,7 @@ flow_loader = FlowLoader()
 **任务：**
 
 1. 扩展 `FlowNodeType.SUBFLOW`，定义 `SubflowNode`；
-2. `DagExecutorV2.execute_wave` 增加 SUBFLOW 分支，递归执行子 `FlowDefinition`；
+2. 在 `_execute_dag_waves` 的单节点执行路径（`run_dag_node` 入口）增加 SUBFLOW 分支，递归执行子 `FlowDefinition`；
 3. 嵌套深度上限（默认 3 层）+ 循环调用检测；
 4. `models.py` 新增 `FlowDefinitionModel`（`flow_definitions` 表），编写 Alembic 迁移 `v24_flow_definitions_table`；
 5. `flow_repository.py` 用 `PostgresFlowRepository` 替换 `InMemoryFlowRepository`，保持 `FlowRepositoryPort` 契约不变；
@@ -1217,7 +1299,7 @@ flow_loader = FlowLoader()
 ### 7.3 评分依据
 
 - **维度 1 增益（+3.3）**：SUBFLOW 使标准化 SOP 复用，规划可执行性与覆盖率提升，`PlanCompiler` 四校验三优化保证产出质量；
-- **维度 2 增益（+1.9）**：震荡抑制降低重规划轮次，作用域强制避免越界重规划，`DagPlanPatch` 版本化保证并发安全；
+- **维度 2 增益（+1.9）**：震荡抑制降低重规划轮次，作用域强制（`ScopeGuard`）避免越界重规划，`DagPlan.version` 版本化保证并发安全；
 - **维度 4 增益（+2.1）**：审批与门禁解耦、合规闭环节点、作用域强制三层安全，`AuditLogger` 哈希链防篡改；
 - **维度 5 增益（+1.1）**：子流程模块化 + PG 持久化使流程可跨多实例共享，版本化管理提升大规模承载能力；
 - **维度 7 增益（+0.9）**：SOP 模板化 + 可视化编排使新流程接入成本下降，`FlowLoader` 运行时动态加载无需重启；
@@ -1244,7 +1326,7 @@ flow_loader = FlowLoader()
 
 ## 九、验收标准
 
-1. **边界强制**：Plan 内核尝试修改主 Workflow outer 节点时，`DagPlanPatchApplicator` 拒绝并记录审计（`is_security_event=True`）；
+1. **边界强制**：重规划产出的新 `DagPlan` 尝试修改主 Workflow outer 节点时，`ScopeGuard` 拒绝并记录审计（`is_security_event=True`）；
 2. **SOP 复用**：Plan 可产出 SUBFLOW 节点，执行时拉起对应 SOP 模板并正确回写结果；
 3. **嵌套安全**：子流程嵌套深度≥3 层或循环调用时抛出明确异常；
 4. **SLA 闭环**：任务超时触发 `wf.{run_id}.sla.timeout` 事件并跳转 closure，SLA 指标可观测；
