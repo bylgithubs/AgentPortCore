@@ -201,6 +201,7 @@ class DatabaseManager:
                     cursor = dbapi_connection.cursor()
                     cursor.execute(f"SET statement_timeout = {statement_timeout_ms}")
                     cursor.execute(f"SET app.tenant_id = '{app_tenant_id}'")
+                    cursor.execute("SET search_path TO agentportcore, public")
                     if app_key:
                         cursor.execute(f"SET app.key = '{app_key}'")
                     cursor.close()

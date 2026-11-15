@@ -225,8 +225,8 @@ async def closure_node(
             action=f"run_{run_status}",
             resource_type="run",
             resource_id=run_id,
-            before_json={"status": "running"},
-            after_json={"status": run_status},
+            before={"status": "running"},
+            after={"status": run_status},
             metadata={"final_output_preview": sanitized_output[:200]},
         )
     except Exception as exc:

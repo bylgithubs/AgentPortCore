@@ -818,3 +818,47 @@ async def _publish_replan_event(
             "agentportcore_replan_strategy_selected",
             labels={"strategy": "noop"},
         )
+
+
+async def execute_dag_node(
+    *,
+    agent_slug: str,
+    node_id: str,
+    task_description: str = "",
+    dag_thread_id: str | None = None,
+    run_id: str | None = None,
+    parent_output: dict[str, Any] | None = None,
+    input_vars: dict[str, Any] | None = None,
+    context: dict[str, Any] | None = None,
+    execution_mode: str = "sequential",
+) -> dict[str, Any]:
+    """Execute a single DAG node (agent). Used by subflows and simple flow AGENT nodes."""
+    from agentportcore.engine.application.use_cases.agent_stream import run_dag_node
+
+    ctx = context or {}
+    inputs = parent_output or {}
+    if input_vars:
+        inputs.update(input_vars)
+
+    node = DagNode(
+        node_id=node_id,
+        agent_slug=agent_slug,
+        description=task_description,
+        task_description=task_description,
+    )
+
+    uid = ctx.get("uid") or ctx.get("user_id") or "system"
+    thread_id = dag_thread_id or run_id or f"node_{node_id}"
+
+    try:
+        output = await run_dag_node(
+            run_id=run_id or thread_id,
+            node=node,
+            agent_context={"user_query": task_description, "complexity_level": "L2", **ctx},
+            inputs=inputs,
+            thread_id=thread_id,
+            uid=uid,
+        )
+        return {"agent_slug": agent_slug, "status": "completed", "output": output}
+    except Exception as exc:
+        return {"agent_slug": agent_slug, "status": "failed", "error": str(exc)}

@@ -48,22 +48,26 @@ def _build_flow_from_request(req: FlowCreateRequest, flow_id_override: str | Non
         FlowNodeType,
     )
 
-    nodes = [
-        FlowNode(
-            node_id=n.node_id,
-            node_type=FlowNodeType(n.node_type),
-            label=n.label,
-            agent_slug=n.agent_slug,
-            code_handler=n.code_handler,
-            condition_expr=n.condition_expr,
-            parallel_node_ids=n.parallel_node_ids,
-            max_iterations=n.max_iterations,
-            metadata=n.metadata,
-            scope=n.scope,
-            is_guardian=n.is_guardian,
+    nodes = []
+    for n in req.nodes:
+        meta = dict(n.metadata or {})
+        if n.subflow_id and "subflow_id" not in meta:
+            meta["subflow_id"] = n.subflow_id
+        nodes.append(
+            FlowNode(
+                node_id=n.node_id,
+                node_type=FlowNodeType(n.node_type),
+                label=n.label,
+                agent_slug=n.agent_slug,
+                code_handler=n.code_handler,
+                condition_expr=n.condition_expr,
+                parallel_node_ids=n.parallel_node_ids,
+                max_iterations=n.max_iterations,
+                metadata=meta,
+                scope=n.scope,
+                is_guardian=n.is_guardian,
+            )
         )
-        for n in req.nodes
-    ]
     edges = [
         FlowEdge(from_node=e.from_node, to_node=e.to_node, condition=e.condition, fallback=e.fallback)
         for e in req.edges
@@ -185,7 +189,7 @@ async def get_flow(flow_id: str, version: str | None = None) -> FlowDetailRespon
                 max_iterations=n.max_iterations,
                 scope=n.scope,
                 is_guardian=n.is_guardian,
-                subflow_id=n.subflow_id,
+                subflow_id=n.metadata.get("subflow_id") if isinstance(n.metadata, dict) else None,
                 metadata=n.metadata,
             )
             for n in flow.nodes
@@ -290,20 +294,50 @@ async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
             error_message=f"flow validation failed: {validation_errors}",
         )
 
-    use_case = FlowRunUseCase(flow=flow)
+    from agentportcore.engine.application.use_cases.dag_exec import execute_dag_node
+
+    async def default_agent_executor(agent_slug: str, node_input: dict[str, Any]) -> dict[str, Any]:
+        try:
+            inputs = node_input.get("inputs") if isinstance(node_input.get("inputs"), dict) else node_input
+            result = await execute_dag_node(
+                agent_slug=agent_slug,
+                node_id=node_input.get("node_id", "unknown"),
+                task_description=str(node_input.get("store", {}).get("user_query", "")),
+                dag_thread_id=f"flow_{flow_id}",
+                run_id=node_input.get("flow_id", flow_id),
+                parent_output=inputs or {},
+                input_vars={},
+                context={},
+                execution_mode="sequential",
+            )
+            return result
+        except Exception as exc:
+            return {"agent_slug": agent_slug, "status": "failed", "error": str(exc)}
+
+    use_case = FlowRunUseCase(flow=flow, agent_executor=default_agent_executor)
     metrics.incr("flow_runs")
 
-    state: FlowRunState = await use_case.run_async()
+    state: FlowRunState = await use_case.run_async(initial_input=req.initial_input)
 
     end_result = state.completed_nodes.get(flow.end_node_id)
+    node_results: dict[str, dict[str, Any]] = {}
+    for nid, res in state.completed_nodes.items():
+        node_results[nid] = {
+            "success": res.success,
+            "output": res.output if isinstance(res.output, dict) else {"value": res.output},
+            "error": res.error,
+            "duration_ms": res.duration_ms,
+        }
     return FlowRunResponse(
         flow_id=flow_id,
+        run_id=state.run_id,
         success=not state.failed,
         failed=state.failed,
         error_message=state.error_message,
         step_count=state.step_count,
         completed_nodes=list(state.completed_nodes.keys()),
         final_output=end_result.output if end_result else {},
+        node_results=node_results,
     )
 
 

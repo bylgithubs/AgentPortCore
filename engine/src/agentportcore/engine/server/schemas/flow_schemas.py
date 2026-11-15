@@ -75,12 +75,14 @@ class FlowRunRequest(BaseModel):
 
 class FlowRunResponse(BaseModel):
     flow_id: str
+    run_id: str | None = None
     success: bool
     failed: bool = False
     error_message: str | None = None
     step_count: int = 0
     completed_nodes: list[str] = Field(default_factory=list)
     final_output: dict[str, Any] = Field(default_factory=dict)
+    node_results: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class PlanStateResponse(BaseModel):

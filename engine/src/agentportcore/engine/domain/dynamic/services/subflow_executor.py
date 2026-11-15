@@ -10,6 +10,7 @@ from typing import Any
 from loguru import logger
 
 from agentportcore.engine.domain.entities.dag import (
+    SubflowCycleError,
     SubflowDepthExceededError,
     SubflowNode,
     validate_subflow_chain,
@@ -97,6 +98,8 @@ async def execute_subflow(
             input_data=subflow_input,
             subflow_run_id=subflow_run_id,
             parent_run_id=parent_run_id,
+            visited_subflows=visited,
+            current_depth=current_depth,
         )
         parsed_output = parse_subflow_output(output_data, node.output_key)
         logger.info(f"[subflow] completed subflow_id={node.subflow_id} status=success")
@@ -106,6 +109,8 @@ async def execute_subflow(
             "output": parsed_output,
             "status": "completed",
         }
+    except (SubflowDepthExceededError, SubflowCycleError):
+        raise
     except Exception as exc:
         logger.error(f"[subflow] execution failed subflow_id={node.subflow_id}: {exc}")
         return {
@@ -123,6 +128,8 @@ async def _run_subflow_nodes(
     input_data: dict[str, Any],
     subflow_run_id: str,
     parent_run_id: str | None = None,
+    visited_subflows: list[str] | None = None,
+    current_depth: int = 1,
 ) -> Any:
     """简化子流程节点执行 — 遍历 nodes 按顺序执行（实际应调用 flow executor）.
 
@@ -131,6 +138,8 @@ async def _run_subflow_nodes(
     和 subflow_run_id（独立事件流，支持子流程展开查看）。
     """
     from agentportcore.engine.domain.entities.flow import FlowNodeType
+
+    visited = list(visited_subflows or [])
 
     subflow_payload = {
         "subflow_run_id": subflow_run_id,
@@ -191,6 +200,31 @@ async def _run_subflow_nodes(
                     context={},
                     execution_mode="sequential",
                 )
+            except Exception as exc:
+                last_output = {"status": "failed", "error": str(exc)}
+        elif node_type == FlowNodeType.SUBFLOW:
+            nested_subflow_id = getattr(node, "subflow_id", None) or getattr(node, "metadata", {}).get("subflow_id")
+            if not nested_subflow_id:
+                last_output = {"status": "skipped", "reason": "no subflow_id"}
+                continue
+            nested_node = SubflowNode(
+                node_id=getattr(node, "node_id", "nested_subflow"),
+                agent_slug=getattr(node, "agent_slug", None) or "subflow",
+                depends_on=[],
+                subflow_id=nested_subflow_id,
+            )
+            try:
+                nested_result = await execute_subflow(
+                    node=nested_node,
+                    plan_outputs={},
+                    blackboard=last_output if isinstance(last_output, dict) else {"input": last_output},
+                    visited_subflows=visited,
+                    parent_depth=current_depth,
+                    parent_run_id=subflow_run_id,
+                )
+                last_output = nested_result
+            except (SubflowDepthExceededError, SubflowCycleError):
+                raise
             except Exception as exc:
                 last_output = {"status": "failed", "error": str(exc)}
         else:

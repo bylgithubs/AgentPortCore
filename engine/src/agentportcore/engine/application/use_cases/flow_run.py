@@ -60,11 +60,18 @@ class FlowRunUseCase:
     def _resolve_condition(self, edge: FlowEdge, state: FlowRunState) -> bool:
         if not edge.condition:
             return True
+        cond = edge.condition.strip()
+        prev_result = state.completed_nodes.get(edge.from_node)
+        prev_output = prev_result.output if prev_result else {}
+        if isinstance(prev_output, dict):
+            prev_status = prev_output.get("status")
+            if isinstance(prev_status, str) and prev_status.lower() == cond.lower():
+                return True
         try:
             local_vars = {**state.variable_store}
             local_vars["store"] = state.variable_store
             local_vars["results"] = {nid: r.output for nid, r in state.completed_nodes.items()}
-            return bool(eval(edge.condition, {"__builtins__": {}}, local_vars))
+            return bool(eval(cond, {"__builtins__": {}}, local_vars))
         except Exception:
             return False
 
@@ -90,6 +97,8 @@ class FlowRunUseCase:
         }
 
     async def execute_node(self, node_id: str, state: FlowRunState) -> FlowNodeResult:
+        from agentportcore.engine.application.deps import event_bus
+
         node = self.flow.node_map.get(node_id)
         if node is None:
             return FlowNodeResult(
@@ -101,6 +110,12 @@ class FlowRunUseCase:
         state.step_count += 1
 
         try:
+            await event_bus.publish(state.run_id, "flow_node_started", {
+                "node_id": node_id,
+                "node_type": str(node.node_type),
+                "flow_id": self.flow.flow_id,
+            })
+
             output: Any = None
 
             if node.node_type == FlowNodeType.AGENT:
@@ -160,16 +175,48 @@ class FlowRunUseCase:
                 state.variable_store.update({f"node_{node.node_id}_output": output})
 
             duration = (time.monotonic() - start) * 1000
+            await event_bus.publish(state.run_id, "flow_node_completed", {
+                "node_id": node_id,
+                "node_type": str(node.node_type),
+                "flow_id": self.flow.flow_id,
+                "duration_ms": duration,
+                "output": output if isinstance(output, dict) else None,
+            })
             return FlowNodeResult(node_id=node_id, success=True, output=output, duration_ms=duration)
 
         except Exception as exc:
             duration = (time.monotonic() - start) * 1000
+            await event_bus.publish(state.run_id, "flow_node_failed", {
+                "node_id": node_id,
+                "node_type": str(node.node_type),
+                "flow_id": self.flow.flow_id,
+                "error": str(exc),
+                "duration_ms": duration,
+            })
             return FlowNodeResult(node_id=node_id, success=False, error=str(exc), duration_ms=duration)
 
     async def _execute_start_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
-        uid = node.metadata.get("uid")
-        project_id = node.metadata.get("project_id")
-        thread_id = node.metadata.get("thread_id")
+        uid = node.metadata.get("uid") or state.variable_store.get("uid", "anonymous")
+        project_id = node.metadata.get("project_id") or state.variable_store.get("project_id")
+        thread_id = node.metadata.get("thread_id") or state.variable_store.get("thread_id")
+        user_query = node.metadata.get("user_query") or state.variable_store.get("user_query", "")
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.sla_monitor import (
+                SlaConfig,
+                SlaMonitor,
+                get_sla_monitor,
+                register_sla_monitor,
+            )
+
+            if get_sla_monitor(state.run_id) is None:
+                timeout_seconds = node.metadata.get("sla_timeout_seconds", 300)
+                sla_config = SlaConfig(timeout_seconds=timeout_seconds, on_timeout="degrade")
+                monitor = SlaMonitor(run_id=state.run_id, sla_config=sla_config)
+                register_sla_monitor(state.run_id, monitor)
+                await monitor.start()
+        except Exception:
+            pass
 
         try:
             from agentportcore.engine.application.deps import security_gateway
@@ -178,7 +225,7 @@ class FlowRunUseCase:
                 uid=uid or "anonymous",
                 project_id=project_id,
                 thread_id=thread_id,
-                run_id=state.run_id,
+                run_id=None,
             )
         except Exception:
             security_result = None
@@ -199,11 +246,11 @@ class FlowRunUseCase:
             "message": "flow started",
             "gate_passed": True,
             "run_id": state.run_id,
-            "user_query": node.metadata.get("user_query"),
+            "user_query": user_query,
         }
 
     async def _execute_plan_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
-        from agentportcore.engine.application.use_cases.dag_plan import tiered_planning
+        from agentportcore.engine.application.use_cases.dag_plan import build_plan_tiered
 
         user_query = node.metadata.get("user_query")
         if not user_query:
@@ -216,13 +263,14 @@ class FlowRunUseCase:
 
         complexity_level = node.metadata.get("complexity_level", "L2")
         plan_type = node.metadata.get("plan_type", "research")
-        primary_agent = node.agent_slug or node.metadata.get("primary_agent", "general_researcher")
+        primary_agent = node.agent_slug or node.metadata.get("primary_agent", "ChatbotAgent")
 
-        result = await tiered_planning(
+        result = await build_plan_tiered(
             user_query=user_query,
             complexity_level=complexity_level,
             plan_type=plan_type,
             primary_agent=primary_agent,
+            strict_compile=True,
         )
         state.dag_plan = result["plan"]
         return {
@@ -254,6 +302,10 @@ class FlowRunUseCase:
 
         gate_result = state.gate_result
         risk_level = gate_result.risk_level if gate_result else "LOW"
+
+        if node.metadata.get("force_reject"):
+            state.approval_result = {"status": "rejected", "risk_level": risk_level}
+            return {"status": "rejected", "risk_level": risk_level, "auto": True}
 
         auto_approve = node.metadata.get("auto_approve", False)
         if auto_approve:
@@ -375,8 +427,23 @@ class FlowRunUseCase:
         )
         return result
 
-    async def run_async(self) -> FlowRunState:
+    async def run_async(self, initial_input: dict[str, Any] | None = None) -> FlowRunState:
+        from agentportcore.engine.application.deps import event_bus
+
         state = self.initial_state()
+        if initial_input:
+            state.variable_store.update(initial_input)
+            if "query" in initial_input:
+                state.variable_store.setdefault("user_query", initial_input["query"])
+            if "user_id" in initial_input:
+                state.variable_store.setdefault("uid", initial_input["user_id"])
+
+        await event_bus.publish(state.run_id, "flow_started", {
+            "flow_id": self.flow.flow_id,
+            "run_id": state.run_id,
+            "initial_input": initial_input or {},
+        })
+
         current = self.flow.start_node_id
         visited: set[str] = set()
 
@@ -391,6 +458,12 @@ class FlowRunUseCase:
                 state.cancelled = True
                 state.failed = False
                 state.error_message = "SLA timeout exceeded"
+                if closure_node_id and closure_node_id not in visited:
+                    current = closure_node_id
+                    continue
+                break
+
+            if state.failed:
                 if closure_node_id and closure_node_id not in visited:
                     current = closure_node_id
                     continue
@@ -436,6 +509,27 @@ class FlowRunUseCase:
                     break
                 else:
                     break
+
+        if state.failed:
+            await event_bus.publish(state.run_id, "flow_failed", {
+                "flow_id": self.flow.flow_id,
+                "run_id": state.run_id,
+                "error": state.error_message,
+                "completed_nodes": list(state.completed_nodes.keys()),
+            })
+        elif state.cancelled:
+            await event_bus.publish(state.run_id, "flow_cancelled", {
+                "flow_id": self.flow.flow_id,
+                "run_id": state.run_id,
+                "reason": state.error_message,
+            })
+        else:
+            await event_bus.publish(state.run_id, "flow_completed", {
+                "flow_id": self.flow.flow_id,
+                "run_id": state.run_id,
+                "completed_nodes": list(state.completed_nodes.keys()),
+                "step_count": state.step_count,
+            })
 
         return state
 

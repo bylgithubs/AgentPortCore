@@ -81,6 +81,9 @@ const connectFrom = ref<string | null>(null)
 const draggingType = ref<string | null>(null)
 const canvasRef = ref<HTMLElement | null>(null)
 const dragOffset = reactive({ x: 0, y: 0 })
+const nodeStatus = ref<Record<string, 'pending' | 'running' | 'success' | 'error'>>({})
+const nodeOutputs = ref<Record<string, any>>({})
+let eventSource: EventSource | null = null
 
 const selectedNode = computed(() => nodes.value.find(n => n.node_id === selectedNodeId.value))
 
@@ -330,9 +333,24 @@ async function runFlow() {
   }
   running.value = true
   runResult.value = null
+  nodeStatus.value = {}
+  nodeOutputs.value = {}
+  nodes.value.forEach(n => { nodeStatus.value[n.node_id] = 'pending' })
+
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+
   try {
-    const resp = await flowStore.run(flowId.value, {})
+    const resp = await flowStore.run(flowId.value, { initial_input: { query: '从前端运行', user_id: 'frontend_user' } })
     runResult.value = resp
+
+    const runId = resp?.node_results?.trigger?.output?.run_id
+    if (runId) {
+      subscribeEvents(runId)
+    }
+
     if (resp?.success) {
       ElMessage.success('Flow 运行成功')
     } else {
@@ -342,6 +360,45 @@ async function runFlow() {
     ElMessage.error(`运行异常: ${e?.message || e}`)
   } finally {
     running.value = false
+  }
+}
+
+function subscribeEvents(runId: string) {
+  const baseUrl = (import.meta as any).env?.VITE_ENGINE_API_BASE || ''
+  const url = `${baseUrl}/v1/runs/${runId}/events?resume_from_seq=0`
+  eventSource = new EventSource(url)
+
+  eventSource.onmessage = (ev) => {
+    try {
+      const data = JSON.parse(ev.data)
+      const eventType = data.event_type
+      const payload = data.payload || {}
+
+      if (eventType === 'flow_node_started') {
+        nodeStatus.value[payload.node_id] = 'running'
+      } else if (eventType === 'flow_node_completed') {
+        nodeStatus.value[payload.node_id] = 'success'
+        nodeOutputs.value[payload.node_id] = payload.output
+      } else if (eventType === 'flow_node_failed') {
+        nodeStatus.value[payload.node_id] = 'error'
+      } else if (eventType === 'flow_completed' || eventType === 'flow_failed') {
+        setTimeout(() => {
+          if (eventSource) {
+            eventSource.close()
+            eventSource = null
+          }
+        }, 500)
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }
+
+  eventSource.onerror = () => {
+    if (eventSource) {
+      eventSource.close()
+      eventSource = null
+    }
   }
 }
 
@@ -507,6 +564,9 @@ onMounted(async () => {
         >
           <div class="node-header" :style="{ background: nodeTypeMap[node.node_type]?.color }">
             {{ node.label }}
+            <span v-if="nodeStatus[node.node_id]" class="node-status-badge" :class="nodeStatus[node.node_id]">
+              {{ nodeStatus[node.node_id] === 'running' ? '⏳' : nodeStatus[node.node_id] === 'success' ? '✓' : nodeStatus[node.node_id] === 'error' ? '✗' : '' }}
+            </span>
           </div>
           <div class="node-body">
             <div class="node-id">{{ node.node_id }}</div>
@@ -761,6 +821,29 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   border-radius: 4px 4px 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.node-status-badge {
+  font-size: 10px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.3);
+}
+.node-status-badge.running {
+  background: rgba(251, 191, 36, 0.9);
+  animation: pulse 1s infinite;
+}
+.node-status-badge.success { background: rgba(34, 197, 94, 0.9); }
+.node-status-badge.error { background: rgba(239, 68, 68, 0.9); }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
 }
 .node-body {
   padding: 6px 8px;

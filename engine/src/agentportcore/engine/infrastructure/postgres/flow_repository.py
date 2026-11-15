@@ -315,9 +315,9 @@ class PostgresFlowRepository:
 def get_flow_repository():
     """运行时选择 PG 或内存仓库."""
     try:
-        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.database import DatabaseManager
 
-        if get_settings().use_postgres:
+        if DatabaseManager.is_available():
             return PostgresFlowRepository()
     except Exception:
         pass
