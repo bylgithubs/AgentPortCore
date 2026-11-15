@@ -97,24 +97,26 @@
 │  │ trigger  │──▶│      plan        │──▶│security_gate │──▶│   approval   │  │
 │  │ (START)  │   │  拉起内核(PLAN)  │   │ 风险分级     │   │ HITL 闭环    │  │
 │  │          │   │                  │   │ (复用风险检测)│   │(HITLApproval)│  │
-│  └──────────┘   └───────┬──────────┘   └──────────────┘   └──────┬───────┘  │
-│                          │ 拉起内核                                │ approved │
-│                          ▼                                        ▼          │
-│              ┌─────────────────┐                  ┌──────────────────────┐  │
-│              │  Plan 内核模块   │                  │       execute        │  │
-│              │  (自主内核)      │                  │ 调用 _execute_dag_   │  │
-│              └─────────────────┘                  │ waves + run_dag_node │  │
-│                                                   └──────────┬───────────┘  │
+│  └────┬─────┘   └───────┬──────────┘   └──────────────┘   └──────┬───────┘  │
+│       │ 启动守护          │ 拉起内核                                │ approved │
+│       ▼                  ▼                                        ▼          │
+│  ┌──────────────┐  ┌─────────────────┐                  ┌──────────────────┐│
+│  │ sla_monitor  │  │  Plan 内核模块   │                  │     execute      ││
+│  │ (后台守护)   │  │  (自主内核)      │                  │ 调用 _execute_dag││
+│  │ is_guardian  │  └─────────────────┘                  │ waves+run_dag_node││
+│  └──────┬───────┘                                        └────────┬─────────┘│
+│         │ 超时中断                                                 │          │
+│         └──────────────────────────────────────────────────────────┘          │
 │                                                              │              │
-│  ┌──────────┐   ┌──────────┐   ┌──────────────┐             │              │
-│  │   end    │◀──│ closure  │◀──│ sla_monitor  │◀────────────┘              │
-│  │  (END)   │   │ (合规闭环)│   │  (SLA计时)   │                            │
-│  └──────────┘   └──────────┘   └──────────────┘                            │
+│  ┌──────────┐   ┌──────────┐                                 │              │
+│  │   end    │◀──│ closure  │◀────────────────────────────────┘              │
+│  │  (END)   │   │ (合规闭环)│   stop 守护                                    │
+│  └──────────┘   └──────────┘                                                │
 │                                                                              │
 │  外壳状态命名空间: state.outer.{run_id, query, risk_level, approval_result,  │
-│                              sla_deadline, compliance_status}                │
+│                              sla_deadline, compliance_status, dag_plan_ref}  │
 │                                                                              │
-│  安全门禁: security_gateway.verify_four_layer_gate() (函数调用, 四层校验)      │
+│  四层门禁: security_gateway.verify_four_layer_gate() (trigger 节点, 准入控制)  │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
                                    ▼
@@ -226,7 +228,7 @@
 | security_gate | SECURITY_GATE | outer | 风险分级，产出 risk_level | dag_plan_ref | risk_level(LOW/MEDIUM/HIGH/CRITICAL) | 否 |
 | approval | APPROVAL | outer | 按 risk_level 走 HITL 审批闭环 | risk_level | approval_result(approved/rejected/timeout) | 否 |
 | execute | EXECUTE | outer | 执行内核 DagPlan，调用 _execute_dag_waves | dag_plan_ref, approval_result | execution_result | 否 |
-| sla_monitor | SLA | outer | 计时、超时降级/终止 | sla_deadline | sla_expired | 否 |
+| sla_monitor | SLA | outer | 后台守护节点（is_guardian=True），trigger 时启动全程计时，超时发中断信号跳转 closure，closure 时停止 | sla_deadline | sla_expired + interrupt | 否 |
 | closure | CLOSURE | outer | 审计、脱敏、资源释放、合规校验 | 全量状态 | compliance_status | 否 |
 | end | END | outer | 流程结束 | — | — | 否 |
 
@@ -238,7 +240,7 @@ trigger ──▶ plan ──▶ security_gate ──▶ approval
                               ┌───────────────┼───────────────┐
                               │ approved      │ rejected      │ timeout
                               ▼               ▼               ▼
-                           execute ──▶ sla_monitor ──▶ closure ──▶ end
+                           execute ────────────────────────▶ closure ──▶ end
 ```
 
 - `approval` 节点根据 `risk_level` 决定审批策略：
@@ -246,20 +248,19 @@ trigger ──▶ plan ──▶ security_gate ──▶ approval
   - `MEDIUM`：异步通知，不阻塞，直接到 `execute`
   - `HIGH`：阻塞等待人工审批，结果驱动路由
   - `CRITICAL`：阻塞审批 + 多级审批
-- `sla_monitor` 全程计时，超时直接跳转 `closure`
+- `sla_monitor` 为**后台守护节点**：在 `trigger` 节点启动时创建定时任务，全程计时，超时后向当前执行节点发中断信号并跳转 `closure`，不作为顺序节点出现在主链路上
 - `execute` 完成后进入 `closure` 合规闭环
 
 ### 3.4 数据流时序
 
 ```
-T0  trigger     初始化 run 上下文，设置 sla_deadline
+T0  trigger     初始化 run 上下文，设置 sla_deadline，启动 sla_monitor 后台守护
 T1  plan        拉起 Plan 内核 → 三级阶梯规划（PlanMemory 匹配 → L1/L2 固定模板匹配 / L3+ LLM → 兜底）→ PlanCompiler 校验 → 产出 DagPlan(scope=kernel) → 写内核状态
 T2  security_gate  读 DagPlan → 风险分级 → risk_level
 T3  approval    读 risk_level → HITL 闭环 → approval_result
-T4  execute     读 DagPlan + approval_result → _execute_dag_waves 执行 → 写执行结果
-T5  sla_monitor 全程计时，超时发 SLA_TIMEOUT → 降级到 closure
-T6  closure     审计落库 → 脱敏清理 → 资源释放 → 合规校验
-T7  end         流程结束
+T4  execute     读 DagPlan + approval_result → _execute_dag_waves 执行 → 写执行结果；sla_monitor 守护全程计时，超时发中断信号 → 降级到 closure
+T5  closure     审计落库 → 脱敏清理 → 资源释放 → 合规校验 → 停止 sla_monitor 守护
+T6  end         流程结束
 ```
 
 ---
@@ -306,6 +307,7 @@ class FlowNode:
     node_id: str
     node_type: FlowNodeType
     scope: Literal["outer", "kernel"] = "outer"  # 新增
+    is_guardian: bool = False  # 新增：守护节点（如 sla_monitor），不参与主链路 edges 顺序执行
     label: str = ""
     agent_slug: str | None = None
     # ... 其余字段不变
@@ -340,6 +342,11 @@ def validate(self) -> list[str]:
     for node in self.nodes:
         if node.node_type in outer_node_types and node.scope != "outer":
             errors.append(f"FlowDefinition {self.flow_id}: 骨架节点 {node.node_id} 必须 scope='outer'")
+    # 守护节点（is_guardian=True）不能出现在 edges 中
+    guardian_ids = {n.node_id for n in self.nodes if n.is_guardian}
+    for edge in self.edges:
+        if edge.source in guardian_ids or edge.target in guardian_ids:
+            errors.append(f"FlowDefinition {self.flow_id}: 守护节点 {edge.source if edge.source in guardian_ids else edge.target} 不能参与 edges 顺序链")
     return errors
 ```
 
@@ -356,7 +363,7 @@ MAIN_WORKFLOW = FlowDefinition(
         FlowNode(node_id="security_gate", node_type=FlowNodeType.SECURITY_GATE, scope="outer"),
         FlowNode(node_id="approval", node_type=FlowNodeType.APPROVAL, scope="outer"),
         FlowNode(node_id="execute", node_type=FlowNodeType.EXECUTE, scope="outer"),
-        FlowNode(node_id="sla_monitor", node_type=FlowNodeType.SLA, scope="outer"),
+        FlowNode(node_id="sla_monitor", node_type=FlowNodeType.SLA, scope="outer", is_guardian=True),  # 后台守护节点，不在主链路 edges 中
         FlowNode(node_id="closure", node_type=FlowNodeType.CLOSURE, scope="outer"),
         FlowNode(node_id="end", node_type=FlowNodeType.END, scope="outer"),
     ],
@@ -366,8 +373,7 @@ MAIN_WORKFLOW = FlowDefinition(
         FlowEdge(from_node="security_gate", to_node="approval"),
         FlowEdge(from_node="approval", to_node="execute", condition="approved"),
         FlowEdge(from_node="approval", to_node="closure", condition="rejected|timeout"),
-        FlowEdge(from_node="execute", to_node="sla_monitor"),
-        FlowEdge(from_node="sla_monitor", to_node="closure", condition="expired|normal"),
+        FlowEdge(from_node="execute", to_node="closure"),
         FlowEdge(from_node="closure", to_node="end"),
     ],
     start_node_id="trigger",
@@ -375,14 +381,29 @@ MAIN_WORKFLOW = FlowDefinition(
 )
 ```
 
+**融合模式（FlowDefinition 外壳 + run_executor 执行驱动）：**
+
+主 Workflow 外壳采用 **"FlowDefinition 作为骨架配置，run_executor 作为执行驱动"** 模式，不引入第二套执行引擎：
+
+- `FlowDefinition`（MAIN_WORKFLOW）仅定义外壳骨架（节点 + 边 + scope + is_guardian），作为配置由 `MainWorkflowBuilder` 固化；
+- `run_executor.execute_run` 读取 MAIN_WORKFLOW 骨架，按 `FlowNodeType` 分派到对应处理函数：
+  - `PLAN` → 拉起 Plan 内核（`build_plan_from_query` + 三级阶梯 + PlanCompiler）
+  - `SECURITY_GATE` → 风险分级
+  - `APPROVAL` → HITL 审批闭环
+  - `EXECUTE` → `_execute_dag_waves` + `run_dag_node` 执行内核 DagPlan
+  - `CLOSURE` → 审计/脱敏/释放/合规校验
+- 守护节点（`is_guardian=True`，如 sla_monitor）由 run_executor 在 trigger 时启动后台任务，不参与 edges 顺序执行；
+- 内核 DagPlan 仍由 `_execute_dag_waves` 执行，与外壳执行器（run_executor）为同一驱动，无双引擎协同问题。
+
 **落地步骤：**
 
-1. 在 `FlowNode` 增加 `scope: Literal["outer", "kernel"]` 字段，默认 `"outer"`；
+1. 在 `FlowNode` 增加 `scope: Literal["outer", "kernel"]` 字段，默认 `"outer"`；增加 `is_guardian: bool = False` 字段，标记守护节点；
 2. 扩展 `FlowNodeType` 增加 PLAN / SECURITY_GATE / APPROVAL / EXECUTE / SLA / CLOSURE / SUBFLOW；
 3. 在 `FlowNode.validate()` 中校验外壳控制节点必须 `scope="outer"`；
-4. 在 `FlowDefinition.validate()` 中校验骨架节点必须全部为 `scope="outer"`；
+4. 在 `FlowDefinition.validate()` 中校验骨架节点必须全部为 `scope="outer"`，且守护节点（`is_guardian=True`）不参与 edges 顺序链；
 5. 提供 `MainWorkflowBuilder` 工厂，固化上述骨架，不允许外部修改；
-6. 主 Workflow 启动后，骨架节点不可被 `DagPlanPatch` 修改。
+6. `run_executor.execute_run` 读取 MAIN_WORKFLOW 骨架，按 `FlowNodeType` 分派到对应处理函数（融合模式，不引入第二套执行引擎）；
+7. 主 Workflow 启动后，骨架节点不可被 `DagPlanPatch` 修改。
 
 ### 4.2 规划节点：内核唯一入口
 
@@ -464,6 +485,19 @@ class PlanNodeOutput:
 - Plan 不能直接操作主 Workflow 的 `FlowEdge` / `FlowNode`；
 - Plan 产出的 `DagPlan` 需经过 `PlanCompiler.compile()` 四校验（Topology/Capability/Causal/Security）三优化（WaveBalance/Cost/Latency）后才能返回；
 - 所有复杂度等级（L1~L4）优先走 PlanMemory 匹配（命中则复用历史 DagPlan 并替换 agent_slug）；未命中时，L1/L2 走固定 DAG 模板匹配（未命中则回退原硬编码模板），L3+ 走 LLM 规划；所有产出的 `DagPlan` 都必须经 `PlanCompiler` 校验。
+
+**外壳读取内核产出的机制（值传递，非直接状态访问）：**
+
+外壳节点（security_gate、execute 等）读取内核产出的 DagPlan **不直接访问 `state.kernel.*`**，而是通过 `plan` 节点的 `PlanNodeOutput.dag_plan` 值传递：
+
+- `plan` 节点产出 `PlanNodeOutput`（含 `dag_plan` 引用 + `plan_metadata`），写入 `state.outer.dag_plan_ref`；
+- 外壳后续节点（security_gate、execute）从 `state.outer.dag_plan_ref` 读取 DagPlan；
+- 内核状态（`state.kernel.*`）仅用于内核内部的重规划上下文、节点结果、blackboard 等，外壳不直接访问；
+- 这样既保证内核状态隔离，又满足外壳节点对 DagPlan 的读取需求。
+
+**PlanCompiler 严格模式：**
+
+`PlanCompiler` 以 `strict_mode=True` 调用（`plan_compiler.py:530` 默认 `False`，需显式设为 `True`），校验失败抛 `PlanCompilationError`，由 `plan` 节点捕获后触发重规划（最多 N 次，遵循震荡抑制）或上交人工，确保不合格的 DagPlan 不进入执行。
 
 **内核状态命名空间隔离：**
 
@@ -587,17 +621,35 @@ new_plan, strategy = await _try_replanner_v2(...)
 if new_plan is not None:
     # 作用域校验：确保 outer 节点未被修改
     await scope_guard.validate_replan(current_plan, new_plan)
+    # 重规划风险复审：确保新计划未引入未审批的高风险节点
+    await risk_review.validate_replan(current_plan, new_plan, approved_risk_level)
     current_plan = new_plan  # 校验通过才替换
 ```
+
+**重规划风险复审（执行中途安全控制）：**
+
+security_gate（风险分级）与 approval（人工审批）在 execute **之前**已完成。重规划后的新 DagPlan 可能引入比原计划更高风险的节点，ScopeGuard 只校验 outer 节点不可变，**不校验风险等级是否升级**。因此在 `_execute_dag_with_replan_inner` 中增加重规划风险复审：
+
+- 对比新旧 DagPlan 的节点风险等级（复用 `get_risk_governance_engine().assess_task()`）；
+- 若新计划包含原计划未审批的 HIGH/CRITICAL 节点，暂停执行并上交人工审批；
+- 或在 approval 时授予"重规划风险预算"（如允许 MEDIUM 及以下自动重规划，HIGH+ 需复审）；
+- 复审写入 `AuditLogger`（`is_security_event=True`）。
+
+**ScopeGuard 校验范围说明：**
+
+- Plan 产出的 DagPlan 顶层节点全部 `scope="kernel"`，因此 ScopeGuard 对主 DagPlan 顶层校验主要起防御性作用（防止异常产出 outer 节点）；
+- ScopeGuard 的**主要校验场景**是子流程（SUBFLOW）内部的 outer 骨架节点：当 DagPlan 包含 SubflowNode 时，子流程内部有 scope=outer 的骨架节点，重规划若修改/删除子流程内部骨架应被拦截；
+- 校验范围：**主 DagPlan 顶层 + SubflowNode 展开后的子流程节点**（递归校验），确保所有 scope=outer 节点在重规划中不可变。
 
 **落地步骤：**
 
 1. `DagNode` 增加 `scope` 字段，默认 `"kernel"`；
-2. 新增 `ScopeGuard`，封装新旧 `DagPlan` 对比 + 作用域校验 + 审计；
+2. 新增 `ScopeGuard`，封装新旧 `DagPlan` 对比 + 作用域校验 + 审计（校验范围：主 DagPlan 顶层 + SubflowNode 展开后的子流程节点）；
 3. 新增 `ScopeViolationError` 异常；
-4. 在 `_execute_dag_with_replan_inner` 中，`Replanner` 产出新 `DagPlan` 后调用 `ScopeGuard.validate_replan()`；
-5. 校验通过才替换 `current_plan`，违反时抛 `ScopeViolationError` 并写入 `AuditLogger`（`is_security_event=True`）；
-6. 可选演进：后续可将 `Replanner` 产物从"全新 `DagPlan`"改为"`DagPlanPatch`"，复用 `DagPlanPatchApplicatorV2`，但当前阶段保持 `DagPlan` 替换 + `ScopeGuard` 校验，改动最小。
+4. 新增重规划风险复审逻辑：对比新旧 DagPlan 节点风险等级，HIGH/CRITICAL 升级需上交人工；
+5. 在 `_execute_dag_with_replan_inner` 中，`Replanner` 产出新 `DagPlan` 后依次调用 `ScopeGuard.validate_replan()` + 风险复审；
+6. 校验通过才替换 `current_plan`，违反时抛异常并写入 `AuditLogger`（`is_security_event=True`）；
+7. 可选演进：后续可将 `Replanner` 产物从"全新 `DagPlan`"改为"`DagPlanPatch`"，复用 `DagPlanPatchApplicatorV2`，但当前阶段保持 `DagPlan` 替换 + `ScopeGuard` 校验，改动最小。
 
 ### 4.4 子 Workflow（SOP 模板）调用
 
@@ -670,7 +722,7 @@ def validate_subflow_chain(subflow_id: str, visited: list[str], depth: int) -> N
 
 ### 4.5 SLA 计时节点（主 Workflow 一等公民）
 
-主 Workflow 增加 `sla_monitor` 节点，收敛散落的超时逻辑。
+主 Workflow 增加 `sla_monitor` **后台守护节点**（`is_guardian=True`），收敛散落的超时逻辑。sla_monitor 不在主链路 edges 中，而是在 trigger 节点启动时创建后台定时任务，全程计时。
 
 **当前主链路现状：**
 
@@ -679,12 +731,13 @@ def validate_subflow_chain(subflow_id: str, visited: list[str], depth: int) -> N
 
 **职责：**
 
-- 接收 `sla_deadline`（从 trigger 节点或配置获取）；
-- 运行期定时检查，超时发 `wf.{run_id}.sla.timeout` 事件；
+- 在 trigger 节点启动时创建后台定时任务，接收 `sla_deadline`；
+- 全程定时检查，超时发 `wf.{run_id}.sla.timeout` 事件，向当前执行节点发中断信号；
 - 超时触发降级（跳转到 `closure`）或终止；
+- closure 节点负责停止 sla_monitor 守护任务；
 - 记录 SLA 命中指标到 `AuditLogger`。
 
-**实现：**
+**实现（后台守护模式）：**
 
 ```python
 @dataclass
@@ -693,42 +746,56 @@ class SlaConfig:
     timeout_seconds: int | None = None     # 相对超时秒数
     on_timeout: Literal["degrade", "terminate"] = "degrade"
 
-async def sla_monitor_node(state: dict) -> dict:
-    run_id = state["run_id"]
-    sla_config: SlaConfig = state.get("sla_config")
+class SlaMonitor:
+    """SLA 后台守护 — 在 trigger 时启动，closure 时停止"""
 
-    if sla_config and sla_config.deadline:
-        if time.time() > sla_config.deadline:
-            # 超时：发事件 + 降级
-            await event_bus.publish(
-                run_id, "wf.sla.timeout",
-                {"deadline": sla_config.deadline, "action": sla_config.on_timeout}
-            )
-            await audit_logger.log(
-                actor_id="system", action="sla_timeout",
-                resource_type="run", resource_id=run_id,
-                metadata={"on_timeout": sla_config.on_timeout},
-                is_security_event=False,
-            )
-            if sla_config.on_timeout == "terminate":
-                return {"sla_expired": True, "next": "closure", "terminate": True}
-            return {"sla_expired": True, "next": "closure"}
+    def __init__(self, run_id: str, sla_config: SlaConfig):
+        self._run_id = run_id
+        self._config = sla_config
+        self._task: asyncio.Task | None = None
+        self._expired = False
 
-    return {"sla_expired": False, "next": "closure"}
+    async def start(self) -> None:
+        if not self._config.deadline:
+            return
+        self._task = asyncio.create_task(self._watch())
+
+    async def stop(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+
+    async def _watch(self) -> None:
+        while not self._expired:
+            if time.time() > self._config.deadline:
+                self._expired = True
+                await event_bus.publish(
+                    self._run_id, "wf.sla.timeout",
+                    {"deadline": self._config.deadline, "action": self._config.on_timeout}
+                )
+                await audit_logger.log(
+                    actor_id="system", action="sla_timeout",
+                    resource_type="run", resource_id=self._run_id,
+                    metadata={"on_timeout": self._config.on_timeout},
+                    is_security_event=False,
+                )
+                # 向当前执行节点发中断信号，run_executor 捕获后跳转 closure
+                await run_executor.interrupt(self._run_id, reason="sla_timeout")
+                return
+            await asyncio.sleep(1.0)  # 每秒检查一次
 ```
 
 **与现有 `HITLApprovalService` 超时收敛：**
 
-- 将 `ApprovalRequest.timeout_at`（`hitl_service.py:29`）的超时判断从审批服务内部移出，统一由 `sla_monitor` 节点管理；
+- 将 `ApprovalRequest.timeout_at`（`hitl_service.py:29`）的超时判断从审批服务内部移出，统一由 `sla_monitor` 守护管理；
 - 审批超时不再由 `HITLApprovalService.is_expired()` 独立判断，而是由 `sla_monitor` 统一调度；
 - `HITLApprovalService` 专注于审批请求的生命周期管理（pending/approved/rejected/cancelled）。
 
 **落地步骤：**
 
 1. 新增 `SlaConfig` 数据类（deadline / timeout_seconds / on_timeout）；
-2. 新增 `sla_monitor_node`，复用 `asyncio_scheduler` 做定时检查；
-3. 将 `HITLApprovalService.timeout_at` 的超时判断收敛到该节点；
-4. 超时时通过事件总线通知操作台，并跳转 `closure`；
+2. 新增 `SlaMonitor` 守护类，trigger 节点调用 `start()` 创建后台定时任务，closure 节点调用 `stop()` 停止；
+3. 将 `HITLApprovalService.timeout_at` 的超时判断收敛到 `SlaMonitor`；
+4. 超时时通过事件总线通知操作台，调用 `run_executor.interrupt()` 向当前执行节点发中断信号并跳转 `closure`；
 5. SLA 命中指标写入 `AuditLogger`。
 
 ### 4.6 审批节点与安全门禁解耦
@@ -744,6 +811,19 @@ async def sla_monitor_node(state: dict) -> dict:
 将风险判定（security_gate）与人工审批（approval）拆分为两个独立外壳节点。security_gate 仅判风险等级，approval 负责人工闭环。
 
 当前 HITL 嵌在 `security_gate` 内（`security_gate.py:9` 直接 import interrupt）。拆分为两个独立节点。
+
+**四层门禁与风险分级的职责分工：**
+
+外壳层有两类安全控制，分属不同阶段，职责不重叠：
+
+| 安全控制 | 触发节点 | 输入 | 输出 | 职责 |
+|---------|---------|------|------|------|
+| 四层门禁 `verify_four_layer_gate()` | **trigger** | uid, project_id, thread_id, run_id | passed / blocked | 校验用户身份/权限/配额/风控，与 DagPlan 无关，是 run 级别的准入控制 |
+| 风险分级 security_gate 节点 | **plan 之后** | DagPlan | risk_level (LOW/MEDIUM/HIGH/CRITICAL) | 基于 DagPlan 内容评估任务风险等级，驱动审批策略 |
+
+- 四层门禁在 **trigger 节点**执行（复用 `run_executor.py:75` 现有调用），是 run 准入的第一道关卡；
+- security_gate 节点在 **plan 之后**执行，基于内核产出的 DagPlan 内容做风险分级，驱动 approval 节点的审批策略；
+- 两者互补：四层门禁管"谁能执行"，风险分级管"执行内容是否需要审批"。
 
 **security_gate 节点（仅判风险）：**
 
@@ -1185,7 +1265,7 @@ flow_loader = FlowLoader()
 3. `flows.py` 改造为读写 PG，新增 `publish` / `versions` 端点，保存前调用 `FlowDefinition.validate()`；
 4. 新增 `FlowLoader`，主 Workflow 与 SubflowNode 均通过它加载；
 5. 前端新增 Workflow Designer（G6），对接上述 API，支持拖拽/连线/属性配置/校验/发布；
-6. 主 Workflow 外壳默认模板（trigger→plan→security_gate→approval→execute→sla_monitor→closure→end）作为内置 SOP 初始化入库。
+6. 主 Workflow 外壳默认模板（trigger→plan→security_gate→approval→execute→closure→end，sla_monitor 为守护节点）作为内置 SOP 初始化入库。
 
 ---
 
@@ -1196,7 +1276,7 @@ flow_loader = FlowLoader()
 | 1 | 主 Workflow 外壳用 `FlowDefinition` 实体化，替换单张 LangGraph 主流程 | 架构清晰 | `unified_orchestrator` 仍是单一 `StateGraph`，`FlowDefinition` 已存在但未作外壳 | 确定性骨架可审计、可版本化 |
 | 2 | 重规划作用域校验：`ScopeGuard` 对比新旧 DagPlan，越界修改 outer 骨架即拒绝 | 安全/边界 | `Replanner` 产出新 DagPlan 直接替换 `current_plan`，无作用域校验 | 落实"Plan 不能改外层骨架" |
 | 3 | 新增 `FlowNodeType.SUBFLOW`，Plan 可调用 SOP 模板 | 复杂问题处理 | Plan 只能产出 `DagNode`，无 SUBFLOW | 标准化 SOP 复用，减少重复规划 |
-| 4 | 主 Workflow 增加 `sla_monitor` 一等节点，收敛散落超时逻辑 | 生产就绪 | 超时仅在 `HITLApprovalService.timeout_at` 与 scheduler 中 | SLA 可观测、超时可降级 |
+| 4 | 主 Workflow 增加 `sla_monitor` 后台守护节点（is_guardian=True），全程计时收敛散落超时逻辑 | 生产就绪 | 超时仅在 `HITLApprovalService.timeout_at` 与 scheduler 中 | SLA 可观测、超时可降级（含执行期间） |
 | 5 | `security_gate` 与审批节点解耦：gate 只判风险，审批节点闭环 | 安全/清晰 | `security_gate.py:9` 直接 import interrupt，把人工等待写死在 gate 内 | 风险判定与人工流程解耦，审批策略可配置 |
 | 6 | 规划节点明确输入输出契约 + 内核状态命名空间隔离 | 架构清晰 | `OrchestratorState` 平铺所有字段，内核可读写外壳字段 | 内核与外壳状态不串扰 |
 | 7 | 事件总线命名空间隔离（wf / kernel）+ 操作台按 run_id 聚合 | 可观测 | `EventBusPort` 未分层，事件共用 run_id | 人工操作台能同时看外壳进度和内核 DAG |
@@ -1234,7 +1314,7 @@ flow_loader = FlowLoader()
 |------|------|---------|---------|
 | `PlanCompiler` | `domain/dynamic/services/plan_compiler.py` | 仅自身定义，无调用方 | 在 `build_plan_from_query` 产出 `DagPlan` 后调用 `compile()` 做四校验三优化 |
 | `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 仅在 `port_group_impl.py` 引用，主链路用 `_execute_dag_waves` | **本方案不替换主链路执行器**，保持 `_execute_dag_waves` + `run_dag_node`；`DagExecutorV2` 的执行模式路由逻辑可选择性复用到 `run_dag_node` 中 |
-| `ExecutionMode` 五种模式路由 | `domain/entities/execution_mode.py` | `run_dag_node` 未按模式分支，所有节点走统一路径 | 在 `run_dag_node` 中按 `node.execution_mode` 路由到 ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL |
+| `ExecutionMode` 五种模式路由 | `domain/entities/execution_mode.py` | `run_dag_node` 未按模式分支，所有节点走统一路径 | 阶段一先接入 `ISOLATED` 模式路由（与现有统一路径等价），其余四种模式（COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL）在后续阶段按需接入，避免阶段一范围膨胀 |
 
 ---
 
@@ -1246,25 +1326,32 @@ flow_loader = FlowLoader()
 
 **任务：**
 
-1. `FlowNode` 增加 `scope` 字段，`FlowNodeType` 增加 PLAN/SECURITY_GATE/APPROVAL/EXECUTE/SLA/CLOSURE；
+1. `FlowNode` 增加 `scope` 字段 + `is_guardian` 字段，`FlowNodeType` 增加 PLAN/SECURITY_GATE/APPROVAL/EXECUTE/SLA/CLOSURE；
 2. `DagNode` 增加 `scope` 字段，默认 `"kernel"`；
-3. 提供 `MainWorkflowBuilder` 固化主外壳骨架；
-4. 新增 `ScopeGuard`，在 `Replanner` 产出新 `DagPlan` 后做作用域校验（对比新旧 plan，outer 节点不可变）+ 审计；
-5. 定义 `KernelStateRef`，内核状态命名空间隔离；
-6. 规划节点输入输出契约化；
-7. **`PlanCompiler` 接入主链路**：在 `build_plan_from_query` 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 做四校验三优化，校验失败触发重规划或上交人工；
-8. **PlanMemory 全等级匹配**：在 `build_plan_from_query` 前增加 `PlanMemoryRetriever.retrieve(complexity=...)` 匹配历史成功 DagPlan（L1~L4 全等级），命中则替换 `agent_slug` 为当前任务指定值，未命中进入下一阶段；匹配条件复用 `plan_memory_min_success_rate`（默认 0.3）+ `success_rate >= 0.8`；
-9. **L1/L2 固定 DAG 模板匹配**：增强 `build_plan_from_query`，按 `plan_type` / query 特征匹配预置固定 DAG 模板（如单步执行型、两步串行型、带验证型），未命中则回退原硬编码模板（L1 单节点、L2 两步串行）。
+3. 提供 `MainWorkflowBuilder` 固化主外壳骨架（sla_monitor 为守护节点，不在主链路 edges 中）；
+4. `run_executor.execute_run` 读取 MAIN_WORKFLOW 骨架，按 `FlowNodeType` 分派到对应处理函数（融合模式，不引入第二套执行引擎）；
+5. 新增 `ScopeGuard`，在 `Replanner` 产出新 `DagPlan` 后做作用域校验（对比新旧 plan，outer 节点不可变，递归到 SubflowNode 子流程节点）+ 审计；
+6. 新增重规划风险复审：对比新旧 DagPlan 节点风险等级，HIGH/CRITICAL 升级需上交人工；
+7. 定义 `KernelStateRef`，内核状态命名空间隔离；外壳通过 `PlanNodeOutput.dag_plan` 值传递读取内核产出，不直接访问 `state.kernel.*`；
+8. 规划节点输入输出契约化；
+9. **`PlanCompiler` 接入主链路**（`strict_mode=True`）：在 `build_plan_from_query` 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 做四校验三优化，校验失败触发重规划或上交人工；
+10. **PlanMemory 全等级匹配**：在 `build_plan_from_query` 前增加 `PlanMemoryRetriever.retrieve(complexity=...)` 匹配历史成功 DagPlan（L1~L4 全等级），命中则替换 `agent_slug` 为当前任务指定值，未命中进入下一阶段；匹配条件复用 `plan_memory_min_success_rate`（默认 0.3）+ `success_rate >= 0.8`；
+11. **L1/L2 固定 DAG 模板匹配**：增强 `build_plan_from_query`，按 `plan_type` / query 特征匹配预置固定 DAG 模板（如单步执行型、两步串行型、带验证型），未命中则回退原硬编码模板（L1 单节点、L2 两步串行）；
+12. `run_dag_node` 接入 `ExecutionMode.ISOLATED` 模式路由（与现有统一路径等价），其余四种模式后续阶段接入。
 
 **验收**：
 
 - 主 Workflow 可启动，按 trigger → plan → security_gate → approval → execute → closure → end 流转；
-- Plan 产出的 `DagPlan` 经 `PlanCompiler` 校验，校验失败时不进入执行；
+- `run_executor` 按 MAIN_WORKFLOW 骨架的 `FlowNodeType` 分派执行，无第二套执行引擎；
+- sla_monitor 为后台守护节点，在 trigger 时启动，超时发中断信号并跳转 closure，不作为顺序节点出现在主链路 edges 中；
+- Plan 产出的 `DagPlan` 经 `PlanCompiler`（`strict_mode=True`）校验，校验失败时不进入执行；
 - 重规划产出的新 `DagPlan` 尝试修改 outer 节点时，`ScopeGuard` 拒绝并记录审计；
-- 内核状态与外壳状态隔离，内核无法读写 `state.outer.*`；
+- 重规划引入未审批的 HIGH/CRITICAL 节点时，风险复审拦截并上交人工；
+- 内核状态与外壳状态隔离，内核无法读写 `state.outer.*`；外壳通过 `PlanNodeOutput.dag_plan` 值传递读取 DagPlan；
 - L1~L4 规划统一优先走 PlanMemory 匹配，命中时复用历史 DagPlan（agent_slug 已替换），未命中时按等级分流；
 - L1/L2 PlanMemory 未命中时，先走固定 DAG 模板匹配，未命中再回退原硬编码模板；
-- L3+ PlanMemory 未命中时，走 LLM 规划。
+- L3+ PlanMemory 未命中时，走 LLM 规划；
+- `run_dag_node` 支持 `ISOLATED` 模式路由，其余模式暂走默认路径。
 
 ### 阶段二：SOP 子流程 + PG 持久化（提升点 3、10、11-后端）
 
@@ -1295,8 +1382,8 @@ flow_loader = FlowLoader()
 
 **任务：**
 
-1. 新增 `SlaConfig` + `sla_monitor_node`，收敛超时逻辑；
-2. 将 `HITLApprovalService.timeout_at` 超时判断收敛到 sla 节点；
+1. 新增 `SlaConfig` + `SlaMonitor` 守护类（`is_guardian=True`），trigger 时 `start()`、closure 时 `stop()`，收敛超时逻辑；
+2. 将 `HITLApprovalService.timeout_at` 超时判断收敛到 `SlaMonitor`；
 3. 重构 `security_gate`，移除 interrupt，仅产出 `risk_level`；
 4. 新增 `approval_node`，封装 HITL 闭环（LOW 自动通过 / MEDIUM 异步通知 / HIGH 阻塞 / CRITICAL 多级）；
 5. 审批结果驱动主 Workflow 边路由。
@@ -1304,8 +1391,8 @@ flow_loader = FlowLoader()
 **验收**：
 
 - LOW 风险任务自动通过，直接执行；
-- HIGH 风险任务走人工审批闭环，超时自动跳转 closure；
-- SLA 超时触发降级，SLA 指标可观测；
+- HIGH 风险任务走人工审批闭环，超时由 `SlaMonitor` 守护触发自动跳转 closure；
+- SLA 超时（含 execute 执行期间）触发降级，SLA 指标可观测；
 - security_gate 不再调用 interrupt。
 
 ### 阶段四：事件与合规闭环（提升点 7、8、9）
@@ -1411,6 +1498,8 @@ flow_loader = FlowLoader()
 | 多实例下版本竞争 | 并发保存冲突 | `flow_definitions` 表 `(flow_id, version)` 唯一约束，同版本保存走 update 而非 insert |
 | PlanMemory 匹配到过时或不相关计划 | 复用低质量计划导致执行失败 | 时间衰减（`plan_decay` half_life 默认 720h）+ `success_rate >= 0.8` 双重过滤；命中后统一经 `PlanCompiler` 校验，校验失败自动回退下一阶梯 |
 | PlanMemory 冷启动时匹配总失败 | 退化为全量模板/LLM 规划 | 冷启动期 PlanMemory 为空，匹配失败自动回退固定模板（L1/L2）或 LLM（L3+），行为不退化 |
+| 重规划引入未审批的高风险节点 | 执行内容风险升级绕过审批 | 重规划后增加风险复审：对比新旧 DagPlan 节点风险等级，HIGH/CRITICAL 升级暂停执行并上交人工审批；复审写入 `AuditLogger` |
+| sla_monitor 守护任务未正常停止 | 资源泄漏 | closure 节点统一调用 `SlaMonitor.stop()`；run 异常终止时通过 `finally` 块兜底停止守护任务 |
 
 ---
 
@@ -1419,14 +1508,16 @@ flow_loader = FlowLoader()
 1. **边界强制**：重规划产出的新 `DagPlan` 尝试修改主 Workflow outer 节点时，`ScopeGuard` 拒绝并记录审计（`is_security_event=True`）；
 2. **SOP 复用**：Plan 可产出 SUBFLOW 节点，执行时拉起对应 SOP 模板并正确回写结果；
 3. **嵌套安全**：子流程嵌套深度≥3 层或循环调用时抛出明确异常；
-4. **SLA 闭环**：任务超时触发 `wf.{run_id}.sla.timeout` 事件并跳转 closure，SLA 指标可观测；
+4. **SLA 闭环**：`sla_monitor` 为后台守护节点，trigger 时启动、closure 时停止；任务超时（含 execute 执行期间）触发 `wf.{run_id}.sla.timeout` 事件并跳转 closure，SLA 指标可观测；
 5. **审批解耦**：security_gate 仅产出 risk_level（不调用 interrupt），approval 节点独立完成 HITL 闭环；
 6. **审批策略**：LOW 自动通过 / MEDIUM 异步通知 / HIGH 阻塞审批 / CRITICAL 多级审批；
 7. **事件聚合**：操作台按 run_id 同时呈现外壳节点状态与内核动态 DAG，子流程可展开；
 8. **合规闭环**：closure 节点完成审计落库（哈希链）、敏感数据清理、资源释放、合规校验；
 9. **震荡抑制**：同阶段重规划≥3 次自动上交人工审批；
-10. **三级阶梯规划**：L1~L4 统一先做 PlanMemory 匹配（命中复用并替换 agent_slug）；未命中时 L1/L2 走固定 DAG 模板匹配（未命中回退原硬编码模板），L3+ 走 LLM 规划；所有产出 DagPlan 经 `PlanCompiler` 校验；
-11. **状态隔离**：内核只能读写 `state.kernel.*`，无法触及 `state.outer.*` 字段；
+10. **三级阶梯规划**：L1~L4 统一先做 PlanMemory 匹配（命中复用并替换 agent_slug）；未命中时 L1/L2 走固定 DAG 模板匹配（未命中回退原硬编码模板），L3+ 走 LLM 规划；所有产出 DagPlan 经 `PlanCompiler`（`strict_mode=True`）校验；
+11. **状态隔离**：内核只能读写 `state.kernel.*`，无法触及 `state.outer.*` 字段；外壳通过 `PlanNodeOutput.dag_plan` 值传递读取内核产出，不直接访问内核状态；
 12. **PG 持久化**：`flow_definitions` 表可读写 FlowDefinition，进程重启后不丢失，支持版本化与 draft/published 状态；
 13. **运行时动态加载**：`FlowLoader.load(flow_id)` 从 PG 加载，保存/发布后缓存失效，下次运行加载新版本（热更新，无需重启）；
-14. **可视化编排**：前端 Workflow Designer 支持拖拽节点、连线、属性配置、实时校验、保存发布，保存后 PG 中可查到对应 FlowDefinition。
+14. **可视化编排**：前端 Workflow Designer 支持拖拽节点、连线、属性配置、实时校验、保存发布，保存后 PG 中可查到对应 FlowDefinition；
+15. **重规划风险复审**：重规划引入原计划未审批的 HIGH/CRITICAL 节点时，风险复审拦截并上交人工审批，复审记录写入 `AuditLogger`；
+16. **四层门禁与风险分级分工**：四层门禁在 trigger 节点执行（身份/权限/配额/风控，与 DagPlan 无关），security_gate 在 plan 之后执行（基于 DagPlan 内容风险分级），两者职责不重叠。
