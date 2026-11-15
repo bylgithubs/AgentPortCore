@@ -136,10 +136,20 @@ class FlowDefinition:
                 if outgoing:
                     errors.append(f"FlowDefinition {self.flow_id}: END 节点 '{node_id}' 不应该有出边")
 
+        guardian_ids = {n.node_id for n in self.nodes if n.is_guardian}
         for node in self.nodes:
             if node.is_guardian and node.scope != "outer":
                 errors.append(
                     f"FlowDefinition {self.flow_id}: guardian 节点 '{node.node_id}' 必须 scope='outer'"
+                )
+        for edge in self.edges:
+            if edge.from_node in guardian_ids:
+                errors.append(
+                    f"FlowDefinition {self.flow_id}: 守护节点 '{edge.from_node}' 不能作为 edge 源参与顺序链"
+                )
+            if edge.to_node in guardian_ids:
+                errors.append(
+                    f"FlowDefinition {self.flow_id}: 守护节点 '{edge.to_node}' 不能作为 edge 目标参与顺序链"
                 )
 
         parallel_ids: set[str] = set()

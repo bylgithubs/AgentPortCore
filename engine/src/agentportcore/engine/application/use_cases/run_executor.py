@@ -442,18 +442,27 @@ async def _execute_dag_plan(
     )
     try:
         user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
-        tiered_result = await build_plan_tiered(
-            user_query=user_query,
-            complexity_level=complexity_level,
-            plan_type=plan_type,
-            primary_agent=primary_agent,
-            sub_agents=sub_agents,
-            need_verify=need_verify,
-            plan_memory_match_enabled=plan_data.get("plan_memory_match_enabled", True),
-            fixed_template_enabled=plan_data.get("fixed_template_enabled", True),
-            llm_planning_enabled=plan_data.get("llm_planning_enabled", True),
-            strict_compile=plan_data.get("strict_compile", False),
-        )
+        try:
+            tiered_result = await build_plan_tiered(
+                user_query=user_query,
+                complexity_level=complexity_level,
+                plan_type=plan_type,
+                primary_agent=primary_agent,
+                sub_agents=sub_agents,
+                need_verify=need_verify,
+                plan_memory_match_enabled=plan_data.get("plan_memory_match_enabled", True),
+                fixed_template_enabled=plan_data.get("fixed_template_enabled", True),
+                llm_planning_enabled=plan_data.get("llm_planning_enabled", True),
+                strict_compile=plan_data.get("strict_compile", True),
+            )
+        except Exception as compile_exc:
+            logger.error(f"[Plan] strict compilation failed, escalating: {compile_exc}")
+            await event_bus.publish(
+                run_id,
+                "plan_compilation_failed",
+                {"error": str(compile_exc), "phase": "plan_strict_compile"},
+            )
+            raise
         dag_plan = tiered_result["plan"]
         plan_source = tiered_result.get("source", "fixed_template")
 

@@ -206,5 +206,62 @@ class HITLApprovalService:
             "pending_runs": len(self._run_pending_map),
         }
 
+    def create_multi_level_request(
+        self,
+        *,
+        run_id: str,
+        step_id: str,
+        tool_name: str,
+        tool_args: dict,
+        risk_level: str,
+        reason: str,
+        requester_uid: str = "system",
+        approver_chain: list[str] | None = None,
+        timeout_seconds: int | None = None,
+    ) -> list[ApprovalRequest]:
+        """CRITICAL 多级审批 — 创建串行审批链.
+
+        approver_chain 默认为 ["l1_manager", "l2_director"], 每级通过后才进入下一级.
+        返回按顺序排列的 ApprovalRequest 列表 (仅首个为 PENDING, 其余为 PENDING_WAITING).
+        """
+        chain = approver_chain or ["l1_manager", "l2_director"]
+        requests: list[ApprovalRequest] = []
+        for idx, approver_role in enumerate(chain):
+            req = self.create_request(
+                run_id=run_id,
+                step_id=f"{step_id}_level{idx + 1}",
+                tool_name=tool_name,
+                tool_args={**tool_args, "approver_role": approver_role, "level": idx + 1},
+                risk_level=risk_level,
+                reason=f"[multi-level {idx + 1}/{len(chain)}] {reason}",
+                requester_uid=requester_uid,
+                timeout_seconds=timeout_seconds,
+            )
+            requests.append(req)
+        logger.info(
+            f"HITL multi-level approval created for run={run_id}: "
+            f"{len(requests)} levels, chain={chain}"
+        )
+        return requests
+
+    async def wait_for_multi_level_approval(
+        self,
+        requests: list[ApprovalRequest],
+    ) -> ApprovalRequest:
+        """串行等待多级审批链全部通过, 任一级拒绝/超时即返回该级结果."""
+        last_result: ApprovalRequest | None = None
+        for req in requests:
+            resolved = await self.wait_for_approval(req.request_id)
+            last_result = resolved
+            status_value = resolved.status.value if hasattr(resolved.status, "value") else str(resolved.status)
+            if status_value not in ("approved",):
+                logger.warning(
+                    f"HITL multi-level approval stopped at level {resolved.step_id}: "
+                    f"status={status_value}"
+                )
+                return resolved
+        logger.info(f"HITL multi-level approval all levels passed for run={requests[0].run_id}")
+        return last_result or requests[-1]
+
 
 hitl_service = HITLApprovalService()

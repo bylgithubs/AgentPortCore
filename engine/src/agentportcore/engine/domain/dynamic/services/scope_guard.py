@@ -126,6 +126,64 @@ class ScopeGuard:
 
         return ScopeReviewResult(passed=len(violations) == 0, violations=violations)
 
+    def validate_replan(
+        self,
+        old_plan: DagPlan,
+        new_plan: DagPlan,
+    ) -> ScopeReviewResult:
+        """重规划作用域校验 (验收标准 1).
+
+        对比新旧 DagPlan, 确保 scope='outer' 的骨架节点不可被删除、修改或改变依赖.
+        校验范围: 主 DagPlan 顶层节点 (SubflowNode 引用的子流程骨架由 FlowDefinition 自身校验).
+        """
+        violations: list[str] = []
+        old_map = {n.node_id: n for n in old_plan.nodes}
+        new_map = {n.node_id: n for n in new_plan.nodes}
+
+        for nid, old_node in old_map.items():
+            if getattr(old_node, "scope", "kernel") != "outer":
+                continue
+
+            if nid not in new_map:
+                violations.append(f"重规划试图删除外层节点 '{nid}'")
+                continue
+
+            new_node = new_map[nid]
+            old_slug = getattr(old_node, "agent_slug", None)
+            new_slug = getattr(new_node, "agent_slug", None)
+            if new_slug != old_slug:
+                violations.append(
+                    f"重规划试图修改外层节点 '{nid}' 的 agent_slug: "
+                    f"{old_slug} -> {new_slug}"
+                )
+
+            old_deps = list(getattr(old_node, "depends_on", []) or [])
+            new_deps = list(getattr(new_node, "depends_on", []) or [])
+            if new_deps != old_deps:
+                violations.append(
+                    f"重规划试图修改外层节点 '{nid}' 的 depends_on: "
+                    f"{old_deps} -> {new_deps}"
+                )
+
+        try:
+            from agentportcore.engine.infrastructure.audit.audit_logger import audit_logger
+
+            audit_logger.log(
+                actor_id="system",
+                action="replan_scope_validate",
+                resource_type="dag_plan",
+                resource_id=getattr(new_plan, "plan_id", "unknown"),
+                metadata={
+                    "passed": len(violations) == 0,
+                    "violations": violations,
+                },
+                is_security_event=len(violations) > 0,
+            )
+        except Exception as exc:
+            logger.debug(f"[ScopeGuard] audit log failed: {exc}")
+
+        return ScopeReviewResult(passed=len(violations) == 0, violations=violations)
+
     def validate_plan(self, dag_plan: DagPlan) -> ScopeReviewResult:
         """校验 DagPlan 内所有节点的 scope 与跨 scope 依赖."""
         violations: list[str] = []

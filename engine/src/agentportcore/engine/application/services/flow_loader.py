@@ -44,6 +44,17 @@ class FlowLoader:
         logger.debug(f"[FlowLoader] loaded flow={flow_id} version={flow.version} (cache miss)")
         return flow
 
+    async def publish(self, flow_id: str, version: str | None = None) -> bool:
+        """发布 flow 并失效缓存 (热更新)."""
+        from agentportcore.engine.infrastructure.postgres.flow_repository import get_flow_repository
+
+        repo = get_flow_repository()
+        ok = await repo.publish(flow_id, version)
+        if ok:
+            self.invalidate(flow_id, version)
+            logger.info(f"[FlowLoader] published flow={flow_id} version={version}, cache invalidated")
+        return ok
+
     def invalidate(self, flow_id: str, version: str | None = None) -> None:
         if version is not None:
             self._cache.pop((flow_id, version), None)

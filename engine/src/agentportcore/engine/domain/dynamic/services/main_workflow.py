@@ -1,15 +1,14 @@
-"""Phase 1 (Workflow-Led): MainWorkflowBuilder — 主 Workflow 固定 7 节点骨架.
+"""主 Workflow 固定骨架 (确定性外壳).
 
 固定骨架 (确定性外壳):
-  START -> SECURITY_GATE(guardian) -> PLAN(kernel planner) ->
-  APPROVAL(guardian, conditional) -> EXECUTE(kernel dispatch) ->
-  SLA(guardian) -> CLOSURE(guardian) -> END
+  trigger(START) -> plan(PLAN) -> security_gate(SECURITY_GATE) ->
+  approval(APPROVAL) -> execute(EXECUTE) -> closure(CLOSURE) -> end(END)
+
+  sla_monitor(SLA, is_guardian=True) 为后台守护节点, 不在主链路 edges 中.
 
 外壳节点均为 outer scope, 内核 DagPlan 节点均为 kernel scope.
 """
 from __future__ import annotations
-
-from typing import Any
 
 from agentportcore.engine.domain.entities.flow import (
     FlowDefinition,
@@ -22,24 +21,16 @@ from agentportcore.engine.domain.entities.flow import (
 class MainWorkflowBuilder:
     """构建主 Workflow 固定骨架."""
 
-    FLOW_ID = "main_workflow_v1"
+    FLOW_ID = "main_workflow"
     FLOW_NAME = "Workflow-Led Main Orchestration"
 
     def build(self, *, approval_required: bool = True) -> FlowDefinition:
         nodes = [
             FlowNode(
-                node_id="start",
+                node_id="trigger",
                 node_type=FlowNodeType.START,
                 scope="outer",
-                label="开始",
-            ),
-            FlowNode(
-                node_id="security_gate",
-                node_type=FlowNodeType.SECURITY_GATE,
-                scope="outer",
-                is_guardian=True,
-                label="安全合规门禁",
-                metadata={"checks": ["policy", "pii", "governance"]},
+                label="触发",
             ),
             FlowNode(
                 node_id="plan",
@@ -49,10 +40,16 @@ class MainWorkflowBuilder:
                 metadata={"planner_mode": "tiered"},
             ),
             FlowNode(
+                node_id="security_gate",
+                node_type=FlowNodeType.SECURITY_GATE,
+                scope="outer",
+                label="安全合规门禁",
+                metadata={"checks": ["policy", "pii", "governance"]},
+            ),
+            FlowNode(
                 node_id="approval",
                 node_type=FlowNodeType.APPROVAL,
                 scope="outer",
-                is_guardian=True,
                 label="人工审批",
                 metadata={"conditional": True, "requires_approval": approval_required},
             ),
@@ -64,7 +61,7 @@ class MainWorkflowBuilder:
                 metadata={"dispatch": "kernel"},
             ),
             FlowNode(
-                node_id="sla",
+                node_id="sla_monitor",
                 node_type=FlowNodeType.SLA,
                 scope="outer",
                 is_guardian=True,
@@ -75,7 +72,6 @@ class MainWorkflowBuilder:
                 node_id="closure",
                 node_type=FlowNodeType.CLOSURE,
                 scope="outer",
-                is_guardian=True,
                 label="合规闭环",
                 metadata={"actions": ["audit", "feedback", "plan_store"]},
             ),
@@ -88,13 +84,12 @@ class MainWorkflowBuilder:
         ]
 
         edges = [
-            FlowEdge("start", "security_gate"),
-            FlowEdge("security_gate", "plan"),
-            FlowEdge("plan", "approval"),
+            FlowEdge("trigger", "plan"),
+            FlowEdge("plan", "security_gate"),
+            FlowEdge("security_gate", "approval"),
             FlowEdge("approval", "execute", condition="approved"),
-            FlowEdge("approval", "end", condition="rejected"),
-            FlowEdge("execute", "sla"),
-            FlowEdge("sla", "closure"),
+            FlowEdge("approval", "closure", condition="rejected|timeout"),
+            FlowEdge("execute", "closure"),
             FlowEdge("closure", "end"),
         ]
 
@@ -103,20 +98,19 @@ class MainWorkflowBuilder:
             name=self.FLOW_NAME,
             nodes=nodes,
             edges=edges,
-            start_node_id="start",
+            start_node_id="trigger",
             end_node_id="end",
             version="1.0.0",
-            metadata={"architecture": "workflow_led", "skeleton": "fixed_7_node"},
+            metadata={"architecture": "workflow_led", "skeleton": "fixed_shell"},
         )
 
     def node_order(self) -> list[str]:
         return [
-            "start",
-            "security_gate",
+            "trigger",
             "plan",
+            "security_gate",
             "approval",
             "execute",
-            "sla",
             "closure",
             "end",
         ]

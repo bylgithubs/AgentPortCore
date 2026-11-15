@@ -245,7 +245,14 @@ async def build_plan_tiered(
     if strict_compile:
         compile_errors, compile_warnings = await _compile_plan(plan, user_query, complexity_level)
         if compile_errors:
-            logger.warning(f"[tiered-plan] compile errors: {compile_errors}")
+            logger.warning(f"[tiered-plan] compile errors in strict mode: {compile_errors}")
+            from agentportcore.engine.domain.dynamic.services.plan_compiler import (
+                PlanCompilationError,
+            )
+
+            raise PlanCompilationError(
+                f"Plan compilation failed in strict mode: {compile_errors}"
+            )
 
     return PlanNodeOutput(
         plan=plan,
@@ -344,7 +351,7 @@ async def _compile_plan(
         return [], ["PlanCompiler unavailable"]
 
     try:
-        compiler = PlanCompiler()
+        compiler = PlanCompiler(strict_mode=True)
         compiled = await compiler.compile(plan, query=query, complexity_level=complexity_level)
         report = compiled.validation_report
         return list(report.errors), list(report.warnings)

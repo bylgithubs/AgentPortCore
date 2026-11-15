@@ -558,6 +558,23 @@ async def _execute_dag_with_replan_inner(
         try:
             from agentportcore.engine.domain.dynamic.services.scope_guard import scope_guard
 
+            _replan_scope = scope_guard.validate_replan(current_plan, _new_plan)
+            if not _replan_scope.passed:
+                logger.warning(
+                    f"[ScopeGuard] replan rejected: outer node immutability violated: "
+                    f"{_replan_scope.violations}"
+                )
+                await event_bus.publish(
+                    run_id,
+                    "scope_violation",
+                    {
+                        "rejected_replan": True,
+                        "violations": _replan_scope.violations,
+                        "reason": "outer_node_immutability",
+                    },
+                )
+                break
+
             _scope_result = scope_guard.validate_plan(_new_plan)
             if not _scope_result.passed:
                 logger.warning(

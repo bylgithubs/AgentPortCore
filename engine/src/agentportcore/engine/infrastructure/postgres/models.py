@@ -849,6 +849,7 @@ class FlowDefinitionModel(Base):
     name = Column(String(256), nullable=False, default="")
     description = Column(Text, nullable=False, default="")
     version = Column(String(64), nullable=False, default="1.0.0")
+    status = Column(String(32), nullable=False, default="draft", index=True)
     start_node_id = Column(String(128), nullable=False, default="start")
     end_node_id = Column(String(128), nullable=False, default="end")
     metadata_ = Column("metadata", JSONB, default=dict, nullable=False)

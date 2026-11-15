@@ -145,6 +145,30 @@ async def approval_node(
         )
 
         hitl = HITLApprovalService()
+
+        if level == "CRITICAL":
+            multi_requests = hitl.create_multi_level_request(
+                run_id=run_id,
+                step_id="approval",
+                tool_name="workflow_approval_critical",
+                tool_args={"risk_level": level},
+                risk_level=level,
+                reason=f"CRITICAL risk task requires multi-level approval",
+                requester_uid=requester_uid,
+            )
+            logger.info(
+                f"[approval] run={run_id} risk=CRITICAL, multi-level approval "
+                f"chain={len(multi_requests)} levels"
+            )
+            resolved = await hitl.wait_for_multi_level_approval(multi_requests)
+            status_value = resolved.status.value if hasattr(resolved.status, "value") else str(resolved.status)
+            return ApprovalResult(
+                status=status_value,  # type: ignore[arg-type]
+                auto=False,
+                request_id=multi_requests[0].request_id,
+                comment=f"multi-level approval result: {resolved.approver_comment or status_value}",
+            )
+
         request = hitl.create_request(
             run_id=run_id,
             step_id="approval",
@@ -185,6 +209,14 @@ async def closure_node(
     compliance_violations: list[str] | None = None,
 ) -> ComplianceResult:
     """合规闭环节点 — 审计/资源释放/合规校验."""
+    sanitized_output = final_output or ""
+    try:
+        from agentportcore.engine.planning.execution_service import ExecutionService
+
+        sanitized_output = ExecutionService.sanitize_pii(sanitized_output, tier="external")
+    except Exception as exc:
+        logger.debug(f"[closure] pii sanitize skipped: {exc}")
+
     try:
         from agentportcore.engine.infrastructure.audit.audit_logger import audit_logger
 
@@ -195,7 +227,7 @@ async def closure_node(
             resource_id=run_id,
             before_json={"status": "running"},
             after_json={"status": run_status},
-            metadata={"final_output_preview": (final_output or "")[:200]},
+            metadata={"final_output_preview": sanitized_output[:200]},
         )
     except Exception as exc:
         logger.debug(f"[closure] audit log failed: {exc}")

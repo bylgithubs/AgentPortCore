@@ -19,6 +19,7 @@ def flow_to_dict(flow: FlowDefinition) -> dict[str, Any]:
         "name": flow.name,
         "description": flow.description,
         "version": flow.version,
+        "status": "draft",
         "start_node_id": flow.start_node_id,
         "end_node_id": flow.end_node_id,
         "metadata": flow.metadata,
@@ -92,6 +93,7 @@ class InMemoryFlowRepository:
     async def save(self, flow: dict) -> None:
         fid = flow["flow_id"]
         version = flow.get("version", "1.0.0")
+        flow.setdefault("status", "draft")
         self._flows.setdefault(fid, {})[version] = flow
 
     async def get(self, flow_id: str, version: str | None = None) -> dict[str, Any] | None:
@@ -100,11 +102,27 @@ class InMemoryFlowRepository:
             return None
         if version is not None:
             return versions.get(version)
+        published = [v for v in versions.values() if v.get("status") == "published"]
+        if published:
+            return self._get_latest({v["version"]: v for v in published})
         return self._get_latest(versions)
 
     def _get_latest(self, versions: dict[str, dict[str, Any]]) -> dict[str, Any]:
         keys = sorted(versions.keys(), reverse=True)
         return versions[keys[0]]
+
+    async def publish(self, flow_id: str, version: str | None = None) -> bool:
+        versions = self._flows.get(flow_id)
+        if not versions:
+            return False
+        if version is not None:
+            if version in versions:
+                versions[version]["status"] = "published"
+                return True
+            return False
+        latest = self._get_latest(versions)
+        latest["status"] = "published"
+        return True
 
     async def delete(self, flow_id: str, version: str | None = None) -> bool:
         versions = self._flows.get(flow_id)
@@ -140,6 +158,7 @@ class PostgresFlowRepository:
 
         flow_id = flow["flow_id"]
         version = flow.get("version", "1.0.0")
+        status = flow.get("status", "draft")
         try:
             async with db_manager.session() as db:
                 from sqlalchemy import select
@@ -154,6 +173,7 @@ class PostgresFlowRepository:
                 if existing is not None:
                     existing.name = flow.get("name", "")
                     existing.description = flow.get("description", "")
+                    existing.status = status
                     existing.start_node_id = flow.get("start_node_id", "start")
                     existing.end_node_id = flow.get("end_node_id", "end")
                     existing.metadata_ = flow.get("metadata", {})
@@ -166,6 +186,7 @@ class PostgresFlowRepository:
                         name=flow.get("name", ""),
                         description=flow.get("description", ""),
                         version=version,
+                        status=status,
                         start_node_id=flow.get("start_node_id", "start"),
                         end_node_id=flow.get("end_node_id", "end"),
                         metadata_=flow.get("metadata", {}),
@@ -190,6 +211,7 @@ class PostgresFlowRepository:
                 if version is not None:
                     stmt = stmt.where(FlowDefinitionModel.version == version)
                 else:
+                    stmt = stmt.where(FlowDefinitionModel.status == "published")
                     stmt = stmt.order_by(FlowDefinitionModel.created_at.desc()).limit(1)
                 result = await db.execute(stmt)
                 record = result.scalar_one_or_none()
@@ -200,6 +222,7 @@ class PostgresFlowRepository:
                     "name": record.name,
                     "description": record.description,
                     "version": record.version,
+                    "status": record.status,
                     "start_node_id": record.start_node_id,
                     "end_node_id": record.end_node_id,
                     "metadata": record.metadata_,
@@ -209,6 +232,31 @@ class PostgresFlowRepository:
         except Exception as exc:
             logger.debug(f"[PostgresFlowRepository.get] failed, fallback to memory: {exc}")
             return await flow_repository.get(flow_id, version)
+
+    async def publish(self, flow_id: str, version: str | None = None) -> bool:
+        """将指定版本的 flow 状态从 draft 改为 published."""
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.models import FlowDefinitionModel
+
+        try:
+            async with db_manager.session() as db:
+                from sqlalchemy import select
+
+                stmt = select(FlowDefinitionModel).where(FlowDefinitionModel.flow_id == flow_id)
+                if version is not None:
+                    stmt = stmt.where(FlowDefinitionModel.version == version)
+                else:
+                    stmt = stmt.order_by(FlowDefinitionModel.created_at.desc()).limit(1)
+                result = await db.execute(stmt)
+                record = result.scalar_one_or_none()
+                if record is None:
+                    return False
+                record.status = "published"
+                await db.commit()
+                return True
+        except Exception as exc:
+            logger.debug(f"[PostgresFlowRepository.publish] failed: {exc}")
+            return False
 
     async def delete(self, flow_id: str, version: str | None = None) -> bool:
         from agentportcore.engine.infrastructure.postgres.database import db_manager
@@ -250,6 +298,7 @@ class PostgresFlowRepository:
                         "name": r.name,
                         "description": r.description,
                         "version": r.version,
+                        "status": r.status,
                         "start_node_id": r.start_node_id,
                         "end_node_id": r.end_node_id,
                         "metadata": r.metadata_,

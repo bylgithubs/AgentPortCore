@@ -27,6 +27,7 @@ def upgrade() -> None:
             name            VARCHAR(256) NOT NULL DEFAULT '',
             description     TEXT NOT NULL DEFAULT '',
             version         VARCHAR(64) NOT NULL DEFAULT '1.0.0',
+            status          VARCHAR(32) NOT NULL DEFAULT 'draft',
             start_node_id   VARCHAR(128) NOT NULL DEFAULT 'start',
             end_node_id     VARCHAR(128) NOT NULL DEFAULT 'end',
             metadata        JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -38,6 +39,7 @@ def upgrade() -> None:
         )
     """))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_flow_definitions_flow_id ON flow_definitions (flow_id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_flow_definitions_status ON flow_definitions (status)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_flow_definitions_created_at ON flow_definitions (created_at)"))
 
 
