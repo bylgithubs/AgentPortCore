@@ -469,12 +469,12 @@ def get_context_registry():
 
 
 def get_agent_config_instance_repo():
-    from agentportcore.engine.infrastructure.repo.in_memory_agent_config_instance_repo import (
-        InMemoryAgentConfigInstanceRepo,
+    from agentportcore.engine.infrastructure.postgres.agent_config_instance_repository import (
+        PostgresAgentConfigInstanceRepo,
     )
 
     if not hasattr(get_agent_config_instance_repo, "_instance"):
-        object.__setattr__(get_agent_config_instance_repo, "_instance", InMemoryAgentConfigInstanceRepo())
+        object.__setattr__(get_agent_config_instance_repo, "_instance", PostgresAgentConfigInstanceRepo())
     return getattr(get_agent_config_instance_repo, "_instance")
 
 

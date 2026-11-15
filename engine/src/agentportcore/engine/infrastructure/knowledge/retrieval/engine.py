@@ -128,7 +128,7 @@ async def _parallel_recall(
                         lambda: multi_backend_dense_retrieve(
                             kb_ids,
                             query,
-                            uid=uid,
+                            uid=None,
                             top_k=dense_top_k,
                             filters=filters,
                             primary_model=embedding_model,
@@ -154,7 +154,7 @@ async def _parallel_recall(
                         lambda: sparse_retrieve(
                             kb_ids,
                             query,
-                            uid=uid,
+                            uid=None,
                             top_k=sparse_top_k,
                             filters=filters,
                         ),
@@ -175,7 +175,7 @@ async def _parallel_recall(
                         lambda: graph_retrieve(
                             kb_ids,
                             query,
-                            uid=uid,
+                            uid=None,
                             top_k=20,
                         ),
                     ),
@@ -195,7 +195,7 @@ async def _parallel_recall(
                         lambda: trgm_retrieve(
                             kb_ids,
                             query,
-                            uid=uid,
+                            uid=None,
                             top_k=sparse_top_k,
                             filters=filters,
                         ),
@@ -497,7 +497,6 @@ async def _resolve_parent_chunks(
             if parent_ids:
                 parents_stmt = select(KnowledgeChunk.id, KnowledgeChunk.content).where(
                     KnowledgeChunk.id.in_(parent_ids),
-                    KnowledgeChunk.uid == uid,
                 )
                 for pid, pcontent in (await db.execute(parents_stmt)).all():
                     parent_content_map[pid] = pcontent
@@ -582,7 +581,7 @@ async def hybrid_search(
                     _KB.multi_backend_rrf_k,
                     _KB.id,
                 ).where(
-                    _KB.id.in_(kb_ids), _KB.uid == uid, ~_KB.is_deleted
+                    _KB.id.in_(kb_ids), ~_KB.is_deleted
                 )
             )
             for row in _result.all():

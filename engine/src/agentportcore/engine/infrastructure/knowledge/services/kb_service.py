@@ -75,8 +75,35 @@ class KnowledgeBaseService:
         uid: str,
         project_id: int | None = None,
     ) -> list[KnowledgeBase]:
+        from sqlalchemy import or_
+        from agentportcore.engine.infrastructure.postgres.models import (
+            AppUser,
+            ResourcePermission,
+        )
+
         async with db_manager.read_session(uid=uid) as db:
-            stmt = select(KBModel).where(KBModel.uid == uid, ~KBModel.is_deleted)
+            user_row = await db.execute(
+                select(AppUser.tenant_id).where(AppUser.uid == uid)
+            )
+            user_tenant = user_row.scalar_one_or_none() or ""
+
+            shared_kb_ids = select(ResourcePermission.resource_id).where(
+                ResourcePermission.resource_type == "kb",
+                or_(
+                    (ResourcePermission.subject_type == "user")
+                    & (ResourcePermission.subject_id == uid),
+                    (ResourcePermission.subject_type == "tenant")
+                    & (ResourcePermission.subject_id == user_tenant),
+                ),
+            )
+
+            stmt = select(KBModel).where(
+                ~KBModel.is_deleted,
+                or_(
+                    KBModel.uid == uid,
+                    KBModel.id.in_(shared_kb_ids),
+                ),
+            )
             if project_id is not None:
                 stmt = stmt.where(KBModel.project_id == project_id)
             result = await db.execute(stmt)
