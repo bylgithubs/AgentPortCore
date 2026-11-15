@@ -10,6 +10,7 @@ interface FlowListItem {
   flow_id: string
   name: string
   version: string
+  status?: string
 }
 
 const flowList = computed<FlowListItem[]>(() => {
@@ -17,6 +18,7 @@ const flowList = computed<FlowListItem[]>(() => {
     flow_id: String(f?.flow_id ?? ''),
     name: String(f?.name ?? ''),
     version: String(f?.version ?? ''),
+    status: String(f?.status ?? 'draft'),
   }))
 })
 
@@ -46,6 +48,9 @@ interface FlowNode {
   condition_expr?: string
   parallel_node_ids?: string[]
   max_iterations?: number
+  scope?: 'outer' | 'kernel'
+  is_guardian?: boolean
+  subflow_id?: string
   metadata?: Record<string, any>
   x: number
   y: number
@@ -94,6 +99,8 @@ function addNode(type: string, x?: number, y?: number) {
     node_id: genNodeId(type),
     node_type: type,
     label: meta.label,
+    scope: meta.scope as 'outer' | 'kernel',
+    is_guardian: type === 'sla',
     x: x ?? 100 + Math.random() * 200,
     y: y ?? 100 + Math.random() * 150,
     metadata: {},
@@ -103,6 +110,7 @@ function addNode(type: string, x?: number, y?: number) {
   if (type === 'condition') node.condition_expr = ''
   if (type === 'parallel') node.parallel_node_ids = []
   if (type === 'loop') node.max_iterations = 3
+  if (type === 'subflow') node.subflow_id = ''
   nodes.value.push(node)
   if (type === 'start' && !startNodeId.value) startNodeId.value = node.node_id
   if (type === 'end' && !endNodeId.value) endNodeId.value = node.node_id
@@ -213,6 +221,15 @@ const validationErrors = computed<string[]>(() => {
       errs.push(`节点 ${n.node_id} (${n.label}) 没有入边，无法到达`)
     }
   })
+  const guardianIds = new Set(nodes.value.filter(n => n.is_guardian).map(n => n.node_id))
+  for (const e of edges.value) {
+    if (guardianIds.has(e.from_node)) {
+      errs.push(`守护节点 ${e.from_node} 不能作为边的起点`)
+    }
+    if (guardianIds.has(e.to_node)) {
+      errs.push(`守护节点 ${e.to_node} 不能作为边的终点`)
+    }
+  }
   return errs
 })
 
@@ -235,6 +252,9 @@ function buildPayload() {
       condition_expr: n.condition_expr,
       parallel_node_ids: n.parallel_node_ids,
       max_iterations: n.max_iterations,
+      scope: n.scope || 'kernel',
+      is_guardian: n.is_guardian || false,
+      subflow_id: n.subflow_id,
       metadata: n.metadata,
     })),
     edges: edges.value.map(e => ({
@@ -266,7 +286,16 @@ async function saveFlow(publish: boolean = false) {
       resp = await flowStore.create(payload)
     }
     if (resp?.created || resp?.flow_id) {
-      ElMessage.success(publish ? 'Flow 已发布' : 'Flow 已保存')
+      if (publish) {
+        const pubOk = await flowStore.publish(flowId.value, flowVersion.value)
+        if (pubOk) {
+          ElMessage.success('Flow 已发布')
+        } else {
+          ElMessage.warning('Flow 已保存，但发布失败')
+        }
+      } else {
+        ElMessage.success('Flow 已保存 (draft)')
+      }
       await flowStore.fetchAll()
     } else {
       ElMessage.error(`保存失败: ${resp?.validation_errors?.join('; ') || '未知错误'}`)
@@ -292,6 +321,8 @@ function loadFlow(flow: any) {
   endNodeId.value = flow.end_node_id || ''
   nodes.value = (flow.nodes || []).map((n: any, i: number) => ({
     ...n,
+    scope: n.scope || nodeTypeMap.value[n.node_type]?.scope || 'kernel',
+    is_guardian: n.is_guardian ?? false,
     x: 100 + (i % 4) * 180,
     y: 100 + Math.floor(i / 4) * 120,
   }))
@@ -324,6 +355,41 @@ function newFlow() {
   flowVersion.value = '1.0.0'
 }
 
+const importFileRef = ref<HTMLInputElement | null>(null)
+
+function exportJson() {
+  const payload = buildPayload()
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${flowId.value || 'flow'}_${flowVersion.value || '1.0.0'}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success('已导出 JSON')
+}
+
+function importJson() {
+  importFileRef.value?.click()
+}
+
+function onImportFile(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result as string)
+      loadFlow(data)
+      ElMessage.success('已导入 JSON')
+    } catch (err) {
+      ElMessage.error('JSON 解析失败: ' + (err as Error).message)
+    }
+  }
+  reader.readAsText(file)
+  if (importFileRef.value) importFileRef.value.value = ''
+}
+
 onMounted(async () => {
   await flowStore.fetchAll()
 })
@@ -339,6 +405,9 @@ onMounted(async () => {
       <el-button @click="newFlow">新建</el-button>
       <el-button type="primary" :loading="saving" @click="saveFlow(false)">保存</el-button>
       <el-button type="success" :loading="saving" @click="saveFlow(true)">发布</el-button>
+      <el-button @click="exportJson">导出 JSON</el-button>
+      <el-button @click="importJson">导入 JSON</el-button>
+      <input ref="importFileRef" type="file" accept=".json" style="display:none" @change="onImportFile" />
     </div>
 
     <div class="designer-body">
@@ -400,6 +469,11 @@ onMounted(async () => {
           <div class="node-body">
             <div class="node-id">{{ node.node_id }}</div>
             <div v-if="node.agent_slug" class="node-agent">🤖 {{ node.agent_slug }}</div>
+            <div v-if="node.subflow_id" class="node-subflow">🔀 {{ node.subflow_id }}</div>
+            <div class="node-meta">
+              <span class="scope-tag" :class="node.scope">{{ node.scope || 'kernel' }}</span>
+              <span v-if="node.is_guardian" class="guardian-tag">🛡</span>
+            </div>
           </div>
           <div class="node-port port-out" @click.stop="startConnect(node.node_id)" title="拖出连线"></div>
           <div class="node-port port-in" @click.stop="endConnect(node.node_id)" title="连入"></div>
@@ -421,7 +495,15 @@ onMounted(async () => {
               class="flow-item"
               @click="handleFlowSelect(f.flow_id)"
             >
-              <div class="flow-item-name">{{ f.name || f.flow_id }}</div>
+              <div class="flow-item-name">
+                {{ f.name || f.flow_id }}
+                <el-tag
+                  :type="f.status === 'published' ? 'success' : 'info'"
+                  size="small"
+                  effect="plain"
+                  style="margin-left: 4px"
+                >{{ f.status || 'draft' }}</el-tag>
+              </div>
               <div class="flow-item-meta">{{ f.flow_id }} v{{ f.version }}</div>
             </div>
             <div v-if="flowList.length === 0" class="empty-hint">暂无流程</div>
@@ -448,6 +530,18 @@ onMounted(async () => {
             </el-form-item>
             <el-form-item v-if="selectedNode.node_type === 'loop'" label="最大迭代">
               <el-input-number v-model="selectedNode.max_iterations" :min="1" :max="100" />
+            </el-form-item>
+            <el-form-item v-if="selectedNode.node_type === 'subflow'" label="子流程ID">
+              <el-input v-model="selectedNode.subflow_id" placeholder="subflow flow_id" />
+            </el-form-item>
+            <el-form-item label="作用域">
+              <el-select v-model="selectedNode.scope" style="width: 100%">
+                <el-option label="outer (外壳)" value="outer" />
+                <el-option label="kernel (内核)" value="kernel" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="守护节点">
+              <el-switch v-model="selectedNode.is_guardian" />
             </el-form-item>
             <el-form-item label="设为起点">
               <el-switch v-model="startNodeId" :active-value="selectedNode.node_id" inactive-value="" />
@@ -613,6 +707,34 @@ onMounted(async () => {
 .node-agent {
   margin-top: 2px;
   color: #0f172a;
+}
+.node-subflow {
+  margin-top: 2px;
+  color: #0ea5e9;
+  font-size: 10px;
+}
+.node-meta {
+  margin-top: 3px;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.scope-tag {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.scope-tag.outer {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.scope-tag.kernel {
+  background: #fef3c7;
+  color: #b45309;
+}
+.guardian-tag {
+  font-size: 10px;
 }
 .node-port {
   position: absolute;

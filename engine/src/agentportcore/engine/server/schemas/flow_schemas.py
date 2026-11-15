@@ -9,13 +9,19 @@ from pydantic import BaseModel, Field
 
 class FlowNodeSchema(BaseModel):
     node_id: str
-    node_type: Literal["start", "end", "agent", "code", "condition", "parallel", "loop"]
+    node_type: Literal[
+        "start", "end", "agent", "code", "condition", "parallel", "loop",
+        "plan", "security_gate", "approval", "execute", "sla", "closure", "subflow",
+    ]
     label: str = ""
     agent_slug: str | None = None
     code_handler: str | None = None
     condition_expr: str | None = None
     parallel_node_ids: list[str] = Field(default_factory=list)
     max_iterations: int | None = None
+    scope: Literal["outer", "kernel"] = "kernel"
+    is_guardian: bool = False
+    subflow_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

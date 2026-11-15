@@ -70,5 +70,16 @@ export const useFlowStore = defineStore('flow', () => {
     }
   }
 
-  return { flows, currentFlow, loading, creating, error, isEmpty, fetchAll, fetchById, create, remove }
+  async function publish(flowId: string, version?: string): Promise<boolean> {
+    try {
+      const resp = await flowApi.publish(flowId, version)
+      await fetchAll()
+      return resp?.published ?? false
+    } catch (e: any) {
+      error.value = e?.message || `Failed to publish flow ${flowId}`
+      return false
+    }
+  }
+
+  return { flows, currentFlow, loading, creating, error, isEmpty, fetchAll, fetchById, create, remove, publish }
 })

@@ -59,6 +59,8 @@ def _build_flow_from_request(req: FlowCreateRequest, flow_id_override: str | Non
             parallel_node_ids=n.parallel_node_ids,
             max_iterations=n.max_iterations,
             metadata=n.metadata,
+            scope=n.scope,
+            is_guardian=n.is_guardian,
         )
         for n in req.nodes
     ]
@@ -124,6 +126,7 @@ async def list_flows() -> FlowListResponse:
         if fid in seen_ids:
             continue
         seen_ids.add(fid)
+        status = data.get("status", "draft")
         try:
             flow = dict_to_flow(data)
             flows.append(
@@ -131,6 +134,7 @@ async def list_flows() -> FlowListResponse:
                     "flow_id": fid,
                     "name": flow.name,
                     "version": flow.version,
+                    "status": status,
                     "node_count": flow.node_count,
                     "edge_count": flow.edge_count,
                 }
@@ -141,6 +145,7 @@ async def list_flows() -> FlowListResponse:
                     "flow_id": fid,
                     "name": data.get("name", ""),
                     "version": data.get("version", "1.0.0"),
+                    "status": status,
                     "node_count": len(data.get("nodes", [])),
                     "edge_count": len(data.get("edges", [])),
                 }
@@ -178,6 +183,9 @@ async def get_flow(flow_id: str, version: str | None = None) -> FlowDetailRespon
                 condition_expr=n.condition_expr,
                 parallel_node_ids=n.parallel_node_ids,
                 max_iterations=n.max_iterations,
+                scope=n.scope,
+                is_guardian=n.is_guardian,
+                subflow_id=n.subflow_id,
                 metadata=n.metadata,
             )
             for n in flow.nodes
@@ -241,6 +249,26 @@ async def delete_flow(flow_id: str, version: str | None = None):
         pass
 
     return JSONResponse(content={"deleted": True})
+
+
+@router.post("/flows/{flow_id}/publish")
+async def publish_flow(flow_id: str, version: str | None = None):
+    from agentportcore.engine.infrastructure.postgres.flow_repository import get_flow_repository
+
+    repo = get_flow_repository()
+    ok = await repo.publish(flow_id, version)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"flow {flow_id}@{version} not found")
+
+    try:
+        from agentportcore.engine.application.services.flow_loader import flow_loader
+
+        flow_loader.invalidate(flow_id, version)
+    except Exception:
+        pass
+
+    metrics.incr("flow_publishes")
+    return JSONResponse(content={"flow_id": flow_id, "version": version, "published": True})
 
 
 @router.post("/flows/{flow_id}/run", response_model=FlowRunResponse)

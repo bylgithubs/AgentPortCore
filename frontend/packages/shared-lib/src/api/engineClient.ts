@@ -220,6 +220,9 @@ export const flowApi = {
   update: (flowId: string, req: any) =>
     engineClient.put<any>(`/v1/flows/${flowId}`, req).then(r => r.data),
 
+  publish: (flowId: string, version?: string) =>
+    engineClient.post<any>(`/v1/flows/${flowId}/publish`, null, { params: { version } }).then(r => r.data),
+
   delete: (flowId: string, version?: string) =>
     engineClient.delete(`/v1/flows/${flowId}`, { params: { version } }).then(r => r.data),
 

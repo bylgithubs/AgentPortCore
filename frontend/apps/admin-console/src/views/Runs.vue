@@ -83,11 +83,47 @@ function eventSummary(ev: RunEventItem): string {
 const threadId = ref('')
 const loading = ref(false)
 const runs = ref<RunSummary[]>([])
+const { t } = useAppI18n()
 const eventsModal = ref<RunEventItem[]>([])
+const eventsNamespaceFilter = ref<string>('all')
 const eventsLoading = ref(false)
 const showEventsDialog = ref(false)
-const { t } = useAppI18n()
 const inspectRunId = ref('')
+
+const namespaceFilters = [
+  { value: 'all', label: '全部' },
+  { value: 'wf', label: '外壳 wf' },
+  { value: 'kernel', label: '内核 kernel' },
+  { value: 'subflow', label: '子流程 subflow' },
+]
+
+function eventNamespace(eventType: string): string {
+  if (!eventType) return 'wf'
+  if (eventType.startsWith('kernel.')) return 'kernel'
+  if (eventType.includes('.subflow.') || eventType.startsWith('subflow.')) return 'subflow'
+  return 'wf'
+}
+
+const filteredEvents = computed(() => {
+  if (eventsNamespaceFilter.value === 'all') return eventsModal.value
+  return eventsModal.value.filter((e: any) => eventNamespace(e.event_type) === eventsNamespaceFilter.value)
+})
+
+function namespaceTagType(ns: string): string {
+  switch (ns) {
+    case 'kernel': return 'warning'
+    case 'subflow': return 'info'
+    default: return 'primary'
+  }
+}
+
+function namespaceLabel(ns: string): string {
+  switch (ns) {
+    case 'kernel': return 'kernel'
+    case 'subflow': return 'subflow'
+    default: return 'wf'
+  }
+}
 
 const dagPlanEvents = computed(() =>
   eventsModal.value.filter((e: any) => e.event_type === 'dag_plan')
@@ -248,9 +284,26 @@ onMounted(() => {
       <el-empty v-if="!loading && runs.length === 0" :description="$t('run.noRunRecords')" />
     </el-card>
 
-    <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="960px">
-      <el-table :data="eventsModal" v-loading="eventsLoading" style="width: 100%" max-height="500" row-key="seq">
+    <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="1000px">
+      <div class="events-ns-filter">
+        <el-radio-group v-model="eventsNamespaceFilter" size="small">
+          <el-radio-button
+            v-for="f in namespaceFilters"
+            :key="f.value"
+            :value="f.value"
+          >{{ f.label }}</el-radio-button>
+        </el-radio-group>
+        <span class="events-count-hint">{{ filteredEvents.length }} / {{ eventsModal.length }} 事件</span>
+      </div>
+      <el-table :data="filteredEvents" v-loading="eventsLoading" style="width: 100%" max-height="500" row-key="seq">
         <el-table-column prop="seq" label="Seq" width="60" />
+        <el-table-column label="命名空间" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag :type="namespaceTagType(eventNamespace(row.event_type))" size="small" effect="plain">
+              {{ namespaceLabel(eventNamespace(row.event_type)) }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('run.eventType')" width="200">
           <template #default="{ row }">
             <div class="event-type-cell">
@@ -345,6 +398,16 @@ onMounted(() => {
   box-sizing: border-box;
 }
 .toolbar { display: flex; gap: 12px; align-items: center; }
+.events-ns-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.events-count-hint {
+  font-size: 12px;
+  color: #909399;
+}
 .payload { font-size: 11px; color: #909399; }
 .event-type-cell {
   display: flex;
