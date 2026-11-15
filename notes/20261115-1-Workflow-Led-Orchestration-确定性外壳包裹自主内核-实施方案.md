@@ -40,7 +40,7 @@
 
 | 边界维度 | 主 Workflow（外壳） | Plan 内核 |
 |---------|---------------------|-----------|
-| DAG 形态 | 固定 `FlowDefinition`，启动后骨架不可变 | 动态 `DagPlan`，可通过 `DagPlanPatch` 重规划 |
+| DAG 形态 | 固定 `FlowDefinition`，启动后骨架不可变 | 动态 `DagPlan`，`Replanner` 产出新 DagPlan，经 `ScopeGuard` 校验后替换 |
 | 状态作用域 | `state.outer.*` 命名空间 | `state.kernel.*` 命名空间，隔离 |
 | 修改权限 | 不可被内核修改（`scope="outer"` 受保护） | 可修改自身产出的 `DagPlan`（`scope="kernel"`） |
 | 节点类型 | START/PLAN/SECURITY_GATE/APPROVAL/EXECUTE/SLA/CLOSURE/END | DagNode + SUBFLOW 节点 |
@@ -267,6 +267,12 @@ T7  end         流程结束
 ## 四、落地实施细则
 
 ### 4.1 主 Workflow 外壳实体化（FlowDefinition）
+
+**当前主链路现状：**
+
+- 主流程以单张 LangGraph `StateGraph`（`unified_orchestrator`）承载全链路，未用 `FlowDefinition` 实体化；
+- `FlowDefinition` / `FlowNode` / `FlowEdge`（`flow.py`）已存在，但仅用于 SOP 模板，未作主外壳；
+- `FlowNodeType` 仅 START/END/AGENT/CODE/CONDITION/PARALLEL/LOOP，无外壳控制节点类型，无 `scope` 字段。
 
 将主流程建模为 `FlowDefinition` 实例（复用 `engine/domain/entities/flow.py` 中已存在的 `FlowDefinition`）。
 
@@ -595,6 +601,11 @@ if new_plan is not None:
 
 ### 4.4 子 Workflow（SOP 模板）调用
 
+**当前主链路现状：**
+
+- `FlowNodeType`（`flow.py:11`）无 `SUBFLOW` 类型，Plan 只能产出 `DagNode`，无法调用固定 SOP 模板；
+- `FlowRepositoryPort`（`flow_repository.py:7`）已有 `save` / `get` / `list_all` 接口，但仅有 `InMemoryFlowRepository` 实现，无 PG 持久化。
+
 扩展 `FlowNodeType.SUBFLOW`，允许 Plan 内核调用固定子流程模板。
 
 **`SubflowNode` 定义（继承 `DagNode`）：**
@@ -660,6 +671,11 @@ def validate_subflow_chain(subflow_id: str, visited: list[str], depth: int) -> N
 ### 4.5 SLA 计时节点（主 Workflow 一等公民）
 
 主 Workflow 增加 `sla_monitor` 节点，收敛散落的超时逻辑。
+
+**当前主链路现状：**
+
+- 超时逻辑散落在 `HITLApprovalService.timeout_at` 与 scheduler 中，非主 Workflow 一等节点；
+- 主链路 `run_executor.execute_run` 无统一 SLA 计时与超时降级机制。
 
 **职责：**
 
@@ -800,6 +816,11 @@ async def approval_node(state: dict) -> dict:
 
 ### 4.7 事件命名空间隔离 + 操作台聚合
 
+**当前主链路现状：**
+
+- `EventBusPort` 未分层，外壳与内核事件共用 `run_id`，操作台无法区分进度来源；
+- 子流程事件无 `parent_run_id` 关联，无法追溯归属。
+
 **事件命名空间约定：**
 
 | 命名空间 | 格式 | 发布方 | 示例 |
@@ -833,6 +854,11 @@ class EventBusPort(Protocol):
 4. 增加子流程事件的 `parent_run_id` 关联，支持嵌套展开。
 
 ### 4.8 合规闭环节点
+
+**当前主链路现状：**
+
+- 主链路 `run_executor.execute_run` 无统一闭环节点，审计/脱敏/资源释放散落在各执行步骤末尾；
+- `AuditLogger`（`audit_logger.py`）已存在但未在主链路末端集中调用。
 
 主 Workflow 末端 `closure` 节点形成合规闭环。
 
@@ -1207,7 +1233,7 @@ flow_loader = FlowLoader()
 | 构件 | 位置 | 当前状态 | 接入方式 |
 |------|------|---------|---------|
 | `PlanCompiler` | `domain/dynamic/services/plan_compiler.py` | 仅自身定义，无调用方 | 在 `build_plan_from_query` 产出 `DagPlan` 后调用 `compile()` 做四校验三优化 |
-| `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 仅在 `port_group_impl.py` 引用，主链路用 `_execute_dag_waves` | 评估是否替换 `_execute_dag_waves`，或先在 `_execute_dag_waves` 中复用其执行模式路由逻辑 |
+| `DagExecutorV2` | `domain/dynamic/services/dag_exec_v2.py` | 仅在 `port_group_impl.py` 引用，主链路用 `_execute_dag_waves` | **本方案不替换主链路执行器**，保持 `_execute_dag_waves` + `run_dag_node`；`DagExecutorV2` 的执行模式路由逻辑可选择性复用到 `run_dag_node` 中 |
 | `ExecutionMode` 五种模式路由 | `domain/entities/execution_mode.py` | `run_dag_node` 未按模式分支，所有节点走统一路径 | 在 `run_dag_node` 中按 `node.execution_mode` 路由到 ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL |
 
 ---
