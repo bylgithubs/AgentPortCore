@@ -103,6 +103,9 @@ class AsyncioTaskScheduler:
             if run is None:
                 return False
 
+            if run.status != "queued":
+                return False
+
             thread_id = run.conversation_thread_id
             queue = self._queued_by_thread.setdefault(thread_id, deque())
 
@@ -271,6 +274,8 @@ class AsyncioTaskScheduler:
             import json
 
             data = json.loads(payload) if payload else {}
+            if data.get("worker") == WORKER_ID:
+                return
             run_id = data.get("run_id")
             if run_id:
                 asyncio.get_event_loop().create_task(self.submit_run(run_id))
