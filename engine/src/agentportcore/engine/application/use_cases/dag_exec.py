@@ -250,6 +250,17 @@ async def _execute_dag_waves(
 
 
 async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -> Any:
+    if getattr(node, "is_subflow", False):
+        from agentportcore.engine.domain.dynamic.services.subflow_executor import execute_subflow
+
+        return await execute_subflow(
+            node=node,  # type: ignore[arg-type]
+            plan_outputs=results,
+            blackboard=getattr(run_handler, "_blackboard", None),
+            visited_subflows=getattr(run_handler, "_visited_subflows", None),
+            parent_depth=getattr(run_handler, "_subflow_depth", 0),
+        )
+
     inputs: dict[str, Any] = {}
     for dep_id in node.depends_on:
         if dep_id in results:
@@ -262,6 +273,15 @@ async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -
     if getattr(node, "fork_context", False):
         inputs["_forked"] = True
         inputs["_fork_source"] = list(results.keys())
+
+    node_scope = getattr(node, "scope", "kernel")
+    if node_scope == "kernel":
+        try:
+            from agentportcore.engine.domain.dynamic.services.scope_guard import scope_guard
+
+            inputs = scope_guard.filter_state_for_scope(inputs, "kernel")
+        except Exception:
+            pass
 
     return await run_handler(node, inputs)
 
@@ -361,6 +381,8 @@ async def _execute_dag_with_replan_inner(
 
     current_plan = plan
     replan_count = 0
+    _failure_counts: dict[str, int] = {}
+    _OSCILLATION_THRESHOLD = 3
 
     metrics.incr(
         "agentportcore_dag_plan_executed",
@@ -448,6 +470,33 @@ async def _execute_dag_with_replan_inner(
         if not failed_this_round:
             break
 
+        for _fid, _ferr, _fagent in failed_this_round:
+            _failure_counts[_fid] = _failure_counts.get(_fid, 0) + 1
+
+        _oscillating = [
+            nid for nid, cnt in _failure_counts.items() if cnt >= _OSCILLATION_THRESHOLD
+        ]
+        if _oscillating:
+            logger.warning(
+                f"[replan-oscillation] nodes failed >= {_OSCILLATION_THRESHOLD} times: "
+                f"{_oscillating}, escalating to human approval"
+            )
+            try:
+                await event_bus.publish(
+                    run_id,
+                    "wf.replan_oscillation",
+                    {
+                        "oscillating_nodes": _oscillating,
+                        "failure_counts": {n: _failure_counts[n] for n in _oscillating},
+                        "threshold": _OSCILLATION_THRESHOLD,
+                        "action": "escalate_to_human",
+                    },
+                    namespace="wf",
+                )
+            except Exception:
+                pass
+            break
+
         if replan_count >= max_replans or not use_llm_replan:
             logger.warning(f"max replans ({max_replans}) reached or llm_replan disabled, stopping")
             break
@@ -505,6 +554,47 @@ async def _execute_dag_with_replan_inner(
         if _new_plan is None:
             logger.warning("replan returned empty, stopping")
             break
+
+        try:
+            from agentportcore.engine.domain.dynamic.services.scope_guard import scope_guard
+
+            _scope_result = scope_guard.validate_plan(_new_plan)
+            if not _scope_result.passed:
+                logger.warning(
+                    f"[ScopeGuard] replan rejected due to scope violations: "
+                    f"{_scope_result.violations}"
+                )
+                await event_bus.publish(
+                    run_id,
+                    "scope_violation",
+                    {
+                        "rejected_replan": True,
+                        "violations": _scope_result.violations,
+                    },
+                )
+                break
+
+            _risk_result = scope_guard.review_replan_risk(
+                original_plan=current_plan,
+                new_plan=_new_plan,
+            )
+            if not _risk_result.passed:
+                logger.warning(
+                    f"[ScopeGuard] replan rejected due to risk review: "
+                    f"{_risk_result.violations}"
+                )
+                await event_bus.publish(
+                    run_id,
+                    "replan_risk_rejected",
+                    {
+                        "rejected_replan": True,
+                        "violations": _risk_result.violations,
+                        "requires_human_review": True,
+                    },
+                )
+                break
+        except Exception as _sg_exc:
+            logger.debug(f"[ScopeGuard] replan review skipped: {_sg_exc}")
 
         current_plan = _new_plan
 

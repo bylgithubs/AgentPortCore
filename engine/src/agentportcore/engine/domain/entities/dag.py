@@ -172,6 +172,8 @@ class DagNode:
     agent_slug: str
     description: str = ""
 
+    scope: Literal["outer", "kernel"] = "kernel"
+
     task_description: str | None = None
 
     depends_on: list[str] = field(default_factory=list)
@@ -229,6 +231,46 @@ class DagNode:
     @property
     def resolved_mode_config(self) -> ExecutionModeConfig:
         return self.execution_mode_config or get_default_config(self.execution_mode)
+
+
+@dataclass
+class SubflowNode(DagNode):
+    """子流程节点 — Plan 内核可调用的 SOP 固定 DAG 模板."""
+
+    subflow_id: str = ""
+    input_mapping: dict[str, str] = field(default_factory=dict)
+    output_key: str = ""
+    nested_depth: int = 0
+
+    @property
+    def is_subflow(self) -> bool:
+        return bool(self.subflow_id)
+
+
+MAX_SUBFLOW_NESTING_DEPTH = 3
+
+
+class SubflowDepthExceededError(Exception):
+    """子流程嵌套深度超限."""
+
+
+class SubflowCycleError(Exception):
+    """子流程循环调用."""
+
+
+def validate_subflow_chain(
+    subflow_id: str,
+    visited: list[str],
+    depth: int,
+    max_depth: int = MAX_SUBFLOW_NESTING_DEPTH,
+) -> None:
+    if depth > max_depth:
+        raise SubflowDepthExceededError(
+            f"子流程嵌套深度 {depth} 超过上限 {max_depth}"
+        )
+    if subflow_id in visited:
+        cycle = " → ".join(visited + [subflow_id])
+        raise SubflowCycleError(f"检测到子流程循环调用: {cycle}")
 
 
 @dataclass

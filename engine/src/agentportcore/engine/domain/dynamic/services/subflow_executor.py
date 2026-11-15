@@ -1,0 +1,159 @@
+"""Phase 2 (Workflow-Led): 子流程 (SUBFLOW) 执行服务.
+
+Plan 内核中的 SubflowNode 调用已注册的 FlowDefinition，
+子流程作为独立 run 执行，结果回填到 DagPlan 的 output。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from loguru import logger
+
+from agentportcore.engine.domain.entities.dag import (
+    SubflowDepthExceededError,
+    SubflowNode,
+    validate_subflow_chain,
+)
+
+
+def build_subflow_input(
+    node: SubflowNode,
+    plan_outputs: dict[str, Any],
+    blackboard: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """根据 input_mapping 将父 Plan 输出映射为子流程输入."""
+    bb = blackboard or {}
+    result: dict[str, Any] = {}
+    for target_key, source_key in node.input_mapping.items():
+        value = bb.get(source_key)
+        if value is None:
+            value = plan_outputs.get(source_key)
+        result[target_key] = value
+    return result
+
+
+def parse_subflow_output(
+    output_data: Any,
+    output_key: str,
+) -> Any:
+    """从子流程输出中提取指定字段."""
+    if output_key:
+        if isinstance(output_data, dict):
+            return output_data.get(output_key)
+    return output_data
+
+
+async def execute_subflow(
+    *,
+    node: SubflowNode,
+    plan_outputs: dict[str, Any],
+    blackboard: dict[str, Any] | None = None,
+    visited_subflows: list[str] | None = None,
+    parent_depth: int = 0,
+) -> dict[str, Any]:
+    """执行子流程节点.
+
+    Args:
+        node: SubflowNode 实例
+        plan_outputs: 父 Plan 已产出的节点输出
+        blackboard: 共享黑板
+        visited_subflows: 已访问的 subflow_id 列表（用于循环检测）
+        parent_depth: 父流程嵌套深度
+
+    Returns:
+        {"subflow_run_id": str, "output": Any, "status": str}
+    """
+    visited = list(visited_subflows or [])
+    current_depth = parent_depth + 1
+
+    validate_subflow_chain(node.subflow_id, visited, current_depth)
+    visited.append(node.subflow_id)
+
+    logger.info(
+        f"[subflow] executing subflow_id={node.subflow_id} "
+        f"depth={current_depth} node_id={node.node_id}"
+    )
+
+    subflow_input = build_subflow_input(node, plan_outputs, blackboard)
+
+    try:
+        from agentportcore.engine.application.services.flow_loader import flow_loader
+
+        subflow_def = await flow_loader.load(node.subflow_id)
+    except Exception as exc:
+        logger.error(f"[subflow] failed to load subflow {node.subflow_id}: {exc}")
+        raise
+
+    subflow_run_id = f"subflow_{node.subflow_id}_{node.node_id}"
+
+    try:
+        from agentportcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
+
+        subflow_bus = MemoryEventBus()
+        output_data = await _run_subflow_nodes(
+            flow=subflow_def,
+            input_data=subflow_input,
+            subflow_run_id=subflow_run_id,
+        )
+        parsed_output = parse_subflow_output(output_data, node.output_key)
+        logger.info(f"[subflow] completed subflow_id={node.subflow_id} status=success")
+        return {
+            "subflow_run_id": subflow_run_id,
+            "output": parsed_output,
+            "status": "completed",
+        }
+    except Exception as exc:
+        logger.error(f"[subflow] execution failed subflow_id={node.subflow_id}: {exc}")
+        return {
+            "subflow_run_id": subflow_run_id,
+            "output": None,
+            "status": "failed",
+            "error": str(exc),
+        }
+
+
+async def _run_subflow_nodes(
+    *,
+    flow: Any,
+    input_data: dict[str, Any],
+    subflow_run_id: str,
+) -> Any:
+    """简化子流程节点执行 — 遍历 nodes 按顺序执行（实际应调用 flow executor）.
+
+    此为 Phase 2 基础实现，复用现有 flow executor 的节点执行逻辑。
+    """
+    from agentportcore.engine.domain.entities.flow import FlowNodeType
+
+    last_output: Any = input_data
+    for node in getattr(flow, "nodes", []):
+        node_type = getattr(node, "node_type", None)
+        if node_type == FlowNodeType.START:
+            last_output = input_data
+            continue
+        if node_type == FlowNodeType.END:
+            return last_output
+        if node_type == FlowNodeType.TASK:
+            agent_slug = getattr(node, "agent_slug", None)
+            if not agent_slug:
+                last_output = {"status": "skipped", "reason": "no agent_slug"}
+                continue
+            try:
+                from agentportcore.engine.application.use_cases.dag_exec import execute_dag_node
+
+                last_output = await execute_dag_node(
+                    agent_slug=agent_slug,
+                    node_id=f"{subflow_run_id}_{node.node_id}",
+                    task_description=getattr(node, "label", ""),
+                    dag_thread_id=subflow_run_id,
+                    run_id=subflow_run_id,
+                    parent_output=last_output if isinstance(last_output, dict) else {"input": last_output},
+                    input_vars={},
+                    context={},
+                    execution_mode="sequential",
+                )
+            except Exception as exc:
+                last_output = {"status": "failed", "error": str(exc)}
+        else:
+            last_output = {"status": "skipped", "node_type": str(node_type)}
+
+    return last_output

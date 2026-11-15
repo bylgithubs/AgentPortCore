@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+Scope = Literal["outer", "kernel"]
+
+OUTER_ONLY_NODE_TYPES: set[FlowNodeType] = set()
 
 
 class FlowNodeType(StrEnum):
@@ -16,6 +20,25 @@ class FlowNodeType(StrEnum):
     CONDITION = "condition"
     PARALLEL = "parallel"
     LOOP = "loop"
+    PLAN = "plan"
+    SECURITY_GATE = "security_gate"
+    APPROVAL = "approval"
+    EXECUTE = "execute"
+    SLA = "sla"
+    CLOSURE = "closure"
+    SUBFLOW = "subflow"
+
+
+OUTER_ONLY_NODE_TYPES.update(
+    {
+        FlowNodeType.PLAN,
+        FlowNodeType.SECURITY_GATE,
+        FlowNodeType.APPROVAL,
+        FlowNodeType.EXECUTE,
+        FlowNodeType.SLA,
+        FlowNodeType.CLOSURE,
+    }
+)
 
 
 @dataclass
@@ -30,6 +53,8 @@ class FlowEdge:
 class FlowNode:
     node_id: str
     node_type: FlowNodeType
+    scope: Scope = "outer"
+    is_guardian: bool = False
     label: str = ""
     agent_slug: str | None = None
     code_handler: str | None = None
@@ -49,6 +74,8 @@ class FlowNode:
             errors.append(f"FlowNode {self.node_id}: PARALLEL 类型必须提供 parallel_node_ids")
         if self.node_type == FlowNodeType.LOOP and self.max_iterations is not None and self.max_iterations <= 0:
             errors.append(f"FlowNode {self.node_id}: LOOP max_iterations 必须 > 0")
+        if self.node_type in OUTER_ONLY_NODE_TYPES and self.scope != "outer":
+            errors.append(f"FlowNode {self.node_id}: {self.node_type} 类型必须 scope='outer'")
         return errors
 
 
@@ -108,6 +135,12 @@ class FlowDefinition:
                 outgoing = [e for e in self.edges if e.from_node == node_id]
                 if outgoing:
                     errors.append(f"FlowDefinition {self.flow_id}: END 节点 '{node_id}' 不应该有出边")
+
+        for node in self.nodes:
+            if node.is_guardian and node.scope != "outer":
+                errors.append(
+                    f"FlowDefinition {self.flow_id}: guardian 节点 '{node.node_id}' 必须 scope='outer'"
+                )
 
         parallel_ids: set[str] = set()
         for node in self.nodes:

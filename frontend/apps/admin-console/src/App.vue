@@ -74,6 +74,9 @@ function handleLogout() {
         <el-menu-item index="/admin/swarm-monitor">
           <el-icon><Cpu /></el-icon><span>Swarm V20 监控</span>
         </el-menu-item>
+        <el-menu-item index="/admin/workflow-designer">
+          <el-icon><Share /></el-icon><span>Workflow 设计器</span>
+        </el-menu-item>
         <el-menu-item index="/admin/causal-graph">
           <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraphCanvas') }}</span>
         </el-menu-item>

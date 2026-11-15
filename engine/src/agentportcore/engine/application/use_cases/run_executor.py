@@ -21,6 +21,7 @@ from agentportcore.engine.application.use_cases.agent_stream import (
 from agentportcore.engine.application.use_cases.dag_exec import execute_dag_with_replan
 from agentportcore.engine.application.use_cases.dag_plan import (
     build_plan_from_query,
+    build_plan_tiered,
 )
 from agentportcore.engine.application.use_cases.memory_service import (
     memory_orchestrator,
@@ -440,17 +441,26 @@ async def _execute_dag_plan(
         },
     )
     try:
-        dag_plan = build_plan_from_query(
+        user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
+        tiered_result = await build_plan_tiered(
+            user_query=user_query,
             complexity_level=complexity_level,
             plan_type=plan_type,
             primary_agent=primary_agent,
             sub_agents=sub_agents,
             need_verify=need_verify,
+            plan_memory_match_enabled=plan_data.get("plan_memory_match_enabled", True),
+            fixed_template_enabled=plan_data.get("fixed_template_enabled", True),
+            llm_planning_enabled=plan_data.get("llm_planning_enabled", True),
+            strict_compile=plan_data.get("strict_compile", False),
         )
+        dag_plan = tiered_result["plan"]
+        plan_source = tiered_result.get("source", "fixed_template")
 
         dag_span.set_attribute("node_count", len(dag_plan.nodes))
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
-        dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves)})
+        dag_span.set_attribute("plan_source", plan_source)
+        dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves), "source": plan_source})
 
         try:
             await event_bus.publish(
@@ -470,6 +480,11 @@ async def _execute_dag_plan(
                 "build_strategy": getattr(dag_plan, "build_strategy", None),
                 "baseline_plan_id": getattr(dag_plan, "baseline_plan_id", None),
                 "baseline_similarity": getattr(dag_plan, "baseline_similarity", None),
+                "plan_source": plan_source,
+                "matched_plan_id": tiered_result.get("matched_plan_id"),
+                "similarity": tiered_result.get("similarity"),
+                "compile_warnings": tiered_result.get("compile_warnings", []),
+                "compile_errors": tiered_result.get("compile_errors", []),
             },
                 )
         except Exception:
@@ -478,6 +493,78 @@ async def _execute_dag_plan(
         if ctx.is_cancelled():
             dag_span.set_attribute("cancelled_before_exec", True)
             return ""
+
+        # Phase 2 (Workflow-Led): 外壳节点 security_gate + approval
+        from agentportcore.engine.domain.dynamic.services.workflow_nodes import (
+            approval_node,
+            security_gate_node,
+        )
+
+        gate_result = await security_gate_node(run_id=run_id, dag_plan=dag_plan)
+        try:
+            await event_bus.publish(
+                run_id,
+                "wf.security_gate",
+                gate_result.to_dict(),
+                namespace="wf",
+            )
+        except Exception:
+            pass
+        dag_span.set_attribute("risk_level", gate_result.risk_level)
+
+        approval_result = await approval_node(
+            run_id=run_id,
+            risk_level=gate_result.risk_level,
+            requester_uid=str(getattr(run, "uid", "system")),
+        )
+        try:
+            await event_bus.publish(
+                run_id,
+                "wf.approval",
+                approval_result.to_dict(),
+                namespace="wf",
+            )
+        except Exception:
+            pass
+        if approval_result.status != "approved":
+            logger.warning(
+                f"[run_executor] run={run_id} approval rejected (risk={gate_result.risk_level})"
+            )
+            await event_bus.publish(
+                run_id,
+                "run_failed",
+                {"error": f"Approval rejected: {approval_result.comment}", "risk_level": gate_result.risk_level},
+                namespace="wf",
+            )
+            return f"[Approval Rejected] risk_level={gate_result.risk_level}, comment={approval_result.comment}"
+
+        # Phase 2 (Workflow-Led): SLA 守护节点启动
+        from agentportcore.engine.domain.dynamic.services.sla_monitor import (
+            SlaConfig,
+            SlaMonitor,
+            register_sla_monitor,
+        )
+
+        sla_timeout = plan_data.get("sla_timeout_seconds")
+        sla_deadline = plan_data.get("sla_deadline")
+        if sla_timeout or sla_deadline:
+            sla_config = SlaConfig(
+                deadline=sla_deadline,
+                timeout_seconds=sla_timeout,
+                on_timeout=plan_data.get("sla_on_timeout", "degrade"),
+            )
+            sla_monitor = SlaMonitor(run_id=run_id, sla_config=sla_config)
+            register_sla_monitor(run_id, sla_monitor)
+            await sla_monitor.start()
+            try:
+                await event_bus.publish(
+                    run_id,
+                    "wf.sla.started",
+                    {"timeout_seconds": sla_timeout, "deadline": sla_deadline},
+                    namespace="wf",
+                )
+            except Exception:
+                pass
 
         # Phase 10: Federation Plan 自动路由
         _fed_handled = False
@@ -567,6 +654,26 @@ async def _execute_dag_plan(
             )
         except Exception as _hook_exc:
             logger.debug(f"[post-hooks] skipped: {_hook_exc}")
+
+        # Phase 2 (Workflow-Led): 合规闭环节点
+        try:
+            from agentportcore.engine.domain.dynamic.services.workflow_nodes import (
+                closure_node,
+            )
+
+            compliance = await closure_node(
+                run_id=run_id,
+                run_status="completed",
+                final_output=final_output,
+            )
+            await event_bus.publish(
+                run_id,
+                "wf.closure",
+                compliance.to_dict(),
+                namespace="wf",
+            )
+        except Exception as _closure_exc:
+            logger.debug(f"[closure] skipped: {_closure_exc}")
 
         return final_output
     except Exception as exc:

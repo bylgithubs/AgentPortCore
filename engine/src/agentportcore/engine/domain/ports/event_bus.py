@@ -15,11 +15,31 @@ class StreamEvent:
     seq: int = 0
     thread_id: str | None = None
     timestamp: str = field(default_factory=str)
+    namespace: str = "wf"
+
+
+def format_namespaced_event(event_type: str, namespace: str = "wf") -> str:
+    """按命名空间前缀格式化 event_type.
+
+    wf.{run_id}.{event_type} / kernel.{run_id}.{event_type}
+    子流程: wf.{parent_run_id}.subflow.{subflow_run_id}.{event_type}
+    """
+    if not namespace or namespace == "wf":
+        return event_type
+    return f"{namespace}.{event_type}"
 
 
 @runtime_checkable
 class EventBusPort(Protocol):
-    async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None: ...
+    async def publish(
+        self,
+        run_id: str,
+        event_type: str,
+        payload: dict,
+        *,
+        thread_id: str | None = None,
+        namespace: str = "wf",
+    ) -> None: ...
 
     async def subscribe(self, run_id: str, resume_from_seq: int | None = None) -> AsyncIterator[dict]: ...
 

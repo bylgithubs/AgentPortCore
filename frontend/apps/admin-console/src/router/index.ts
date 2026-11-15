@@ -21,6 +21,7 @@ const PlanDiffPanel = () => import('../views/PlanDiffPanel.vue')
 const WaveGanttPanel = () => import('../views/WaveGanttPanel.vue')
 const ReflectionInsightsPanel = () => import('../views/ReflectionInsightsPanel.vue')
 const SwarmMonitor = () => import('../views/SwarmMonitor.vue')
+const WorkflowDesigner = () => import('../views/WorkflowDesigner.vue')
 const Login = () => import('../views/Login.vue')
 const Register = () => import('../views/Register.vue')
 const ForgotPassword = () => import('../views/ForgotPassword.vue')
@@ -52,6 +53,7 @@ const router = createRouter({
     { path: '/admin/wave-gantt', name: 'WaveGantt', component: WaveGanttPanel, meta: { title: 'admin.waveGantt' } },
     { path: '/admin/reflection-insights', name: 'ReflectionInsights', component: ReflectionInsightsPanel, meta: { title: 'admin.reflectionInsights' } },
     { path: '/admin/swarm-monitor', name: 'SwarmMonitor', component: SwarmMonitor, meta: { title: 'admin.swarmMonitor' } },
+    { path: '/admin/workflow-designer', name: 'WorkflowDesigner', component: WorkflowDesigner, meta: { title: 'admin.workflowDesigner' } },
     { path: '/:pathMatch(.*)*', redirect: '/admin' },
   ],
 })

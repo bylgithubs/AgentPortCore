@@ -837,3 +837,26 @@ class PlanMemoryEntryORM(Base):
     __table_args__ = (
         Index("ix_plan_memory_tenant_created", "tenant_id", "created_at"),
     )
+
+
+class FlowDefinitionModel(Base):
+    """Phase 2 (Workflow-Led): FlowDefinition 持久化 ORM 模型."""
+
+    __tablename__ = "flow_definitions"
+
+    id = Column(String(128), primary_key=True)
+    flow_id = Column(String(128), nullable=False, index=True)
+    name = Column(String(256), nullable=False, default="")
+    description = Column(Text, nullable=False, default="")
+    version = Column(String(64), nullable=False, default="1.0.0")
+    start_node_id = Column(String(128), nullable=False, default="start")
+    end_node_id = Column(String(128), nullable=False, default="end")
+    metadata_ = Column("metadata", JSONB, default=dict, nullable=False)
+    nodes = Column(JSONB, default=list, nullable=False)
+    edges = Column(JSONB, default=list, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("flow_id", "version", name="uq_flow_id_version"),
+    )

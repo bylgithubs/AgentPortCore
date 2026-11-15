@@ -40,8 +40,7 @@ router = APIRouter(tags=["flows"])
 _flow_instances: dict[str, dict] = {}
 
 
-@router.post("/flows", response_model=FlowCreateResponse)
-async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
+def _build_flow_from_request(req: FlowCreateRequest, flow_id_override: str | None = None):
     from agentportcore.engine.domain.entities.flow import (
         FlowDefinition,
         FlowEdge,
@@ -67,8 +66,8 @@ async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
         FlowEdge(from_node=e.from_node, to_node=e.to_node, condition=e.condition, fallback=e.fallback)
         for e in req.edges
     ]
-    flow = FlowDefinition(
-        flow_id=req.flow_id,
+    return FlowDefinition(
+        flow_id=flow_id_override or req.flow_id,
         name=req.name,
         description=req.description,
         start_node_id=req.start_node_id,
@@ -78,10 +77,27 @@ async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
         edges=edges,
         metadata=req.metadata,
     )
+
+
+@router.post("/flows", response_model=FlowCreateResponse)
+async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
+    from agentportcore.engine.infrastructure.postgres.flow_repository import (
+        flow_to_dict,
+        get_flow_repository,
+    )
+
+    flow = _build_flow_from_request(req)
     validation_errors = flow.validate()
 
-    instance_key = f"{req.flow_id}@{req.version}"
-    _flow_instances[instance_key] = flow  # type: ignore[assignment]
+    repo = get_flow_repository()
+    await repo.save(flow_to_dict(flow))
+
+    try:
+        from agentportcore.engine.application.services.flow_loader import flow_loader
+
+        flow_loader.invalidate(flow.flow_id, flow.version)
+    except Exception:
+        pass
 
     metrics.incr("flow_registrations")
     return FlowCreateResponse(
@@ -94,42 +110,57 @@ async def create_flow(req: FlowCreateRequest) -> FlowCreateResponse:
 
 @router.get("/flows", response_model=FlowListResponse)
 async def list_flows() -> FlowListResponse:
+    from agentportcore.engine.infrastructure.postgres.flow_repository import (
+        dict_to_flow,
+        get_flow_repository,
+    )
+
+    repo = get_flow_repository()
+    all_flows = await repo.list_all()
     flows = []
     seen_ids: set[str] = set()
-    for key in sorted(_flow_instances.keys()):
-        flow = _flow_instances[key]
-        fid = flow.flow_id
+    for data in all_flows:
+        fid = data.get("flow_id", "")
         if fid in seen_ids:
             continue
         seen_ids.add(fid)
-        flows.append(
-            {
-                "flow_id": fid,
-                "name": flow.name,
-                "version": flow.version,
-                "node_count": flow.node_count,
-                "edge_count": flow.edge_count,
-            }
-        )
+        try:
+            flow = dict_to_flow(data)
+            flows.append(
+                {
+                    "flow_id": fid,
+                    "name": flow.name,
+                    "version": flow.version,
+                    "node_count": flow.node_count,
+                    "edge_count": flow.edge_count,
+                }
+            )
+        except Exception:
+            flows.append(
+                {
+                    "flow_id": fid,
+                    "name": data.get("name", ""),
+                    "version": data.get("version", "1.0.0"),
+                    "node_count": len(data.get("nodes", [])),
+                    "edge_count": len(data.get("edges", [])),
+                }
+            )
     return FlowListResponse(flows=flows)
 
 
 @router.get("/flows/{flow_id}", response_model=FlowDetailResponse)
 async def get_flow(flow_id: str, version: str | None = None) -> FlowDetailResponse:
-    key = f"{flow_id}@{version}" if version else None
-    flow = None
-    if key and key in _flow_instances:
-        flow = _flow_instances[key]
-    else:
-        for fkey, finstance in _flow_instances.items():
-            if finstance.flow_id == flow_id:
-                flow = finstance
-                if key and fkey == key:
-                    break
+    from agentportcore.engine.infrastructure.postgres.flow_repository import (
+        dict_to_flow,
+        get_flow_repository,
+    )
 
-    if flow is None:
+    repo = get_flow_repository()
+    data = await repo.get(flow_id, version)
+    if data is None:
         raise HTTPException(status_code=404, detail=f"flow {flow_id} not found")
 
+    flow = dict_to_flow(data)
     return FlowDetailResponse(
         flow_id=flow.flow_id,
         name=flow.name,
@@ -166,49 +197,24 @@ async def get_flow(flow_id: str, version: str | None = None) -> FlowDetailRespon
 
 @router.put("/flows/{flow_id}", response_model=FlowCreateResponse)
 async def update_flow(flow_id: str, req: FlowCreateRequest) -> FlowCreateResponse:
-    from agentportcore.engine.domain.entities.flow import (
-        FlowDefinition,
-        FlowEdge,
-        FlowNode,
-        FlowNodeType,
+    from agentportcore.engine.infrastructure.postgres.flow_repository import (
+        flow_to_dict,
+        get_flow_repository,
     )
 
-    for key in list(_flow_instances.keys()):
-        if _flow_instances[key].flow_id == flow_id:
-            del _flow_instances[key]
-
-    nodes = [
-        FlowNode(
-            node_id=n.node_id,
-            node_type=FlowNodeType(n.node_type),
-            label=n.label,
-            agent_slug=n.agent_slug,
-            code_handler=n.code_handler,
-            condition_expr=n.condition_expr,
-            parallel_node_ids=n.parallel_node_ids,
-            max_iterations=n.max_iterations,
-            metadata=n.metadata,
-        )
-        for n in req.nodes
-    ]
-    edges = [
-        FlowEdge(from_node=e.from_node, to_node=e.to_node, condition=e.condition, fallback=e.fallback)
-        for e in req.edges
-    ]
-    flow = FlowDefinition(
-        flow_id=flow_id,
-        name=req.name,
-        description=req.description,
-        start_node_id=req.start_node_id,
-        end_node_id=req.end_node_id,
-        version=req.version,
-        nodes=nodes,
-        edges=edges,
-        metadata=req.metadata,
-    )
+    flow = _build_flow_from_request(req, flow_id_override=flow_id)
     validation_errors = flow.validate()
-    instance_key = f"{flow_id}@{req.version}"
-    _flow_instances[instance_key] = flow
+
+    repo = get_flow_repository()
+    await repo.save(flow_to_dict(flow))
+
+    try:
+        from agentportcore.engine.application.services.flow_loader import flow_loader
+
+        flow_loader.invalidate(flow.flow_id, flow.version)
+    except Exception:
+        pass
+
     metrics.incr("flow_updates")
     return FlowCreateResponse(
         flow_id=flow_id,
@@ -220,37 +226,31 @@ async def update_flow(flow_id: str, req: FlowCreateRequest) -> FlowCreateRespons
 
 @router.delete("/flows/{flow_id}")
 async def delete_flow(flow_id: str, version: str | None = None):
-    removed = False
-    keys_to_del = []
-    for key in list(_flow_instances.keys()):
-        finstance = _flow_instances[key]
-        if finstance.flow_id == flow_id and (version is None or finstance.version == version):
-            keys_to_del.append(key)
-            removed = True
-    for key in keys_to_del:
-        del _flow_instances[key]
+    from agentportcore.engine.infrastructure.postgres.flow_repository import get_flow_repository
+
+    repo = get_flow_repository()
+    removed = await repo.delete(flow_id, version)
     if not removed:
         raise HTTPException(status_code=404, detail=f"flow {flow_id} not found")
+
+    try:
+        from agentportcore.engine.application.services.flow_loader import flow_loader
+
+        flow_loader.invalidate(flow_id, version)
+    except Exception:
+        pass
+
     return JSONResponse(content={"deleted": True})
 
 
 @router.post("/flows/{flow_id}/run", response_model=FlowRunResponse)
 async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
+    from agentportcore.engine.application.services.flow_loader import flow_loader
     from agentportcore.engine.application.use_cases.flow_run import FlowRunState, FlowRunUseCase
-    from agentportcore.engine.domain.entities.flow import FlowDefinition
 
-    flow_key = f"{flow_id}@{req.version}" if req.version else None
-    flow: FlowDefinition | None = None
-    if flow_key and flow_key in _flow_instances:
-        flow = _flow_instances[flow_key]
-    else:
-        for fkey, finstance in _flow_instances.items():
-            if finstance.flow_id == flow_id:
-                flow = finstance
-                if flow_key and fkey == flow_key:
-                    break
-
-    if flow is None:
+    try:
+        flow = await flow_loader.load(flow_id, req.version)
+    except Exception:
         raise HTTPException(status_code=404, detail=f"flow {flow_id} not found")
 
     validation_errors = flow.validate()

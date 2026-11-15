@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.config.settings import get_settings
-from agentportcore.engine.domain.ports.event_bus import StreamEvent
+from agentportcore.engine.domain.ports.event_bus import StreamEvent, format_namespaced_event
 from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
 from loguru import logger
 from sqlalchemy import text
@@ -46,16 +46,26 @@ class MemoryEventBus:
     def add_post_publish_hook(self, hook: Callable[[str, str, dict], Any]) -> None:
         self._post_publish_hooks.append(hook)
 
-    async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None:
+    async def publish(
+        self,
+        run_id: str,
+        event_type: str,
+        payload: dict,
+        *,
+        thread_id: str | None = None,
+        namespace: str = "wf",
+    ) -> None:
         run_id = _normalize_run_id(run_id)
+        namespaced_type = format_namespaced_event(event_type, namespace)
         seq = self._seq_counters.get(run_id, 0) + 1
         self._seq_counters[run_id] = seq
         event = StreamEvent(
-            event_type=event_type,
+            event_type=namespaced_type,
             payload=payload,
             seq=seq,
             thread_id=thread_id,
             timestamp=json.dumps({"ts": asyncio.get_event_loop().time()}),
+            namespace=namespace,
         )
         self._history.setdefault(run_id, []).append(event)
         hist = self._history[run_id]
@@ -174,10 +184,19 @@ class PgPersistentEventBus:
     def add_post_publish_hook(self, hook: Callable[[str, str, dict], Any]) -> None:
         self._local.add_post_publish_hook(hook)
 
-    async def publish(self, run_id: str, event_type: str, payload: dict, *, thread_id: str | None = None) -> None:
+    async def publish(
+        self,
+        run_id: str,
+        event_type: str,
+        payload: dict,
+        *,
+        thread_id: str | None = None,
+        namespace: str = "wf",
+    ) -> None:
         run_id = _normalize_run_id(run_id)
-        await self._local.publish(run_id, event_type, payload, thread_id=thread_id)
-        task = safe_create_task(self._persist(run_id, event_type, payload, thread_id))
+        await self._local.publish(run_id, event_type, payload, thread_id=thread_id, namespace=namespace)
+        namespaced_type = format_namespaced_event(event_type, namespace)
+        task = safe_create_task(self._persist(run_id, namespaced_type, payload, thread_id))
         self._persist_tasks.add(task)
         task.add_done_callback(self._persist_tasks.discard)
 
