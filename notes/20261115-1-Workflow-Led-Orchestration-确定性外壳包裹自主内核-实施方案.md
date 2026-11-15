@@ -64,7 +64,7 @@
 | 现有构件 | 所在层 | 复用方式 |
 |---------|--------|---------|
 | `FlowDefinition` / `FlowNode` / `FlowEdge` | 外壳层 | 主 Workflow 骨架的实体化载体 |
-| `DagPlan` / `DagNode` / `DagPlanPatch` | 内核层 | Plan 动态规划产物与重规划载体 |
+| `DagPlan` / `DagNode` / `DagPlanPatch` | 内核层 | Plan 动态规划产物；重规划当前用 `ScopeGuard` 对比新旧 DagPlan，`DagPlanPatch` 为可选演进 |
 | `_execute_dag_waves` + `run_dag_node`（五种执行模式路由待接入） | 统一底座 | execute 节点执行内核 DagPlan（主链路当前执行器） |
 | `PlanCompiler`（四校验三优化） | 内核层 | Plan 产出 DagPlan 后的编译校验 |
 | `HITLApprovalService` | 外壳层 | approval 节点的审批闭环服务 |
@@ -73,6 +73,7 @@
 | `FlowRepositoryPort` / `PostgresFlowRepository` | 外壳层 | 主 Workflow 外壳 + SOP 模板 PG 持久化（当前仅有 InMemory，需补 PG 实现） |
 | `FlowLoader` | 外壳层 | 运行时从 PG 动态加载 FlowDefinition，LRU 缓存 + 版本失效热更新 |
 | `Replanner`（S1-S6 策略） | 内核层 | 内核 DagPlan 重规划 |
+| `PlanMemory`（`PlanMemoryRetriever` + `store`） | 内核层 | L1~L4 历史成功 DagPlan 匹配数据源（全等级优先路径） |
 | `ExecutionMode`（ISOLATED/COLLABORATIVE/FEDERATED/HANDOFF/CONDITIONAL） | 内核层 | DagNode 的执行模式 |
 
 ---
@@ -252,7 +253,7 @@ trigger ──▶ plan ──▶ security_gate ──▶ approval
 
 ```
 T0  trigger     初始化 run 上下文，设置 sla_deadline
-T1  plan        拉起 Plan 内核 → 内核产出 DagPlan(scope=kernel) → 写内核状态
+T1  plan        拉起 Plan 内核 → 三级阶梯规划（PlanMemory 匹配 → L1/L2 固定模板匹配 / L3+ LLM → 兜底）→ PlanCompiler 校验 → 产出 DagPlan(scope=kernel) → 写内核状态
 T2  security_gate  读 DagPlan → 风险分级 → risk_level
 T3  approval    读 risk_level → HITL 闭环 → approval_result
 T4  execute     读 DagPlan + approval_result → _execute_dag_waves 执行 → 写执行结果
@@ -1167,7 +1168,7 @@ flow_loader = FlowLoader()
 | # | 提升点 | 维度 | 现状 | 收益 |
 |:-:|--------|------|------|------|
 | 1 | 主 Workflow 外壳用 `FlowDefinition` 实体化，替换单张 LangGraph 主流程 | 架构清晰 | `unified_orchestrator` 仍是单一 `StateGraph`，`FlowDefinition` 已存在但未作外壳 | 确定性骨架可审计、可版本化 |
-| 2 | `DagPlanPatch` 增加 `scope` 作用域校验，越界修改主骨架即拒绝 | 安全/边界 | `apply_to` 无作用域检查，可改任意节点 | 落实"Plan 不能改外层骨架" |
+| 2 | 重规划作用域校验：`ScopeGuard` 对比新旧 DagPlan，越界修改 outer 骨架即拒绝 | 安全/边界 | `Replanner` 产出新 DagPlan 直接替换 `current_plan`，无作用域校验 | 落实"Plan 不能改外层骨架" |
 | 3 | 新增 `FlowNodeType.SUBFLOW`，Plan 可调用 SOP 模板 | 复杂问题处理 | Plan 只能产出 `DagNode`，无 SUBFLOW | 标准化 SOP 复用，减少重复规划 |
 | 4 | 主 Workflow 增加 `sla_monitor` 一等节点，收敛散落超时逻辑 | 生产就绪 | 超时仅在 `HITLApprovalService.timeout_at` 与 scheduler 中 | SLA 可观测、超时可降级 |
 | 5 | `security_gate` 与审批节点解耦：gate 只判风险，审批节点闭环 | 安全/清晰 | `security_gate.py:9` 直接 import interrupt，把人工等待写死在 gate 内 | 风险判定与人工流程解耦，审批策略可配置 |
@@ -1183,7 +1184,7 @@ flow_loader = FlowLoader()
 | 构件 | 位置 | 复用方式 |
 |------|------|---------|
 | `FlowDefinition` / `FlowNode` / `FlowEdge` | `domain/entities/flow.py` | 主 Workflow 外壳实体化 |
-| `DagPlan` / `DagNode` / `DagPlanPatch` | `domain/entities/dag.py` | 内核动态规划 + 重规划 |
+| `DagPlan` / `DagNode` / `DagPlanPatch` | `domain/entities/dag.py` | 内核动态规划产物；重规划当前用 `ScopeGuard` 对比新旧 DagPlan，`DagPlanPatch` 为可选演进 |
 | `HITLApprovalService` | `application/use_cases/hitl_service.py` | 审批闭环（pending/approved/rejected/timeout/cancelled） |
 | `EventBusPort` | `domain/ports/event_bus.py` | 事件总线，增加命名空间分层 |
 | `AuditLogger` | `infrastructure/audit/audit_logger.py` | 哈希链审计（`chain_hash`） |
@@ -1382,6 +1383,8 @@ flow_loader = FlowLoader()
 | 可视化配置引入错误流程 | 运行失败 | 保存前强制 `FlowDefinition.validate()` 校验拓扑，仅 `published` 版本可运行，draft 不可执行 |
 | PG 缓存与数据库不一致 | 运行旧版本 | `FlowLoader` 采用 LRU + 显式失效（保存/发布后 `invalidate`），不依赖 TTL；运行中 Run 锁定启动版本 |
 | 多实例下版本竞争 | 并发保存冲突 | `flow_definitions` 表 `(flow_id, version)` 唯一约束，同版本保存走 update 而非 insert |
+| PlanMemory 匹配到过时或不相关计划 | 复用低质量计划导致执行失败 | 时间衰减（`plan_decay` half_life 默认 720h）+ `success_rate >= 0.8` 双重过滤；命中后统一经 `PlanCompiler` 校验，校验失败自动回退下一阶梯 |
+| PlanMemory 冷启动时匹配总失败 | 退化为全量模板/LLM 规划 | 冷启动期 PlanMemory 为空，匹配失败自动回退固定模板（L1/L2）或 LLM（L3+），行为不退化 |
 
 ---
 
@@ -1396,7 +1399,8 @@ flow_loader = FlowLoader()
 7. **事件聚合**：操作台按 run_id 同时呈现外壳节点状态与内核动态 DAG，子流程可展开；
 8. **合规闭环**：closure 节点完成审计落库（哈希链）、敏感数据清理、资源释放、合规校验；
 9. **震荡抑制**：同阶段重规划≥3 次自动上交人工审批；
-10. **状态隔离**：内核只能读写 `state.kernel.*`，无法触及 `state.outer.*` 字段；
-11. **PG 持久化**：`flow_definitions` 表可读写 FlowDefinition，进程重启后不丢失，支持版本化与 draft/published 状态；
-12. **运行时动态加载**：`FlowLoader.load(flow_id)` 从 PG 加载，保存/发布后缓存失效，下次运行加载新版本（热更新，无需重启）；
-13. **可视化编排**：前端 Workflow Designer 支持拖拽节点、连线、属性配置、实时校验、保存发布，保存后 PG 中可查到对应 FlowDefinition。
+10. **三级阶梯规划**：L1~L4 统一先做 PlanMemory 匹配（命中复用并替换 agent_slug）；未命中时 L1/L2 走固定 DAG 模板匹配（未命中回退原硬编码模板），L3+ 走 LLM 规划；所有产出 DagPlan 经 `PlanCompiler` 校验；
+11. **状态隔离**：内核只能读写 `state.kernel.*`，无法触及 `state.outer.*` 字段；
+12. **PG 持久化**：`flow_definitions` 表可读写 FlowDefinition，进程重启后不丢失，支持版本化与 draft/published 状态；
+13. **运行时动态加载**：`FlowLoader.load(flow_id)` 从 PG 加载，保存/发布后缓存失效，下次运行加载新版本（热更新，无需重启）；
+14. **可视化编排**：前端 Workflow Designer 支持拖拽节点、连线、属性配置、实时校验、保存发布，保存后 PG 中可查到对应 FlowDefinition。
