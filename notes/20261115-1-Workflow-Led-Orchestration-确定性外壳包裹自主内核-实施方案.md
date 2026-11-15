@@ -123,11 +123,15 @@
 │                                                                              │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  规划入口 (build_plan_from_query, dag_plan.py:57)                    │    │
-│  │  ├─ L1/L2: 优先 PlanMemory 模板匹配                                  │    │
+│  │  ├─ Step1 (L1~L4): PlanMemory 匹配                                   │    │
 │  │  │         (PlanMemoryRetriever.retrieve, 按 complexity 过滤)        │    │
 │  │  │         └─ 命中: 复用历史 DagPlan, 替换 agent_slug                │    │
-│  │  │         └─ 未命中: 回退 build_plan_from_query 固定模板            │    │
-│  │  └─ L3+:  LLM 规划 (复用 _build_llm_plan / planner_agent)            │    │
+│  │  ├─ Step2 (L1/L2 未命中): 固定 DAG 模板匹配                          │    │
+│  │  │         (增强 build_plan_from_query, 按 plan_type 匹配)           │    │
+│  │  │         └─ 命中: 使用预置固定模板                                  │    │
+│  │  └─ Step3 (兜底):                                                    │    │
+│  │            ├─ L1/L2: 原硬编码模板 (单节点/两步串行)                   │    │
+│  │            └─ L3+:  LLM 规划 (复用 _build_llm_plan / planner_agent)  │    │
 │  │                          │                                            │    │
 │  │                          ▼                                            │    │
 │  │  PlanCompiler.compile()  (四校验三优化, 需接入主链路)                  │    │
@@ -385,20 +389,46 @@ MAIN_WORKFLOW = FlowDefinition(
 
 **本方案改造目标：**
 
-1. L1/L2 **优先做 PlanMemory 模板匹配**（复用 `PlanMemoryRetriever.retrieve()`，按 `complexity` 过滤历史成功 DagPlan），**未命中则回退**到 `build_plan_from_query` 固定模板（L1 单节点、L2 两步串行）；
-2. L3/L4 及复杂场景接入 LLM 规划（可复用 `unified_orchestrator.py` 的 `_build_llm_plan` 或 `planner_agent`）；
+1. **所有复杂度等级（L1~L4）统一先做 PlanMemory 匹配**（复用 `PlanMemoryRetriever.retrieve()`，按 `complexity` 过滤历史成功 DagPlan），命中则复用；
+2. PlanMemory 未命中时：
+   - **L1/L2**：优先做固定 DAG 的 workflow 模板匹配（增强 `build_plan_from_query`，按 `plan_type` / query 特征匹配预置模板），未匹配上则走原 L1/L2 硬编码模板逻辑；
+   - **L3+**：走 LLM 规划（可复用 `unified_orchestrator.py` 的 `_build_llm_plan` 或 `planner_agent`）；
 3. 所有 `DagPlan` 产出后统一经过 `PlanCompiler.compile()` 四校验三优化，校验失败则触发重规划或上交人工；
 4. 规划逻辑限制在内核状态命名空间内。
 
-**PlanMemory 模板匹配（L1/L2 优先路径）：**
+**规划策略（三级阶梯）：**
 
+```
+用户提问
+  │
+  ▼
+Step 1 (L1~L4 全等级): PlanMemory 匹配
+  ├─ 命中 → 复用历史 DagPlan（替换 agent_slug）→ PlanCompiler 校验
+  └─ 未命中
+       │
+       ├─ L1/L2 → Step 2: 固定 DAG 模板匹配（增强 build_plan_from_query，按 plan_type 匹配）
+       │           ├─ 命中 → 使用预置模板 → PlanCompiler 校验
+       │           └─ 未命中 → Step 3: 原硬编码模板（L1 单节点 / L2 两步串行）
+       │
+       └─ L3+ → Step 3: LLM 规划（复用 _build_llm_plan / planner_agent）
+```
+
+**PlanMemory 模板匹配（L1~L4 统一优先路径）：**
+
+- **复用范围**：所有复杂度等级（L1~L4）统一先做 PlanMemory 匹配。依据：`PlanMemoryRetriever.retrieve(complexity=...)` 的 `complexity` 参数为 `str | None`（`plan_memory.py:126`），SQL 层 `AND ($3::text IS NULL OR p.complexity = $3)` 支持任意等级过滤；
 - **数据源**：复用 `PlanMemoryRetriever.retrieve()`（`config_loader/plan_memory.py:121`），PG Hybrid Search（RRF 融合 + 时间衰减），已支持按 `complexity` 过滤，返回 `plan_json`（完整历史 DagPlan）、`success_rate`、`final_score`；
 - **持久化现状**：主链路 DAG 执行完成后已自动 `plan_mem.store()`（`run_executor.py:627`），`success` 由节点完成率判定，历史计划持续累积；
 - **匹配条件**（建议）：`final_score >= plan_memory_min_success_rate`（复用现有配置，默认 0.3）且 `success_rate >= 0.8`；
 - **字段适配**：命中后将历史 DagPlan 中的 `agent_slug` 替换为当前任务指定的 `primary_agent` / `sub_agents`，其余拓扑保持不变；
-- **冷启动兜底**：新环境 PlanMemory 为空时匹配总是失败，回退到 `build_plan_from_query` 固定模板，行为与现状一致，无风险。
+- **冷启动兜底**：新环境 PlanMemory 为空时匹配总是失败，回退到各等级对应路径（L1/L2 固定模板匹配 / L3+ LLM），行为与现状一致，无风险。
 
-> **PlanMemory 必要性评估**：本方案 L1/L2 模板匹配的"模板"即历史成功 DagPlan，必须从 PlanMemory 检索，无替代数据源。但 PlanMemory（存储 + 检索）代码已存在且已接入主链路，**本方案无需新建，仅需复用并补充匹配逻辑与 agent 字段适配**。
+> **PlanMemory 必要性评估**：PlanMemory 是历史成功 DagPlan 的唯一数据源，所有等级复用都依赖它。但 PlanMemory（存储 + 检索）代码已存在且已接入主链路，**本方案无需新建，仅需复用并补充匹配逻辑与 agent 字段适配**。
+
+**固定 DAG 的 workflow 模板匹配（L1/L2 PlanMemory 未命中后的第二路径）：**
+
+- **现状**：`build_plan_from_query` 有 `plan_type` 参数但函数体内未使用（仅按 `complexity_level` 分支），L1/L2 当前只有单一硬编码模板（L1 单节点、L2 两步串行）；项目中无预定义 workflow 模板库（`InMemoryFlowRepository` 启动时为空）；
+- **改造**：增强 `build_plan_from_query`，按 `plan_type` 或 query 特征从预置固定 DAG 模板中匹配（如：单步执行型、两步串行型、带验证型等），匹配命中则使用对应模板；
+- **兜底**：模板匹配未命中时，走原 L1/L2 硬编码模板逻辑（L1 单节点、L2 两步串行），确保行为不退化。
 
 **输入契约：**
 
@@ -408,7 +438,7 @@ class PlanNodeInput:
     query: str                    # 用户目标
     context: dict[str, Any]       # 运行上下文（run_id, thread_id, project_id 等）
     kernel_state_handle: KernelStateRef  # 内核状态句柄（独立命名空间）
-    complexity_level: str = "L2"  # 复杂度等级，驱动规划策略（L1/L2 优先 PlanMemory 匹配→回退固定模板，L3+ LLM）
+    complexity_level: str = "L2"  # 复杂度等级，驱动规划策略（L1~L4 先 PlanMemory 匹配；未命中 L1/L2 走固定模板匹配→兜底，L3+ 走 LLM）
 ```
 
 **输出契约：**
@@ -426,7 +456,7 @@ class PlanNodeOutput:
 - Plan 产出的 `DagPlan` 中所有节点 `scope` 必须为 `kernel`；
 - Plan 不能直接操作主 Workflow 的 `FlowEdge` / `FlowNode`；
 - Plan 产出的 `DagPlan` 需经过 `PlanCompiler.compile()` 四校验（Topology/Capability/Causal/Security）三优化（WaveBalance/Cost/Latency）后才能返回；
-- L1/L2 优先走 PlanMemory 模板匹配（命中则复用历史 DagPlan 并替换 agent_slug），未命中走 `build_plan_from_query` 固定模板；L3+ 走 LLM 规划；三者产出的 `DagPlan` 都必须经 `PlanCompiler` 校验。
+- 所有复杂度等级（L1~L4）优先走 PlanMemory 匹配（命中则复用历史 DagPlan 并替换 agent_slug）；未命中时，L1/L2 走固定 DAG 模板匹配（未命中则回退原硬编码模板），L3+ 走 LLM 规划；所有产出的 `DagPlan` 都必须经 `PlanCompiler` 校验。
 
 **内核状态命名空间隔离：**
 
@@ -451,7 +481,11 @@ class KernelStateRef:
 **落地步骤：**
 
 1. 定义 `KernelStateRef`，持有内核状态的读写接口，前缀 `kernel.{run_id}`；
-2. `plan` 节点规划策略：L1/L2 先调用 `PlanMemoryRetriever.retrieve(complexity=...)` 匹配历史成功 DagPlan（命中则替换 `agent_slug` 为当前任务指定值），未命中回退 `build_plan_from_query` 固定模板；L3+ 调用 LLM 规划；状态读写限制在内核命名空间；
+2. `plan` 节点规划策略（统一入口）：
+   - **Step 1（全等级）**：调用 `PlanMemoryRetriever.retrieve(complexity=...)` 匹配历史成功 DagPlan，命中则替换 `agent_slug` 为当前任务指定值，进入 Step 4；
+   - **Step 2（L1/L2 未命中）**：增强 `build_plan_from_query`，按 `plan_type` / query 特征匹配预置固定 DAG 模板，命中则使用，进入 Step 4；
+   - **Step 3（兜底）**：L1/L2 走原硬编码模板（L1 单节点、L2 两步串行）；L3+ 调用 LLM 规划；
+   - 状态读写限制在内核命名空间；
 3. 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 校验，校验通过才写入内核状态；
 4. 输出 `DagPlan` 时自动标记所有节点 `scope="kernel"`；
 5. 校验失败时触发重规划或上交人工（遵循提升点 9 震荡抑制）。
@@ -1159,7 +1193,7 @@ flow_loader = FlowLoader()
 | `FlowNodeSchema` / `FlowEdgeSchema` | `server/schemas/flow_schemas.py` | 前端节点/边数据契约 |
 | `Replanner` | `domain/dynamic/services/replanner.py` | S1-S6 重规划策略（当前产出新 `DagPlan`，需在输出后加作用域校验） |
 | `build_plan_from_query` | `application/use_cases/dag_plan.py` | 主链路规划入口（当前纯模板 L1~L4，需增强接入 LLM + PlanCompiler） |
-| `PlanMemoryRetriever` | `config_loader/plan_memory.py` | L1/L2 模板匹配数据源（PG Hybrid Search，已支持 `complexity` 过滤，返回 `plan_json`/`success_rate`/`final_score`） |
+| `PlanMemoryRetriever` | `config_loader/plan_memory.py` | 全等级（L1~L4）模板匹配数据源（PG Hybrid Search，已支持 `complexity` 过滤，返回 `plan_json`/`success_rate`/`final_score`） |
 | `PlanMemory.store` | `domain/dynamic/services/plan_memory.py` + `run_executor.py:627` | DAG 执行完成后自动持久化历史计划（`success` 由节点完成率判定），持续累积可复用模板 |
 | `_execute_dag_waves` / `execute_dag_with_replan` | `application/use_cases/dag_exec.py` | 主链路 DAG 执行器（按 wave 并行 + 失败重规划），SUBFLOW 分支加在此处 |
 | `run_dag_node` | `application/use_cases/agent_stream_service.py` | 单节点执行（当前不区分 execution_mode，需增加五种模式路由） |
@@ -1192,7 +1226,8 @@ flow_loader = FlowLoader()
 5. 定义 `KernelStateRef`，内核状态命名空间隔离；
 6. 规划节点输入输出契约化；
 7. **`PlanCompiler` 接入主链路**：在 `build_plan_from_query` 产出 `DagPlan` 后调用 `PlanCompiler.compile()` 做四校验三优化，校验失败触发重规划或上交人工；
-8. **L1/L2 PlanMemory 模板匹配**：在 `build_plan_from_query` 前增加 `PlanMemoryRetriever.retrieve(complexity=L1/L2)` 匹配历史成功 DagPlan，命中则替换 `agent_slug` 为当前任务指定值，未命中回退固定模板；匹配条件复用 `plan_memory_min_success_rate`（默认 0.3）+ `success_rate >= 0.8`。
+8. **PlanMemory 全等级匹配**：在 `build_plan_from_query` 前增加 `PlanMemoryRetriever.retrieve(complexity=...)` 匹配历史成功 DagPlan（L1~L4 全等级），命中则替换 `agent_slug` 为当前任务指定值，未命中进入下一阶段；匹配条件复用 `plan_memory_min_success_rate`（默认 0.3）+ `success_rate >= 0.8`；
+9. **L1/L2 固定 DAG 模板匹配**：增强 `build_plan_from_query`，按 `plan_type` / query 特征匹配预置固定 DAG 模板（如单步执行型、两步串行型、带验证型），未命中则回退原硬编码模板（L1 单节点、L2 两步串行）。
 
 **验收**：
 
@@ -1200,7 +1235,9 @@ flow_loader = FlowLoader()
 - Plan 产出的 `DagPlan` 经 `PlanCompiler` 校验，校验失败时不进入执行；
 - 重规划产出的新 `DagPlan` 尝试修改 outer 节点时，`ScopeGuard` 拒绝并记录审计；
 - 内核状态与外壳状态隔离，内核无法读写 `state.outer.*`；
-- L1/L2 规划优先走 PlanMemory 匹配，命中时复用历史 DagPlan（agent_slug 已替换），未命中时回退 `build_plan_from_query` 固定模板。
+- L1~L4 规划统一优先走 PlanMemory 匹配，命中时复用历史 DagPlan（agent_slug 已替换），未命中时按等级分流；
+- L1/L2 PlanMemory 未命中时，先走固定 DAG 模板匹配，未命中再回退原硬编码模板；
+- L3+ PlanMemory 未命中时，走 LLM 规划。
 
 ### 阶段二：SOP 子流程 + PG 持久化（提升点 3、10、11-后端）
 
