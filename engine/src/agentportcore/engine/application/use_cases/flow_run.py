@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -26,24 +28,34 @@ class FlowNodeResult:
 @dataclass
 class FlowRunState:
     flow_id: str
+    run_id: str = field(default_factory=lambda: f"flow_run_{uuid.uuid4().hex[:12]}")
     current_node_id: str = ""
     completed_nodes: dict[str, FlowNodeResult] = field(default_factory=dict)
     variable_store: dict[str, Any] = field(default_factory=dict)
     failed: bool = False
+    cancelled: bool = False
     error_message: str | None = None
     step_count: int = 0
+    dag_plan: Any = None
+    gate_result: Any = None
+    approval_result: Any = None
 
 
 @dataclass
 class FlowRunUseCase:
     flow: FlowDefinition
     agent_executor: Callable[[str, dict[str, Any]], Any] | None = None
+    run_id: str | None = None
 
     def validate(self) -> list[str]:
         return self.flow.validate()
 
     def initial_state(self) -> FlowRunState:
-        return FlowRunState(flow_id=self.flow.flow_id, current_node_id=self.flow.start_node_id)
+        return FlowRunState(
+            flow_id=self.flow.flow_id,
+            current_node_id=self.flow.start_node_id,
+            run_id=self.run_id or f"flow_run_{uuid.uuid4().hex[:12]}",
+        )
 
     def _resolve_condition(self, edge: FlowEdge, state: FlowRunState) -> bool:
         if not edge.condition:
@@ -77,9 +89,7 @@ class FlowRunUseCase:
             "node_id": node.node_id,
         }
 
-    def execute_node(self, node_id: str, state: FlowRunState) -> FlowNodeResult:
-        import time
-
+    async def execute_node(self, node_id: str, state: FlowRunState) -> FlowNodeResult:
         node = self.flow.node_map.get(node_id)
         if node is None:
             return FlowNodeResult(
@@ -91,27 +101,58 @@ class FlowRunUseCase:
         state.step_count += 1
 
         try:
+            output: Any = None
+
             if node.node_type == FlowNodeType.AGENT:
                 if self.agent_executor is None:
                     raise RuntimeError("agent_executor not configured")
-                output = self.agent_executor(node.agent_slug, node_input)
+                result = self.agent_executor(node.agent_slug, node_input)
+                output = await result if hasattr(result, "__await__") else result
+
             elif node.node_type == FlowNodeType.CODE:
                 if node.code_callable is not None:
-                    output = node.code_callable(node_input)
+                    result = node.code_callable(node_input)
+                    output = await result if hasattr(result, "__await__") else result
                 else:
                     output = {"message": f"code_handler '{node.code_handler}' placeholder"}
+
             elif node.node_type == FlowNodeType.PARALLEL:
                 results: dict[str, Any] = {}
                 for pid in node.parallel_node_ids:
-                    sub = self.execute_node(pid, state)
+                    sub = await self.execute_node(pid, state)
                     results[pid] = sub.output if sub.success else None
                 output = results
+
             elif node.node_type == FlowNodeType.START:
-                output = {"message": "flow started", "input": node_input}
+                output = await self._execute_start_node(node, state)
+
             elif node.node_type == FlowNodeType.END:
                 output = {"message": "flow completed", "final_store": state.variable_store.copy()}
+
             elif node.node_type == FlowNodeType.CONDITION:
                 output = {"evaluated": True, "expression": node.condition_expr}
+
+            elif node.node_type == FlowNodeType.PLAN:
+                output = await self._execute_plan_node(node, state)
+
+            elif node.node_type == FlowNodeType.SECURITY_GATE:
+                output = await self._execute_security_gate_node(node, state)
+
+            elif node.node_type == FlowNodeType.APPROVAL:
+                output = await self._execute_approval_node(node, state)
+
+            elif node.node_type == FlowNodeType.EXECUTE:
+                output = await self._execute_execute_node(node, state)
+
+            elif node.node_type == FlowNodeType.SLA:
+                output = await self._execute_sla_node(node, state)
+
+            elif node.node_type == FlowNodeType.CLOSURE:
+                output = await self._execute_closure_node(node, state)
+
+            elif node.node_type == FlowNodeType.SUBFLOW:
+                output = await self._execute_subflow_node(node, state)
+
             else:
                 output = None
 
@@ -125,15 +166,235 @@ class FlowRunUseCase:
             duration = (time.monotonic() - start) * 1000
             return FlowNodeResult(node_id=node_id, success=False, error=str(exc), duration_ms=duration)
 
-    def run_sync(self) -> FlowRunState:
+    async def _execute_start_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        uid = node.metadata.get("uid")
+        project_id = node.metadata.get("project_id")
+        thread_id = node.metadata.get("thread_id")
+
+        try:
+            from agentportcore.engine.application.deps import security_gateway
+
+            security_result = await security_gateway.verify_four_layer_gate(
+                uid=uid or "anonymous",
+                project_id=project_id,
+                thread_id=thread_id,
+                run_id=state.run_id,
+            )
+        except Exception:
+            security_result = None
+
+        if security_result is not None and not security_result.passed:
+            state.failed = True
+            state.error_message = (
+                f"Security check failed at level {security_result.level}"
+            )
+            return {
+                "message": "flow blocked by security gate",
+                "gate_passed": False,
+                "gate_level": security_result.level,
+                "run_id": state.run_id,
+            }
+
+        return {
+            "message": "flow started",
+            "gate_passed": True,
+            "run_id": state.run_id,
+            "user_query": node.metadata.get("user_query"),
+        }
+
+    async def _execute_plan_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.application.use_cases.dag_plan import tiered_planning
+
+        user_query = node.metadata.get("user_query")
+        if not user_query:
+            for r in state.completed_nodes.values():
+                if isinstance(r.output, dict) and r.output.get("user_query"):
+                    user_query = r.output["user_query"]
+                    break
+        if not user_query:
+            user_query = state.variable_store.get("user_query", "")
+
+        complexity_level = node.metadata.get("complexity_level", "L2")
+        plan_type = node.metadata.get("plan_type", "research")
+        primary_agent = node.agent_slug or node.metadata.get("primary_agent", "general_researcher")
+
+        result = await tiered_planning(
+            user_query=user_query,
+            complexity_level=complexity_level,
+            plan_type=plan_type,
+            primary_agent=primary_agent,
+        )
+        state.dag_plan = result["plan"]
+        return {
+            "plan_source": result["source"],
+            "matched_plan_id": result.get("matched_plan_id"),
+            "similarity": result.get("similarity"),
+            "node_count": len(result["plan"].nodes),
+        }
+
+    async def _execute_security_gate_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.domain.dynamic.services.workflow_nodes import security_gate_node
+
+        dag_plan = state.dag_plan
+        if dag_plan is None:
+            return {"risk_level": "LOW", "assessments": [], "reason": "no dag_plan available"}
+
+        result = await security_gate_node(
+            run_id=state.run_id,
+            dag_plan=dag_plan,
+        )
+        state.gate_result = result
+        return {
+            "risk_level": result.risk_level,
+            "assessments": [a.to_dict() if hasattr(a, "to_dict") else str(a) for a in result.assessments],
+        }
+
+    async def _execute_approval_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.domain.dynamic.services.workflow_nodes import approval_node
+
+        gate_result = state.gate_result
+        risk_level = gate_result.risk_level if gate_result else "LOW"
+
+        auto_approve = node.metadata.get("auto_approve", False)
+        if auto_approve:
+            state.approval_result = {"status": "approved", "risk_level": risk_level}
+            return {"status": "approved", "risk_level": risk_level, "auto": True}
+
+        result = await approval_node(
+            run_id=state.run_id,
+            risk_level=risk_level,
+        )
+        state.approval_result = {"status": result.status, "risk_level": risk_level}
+        return {
+            "status": result.status,
+            "risk_level": risk_level,
+            "auto": result.auto,
+            "request_id": result.request_id,
+        }
+
+    async def _execute_execute_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        dag_plan = state.dag_plan
+        if dag_plan is None:
+            return {"message": "no dag_plan to execute", "status": "skipped"}
+
+        from agentportcore.engine.application.use_cases.dag_exec import execute_dag_with_replan
+
+        async def run_handler(dag_node: Any, inputs: dict) -> Any:
+            if self.agent_executor is None:
+                return {"agent_slug": dag_node.agent_slug, "status": "placeholder"}
+            result = self.agent_executor(dag_node.agent_slug, {"inputs": inputs, "node": dag_node})
+            return await result if hasattr(result, "__await__") else result
+
+        results = await execute_dag_with_replan(
+            run_id=state.run_id,
+            plan=dag_plan,
+            run_handler=run_handler,
+            agent_context={"plan_type": "research", "complexity_level": "L2"},
+        )
+        return {"status": "completed", "results": results}
+
+    async def _execute_sla_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.domain.dynamic.services.sla_monitor import (
+            SlaConfig,
+            SlaMonitor,
+            get_sla_monitor,
+            register_sla_monitor,
+        )
+
+        timeout_seconds = node.metadata.get("timeout_seconds", 300)
+        on_timeout = node.metadata.get("on_timeout", "degrade")
+        existing = get_sla_monitor(state.run_id)
+        if existing is None:
+            sla_config = SlaConfig(
+                timeout_seconds=timeout_seconds,
+                on_timeout=on_timeout,
+            )
+            monitor = SlaMonitor(run_id=state.run_id, sla_config=sla_config)
+            register_sla_monitor(state.run_id, monitor)
+            await monitor.start()
+            return {"status": "started", "timeout_seconds": timeout_seconds, "on_timeout": on_timeout}
+        return {"status": "already_running"}
+
+    async def _execute_closure_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.domain.dynamic.services.sla_monitor import (
+            get_sla_monitor,
+            unregister_sla_monitor,
+        )
+        from agentportcore.engine.domain.dynamic.services.workflow_nodes import closure_node
+
+        monitor = get_sla_monitor(state.run_id)
+        if monitor is not None:
+            try:
+                await monitor.stop()
+            except Exception:
+                pass
+            unregister_sla_monitor(state.run_id)
+
+        final_output = None
+        for r in state.completed_nodes.values():
+            if isinstance(r.output, dict) and r.output.get("final_output"):
+                final_output = r.output["final_output"]
+                break
+
+        if state.cancelled:
+            run_status = "sla_timeout"
+        elif state.failed:
+            run_status = "failed"
+        else:
+            run_status = "completed"
+
+        violations = ["SLA timeout exceeded"] if state.cancelled else None
+        result = await closure_node(
+            run_id=state.run_id,
+            run_status=run_status,
+            final_output=final_output,
+            compliance_violations=violations,
+        )
+        return {"status": result.status, "violations": result.violations}
+
+    async def _execute_subflow_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
+        from agentportcore.engine.domain.dynamic.services.subflow_executor import execute_subflow
+        from agentportcore.engine.domain.entities.dag import SubflowNode
+
+        subflow_id = node.metadata.get("subflow_id")
+        if not subflow_id:
+            raise RuntimeError(f"subflow node '{node.node_id}' missing subflow_id")
+
+        subflow_node = SubflowNode(
+            node_id=node.node_id,
+            agent_slug=node.agent_slug or "subflow",
+            depends_on=[],
+            subflow_id=subflow_id,
+        )
+        plan_outputs = {nid: r.output for nid, r in state.completed_nodes.items()}
+        result = await execute_subflow(
+            node=subflow_node,
+            plan_outputs=plan_outputs,
+            blackboard=state.variable_store,
+            parent_run_id=state.run_id,
+        )
+        return result
+
+    async def run_async(self) -> FlowRunState:
         state = self.initial_state()
         current = self.flow.start_node_id
         visited: set[str] = set()
 
+        closure_node_id = self._find_closure_node_id()
+
         while current and current not in visited:
             visited.add(current)
-            result = self.execute_node(current, state)
+            result = await self.execute_node(current, state)
             state.completed_nodes[current] = result
+
+            if self._is_sla_timed_out(state.run_id):
+                state.cancelled = True
+                state.failed = False
+                state.error_message = "SLA timeout exceeded"
+                if closure_node_id and closure_node_id not in visited:
+                    current = closure_node_id
+                    continue
+                break
 
             if not result.success:
                 state.failed = True
@@ -159,7 +420,7 @@ class FlowRunUseCase:
             else:
                 parallel_targets = [e.to_node for e in next_edges]
                 for target in parallel_targets:
-                    sub_result = self.execute_node(target, state)
+                    sub_result = await self.execute_node(target, state)
                     state.completed_nodes[target] = sub_result
                     visited.add(target)
                 self.flow.successors(self.flow.end_node_id)
@@ -177,3 +438,18 @@ class FlowRunUseCase:
                     break
 
         return state
+
+    def _find_closure_node_id(self) -> str | None:
+        for node in self.flow.nodes:
+            if node.node_type == FlowNodeType.CLOSURE:
+                return node.node_id
+        return None
+
+    def _is_sla_timed_out(self, run_id: str) -> bool:
+        try:
+            from agentportcore.engine.domain.dynamic.services.sla_monitor import get_sla_monitor
+
+            monitor = get_sla_monitor(run_id)
+            return monitor is not None and monitor.expired
+        except Exception:
+            return False

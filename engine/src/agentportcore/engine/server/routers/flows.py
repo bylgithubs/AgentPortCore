@@ -293,8 +293,9 @@ async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
     use_case = FlowRunUseCase(flow=flow)
     metrics.incr("flow_runs")
 
-    state: FlowRunState = use_case.run_sync()
+    state: FlowRunState = await use_case.run_async()
 
+    end_result = state.completed_nodes.get(flow.end_node_id)
     return FlowRunResponse(
         flow_id=flow_id,
         success=not state.failed,
@@ -302,9 +303,7 @@ async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
         error_message=state.error_message,
         step_count=state.step_count,
         completed_nodes=list(state.completed_nodes.keys()),
-        final_output=state.completed_nodes.get(flow.end_node_id, {}).output
-        if flow.end_node_id in state.completed_nodes
-        else {},
+        final_output=end_result.output if end_result else {},
     )
 
 

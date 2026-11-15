@@ -74,6 +74,8 @@ const flowVersion = ref('1.0.0')
 const startNodeId = ref('')
 const endNodeId = ref('')
 const saving = ref(false)
+const running = ref(false)
+const runResult = ref<any>(null)
 const connecting = ref(false)
 const connectFrom = ref<string | null>(null)
 const draggingType = ref<string | null>(null)
@@ -312,6 +314,37 @@ async function flowApiUpdate(flowId: string, req: any) {
   return flowApi.update(flowId, req)
 }
 
+async function runFlow() {
+  if (!flowId.value.trim()) {
+    ElMessage.warning('请填写 Flow ID')
+    return
+  }
+  const existing = flowList.value.find(f => f.flow_id === flowId.value)
+  if (!existing) {
+    ElMessage.warning('请先保存 Flow 再运行')
+    return
+  }
+  if (existing.status !== 'published') {
+    ElMessage.warning('仅已发布的 Flow 可运行')
+    return
+  }
+  running.value = true
+  runResult.value = null
+  try {
+    const resp = await flowStore.run(flowId.value, {})
+    runResult.value = resp
+    if (resp?.success) {
+      ElMessage.success('Flow 运行成功')
+    } else {
+      ElMessage.error(`Flow 运行失败: ${resp?.error_message || '未知错误'}`)
+    }
+  } catch (e: any) {
+    ElMessage.error(`运行异常: ${e?.message || e}`)
+  } finally {
+    running.value = false
+  }
+}
+
 function loadFlow(flow: any) {
   flowId.value = flow.flow_id
   flowName.value = flow.name || ''
@@ -405,9 +438,18 @@ onMounted(async () => {
       <el-button @click="newFlow">新建</el-button>
       <el-button type="primary" :loading="saving" @click="saveFlow(false)">保存</el-button>
       <el-button type="success" :loading="saving" @click="saveFlow(true)">发布</el-button>
+      <el-button type="warning" :loading="running" @click="runFlow">运行</el-button>
       <el-button @click="exportJson">导出 JSON</el-button>
       <el-button @click="importJson">导入 JSON</el-button>
       <input ref="importFileRef" type="file" accept=".json" style="display:none" @change="onImportFile" />
+    </div>
+
+    <div v-if="runResult" class="run-result-panel">
+      <div class="run-result-header">
+        <span>运行结果</span>
+        <el-button size="small" text @click="runResult = null">关闭</el-button>
+      </div>
+      <pre class="run-result-content">{{ JSON.stringify(runResult, null, 2) }}</pre>
     </div>
 
     <div class="designer-body">
@@ -593,6 +635,32 @@ onMounted(async () => {
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+.run-result-panel {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  max-height: 240px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.run-result-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e5e7eb;
+  font-weight: 600;
+}
+.run-result-content {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #374151;
+  max-height: 200px;
 }
 .designer-body {
   flex: 1;

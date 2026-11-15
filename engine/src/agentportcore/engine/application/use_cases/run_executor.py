@@ -670,10 +670,13 @@ async def _execute_dag_plan(
                 closure_node,
             )
 
+            was_cancelled = ctx.is_cancelled()
+            run_status_for_closure = "sla_timeout" if was_cancelled else "completed"
             compliance = await closure_node(
                 run_id=run_id,
-                run_status="completed",
+                run_status=run_status_for_closure,
                 final_output=final_output,
+                compliance_violations=["SLA timeout exceeded"] if was_cancelled else None,
             )
             await event_bus.publish(
                 run_id,

@@ -118,13 +118,23 @@ class SlaMonitor:
                 await self._interrupt_run()
             except Exception as exc:
                 logger.debug(f"[SlaMonitor] interrupt failed: {exc}")
+        else:
+            try:
+                await self._interrupt_run()
+            except Exception as exc:
+                logger.debug(f"[SlaMonitor] degrade interrupt failed: {exc}")
 
     async def _interrupt_run(self) -> None:
         try:
             from agentportcore.engine.application.deps import run_repository
 
+            await run_repository.cancel_run(self._run_id)
             run = await run_repository.get(self._run_id)
-            if run is not None:
+            if run is not None and getattr(run, "status", None) not in (
+                "cancelled",
+                "completed",
+                "failed",
+            ):
                 await run_repository.update_status(self._run_id, "sla_timeout")
         except Exception:
             pass

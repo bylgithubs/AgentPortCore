@@ -50,6 +50,7 @@ async def execute_subflow(
     blackboard: dict[str, Any] | None = None,
     visited_subflows: list[str] | None = None,
     parent_depth: int = 0,
+    parent_run_id: str | None = None,
 ) -> dict[str, Any]:
     """执行子流程节点.
 
@@ -59,6 +60,7 @@ async def execute_subflow(
         blackboard: 共享黑板
         visited_subflows: 已访问的 subflow_id 列表（用于循环检测）
         parent_depth: 父流程嵌套深度
+        parent_run_id: 父流程 run_id，用于事件命名空间隔离
 
     Returns:
         {"subflow_run_id": str, "output": Any, "status": str}
@@ -94,11 +96,13 @@ async def execute_subflow(
             flow=subflow_def,
             input_data=subflow_input,
             subflow_run_id=subflow_run_id,
+            parent_run_id=parent_run_id,
         )
         parsed_output = parse_subflow_output(output_data, node.output_key)
         logger.info(f"[subflow] completed subflow_id={node.subflow_id} status=success")
         return {
             "subflow_run_id": subflow_run_id,
+            "parent_run_id": parent_run_id,
             "output": parsed_output,
             "status": "completed",
         }
@@ -106,6 +110,7 @@ async def execute_subflow(
         logger.error(f"[subflow] execution failed subflow_id={node.subflow_id}: {exc}")
         return {
             "subflow_run_id": subflow_run_id,
+            "parent_run_id": parent_run_id,
             "output": None,
             "status": "failed",
             "error": str(exc),
@@ -117,12 +122,43 @@ async def _run_subflow_nodes(
     flow: Any,
     input_data: dict[str, Any],
     subflow_run_id: str,
+    parent_run_id: str | None = None,
 ) -> Any:
     """简化子流程节点执行 — 遍历 nodes 按顺序执行（实际应调用 flow executor）.
 
     此为 Phase 2 基础实现，复用现有 flow executor 的节点执行逻辑。
+    子流程事件同时发布到 parent_run_id（subflow namespace，操作台聚合）
+    和 subflow_run_id（独立事件流，支持子流程展开查看）。
     """
     from agentportcore.engine.domain.entities.flow import FlowNodeType
+
+    subflow_payload = {
+        "subflow_run_id": subflow_run_id,
+        "parent_run_id": parent_run_id,
+        "flow_id": getattr(flow, "flow_id", None),
+    }
+
+    async def _publish_subflow_event(event_type: str, payload: dict) -> None:
+        try:
+            from agentportcore.engine.application.deps import event_bus
+
+            if parent_run_id:
+                await event_bus.publish(
+                    parent_run_id,
+                    event_type,
+                    payload,
+                    namespace="subflow",
+                )
+            await event_bus.publish(
+                subflow_run_id,
+                event_type,
+                payload,
+                namespace="subflow",
+            )
+        except Exception:
+            pass
+
+    await _publish_subflow_event("subflow_started", subflow_payload)
 
     last_output: Any = input_data
     for node in getattr(flow, "nodes", []):
@@ -131,10 +167,14 @@ async def _run_subflow_nodes(
             last_output = input_data
             continue
         if node_type == FlowNodeType.END:
+            await _publish_subflow_event(
+                "subflow_completed",
+                {**subflow_payload, "output": last_output},
+            )
             return last_output
-        if node_type == FlowNodeType.TASK:
+        if node_type in (FlowNodeType.AGENT, FlowNodeType.CODE):
             agent_slug = getattr(node, "agent_slug", None)
-            if not agent_slug:
+            if not agent_slug and node_type == FlowNodeType.AGENT:
                 last_output = {"status": "skipped", "reason": "no agent_slug"}
                 continue
             try:

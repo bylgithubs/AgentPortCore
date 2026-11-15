@@ -122,7 +122,7 @@ async def _execute_dag_waves(
                     },
                 )
             try:
-                output = await _execute_single_node(node, results, run_handler)
+                output = await _execute_single_node(node, results, run_handler, run_id=_run_id or None)
                 node_elapsed = asyncio.get_event_loop().time() - node_start
                 node.status = "completed"
                 node.result = output
@@ -249,7 +249,7 @@ async def _execute_dag_waves(
     return results
 
 
-async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -> Any:
+async def _execute_single_node(node: DagNode, results: dict, run_handler: Any, *, run_id: str | None = None) -> Any:
     if getattr(node, "is_subflow", False):
         from agentportcore.engine.domain.dynamic.services.subflow_executor import execute_subflow
 
@@ -259,6 +259,7 @@ async def _execute_single_node(node: DagNode, results: dict, run_handler: Any) -
             blackboard=getattr(run_handler, "_blackboard", None),
             visited_subflows=getattr(run_handler, "_visited_subflows", None),
             parent_depth=getattr(run_handler, "_subflow_depth", 0),
+            parent_run_id=run_id,
         )
 
     inputs: dict[str, Any] = {}

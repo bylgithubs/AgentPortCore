@@ -181,6 +181,38 @@ const traceLoading = ref(false)
 const showTraceDialog = ref(false)
 const traceSessionId = ref('')
 
+const expandedSubflowRunId = ref<string | null>(null)
+const subflowEvents = ref<RunEventItem[]>([])
+const subflowEventsLoading = ref(false)
+
+async function toggleSubflowExpand(row: any) {
+  const payload = typeof row.payload === 'string' ? (() => { try { return JSON.parse(row.payload) } catch { return null } })() : row.payload
+  const subflowRunId = payload?.subflow_run_id
+  if (!subflowRunId) return
+  if (expandedSubflowRunId.value === subflowRunId) {
+    expandedSubflowRunId.value = null
+    return
+  }
+  expandedSubflowRunId.value = subflowRunId
+  subflowEventsLoading.value = true
+  try {
+    subflowEvents.value = await engineApi.listRunEvents(subflowRunId, 100)
+  } catch (e: any) {
+    subflowEvents.value = []
+  } finally {
+    subflowEventsLoading.value = false
+  }
+}
+
+function isSubflowRow(row: any): boolean {
+  return row.event_type === 'subflow_started' || row.event_type === 'subflow_completed'
+}
+
+function getSubflowRunId(row: any): string | null {
+  const payload = typeof row.payload === 'string' ? (() => { try { return JSON.parse(row.payload) } catch { return null } })() : row.payload
+  return payload?.subflow_run_id || null
+}
+
 async function inspectTrace(runId: string) {
   traceSessionId.value = runId
   traceLoading.value = true
@@ -308,6 +340,13 @@ onMounted(() => {
           <template #default="{ row }">
             <div class="event-type-cell">
               <span class="event-type-label">{{ eventTypeLabel(row) }}</span>
+              <el-button
+                v-if="isSubflowRow(row)"
+                link
+                type="primary"
+                size="small"
+                @click.stop="toggleSubflowExpand(row)"
+              >{{ expandedSubflowRunId === getSubflowRunId(row) ? '收起' : '展开子流程' }}</el-button>
               <el-tag
                 v-if="row.event_type === 'dag_replan_triggered' && replanStrategyTag(row.payload)"
                 :style="{ backgroundColor: replanStrategyTag(row.payload)!.color + '20', borderColor: replanStrategyTag(row.payload)!.color, color: replanStrategyTag(row.payload)!.color }"
@@ -341,6 +380,19 @@ onMounted(() => {
                     <span v-if="nodeRow.config_instance_id" class="instance-id">·{{ String(nodeRow.config_instance_id).slice(0, 8) }}</span>
                   </template>
                 </el-table-column>
+              </el-table>
+            </div>
+            <div v-if="isSubflowRow(row) && expandedSubflowRunId === getSubflowRunId(row)" class="subflow-expand-content" v-loading="subflowEventsLoading">
+              <div v-if="subflowEvents.length === 0 && !subflowEventsLoading" style="padding: 12px; color: #909399; font-size: 12px;">子流程暂无事件记录</div>
+              <el-table v-else :data="subflowEvents" size="small" border style="margin-top: 6px; font-size: 12px" max-height="300">
+                <el-table-column prop="seq" label="Seq" width="50" />
+                <el-table-column :label="$t('run.eventType')" width="160">
+                  <template #default="{ row: sfRow }">{{ eventTypeLabel(sfRow) }}</template>
+                </el-table-column>
+                <el-table-column label="详情" min-width="280">
+                  <template #default="{ row: sfRow }">{{ eventSummary(sfRow) }}</template>
+                </el-table-column>
+                <el-table-column prop="created_at" :label="$t('run.time')" width="160" />
               </el-table>
             </div>
           </template>
@@ -426,6 +478,13 @@ onMounted(() => {
 .dag-nodes-preview {
   max-height: 280px;
   overflow: auto;
+}
+.subflow-expand-content {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: #f5f7fa;
+  border-radius: 4px;
+  border-left: 3px solid #409eff;
 }
 .node-task-desc {
   font-size: 12px;

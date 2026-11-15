@@ -81,5 +81,14 @@ export const useFlowStore = defineStore('flow', () => {
     }
   }
 
-  return { flows, currentFlow, loading, creating, error, isEmpty, fetchAll, fetchById, create, remove, publish }
+  async function run(flowId: string, req: any = {}): Promise<any> {
+    try {
+      return await flowApi.run(flowId, req)
+    } catch (e: any) {
+      error.value = e?.message || `Failed to run flow ${flowId}`
+      return null
+    }
+  }
+
+  return { flows, currentFlow, loading, creating, error, isEmpty, fetchAll, fetchById, create, remove, publish, run }
 })
