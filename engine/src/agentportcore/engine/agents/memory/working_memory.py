@@ -65,6 +65,15 @@ class WorkingMemoryAssembler:
         wm.merged_context, wm.actual_tokens = self._trim_to_budget(resolved, self.token_budget)
         return wm
 
+    def merge(self, items: list[dict]) -> list[dict]:
+        """公开流水线：扁平化后去重 + 冲突消解，返回合并后的记忆条目。"""
+        deduped = self._deduplicate(items)
+        return self._resolve_conflicts(deduped)
+
+    def trim_to_budget(self, items: list[dict], budget: int | None = None) -> tuple[str, int]:
+        """公开流水线：按优先级排序后裁剪到 token 预算内，返回 (context_text, used_tokens)。"""
+        return self._trim_to_budget(items, budget or self.token_budget)
+
     @staticmethod
     def _estimate_tokens(text: str) -> int:
         return max(1, len(text) // 4)

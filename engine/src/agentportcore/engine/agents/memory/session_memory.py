@@ -67,6 +67,89 @@ class SessionMemoryService:
             logger.debug(f"get recent messages failed: {exc}")
             return []
 
+    async def build_session_context(
+        self, conversation_thread_id: str, *, recent_limit: int | None = None
+    ) -> dict[str, Any]:
+        """构建会话上下文：全局摘要 + 最近消息 + 摘要节点。"""
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        limit = recent_limit if recent_limit is not None else settings.memory_session_recent_window
+
+        summary = await self.get_session_summary(conversation_thread_id)
+        recent = await self.get_recent_messages(conversation_thread_id, limit=limit)
+        nodes = await self.get_summary_nodes(conversation_thread_id)
+        return {
+            "conversation_thread_id": conversation_thread_id,
+            "summary": summary,
+            "recent_messages": recent,
+            "summary_nodes": nodes,
+        }
+
+    async def update_summary_tree(
+        self, conversation_thread_id: str, messages: list[dict[str, Any]]
+    ) -> None:
+        """增量更新摘要树：对新消息批量生成叶子节点，超阈值时合并为内部节点。"""
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        chunk_size = settings.memory_summary_chunk_size
+        threshold = settings.memory_window_summary_threshold
+
+        if not messages:
+            return
+
+        try:
+            existing_nodes = await self.get_summary_nodes(conversation_thread_id)
+            leaf_count = sum(1 for n in existing_nodes if n["node_type"] == "leaf")
+            position = leaf_count
+
+            for msg in messages:
+                content = msg.get("content", "")
+                if not content:
+                    continue
+                await self.add_summary_node(
+                    conversation_thread_id=conversation_thread_id,
+                    summary=content[:500],
+                    node_type="leaf",
+                    message_id=msg.get("id"),
+                    level=0,
+                    position=position,
+                )
+                position += 1
+
+            if position >= threshold and position % chunk_size == 0:
+                try:
+                    from agentportcore.engine.application import deps
+
+                    llm = deps.llm_gateway
+                    recent_text = "\n".join(
+                        f"[{m.get('role', 'user')}] {m.get('content', '')}"
+                        for m in messages[-chunk_size:]
+                    )
+                    response = await llm.chat(
+                        messages=[
+                            {"role": "system", "content": "请将以下对话摘要为一段话，不超过200字。"},
+                            {"role": "user", "content": recent_text},
+                        ],
+                        model=settings.memory_distill_llm_model or settings.default_llm_model,
+                        temperature=0.2,
+                    )
+                    summary_text = (response or "").strip()[:500]
+                    if summary_text:
+                        await self.add_summary_node(
+                            conversation_thread_id=conversation_thread_id,
+                            summary=summary_text,
+                            node_type="internal",
+                            level=1,
+                            position=position // chunk_size,
+                        )
+                        await self.update_session_summary(conversation_thread_id, summary_text)
+                except Exception as exc:
+                    logger.debug(f"summary tree LLM merge failed: {exc}")
+        except Exception as exc:
+            logger.debug(f"update_summary_tree failed: {exc}")
+
     async def update_session_summary(
         self, conversation_thread_id: str, summary: str, *, version: int | None = None
     ) -> None:

@@ -74,7 +74,7 @@ class MemoryTimeTravelTool:
                 if memory_type == "semantic":
                     sql = text(
                         """
-                        SELECT id, content, quality_score, valid_from, valid_to, created_at
+                        SELECT id, value AS content, quality_score, valid_from, valid_to, created_at
                         FROM agent_memory_entries
                         WHERE is_archived = FALSE AND created_at <= :at_time
                         ORDER BY created_at DESC
@@ -127,9 +127,10 @@ class MemoryDiffTool:
                 if not table:
                     return {"success": False, "error": f"unsupported memory_type: {memory_type}"}
 
+                content_col = "value AS content" if memory_type == "semantic" else "content"
                 added_sql = text(
                     f"""
-                    SELECT id, content, created_at
+                    SELECT id, {content_col}, created_at
                     FROM {table}
                     WHERE created_at > :from_time AND created_at <= :to_time
                     ORDER BY created_at ASC
@@ -142,7 +143,7 @@ class MemoryDiffTool:
 
                 archived_sql = text(
                     f"""
-                    SELECT id, content, updated_at
+                    SELECT id, {content_col}, updated_at
                     FROM {table}
                     WHERE is_archived = TRUE AND updated_at > :from_time AND updated_at <= :to_time
                     ORDER BY updated_at ASC

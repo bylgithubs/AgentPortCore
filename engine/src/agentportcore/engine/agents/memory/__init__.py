@@ -3,7 +3,7 @@ from __future__ import annotations
 from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
 from agentportcore.engine.agents.memory.checkpoint_service import WorkingMemoryCheckpointService
 from agentportcore.engine.agents.memory.critic import MemoryCritic, memory_critic
-from agentportcore.engine.agents.memory.dedup_service import MemoryDedupService
+from agentportcore.engine.agents.memory.dedup_service import MemoryDedupService, memory_dedup_service
 from agentportcore.engine.agents.memory.distiller import MemoryDistiller, memory_distiller
 from agentportcore.engine.agents.memory.episodic_store import EpisodicMemoryEntry, EpisodicMemoryStore
 from agentportcore.engine.agents.memory.orchestrator import AGENT_MEMORY_POLICY, CognitiveMemoryOrchestrator, cognitive_orchestrator
@@ -13,8 +13,7 @@ from agentportcore.engine.agents.memory.procedural_store import (
     ProceduralMemoryStore,
     procedural_store,
 )
-from agentportcore.engine.agents.memory.quality_manager import MemoryQualityManager
-from agentportcore.engine.agents.memory.quality_service import MemoryQualityService
+from agentportcore.engine.agents.memory.quality_service import MemoryQualityService, memory_quality_service
 from agentportcore.engine.agents.memory.retrieval import HybridRetriever, RetrievalResult
 from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryEntry, SemanticMemoryStore, semantic_store
 from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
@@ -38,7 +37,6 @@ __all__ = [
     "MemoryDiffTool",
     "MemoryDedupService",
     "MemoryDistiller",
-    "MemoryQualityManager",
     "MemoryQualityService",
     "MemorySearchTool",
     "MemoryTimeTravelTool",
@@ -57,7 +55,9 @@ __all__ = [
     "cognitive_orchestrator",
     "get_memory_tools",
     "memory_critic",
+    "memory_dedup_service",
     "memory_distiller",
+    "memory_quality_service",
     "procedural_store",
     "semantic_store",
 ]

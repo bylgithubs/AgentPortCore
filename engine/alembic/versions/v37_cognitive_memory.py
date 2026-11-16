@@ -106,6 +106,13 @@ def upgrade() -> None:
         if old_col in ame_cols:
             op.drop_column("agent_memory_entries", old_col)
 
+    # content → value 重命名（规范字段名）
+    if "content" in ame_cols and "value" not in ame_cols:
+        op.alter_column("agent_memory_entries", "content", new_column_name="value")
+    # name 改为 NOT NULL
+    if "name" in ame_cols:
+        op.alter_column("agent_memory_entries", "name", nullable=False, server_default="")
+
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_ame_uid_kind_scope ON agent_memory_entries (uid, kind, scope)"
     )

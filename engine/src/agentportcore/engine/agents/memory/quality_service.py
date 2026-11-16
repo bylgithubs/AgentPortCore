@@ -10,8 +10,8 @@ class MemoryQualityService:
     """记忆质量管理：使用次数奖励、忽略惩罚、时间衰减、自动归档。
 
     规则：
-    - 每次被 LLM 实际使用：quality + 0.05（上限 1.0）
-    - 每次被检索但未采纳：quality - 0.02（下限 0.1）
+    - 每次被 LLM 实际使用：quality + 0.1（上限 1.0）
+    - 每次被检索但未采纳：quality - 0.05（下限 0.1）
     - 长期未访问：按半衰期指数衰减
     - quality < archive_threshold：自动归档
     """
@@ -20,19 +20,63 @@ class MemoryQualityService:
         self,
         decay_half_life_days: float = 30.0,
         archive_threshold: float = 0.2,
-        boost_on_use: float = 0.05,
-        penalty_on_ignore: float = 0.02,
+        boost_on_use: float = 0.1,
+        penalty_on_ignore: float = 0.05,
     ) -> None:
         self._decay_half_life_days = decay_half_life_days
         self._archive_threshold = archive_threshold
         self._boost_on_use = boost_on_use
         self._penalty_on_ignore = penalty_on_ignore
 
-    def on_memory_used(self, quality_score: float) -> float:
-        return min(1.0, quality_score + self._boost_on_use)
+    async def on_memory_used(self, memory_id: str, *, memory_type: str = "semantic") -> None:
+        """LLM 实际采纳某条记忆 → quality + boost，access_count +1。"""
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from sqlalchemy import text
 
-    def on_memory_ignored(self, quality_score: float) -> float:
-        return max(0.1, quality_score - self._penalty_on_ignore)
+            table = self._table_for(memory_type)
+            if not table:
+                return
+            db = get_database()
+            async with db.write_session(uid="quality_service") as session:
+                await session.execute(
+                    text(
+                        f"UPDATE {table} SET quality_score = LEAST(1.0, quality_score + :boost), "
+                        f"access_count = access_count + 1, last_accessed_at = now() WHERE id = :id"
+                    ),
+                    {"boost": self._boost_on_use, "id": memory_id},
+                )
+        except Exception as exc:
+            logger.debug(f"on_memory_used failed: {exc}")
+
+    async def on_memory_ignored(self, memory_id: str, *, memory_type: str = "semantic") -> None:
+        """检索到但未采纳 → quality - penalty，更新 last_accessed_at。"""
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from sqlalchemy import text
+
+            table = self._table_for(memory_type)
+            if not table:
+                return
+            db = get_database()
+            async with db.write_session(uid="quality_service") as session:
+                await session.execute(
+                    text(
+                        f"UPDATE {table} SET quality_score = GREATEST(0.1, quality_score - :penalty), "
+                        f"last_accessed_at = now() WHERE id = :id"
+                    ),
+                    {"penalty": self._penalty_on_ignore, "id": memory_id},
+                )
+        except Exception as exc:
+            logger.debug(f"on_memory_ignored failed: {exc}")
+
+    @staticmethod
+    def _table_for(memory_type: str) -> str | None:
+        return {
+            "semantic": "agent_memory_entries",
+            "procedural": "agent_procedural_entries",
+            "episodic": "episodic_memory_entries",
+        }.get(memory_type)
 
     def decay_score(self, quality_score: float, last_accessed_at: datetime | None) -> float:
         if last_accessed_at is None:
@@ -69,7 +113,7 @@ class MemoryQualityService:
 
         select_to_archive_sql = text(
             """
-            SELECT id, content, quality_score
+            SELECT id, value, quality_score
             FROM agent_memory_entries
             WHERE is_archived = FALSE AND quality_score < :threshold
             """
@@ -105,7 +149,7 @@ class MemoryQualityService:
                             memory_id=str(row["id"]),
                             memory_type="semantic",
                             action="archive",
-                            old_value=row["content"][:500] if row["content"] else "",
+                            old_value=row["value"][:500] if row["value"] else "",
                             new_value="",
                             source="quality_service",
                             operator_uid="quality_service",

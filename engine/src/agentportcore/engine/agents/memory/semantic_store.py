@@ -84,12 +84,12 @@ async def _persist_to_pg(
             pg_entry = AgentMemoryEntry(
                 id=entry.id,
                 uid=uid or "default",
-                content=entry.content,
+                name=entry.name or entry.content[:256],
+                value=entry.content,
                 source=entry.source,
                 kind="semantic",
                 scope=entry.scope,
                 agent_slug=entry.agent_slug,
-                name=entry.name,
                 entity=entry.entity,
                 confidence=entry.confidence,
                 quality_score=entry.quality_score,
@@ -127,7 +127,7 @@ async def _seed_from_pg(store: "SemanticMemoryStore", uid: str | None) -> int:
                     continue
                 store._entries[row.id] = SemanticMemoryEntry(
                     id=row.id,
-                    content=row.content,
+                    content=row.value,
                     source=row.source,
                     confidence=float(row.confidence or 0.6),
                     quality_score=float(row.quality_score or 0.5),
@@ -301,7 +301,7 @@ class SemanticMemoryStore:
             retrieved.append(entry)
         return retrieved
 
-    def get_core_memories(self, agent_slug: str | None = None) -> list[SemanticMemoryEntry]:
+    def get_core_memory(self, agent_slug: str | None = None) -> list[SemanticMemoryEntry]:
         """获取 Core Memory（is_core=True），按 priority 降序。"""
         core = [e for e in self._entries.values() if e.is_core]
         if agent_slug:

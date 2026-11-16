@@ -76,6 +76,27 @@ class MemoryDistiller:
                 valid.append(m)
         return valid
 
+    async def distill_semantic(
+        self, *, conversation: list[dict[str, str]], **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        """从对话中提取语义记忆（事实/偏好）。"""
+        all_mem = await self.distill(conversation=conversation, **kwargs)
+        return [m for m in all_mem if m.get("memory_type") == "semantic"]
+
+    async def distill_episodic(
+        self, *, conversation: list[dict[str, str]], **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        """从对话中提取情景记忆（事件）。"""
+        all_mem = await self.distill(conversation=conversation, **kwargs)
+        return [m for m in all_mem if m.get("memory_type") == "episodic"]
+
+    async def distill_procedural(
+        self, *, conversation: list[dict[str, str]], **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        """从对话中提取过程记忆（执行套路）。"""
+        all_mem = await self.distill(conversation=conversation, **kwargs)
+        return [m for m in all_mem if m.get("memory_type") == "procedural"]
+
     async def _distill_with_llm(
         self,
         conversation: list[dict[str, str]],

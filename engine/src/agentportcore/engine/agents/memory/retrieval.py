@@ -163,7 +163,7 @@ class HybridRetriever:
         if mtype == "semantic":
             sql = text(
                 """
-                SELECT id, content, 1 - (embedding <=> :qvec) AS score
+                SELECT id, value AS content, 1 - (embedding <=> :qvec) AS score
                 FROM agent_memory_entries
                 WHERE kind = 'semantic' AND is_archived = FALSE
                   AND embedding IS NOT NULL
@@ -220,7 +220,7 @@ class HybridRetriever:
                         if mtype == "semantic":
                             sql = text(
                                 """
-                                SELECT id, content,
+                                SELECT id, value AS content,
                                        ts_rank_cd(content_tsv, plainto_tsquery('simple', :q)) AS score
                                 FROM agent_memory_entries
                                 WHERE kind = 'semantic' AND is_archived = FALSE

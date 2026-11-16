@@ -123,7 +123,7 @@ class AgentStreamService:
             if session_summary:
                 messages.append(SystemMessage(content=f"[Session Summary]\n{session_summary}"))
 
-            core_memories = SemanticMemoryStore(uid=uid).get_core_memories()
+            core_memories = SemanticMemoryStore(uid=uid).get_core_memory()
             if core_memories:
                 core_block = "\n".join(f"- {e.content}" for e in core_memories)
                 messages.append(SystemMessage(content=f"[Core Memory]\n{core_block}"))

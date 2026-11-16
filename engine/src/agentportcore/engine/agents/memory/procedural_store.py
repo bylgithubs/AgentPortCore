@@ -246,6 +246,39 @@ class ProceduralMemoryStore:
             fail_count=0 if success else 1,
         )
 
+    async def distill_from_dag(self, dag_run_result: dict[str, Any]) -> str:
+        """从 DAG 执行结果中蒸馏过程记忆：trigger=用户诉求，content=执行步骤序列，plan_graph=DAG 结构。"""
+        try:
+            trigger = str(dag_run_result.get("trigger") or dag_run_result.get("user_query") or "")[:500]
+            steps = dag_run_result.get("steps") or dag_run_result.get("tool_sequence") or []
+            plan_graph = dag_run_result.get("plan_graph") or dag_run_result.get("dag") or {}
+            success = bool(dag_run_result.get("success", True))
+            agent_slug = dag_run_result.get("agent_slug")
+
+            step_lines = []
+            for i, s in enumerate(steps):
+                if isinstance(s, dict):
+                    step_lines.append(f"{i+1}. {s.get('tool', s.get('name', ''))}: {s.get('result', s.get('output', ''))[:200]}")
+                else:
+                    step_lines.append(f"{i+1}. {str(s)[:200]}")
+            content = f"Trigger: {trigger}\nSteps:\n" + "\n".join(step_lines)
+
+            return await self.store(
+                content=content,
+                trigger=trigger,
+                name=f"dag:{trigger[:40]}" if trigger else "dag:unknown",
+                scope="agent",
+                agent_slug=agent_slug,
+                plan_graph=plan_graph,
+                confidence=0.8 if success else 0.3,
+                quality_score=1.0 if success else 0.3,
+                success_count=1 if success else 0,
+                fail_count=0 if success else 1,
+            )
+        except Exception as exc:
+            logger.debug(f"distill_from_dag failed: {exc}")
+            return ""
+
     async def retrieve(self, query: str, top_k: int = 3) -> list[ProceduralMemoryEntry]:
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever
 

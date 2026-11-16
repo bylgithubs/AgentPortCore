@@ -59,7 +59,7 @@ class CognitiveMemoryOrchestrator:
 
         store = SemanticMemoryStore(uid=self._uid)
         try:
-            cores = store.get_core_memories(agent_slug=agent_slug)
+            cores = store.get_core_memory(agent_slug=agent_slug)
             return [
                 {
                     "id": c.id,
@@ -317,7 +317,7 @@ class CognitiveMemoryOrchestrator:
         from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
 
         store = SemanticMemoryStore(uid=self._uid)
-        core_memories = store.get_core_memories()
+        core_memories = store.get_core_memory()
 
         retriever = HybridRetriever(self._uid)
         retrieved = await retriever.retrieve(query, top_k=settings.memory_retrieval_final_top_k)
