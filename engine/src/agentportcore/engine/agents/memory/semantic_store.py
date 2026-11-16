@@ -17,6 +17,7 @@ class SemanticMemoryEntry:
     confidence: float = 0.6
     quality_score: float = 0.5
     scope: str = "user"
+    agent_slug: str | None = None
     name: str | None = None
     entity: str | None = None
     is_core: bool = False
@@ -87,6 +88,7 @@ async def _persist_to_pg(
                 source=entry.source,
                 kind="semantic",
                 scope=entry.scope,
+                agent_slug=entry.agent_slug,
                 name=entry.name,
                 entity=entry.entity,
                 confidence=entry.confidence,
@@ -130,6 +132,7 @@ async def _seed_from_pg(store: "SemanticMemoryStore", uid: str | None) -> int:
                     confidence=float(row.confidence or 0.6),
                     quality_score=float(row.quality_score or 0.5),
                     scope=row.scope or "user",
+                    agent_slug=row.agent_slug,
                     name=row.name,
                     entity=row.entity,
                     is_core=bool(row.is_core),
@@ -173,6 +176,7 @@ class SemanticMemoryStore:
         confidence: float = 0.6,
         quality_score: float = 0.5,
         scope: str = "user",
+        agent_slug: str | None = None,
         name: str | None = None,
         entity: str | None = None,
         is_core: bool = False,
@@ -218,6 +222,7 @@ class SemanticMemoryStore:
             confidence=confidence,
             quality_score=quality_score,
             scope=scope,
+            agent_slug=agent_slug,
             name=name,
             entity=entity,
             is_core=is_core,
@@ -296,9 +301,11 @@ class SemanticMemoryStore:
             retrieved.append(entry)
         return retrieved
 
-    def get_core_memories(self) -> list[SemanticMemoryEntry]:
+    def get_core_memories(self, agent_slug: str | None = None) -> list[SemanticMemoryEntry]:
         """获取 Core Memory（is_core=True），按 priority 降序。"""
         core = [e for e in self._entries.values() if e.is_core]
+        if agent_slug:
+            core = [e for e in core if e.agent_slug in (None, agent_slug)]
         core.sort(key=lambda e: e.core_priority, reverse=True)
         return core
 

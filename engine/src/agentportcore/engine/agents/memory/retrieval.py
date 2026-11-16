@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,7 +17,7 @@ class RetrievalResult:
 
 
 class HybridRetriever:
-    """混合检索器：PG 全文检索(BM25) + pgvector 向量召回 + RRF 融合。
+    """混合检索器：PG 全文检索(BM25) + pgvector 向量召回 + RRF 融合 + LLM Rerank + CRAG。
 
     统一面向 agent_memory_entries / agent_procedural_entries /
     episodic_memory_entries 三张表，按 memory_type 分发。
@@ -38,7 +39,6 @@ class HybridRetriever:
     ) -> list[RetrievalResult]:
         """执行混合检索并返回融合结果。"""
         from agentportcore.engine.config.settings import get_settings
-        from agentportcore.engine.infrastructure.postgres.database import get_database
 
         settings = get_settings()
         vector_top_k = vector_top_k or settings.memory_retrieval_vector_top_k
@@ -53,13 +53,74 @@ class HybridRetriever:
 
         types = memory_types or ["semantic", "episodic", "procedural"]
 
+        return await self._retrieve_with_crag(
+            query=query,
+            types=types,
+            vector_top_k=vector_top_k,
+            text_top_k=text_top_k,
+            final_top_k=final_top_k,
+            rrf_k=rrf_k,
+            similarity_threshold=similarity_threshold,
+            _rewrite_depth=0,
+        )
+
+    async def _retrieve_with_crag(
+        self,
+        *,
+        query: str,
+        types: list[str],
+        vector_top_k: int,
+        text_top_k: int,
+        final_top_k: int,
+        rrf_k: int,
+        similarity_threshold: float,
+        _rewrite_depth: int = 0,
+    ) -> list[RetrievalResult]:
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+
         vector_results = await self._vector_retrieve(
             query, types, vector_top_k, similarity_threshold
         )
         text_results = await self._text_retrieve(query, types, text_top_k)
 
         fused = self._rrf_fuse(vector_results, text_results, rrf_k)
-        return fused[:final_top_k]
+
+        if not fused:
+            return []
+
+        candidate_k = min(settings.memory_rerank_candidate_k, len(fused))
+        candidates = fused[:candidate_k]
+
+        reranked = candidates
+        if settings.memory_rerank_enabled:
+            reranked = await self._llm_rerank(query, candidates)
+
+        if not reranked:
+            return fused[:final_top_k]
+
+        if settings.memory_crag_enabled:
+            top_score = reranked[0].score
+            if (
+                top_score < settings.memory_crag_low_confidence_threshold
+                and _rewrite_depth < settings.memory_crag_max_rewrites
+            ):
+                rewritten = await self._rewrite_query(query)
+                if rewritten and rewritten != query:
+                    logger.debug(f"CRAG rewrite: '{query}' -> '{rewritten}'")
+                    return await self._retrieve_with_crag(
+                        query=rewritten,
+                        types=types,
+                        vector_top_k=vector_top_k,
+                        text_top_k=text_top_k,
+                        final_top_k=final_top_k,
+                        rrf_k=rrf_k,
+                        similarity_threshold=similarity_threshold,
+                        _rewrite_depth=_rewrite_depth + 1,
+                    )
+
+        return reranked[:final_top_k]
 
     async def _vector_retrieve(
         self,
@@ -114,9 +175,10 @@ class HybridRetriever:
         elif mtype == "episodic":
             sql = text(
                 """
-                SELECT id, summary AS content, 1 - (embedding <=> :qvec) AS score
+                SELECT id, content, 1 - (embedding <=> :qvec) AS score
                 FROM episodic_memory_entries
-                WHERE embedding IS NOT NULL
+                WHERE is_archived = FALSE
+                  AND embedding IS NOT NULL
                   AND (1 - (embedding <=> :qvec)) >= :threshold
                 ORDER BY embedding <=> :qvec
                 LIMIT :limit
@@ -170,10 +232,11 @@ class HybridRetriever:
                         elif mtype == "episodic":
                             sql = text(
                                 """
-                                SELECT id, summary AS content,
+                                SELECT id, content,
                                        ts_rank_cd(content_tsv, plainto_tsquery('simple', :q)) AS score
                                 FROM episodic_memory_entries
-                                WHERE content_tsv @@ plainto_tsquery('simple', :q)
+                                WHERE is_archived = FALSE
+                                  AND content_tsv @@ plainto_tsquery('simple', :q)
                                 ORDER BY score DESC
                                 LIMIT :limit
                                 """
@@ -201,6 +264,89 @@ class HybridRetriever:
         except Exception as exc:
             logger.debug(f"text retrieve failed: {exc}")
             return []
+
+    async def _llm_rerank(
+        self, query: str, candidates: list[RetrievalResult]
+    ) -> list[RetrievalResult]:
+        """用现有 LLM 对候选做相关性精排，失败则降级返回原候选。"""
+        if not candidates:
+            return candidates
+        try:
+            from agentportcore.engine.application import deps
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            model = settings.default_llm_model
+            llm = deps.llm_gateway
+
+            lines = [f"查询: {query}\n"]
+            for i, c in enumerate(candidates):
+                text = (c.content or "")[:300]
+                lines.append(f"[{i}] {text}")
+            lines.append(
+                "\n请对每条候选输出与查询的相关性分数(0-1)，严格按格式输出，每行一个，格式：序号:分数，例如 0:0.8"
+            )
+            prompt = "\n".join(lines)
+
+            response = await llm.chat(
+                messages=[{"role": "user", "content": prompt}],
+                model=model,
+                temperature=0.0,
+            )
+            scores = self._parse_rerank_scores(response or "", len(candidates))
+
+            reranked = []
+            for i, c in enumerate(candidates):
+                relevance = scores.get(i, c.score)
+                reranked.append(
+                    RetrievalResult(
+                        id=c.id,
+                        content=c.content,
+                        score=float(relevance),
+                        memory_type=c.memory_type,
+                        extra={**(c.extra or {}), "relevance": float(relevance)},
+                    )
+                )
+            reranked.sort(key=lambda x: x.score, reverse=True)
+            return reranked
+        except Exception as exc:
+            logger.debug(f"LLM rerank failed, fallback to original order: {exc}")
+            return candidates
+
+    @staticmethod
+    def _parse_rerank_scores(text: str, n: int) -> dict[int, float]:
+        scores: dict[int, float] = {}
+        for match in re.finditer(r"(\d+)\s*[:：]\s*([01](?:\.\d+)?)", text):
+            idx = int(match.group(1))
+            val = float(match.group(2))
+            if 0 <= idx < n:
+                scores[idx] = max(0.0, min(1.0, val))
+        return scores
+
+    async def _rewrite_query(self, query: str) -> str:
+        """CRAG：低置信度时用 LLM 改写查询，提取更精准的检索词。"""
+        try:
+            from agentportcore.engine.application import deps
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            model = settings.default_llm_model
+            llm = deps.llm_gateway
+
+            prompt = (
+                f"请将以下查询改写为更精准的检索关键词，用空格分隔，"
+                f"只输出关键词，不要解释：{query}"
+            )
+            response = await llm.chat(
+                messages=[{"role": "user", "content": prompt}],
+                model=model,
+                temperature=0.0,
+            )
+            rewritten = (response or "").strip()
+            return rewritten or query
+        except Exception as exc:
+            logger.debug(f"CRAG query rewrite failed: {exc}")
+            return query
 
     @staticmethod
     def _rrf_fuse(

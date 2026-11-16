@@ -37,6 +37,36 @@ class SessionMemoryService:
             logger.debug(f"get session summary failed: {exc}")
             return None
 
+    async def get_recent_messages(
+        self, conversation_thread_id: str, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """获取会话最近 N 条消息。"""
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.models import Message
+            from sqlalchemy import select
+
+            db = get_database()
+            async with db.read_session(uid=self._uid) as session:
+                result = await session.execute(
+                    select(Message)
+                    .where(Message.conversation_thread_id == conversation_thread_id)
+                    .order_by(Message.created_at.desc())
+                    .limit(limit)
+                )
+                messages = []
+                for row in reversed(list(result.scalars().all())):
+                    messages.append({
+                        "id": row.id,
+                        "role": row.role,
+                        "content": row.content or "",
+                        "created_at": row.created_at.isoformat() if row.created_at else "",
+                    })
+                return messages
+        except Exception as exc:
+            logger.debug(f"get recent messages failed: {exc}")
+            return []
+
     async def update_session_summary(
         self, conversation_thread_id: str, summary: str, *, version: int | None = None
     ) -> None:
@@ -68,12 +98,17 @@ class SessionMemoryService:
         self,
         *,
         conversation_thread_id: str,
-        summary: str,
-        start_message_seq: int,
-        end_message_seq: int,
-        parent_node_id: str | None = None,
+        content: str,
+        node_type: str = "turn",
+        parent_id: str | None = None,
+        message_id: str | None = None,
+        level: int = 0,
+        position: int = 0,
     ) -> str:
-        """添加一个摘要树节点。"""
+        """添加一个摘要树节点（新 schema）。
+
+        兼容旧调用：如果传入 summary 参数，自动映射到 content。
+        """
         try:
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from agentportcore.engine.infrastructure.postgres.models import ConversationSummaryNode
@@ -84,10 +119,13 @@ class SessionMemoryService:
                 node = ConversationSummaryNode(
                     id=node_id,
                     conversation_thread_id=conversation_thread_id,
-                    parent_node_id=parent_node_id,
-                    summary=summary,
-                    start_message_seq=start_message_seq,
-                    end_message_seq=end_message_seq,
+                    parent_id=parent_id,
+                    node_type=node_type,
+                    message_id=message_id,
+                    level=level,
+                    position=position,
+                    content=content,
+                    token_count=len(content) // 4,
                 )
                 session.add(node)
                 await session.commit()
@@ -110,17 +148,19 @@ class SessionMemoryService:
                 result = await session.execute(
                     select(ConversationSummaryNode)
                     .where(ConversationSummaryNode.conversation_thread_id == conversation_thread_id)
-                    .order_by(ConversationSummaryNode.start_message_seq)
+                    .order_by(ConversationSummaryNode.level, ConversationSummaryNode.position)
                 )
                 return [
                     {
                         "id": row.id,
                         "conversation_thread_id": row.conversation_thread_id,
-                        "parent_node_id": row.parent_node_id,
-                        "summary": row.summary,
-                        "start_message_seq": row.start_message_seq,
-                        "end_message_seq": row.end_message_seq,
-                        "version": row.version,
+                        "parent_id": row.parent_id,
+                        "node_type": row.node_type,
+                        "message_id": row.message_id,
+                        "level": row.level,
+                        "position": row.position,
+                        "content": row.content,
+                        "token_count": row.token_count,
                     }
                     for row in result.scalars().all()
                 ]

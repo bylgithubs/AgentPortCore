@@ -1100,6 +1100,21 @@ class Settings(BaseSettings):
     memory_retrieval_similarity_threshold: float = Field(
         default=0.5, description="向量相似度过滤阈值"
     )
+    memory_rerank_enabled: bool = Field(
+        default=True, description="是否启用 LLM Rerank 精排"
+    )
+    memory_rerank_candidate_k: int = Field(
+        default=20, description="Rerank 候选数"
+    )
+    memory_crag_enabled: bool = Field(
+        default=True, description="CRAG 置信度评估与查询改写"
+    )
+    memory_crag_low_confidence_threshold: float = Field(
+        default=0.5, description="CRAG 低置信度阈值，低于则触发查询改写"
+    )
+    memory_crag_max_rewrites: int = Field(
+        default=1, description="CRAG 最大查询改写次数"
+    )
     memory_dedup_threshold: float = Field(
         default=0.92, description="记忆去重相似度阈值"
     )
@@ -1117,6 +1132,21 @@ class Settings(BaseSettings):
     )
     memory_distiller_enabled: bool = Field(
         default=True, description="是否启用对话蒸馏写入语义/情景记忆"
+    )
+    memory_core_enabled: bool = Field(
+        default=True, description="是否启用 Core Memory 注入 system prompt"
+    )
+    memory_session_recent_window: int = Field(
+        default=20, description="工作记忆加载的最近消息条数"
+    )
+    memory_working_token_budget: int = Field(
+        default=4000, description="工作记忆组装的 token 预算"
+    )
+    memory_distill_llm_model: str | None = Field(
+        default=None, description="记忆蒸馏使用的 LLM 模型，默认使用 default_llm_model"
+    )
+    memory_critic_llm_model: str | None = Field(
+        default=None, description="记忆 CRITIC 使用的 LLM 模型，默认使用 default_llm_model"
     )
 
     # ── Sandbox ────────────────────────────────────────────────────────

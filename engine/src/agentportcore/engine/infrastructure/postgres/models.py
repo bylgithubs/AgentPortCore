@@ -793,26 +793,32 @@ class AgentProceduralEntry(Base):
     id = Column(String(64), primary_key=True)
     uid = Column(String(64), index=True, nullable=False)
     agent_slug = Column(String(128), index=True, nullable=True)
-    content = Column(Text, nullable=False, comment="步骤化的过程记忆（Markdown/JSON）")
-    trigger = Column(String(512), nullable=True, index=True, comment="触发条件（自然语言/场景描述）")
-    scope = Column(String(32), nullable=False, default="user",
+    scope = Column(String(32), nullable=False, default="agent",
                    comment="作用域：session | user | agent | org")
+
+    trigger = Column(Text, nullable=True, comment="触发该流程的用户诉求模式")
+    name = Column(String(256), nullable=False, default="")
+    content = Column(Text, nullable=False, comment="执行步骤/工具调用套路")
+    plan_graph = Column(JSONB, default=dict, nullable=False)
     embedding = Column(Vector(1024), nullable=True)
     content_tsv = Column(TSVECTOR, nullable=True, comment="PG全文检索向量")
-    tags = Column(JSONB, default=list, nullable=False)
-    extra_metadata = Column(JSONB, default=dict, nullable=False)
+
+    success_count = Column(Integer, nullable=False, default=0)
+    fail_count = Column(Integer, nullable=False, default=0)
+    confidence = Column(Float, nullable=False, default=0.6)
     quality_score = Column(Float, nullable=False, default=0.5, comment="质量分")
+
     access_count = Column(Integer, nullable=False, default=0)
-    accessed_at = Column(DateTime(timezone=True), nullable=True)
     last_accessed_at = Column(DateTime(timezone=True), nullable=True)
     is_archived = Column(Boolean, default=False, nullable=False, index=True)
+
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
         Index("ix_agent_procedural_uid", "uid"),
-        Index("ix_ape_uid_scope", "uid", "scope"),
-        Index("ix_ape_tsv", "content_tsv", postgresql_using="gin"),
+        Index("ix_proc_uid_scope", "uid", "scope"),
+        Index("ix_proc_tsv", "content_tsv", postgresql_using="gin"),
     )
 
 
@@ -906,17 +912,19 @@ class ConversationSummaryNode(Base):
 
     id = Column(String(64), primary_key=True)
     conversation_thread_id = Column(String(64), index=True, nullable=False)
-    parent_node_id = Column(String(64), nullable=True, index=True, comment="父摘要节点ID，NULL=根节点")
-    summary = Column(Text, nullable=False, comment="该节点对应的摘要文本")
-    start_message_seq = Column(Integer, nullable=False, comment="覆盖消息起始序号")
-    end_message_seq = Column(Integer, nullable=False, comment="覆盖消息结束序号")
-    version = Column(Integer, nullable=False, default=1)
-    metadata_ = Column("metadata", JSONB, default=dict, nullable=False)
+    parent_id = Column(String(64), index=True, nullable=True, comment="父节点ID，NULL=根节点")
+    node_type = Column(String(16), nullable=False, default="turn", comment="turn | summary | root")
+    message_id = Column(String(64), nullable=True, index=True, comment="关联的 messages.id")
+    content = Column(Text, nullable=False, comment="该节点对应的摘要/消息文本")
+    level = Column(Integer, nullable=False, default=0, comment="0=叶子")
+    position = Column(Integer, nullable=False, default=0)
+    embedding = Column(Vector(1024), nullable=True)
+    token_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
-        Index("ix_csn_thread_parent", "conversation_thread_id", "parent_node_id"),
+        Index("ix_conv_summary_thread_level", "conversation_thread_id", "level"),
     )
 
 
@@ -924,26 +932,35 @@ class EpisodicMemoryEntry(Base):
     __tablename__ = "episodic_memory_entries"
 
     id = Column(String(64), primary_key=True)
-    conversation_thread_id = Column(String(64), index=True, nullable=False)
     uid = Column(String(64), index=True, nullable=False)
     agent_slug = Column(String(128), index=True, nullable=True)
-    run_id = Column(String(64), index=True, nullable=True)
+    scope = Column(String(32), nullable=False, default="user",
+                   comment="作用域：session | user | agent | org")
+
     title = Column(String(512), nullable=False)
-    summary = Column(Text, nullable=False)
-    key_insights = Column(JSONB, default=list, nullable=False)
-    participants = Column(JSONB, default=list, nullable=False)
-    outcome = Column(String(64), nullable=True)
+    content = Column(Text, nullable=False, comment="事件详情：诉求+过程+结果")
+    scene_tags = Column(JSONB, default=list, nullable=False, comment="场景标签")
+    context_constraints = Column(JSONB, default=dict, nullable=False, comment="上下文约束")
+    outcome = Column(String(16), nullable=True, comment="success | failure | partial")
+
     embedding = Column(Vector(1024), nullable=True)
     content_tsv = Column(TSVECTOR, nullable=True, comment="PG全文检索向量")
-    tags = Column(JSONB, default=list, nullable=False)
-    extra_metadata = Column(JSONB, default=dict, nullable=False)
-    happened_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    confidence = Column(Float, nullable=False, default=0.5)
+    quality_score = Column(Float, nullable=False, default=0.5, comment="质量分，用于衰减归档")
+
+    source_run_id = Column(String(64), nullable=True)
+    source_thread_id = Column(String(64), nullable=True)
+    occurred_at = Column(DateTime(timezone=True), nullable=True)
+    access_count = Column(Integer, nullable=False, default=0)
+    last_accessed_at = Column(DateTime(timezone=True), nullable=True)
+    is_archived = Column(Boolean, default=False, nullable=False, index=True)
+
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
-        Index("ix_eme_uid_thread", "uid", "conversation_thread_id"),
-        Index("ix_eme_tsv", "content_tsv", postgresql_using="gin"),
+        Index("ix_episodic_uid_scope", "uid", "scope"),
+        Index("ix_episodic_tsv", "content_tsv", postgresql_using="gin"),
     )
 
 
@@ -951,15 +968,20 @@ class MemoryAuditLog(Base):
     __tablename__ = "memory_audit_logs"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    uid = Column(String(64), index=True, nullable=True)
-    operation = Column(String(32), nullable=False, comment="create | update | delete | retrieve | archive | decay")
-    memory_type = Column(String(32), nullable=False, comment="semantic | episodic | procedural | working")
-    memory_id = Column(String(64), nullable=True, index=True)
-    content_snapshot = Column(Text, nullable=True)
-    extra_metadata = Column(JSONB, default=dict, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    memory_type = Column(String(32), nullable=False, index=True,
+                         comment="semantic | procedural | episodic | core")
+    memory_id = Column(String(64), nullable=False, index=True)
+    action = Column(String(16), nullable=False, comment="create | update | archive | delete")
+    old_value = Column(Text, nullable=True)
+    new_value = Column(Text, nullable=True)
+    source = Column(String(32), nullable=False,
+                    comment="distiller | agent_tool | critic | quality_service | manual")
+    operator_uid = Column(String(64), nullable=True)
+    run_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
     __table_args__ = (
-        Index("ix_mal_uid_op", "uid", "operation"),
-        Index("ix_mal_memory_id", "memory_id"),
+        Index("ix_audit_memory_type_id", "memory_type", "memory_id"),
+        Index("ix_audit_action", "action"),
+        Index("ix_audit_created_at", "created_at"),
     )

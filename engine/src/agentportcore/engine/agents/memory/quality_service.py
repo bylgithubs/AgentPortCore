@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from loguru import logger
+
+
+class MemoryQualityService:
+    """记忆质量管理：使用次数奖励、忽略惩罚、时间衰减、自动归档。
+
+    规则：
+    - 每次被 LLM 实际使用：quality + 0.05（上限 1.0）
+    - 每次被检索但未采纳：quality - 0.02（下限 0.1）
+    - 长期未访问：按半衰期指数衰减
+    - quality < archive_threshold：自动归档
+    """
+
+    def __init__(
+        self,
+        decay_half_life_days: float = 30.0,
+        archive_threshold: float = 0.2,
+        boost_on_use: float = 0.05,
+        penalty_on_ignore: float = 0.02,
+    ) -> None:
+        self._decay_half_life_days = decay_half_life_days
+        self._archive_threshold = archive_threshold
+        self._boost_on_use = boost_on_use
+        self._penalty_on_ignore = penalty_on_ignore
+
+    def on_memory_used(self, quality_score: float) -> float:
+        return min(1.0, quality_score + self._boost_on_use)
+
+    def on_memory_ignored(self, quality_score: float) -> float:
+        return max(0.1, quality_score - self._penalty_on_ignore)
+
+    def decay_score(self, quality_score: float, last_accessed_at: datetime | None) -> float:
+        if last_accessed_at is None:
+            return quality_score
+        now = datetime.now(timezone.utc)
+        days_since = (now - last_accessed_at).total_seconds() / 86400.0
+        half_life = max(0.1, self._decay_half_life_days)
+        factor = 0.5 ** (days_since / half_life)
+        return max(0.0, quality_score * factor)
+
+    def should_archive(self, quality_score: float) -> bool:
+        return quality_score < self._archive_threshold
+
+    async def decay_all(self) -> dict[str, Any]:
+        """对所有未归档记忆执行衰减 + 归档。"""
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from sqlalchemy import text
+
+        settings = get_settings()
+        half_life = settings.memory_decay_half_life_days
+        archive_threshold = settings.memory_quality_archive_threshold
+
+        decay_sql = text(
+            """
+            UPDATE agent_memory_entries
+            SET quality_score = GREATEST(0.0, quality_score * 0.5 ^ (
+                EXTRACT(EPOCH FROM (now() - COALESCE(last_accessed_at, created_at))) / 86400.0
+                / :half_life
+            ))
+            WHERE is_archived = FALSE
+            """
+        )
+
+        select_to_archive_sql = text(
+            """
+            SELECT id, content, quality_score
+            FROM agent_memory_entries
+            WHERE is_archived = FALSE AND quality_score < :threshold
+            """
+        )
+
+        archive_sql = text(
+            """
+            UPDATE agent_memory_entries
+            SET is_archived = TRUE, archived_at = now()
+            WHERE is_archived = FALSE AND quality_score < :threshold
+            """
+        )
+
+        archived_count = 0
+        try:
+            from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
+
+            db = get_database()
+            audit = MemoryAuditService()
+            async with db.write_session(uid="quality_service") as session:
+                await session.execute(decay_sql, {"half_life": half_life})
+
+                to_archive = (await session.execute(
+                    select_to_archive_sql, {"threshold": archive_threshold}
+                )).mappings().all()
+
+                result = await session.execute(archive_sql, {"threshold": archive_threshold})
+                archived_count = result.rowcount or 0
+
+                for row in to_archive:
+                    try:
+                        await audit.log(
+                            memory_id=str(row["id"]),
+                            memory_type="semantic",
+                            action="archive",
+                            old_value=row["content"][:500] if row["content"] else "",
+                            new_value="",
+                            source="quality_service",
+                            operator_uid="quality_service",
+                        )
+                    except Exception as audit_exc:
+                        logger.debug(f"audit log for archive failed: {audit_exc}")
+        except Exception as exc:
+            logger.debug(f"decay_all failed: {exc}")
+
+        logger.info(f"memory decay_all complete, archived={archived_count}")
+        return {"archived": archived_count}
+
+
+memory_quality_service = MemoryQualityService()

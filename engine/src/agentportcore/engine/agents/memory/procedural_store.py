@@ -14,11 +14,15 @@ class ProceduralMemoryEntry:
     id: str
     content: str
     trigger: str | None = None
-    scope: str = "user"
+    name: str = ""
+    scope: str = "agent"
+    agent_slug: str | None = None
+    plan_graph: dict[str, Any] = field(default_factory=dict)
+    success_count: int = 0
+    fail_count: int = 0
+    confidence: float = 0.6
     quality_score: float = 0.5
     access_count: int = 0
-    tags: list[str] = field(default_factory=list)
-    extra_metadata: dict[str, Any] = field(default_factory=dict)
     created_at: str = ""
 
     def __post_init__(self):
@@ -75,14 +79,18 @@ async def _persist_to_pg(
             pg_entry = AgentProceduralEntry(
                 id=entry.id,
                 uid=uid or "default",
-                content=entry.content,
-                trigger=entry.trigger,
+                agent_slug=entry.agent_slug,
                 scope=entry.scope,
-                quality_score=entry.quality_score,
-                tags=entry.tags,
-                extra_metadata=entry.extra_metadata,
+                trigger=entry.trigger,
+                name=entry.name,
+                content=entry.content,
+                plan_graph=entry.plan_graph,
                 embedding=embedding,
                 content_tsv=tsv,
+                success_count=entry.success_count,
+                fail_count=entry.fail_count,
+                confidence=entry.confidence,
+                quality_score=entry.quality_score,
                 access_count=entry.access_count,
                 created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
             )
@@ -109,11 +117,15 @@ async def _seed_from_pg(store: "ProceduralMemoryStore", uid: str | None) -> int:
                     id=row.id,
                     content=row.content,
                     trigger=row.trigger,
-                    scope=row.scope or "user",
+                    name=row.name or "",
+                    scope=row.scope or "agent",
+                    agent_slug=row.agent_slug,
+                    plan_graph=dict(row.plan_graph or {}),
+                    success_count=int(row.success_count or 0),
+                    fail_count=int(row.fail_count or 0),
+                    confidence=float(row.confidence or 0.6),
                     quality_score=float(row.quality_score or 0.5),
                     access_count=int(row.access_count or 0),
-                    tags=list(row.tags or []),
-                    extra_metadata=dict(row.extra_metadata or {}),
                     created_at=row.created_at.isoformat() if row.created_at else "",
                 )
                 count += 1
@@ -145,10 +157,14 @@ class ProceduralMemoryStore:
         self,
         content: str,
         trigger: str | None = None,
-        scope: str = "user",
+        name: str = "",
+        scope: str = "agent",
+        agent_slug: str | None = None,
+        plan_graph: dict[str, Any] | None = None,
+        confidence: float = 0.6,
         quality_score: float = 0.5,
-        tags: list[str] | None = None,
-        extra_metadata: dict[str, Any] | None = None,
+        success_count: int = 0,
+        fail_count: int = 0,
     ) -> str:
         from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
         from agentportcore.engine.agents.memory.dedup_service import MemoryDedupService
@@ -158,6 +174,7 @@ class ProceduralMemoryStore:
             existing = self._entries.get(dup_id)
             if existing:
                 existing.quality_score = max(existing.quality_score, quality_score)
+                existing.confidence = max(existing.confidence, confidence)
                 return dup_id
 
         entry_id = uuid.uuid4().hex
@@ -165,10 +182,14 @@ class ProceduralMemoryStore:
             id=entry_id,
             content=content,
             trigger=trigger,
+            name=name,
             scope=scope,
+            agent_slug=agent_slug,
+            plan_graph=plan_graph or {},
+            success_count=success_count,
+            fail_count=fail_count,
+            confidence=confidence,
             quality_score=quality_score,
-            tags=tags or [],
-            extra_metadata=extra_metadata or {},
         )
         self._entries[entry_id] = entry
 
@@ -176,9 +197,9 @@ class ProceduralMemoryStore:
         tsv: str | None = None
         if _pg_persist_enabled():
             try:
-                from agentportcore.engine.application.deps import embeddings
+                from agentportcore.engine.application import deps
 
-                embs = await embeddings.embed([content[:2000]])
+                embs = await deps.embeddings.embed([content[:2000]])
                 embedding = [float(v) for v in (embs[0] if embs else [])]
                 if embedding and len(embedding) != _pg_embedding_dim():
                     embedding = None
@@ -191,10 +212,11 @@ class ProceduralMemoryStore:
                 pass
 
         await MemoryAuditService(self._uid).log(
-            operation="create",
+            action="create",
             memory_type="procedural",
             memory_id=entry_id,
-            content_snapshot=content,
+            new_value=content[:2000],
+            source="distiller",
         )
         logger.info(f"procedural memory stored: {entry_id} (quality={quality_score:.2f})")
         return entry_id
@@ -207,16 +229,21 @@ class ProceduralMemoryStore:
         steps: list[str],
         success: bool = True,
     ) -> str:
-        """将工具调用序列存储为过程记忆。"""
+        """将工具调用序列存储为过程记忆（兼容旧调用方）。"""
         content = f"[{agent_id}] Trigger: {trigger}\nSteps:\n" + "\n".join(
             f"- {s}" for s in steps
         )
         return await self.store(
             content=content,
             trigger=trigger,
+            name=f"sequence:{agent_id}:{trigger[:40]}",
+            scope="agent",
+            agent_slug=agent_id,
+            plan_graph={"steps": steps},
+            confidence=0.8 if success else 0.3,
             quality_score=1.0 if success else 0.3,
-            tags=["sequence", agent_id],
-            extra_metadata={"agent_id": agent_id, "steps": steps, "success": success},
+            success_count=1 if success else 0,
+            fail_count=0 if success else 1,
         )
 
     async def retrieve(self, query: str, top_k: int = 3) -> list[ProceduralMemoryEntry]:

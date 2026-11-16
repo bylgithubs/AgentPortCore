@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import deque
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,77 +9,227 @@ from loguru import logger
 
 @dataclass
 class WorkingMemory:
-    """工作记忆：当前会话的最近消息 + 关键事实快照。
+    """单次推理周期内的临时加工黑板，推理结束自动清空。"""
 
-    持久化复用现有 DagCheckpoint 机制，不新增存储。
-    """
+    current_query: str = ""
+    pending_plan: Any = None
+    tool_intermediate_results: list[dict] = field(default_factory=list)
 
-    conversation_thread_id: str
-    recent_messages: deque[dict[str, Any]] = field(default_factory=deque)
-    key_facts: list[str] = field(default_factory=list)
-    max_messages: int = 30
+    episodic_materials: list[dict] = field(default_factory=list)
+    semantic_materials: list[dict] = field(default_factory=list)
+    procedural_materials: list[dict] = field(default_factory=list)
+    session_summary: str = ""
+    session_recent_messages: list[dict] = field(default_factory=list)
+    recalled_fragments: list[dict] = field(default_factory=list)
 
-    def add_message(self, role: str, content: str, **extra: Any) -> None:
-        self.recent_messages.append({"role": role, "content": content, **extra})
-        while len(self.recent_messages) > self.max_messages:
-            self.recent_messages.popleft()
-
-    def add_fact(self, fact: str) -> None:
-        if fact and fact not in self.key_facts:
-            self.key_facts.append(fact)
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "conversation_thread_id": self.conversation_thread_id,
-            "recent_messages": list(self.recent_messages),
-            "key_facts": list(self.key_facts),
-            "max_messages": self.max_messages,
-        }
-
-    @classmethod
-    def from_snapshot(cls, data: dict[str, Any]) -> "WorkingMemory":
-        wm = cls(conversation_thread_id=data.get("conversation_thread_id", ""))
-        wm.recent_messages = deque(data.get("recent_messages", []))
-        wm.key_facts = list(data.get("key_facts", []))
-        wm.max_messages = int(data.get("max_messages", 30))
-        return wm
+    merged_context: str = ""
+    token_budget: int = 0
+    actual_tokens: int = 0
 
 
 class WorkingMemoryAssembler:
-    """工作记忆组装器：将 Core Memory + 摘要 + 最近消息拼装为 LLM 上下文。"""
+    DEFAULT_TOKEN_BUDGET = 4000
 
-    def assemble(
+    def __init__(self, token_budget: int | None = None) -> None:
+        self.token_budget = token_budget or self.DEFAULT_TOKEN_BUDGET
+
+    async def assemble(
         self,
         *,
-        core_memory: list[str] | None = None,
-        session_summary: str | None = None,
-        working_memory: WorkingMemory | None = None,
-        system_prompt: str | None = None,
-        max_tokens: int = 4000,
-    ) -> list[dict[str, str]]:
-        """组装最终给 LLM 的消息列表。
+        current_query: str,
+        pending_plan: Any = None,
+        tool_results: list[dict] | None = None,
+        episodic: list[dict] | None = None,
+        semantic: list[dict] | None = None,
+        procedural: list[dict] | None = None,
+        session_summary: str = "",
+        recent_messages: list[dict] | None = None,
+        recalled_fragments: list[dict] | None = None,
+    ) -> WorkingMemory:
+        wm = WorkingMemory(
+            current_query=current_query,
+            pending_plan=pending_plan,
+            tool_intermediate_results=tool_results or [],
+            episodic_materials=episodic or [],
+            semantic_materials=semantic or [],
+            procedural_materials=procedural or [],
+            session_summary=session_summary,
+            session_recent_messages=recent_messages or [],
+            recalled_fragments=recalled_fragments or [],
+            token_budget=self.token_budget,
+        )
 
-        顺序：system(含 core memory) → 摘要 → 最近消息。
-        """
-        messages: list[dict[str, str]] = []
+        items = self._flatten_with_priority(wm)
+        deduped = self._deduplicate(items)
+        resolved = self._resolve_conflicts(deduped)
+        wm.merged_context, wm.actual_tokens = self._trim_to_budget(resolved, self.token_budget)
+        return wm
 
-        system_content = system_prompt or ""
-        if core_memory:
-            core_block = "\n".join(f"- {f}" for f in core_memory if f)
-            if core_block:
-                system_content = f"{system_content}\n\n[Core Memory]\n{core_block}".strip()
+    @staticmethod
+    def _estimate_tokens(text: str) -> int:
+        return max(1, len(text) // 4)
 
-        if system_content:
-            messages.append({"role": "system", "content": system_content})
+    @staticmethod
+    def _fingerprint(text: str) -> str:
+        return hashlib.md5(text.strip().encode("utf-8")).hexdigest()[:16]
 
-        if session_summary:
-            messages.append({"role": "system", "content": f"[Session Summary]\n{session_summary}"})
+    def _flatten_with_priority(self, wm: WorkingMemory) -> list[dict]:
+        items: list[dict] = []
 
-        if working_memory:
-            for msg in working_memory.recent_messages:
-                role = msg.get("role", "user")
-                content = msg.get("content", "")
-                if content:
-                    messages.append({"role": role, "content": content})
+        if wm.current_query:
+            items.append({
+                "priority": "current_query",
+                "content": wm.current_query,
+                "quality_score": 1.0,
+            })
 
-        return messages
+        if wm.pending_plan is not None:
+            items.append({
+                "priority": "pending_plan",
+                "content": str(wm.pending_plan),
+                "quality_score": 1.0,
+            })
+
+        for r in wm.tool_intermediate_results:
+            items.append({
+                "priority": "tool_result",
+                "content": str(r),
+                "quality_score": 0.9,
+            })
+
+        if wm.session_summary:
+            items.append({
+                "priority": "session_summary",
+                "content": wm.session_summary,
+                "quality_score": 0.8,
+            })
+
+        for msg in wm.session_recent_messages:
+            items.append({
+                "priority": "recent_message",
+                "content": str(msg.get("content", "")),
+                "role": msg.get("role", "user"),
+                "quality_score": 0.7,
+            })
+
+        for f in wm.recalled_fragments:
+            items.append({
+                "priority": "recalled_fragment",
+                "content": str(f.get("content", "")),
+                "quality_score": f.get("quality_score", 0.6),
+            })
+
+        for s in wm.semantic_materials:
+            items.append({
+                "priority": "semantic",
+                "kind": "semantic",
+                "entity": s.get("entity"),
+                "valid_to": s.get("valid_to"),
+                "content": s.get("content") or s.get("value") or "",
+                "quality_score": s.get("quality_score", 0.5),
+            })
+
+        for e in wm.episodic_materials:
+            items.append({
+                "priority": "episodic",
+                "kind": "episodic",
+                "content": e.get("content") or e.get("summary") or "",
+                "quality_score": e.get("quality_score", 0.5),
+            })
+
+        for p in wm.procedural_materials:
+            items.append({
+                "priority": "procedural",
+                "kind": "procedural",
+                "content": p.get("content") or "",
+                "success_rate": (
+                    p.get("success_count", 0)
+                    / max(1, p.get("success_count", 0) + p.get("fail_count", 0))
+                ),
+                "quality_score": p.get("quality_score", 0.5),
+            })
+
+        return items
+
+    def _deduplicate(self, items: list[dict]) -> list[dict]:
+        seen: dict[str, dict] = {}
+        for item in items:
+            content = item.get("content") or item.get("value") or ""
+            if not content:
+                continue
+            fp = self._fingerprint(str(content))
+            if fp not in seen or item.get("quality_score", 0.5) > seen[fp].get("quality_score", 0.5):
+                seen[fp] = item
+        return list(seen.values())
+
+    def _resolve_conflicts(self, items: list[dict]) -> list[dict]:
+        by_entity: dict[str, list[dict]] = {}
+        for item in items:
+            entity = (
+                item.get("entity")
+                or item.get("name")
+                or self._fingerprint(str(item.get("content", "")))[:16]
+            )
+            by_entity.setdefault(entity, []).append(item)
+
+        resolved: list[dict] = []
+        for group in by_entity.values():
+            if len(group) == 1:
+                resolved.append(group[0])
+                continue
+            if group[0].get("kind") == "procedural":
+                resolved.append(max(group, key=lambda x: x.get("success_rate", x.get("quality_score", 0))))
+            else:
+                active = [g for g in group if g.get("valid_to") is None]
+                pool = active if active else group
+                resolved.append(max(pool, key=lambda x: x.get("quality_score", 0.5)))
+        return resolved
+
+    def _trim_to_budget(self, items: list[dict], budget: int) -> tuple[str, int]:
+        priority_order = [
+            "current_query", "pending_plan", "tool_result",
+            "session_summary", "recent_message", "recalled_fragment",
+            "semantic", "episodic", "procedural",
+        ]
+        by_priority: dict[str, list[dict]] = {p: [] for p in priority_order}
+        for item in items:
+            by_priority.setdefault(item.get("priority", "semantic"), []).append(item)
+
+        parts: list[str] = []
+        used = 0
+        for p in priority_order:
+            for item in sorted(by_priority[p], key=lambda x: x.get("quality_score", 0.5), reverse=True):
+                block = self._format_item(item)
+                block_tokens = self._estimate_tokens(block)
+                if used + block_tokens > budget:
+                    continue
+                parts.append(block)
+                used += block_tokens
+        return "\n\n".join(parts), used
+
+    @staticmethod
+    def _format_item(item: dict) -> str:
+        priority = item.get("priority", "semantic")
+        content = item.get("content", "")
+        if priority == "current_query":
+            return f"[当前查询]\n{content}"
+        if priority == "pending_plan":
+            return f"[待执行计划]\n{content}"
+        if priority == "tool_result":
+            return f"[工具结果]\n{content}"
+        if priority == "session_summary":
+            return f"[会话摘要]\n{content}"
+        if priority == "recent_message":
+            role = item.get("role", "user")
+            return f"[{role}]\n{content}"
+        if priority == "recalled_fragment":
+            return f"[召回片段]\n{content}"
+        if priority == "semantic":
+            entity = item.get("entity")
+            prefix = f"({entity}) " if entity else ""
+            return f"[语义记忆] {prefix}{content}"
+        if priority == "episodic":
+            return f"[情景记忆]\n{content}"
+        if priority == "procedural":
+            return f"[程序记忆]\n{content}"
+        return content

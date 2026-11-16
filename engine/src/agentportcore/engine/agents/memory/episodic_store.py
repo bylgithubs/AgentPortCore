@@ -11,22 +11,24 @@ from loguru import logger
 @dataclass
 class EpisodicMemoryEntry:
     id: str
-    conversation_thread_id: str
     title: str
-    summary: str
+    content: str
     uid: str = "default"
     agent_slug: str | None = None
-    run_id: str | None = None
-    key_insights: list[str] = field(default_factory=list)
-    participants: list[str] = field(default_factory=list)
+    scope: str = "user"
+    scene_tags: list[str] = field(default_factory=list)
+    context_constraints: dict[str, Any] = field(default_factory=dict)
     outcome: str | None = None
-    tags: list[str] = field(default_factory=list)
-    extra_metadata: dict[str, Any] = field(default_factory=dict)
-    happened_at: str = ""
+    confidence: float = 0.5
+    quality_score: float = 0.5
+    source_run_id: str | None = None
+    source_thread_id: str | None = None
+    occurred_at: str = ""
+    is_archived: bool = False
 
     def __post_init__(self):
-        if not self.happened_at:
-            self.happened_at = datetime.now(UTC).isoformat()
+        if not self.occurred_at:
+            self.occurred_at = datetime.now(UTC).isoformat()
 
 
 def _pg_persist_enabled() -> bool:
@@ -67,7 +69,7 @@ async def _compute_tsv(content: str) -> str | None:
 
 
 class EpisodicMemoryStore:
-    """情景记忆：存储完整事件/会话的摘要。"""
+    """情景记忆：存储完整事件/会话。"""
 
     def __init__(self, uid: str | None = None) -> None:
         self._uid = uid or "default"
@@ -75,33 +77,37 @@ class EpisodicMemoryStore:
     async def store(
         self,
         *,
-        conversation_thread_id: str,
         title: str,
-        summary: str,
+        content: str,
         agent_slug: str | None = None,
-        run_id: str | None = None,
-        key_insights: list[str] | None = None,
-        participants: list[str] | None = None,
+        scope: str = "user",
+        scene_tags: list[str] | None = None,
+        context_constraints: dict[str, Any] | None = None,
         outcome: str | None = None,
-        tags: list[str] | None = None,
-        extra_metadata: dict[str, Any] | None = None,
+        confidence: float = 0.5,
+        quality_score: float = 0.5,
+        source_run_id: str | None = None,
+        source_thread_id: str | None = None,
+        occurred_at: str | None = None,
     ) -> str:
         from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
 
         entry_id = uuid.uuid4().hex
         entry = EpisodicMemoryEntry(
             id=entry_id,
-            conversation_thread_id=conversation_thread_id,
             title=title,
-            summary=summary,
+            content=content,
             uid=self._uid,
             agent_slug=agent_slug,
-            run_id=run_id,
-            key_insights=key_insights or [],
-            participants=participants or [],
+            scope=scope,
+            scene_tags=scene_tags or [],
+            context_constraints=context_constraints or {},
             outcome=outcome,
-            tags=tags or [],
-            extra_metadata=extra_metadata or {},
+            confidence=confidence,
+            quality_score=quality_score,
+            source_run_id=source_run_id,
+            source_thread_id=source_thread_id,
+            occurred_at=occurred_at or "",
         )
 
         if _pg_persist_enabled():
@@ -111,34 +117,36 @@ class EpisodicMemoryStore:
 
                 embedding: list[float] | None = None
                 try:
-                    from agentportcore.engine.application.deps import embeddings
+                    from agentportcore.engine.application import deps
 
-                    embs = await embeddings.embed([summary[:2000]])
+                    embs = await deps.embeddings.embed([content[:2000]])
                     embedding = [float(v) for v in (embs[0] if embs else [])]
                     if embedding and len(embedding) != _pg_embedding_dim():
                         embedding = None
                 except Exception:
                     embedding = None
-                tsv = await _compute_tsv(f"{title} {summary}")
+                tsv = await _compute_tsv(f"{title} {content}")
 
                 db = get_database()
                 async with db.session(uid=self._uid) as session:
                     pg_entry = PGEntry(
                         id=entry.id,
-                        conversation_thread_id=entry.conversation_thread_id,
                         uid=self._uid,
                         agent_slug=entry.agent_slug,
-                        run_id=entry.run_id,
+                        scope=entry.scope,
                         title=entry.title,
-                        summary=entry.summary,
-                        key_insights=entry.key_insights,
-                        participants=entry.participants,
+                        content=entry.content,
+                        scene_tags=entry.scene_tags,
+                        context_constraints=entry.context_constraints,
                         outcome=entry.outcome,
                         embedding=embedding,
                         content_tsv=tsv,
-                        tags=entry.tags,
-                        extra_metadata=entry.extra_metadata,
-                        happened_at=datetime.fromisoformat(entry.happened_at),
+                        confidence=entry.confidence,
+                        quality_score=entry.quality_score,
+                        source_run_id=entry.source_run_id,
+                        source_thread_id=entry.source_thread_id,
+                        occurred_at=datetime.fromisoformat(entry.occurred_at) if entry.occurred_at else None,
+                        is_archived=entry.is_archived,
                     )
                     session.add(pg_entry)
                     await session.commit()
@@ -146,10 +154,11 @@ class EpisodicMemoryStore:
                 logger.debug(f"episodic memory persist failed: {exc}")
 
         await MemoryAuditService(self._uid).log(
-            operation="create",
+            action="create",
             memory_type="episodic",
             memory_id=entry_id,
-            content_snapshot=summary,
+            new_value=content[:2000],
+            source="distiller",
         )
         logger.info(f"episodic memory stored: {entry_id} (title={title})")
         return entry_id
@@ -165,15 +174,14 @@ class EpisodicMemoryStore:
             retrieved.append(
                 EpisodicMemoryEntry(
                     id=r.id,
-                    conversation_thread_id="",
                     title="",
-                    summary=r.content,
+                    content=r.content,
                     uid=self._uid,
                 )
             )
         return retrieved
 
-    async def get_by_thread(self, conversation_thread_id: str) -> list[EpisodicMemoryEntry]:
+    async def get_by_thread(self, source_thread_id: str) -> list[EpisodicMemoryEntry]:
         try:
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from agentportcore.engine.infrastructure.postgres.models import EpisodicMemoryEntry as PGEntry
@@ -183,24 +191,26 @@ class EpisodicMemoryStore:
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(PGEntry)
-                    .where(PGEntry.conversation_thread_id == conversation_thread_id)
-                    .order_by(PGEntry.happened_at.desc())
+                    .where(PGEntry.source_thread_id == source_thread_id)
+                    .order_by(PGEntry.occurred_at.desc())
                 )
                 return [
                     EpisodicMemoryEntry(
                         id=row.id,
-                        conversation_thread_id=row.conversation_thread_id,
                         title=row.title,
-                        summary=row.summary,
+                        content=row.content,
                         uid=row.uid,
                         agent_slug=row.agent_slug,
-                        run_id=row.run_id,
-                        key_insights=list(row.key_insights or []),
-                        participants=list(row.participants or []),
+                        scope=row.scope or "user",
+                        scene_tags=list(row.scene_tags or []),
+                        context_constraints=dict(row.context_constraints or {}),
                         outcome=row.outcome,
-                        tags=list(row.tags or []),
-                        extra_metadata=dict(row.extra_metadata or {}),
-                        happened_at=row.happened_at.isoformat() if row.happened_at else "",
+                        confidence=float(row.confidence or 0.5),
+                        quality_score=float(row.quality_score or 0.5),
+                        source_run_id=row.source_run_id,
+                        source_thread_id=row.source_thread_id,
+                        occurred_at=row.occurred_at.isoformat() if row.occurred_at else "",
+                        is_archived=bool(row.is_archived),
                     )
                     for row in result.scalars().all()
                 ]
