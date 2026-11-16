@@ -331,9 +331,7 @@ class AgentStreamService:
 
         async def _flush_batch():
             nonlocal _pending_batch
-            if _pending_batch:
-                await event_bus.publish(run_id, AgentEventType.LOADING.value, {"content": _pending_batch}, thread_id=thread_id)
-                _pending_batch = ""
+            _pending_batch = ""
 
         async for event_type, data, _ in self._iter_graph_events(graph, [node_input], dag_config):
             if event_type is None:

@@ -288,6 +288,101 @@ async def _execute_swarm_run(
         "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
 
+async def _stream_summarize_results(
+    *,
+    run_id: str,
+    user_query: str,
+    node_results: dict[str, str],
+    ctx: Any,
+    max_sources_for_prompt: int = 6,
+) -> str:
+    """用 LLM 流式汇总多节点结果.
+
+    通过 event_bus 推送 loading (chunk) 和 assistant_message (final) 事件.
+    前端收到 assistant_message 后做全量替换, 实现打字效果.
+    如果只有一个有效结果, 跳过汇总直接透传.
+    """
+    valid_items = [(nid, out) for nid, out in node_results.items() if out and not out.startswith("[ERROR")]
+    if not valid_items:
+        all_out = "\n\n".join(node_results.values()) if node_results else ""
+        await event_bus.publish(run_id, "assistant_message", {"content": all_out, "role": "assistant"})
+        return all_out
+
+    if len(valid_items) == 1:
+        only_id, only_out = valid_items[0]
+        await event_bus.publish(run_id, "assistant_message", {"content": only_out, "role": "assistant"})
+        return only_out
+
+    sources_text_parts: list[str] = []
+    for nid, out in valid_items[:max_sources_for_prompt]:
+        snippet = out[:2500]
+        sources_text_parts.append(f"--- 来源 {nid} ---\n{snippet}")
+    sources_text = "\n\n".join(sources_text_parts)
+
+    system_prompt = (
+        "你是一个多智能体结果汇总器. 你的任务是把多个子智能体对同一用户问题的独立回答, "
+        "整合成一份高质量、去重、结构清晰的最终回答. 规则:\n"
+        "1. 抓住重点, 合并重复内容, 消除矛盾.\n"
+        "2. 如果多个来源存在共识, 合并为一条; 如果存在分歧, 标注不同观点.\n"
+        "3. 不要提及 \"来源 X\" 或 \"子智能体 Y\" 等内部实现细节.\n"
+        "4. 直接输出给用户的最终回答, 开头不要写 \"根据多来源分析\" 之类的引导语.\n"
+        "5. 保持原回答中的具体数据、列表、表格等结构信息.\n"
+    )
+    user_prompt = f"用户原始问题: {user_query}\n\n以下是多个子智能体的独立回答:\n\n{sources_text}\n\n请整合为一份最终回答."
+
+    try:
+        from agentportcore.engine.planning.llm_gateway import llm_gateway
+
+        llm = llm_gateway.get_chat_model(temperature=0.3)
+        from langchain_core.messages import HumanMessage, SystemMessage
+        messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
+    except Exception as exc:
+        logger.error(f"[summarize] llm init failed: {exc}")
+        fallback = "\n\n".join(f"## {nid}\n{out}" for nid, out in valid_items)
+        await event_bus.publish(run_id, "assistant_message", {"content": fallback, "role": "assistant"})
+        return fallback
+
+    full_content = ""
+    _batch = ""
+    _flush_interval = 0.05
+    import time as _time
+    _last_flush = _time.monotonic()
+
+    async def _flush():
+        nonlocal _batch, _last_flush
+        if _batch:
+            await event_bus.publish(run_id, "loading", {"content": _batch})
+            _batch = ""
+        _last_flush = _time.monotonic()
+
+    try:
+        async for chunk in llm.astream(messages):
+            if ctx.is_cancelled():
+                break
+            text = getattr(chunk, "content", None) or ""
+            if isinstance(text, list):
+                text = "".join(b.get("text", "") for b in text if isinstance(b, dict))
+            if text:
+                full_content += text
+                _batch += text
+                if (_time.monotonic() - _last_flush) >= _flush_interval:
+                    await _flush()
+    except Exception as exc:
+        logger.error(f"[summarize] stream failed: {exc}")
+        if not full_content:
+            fallback = "\n\n".join(f"## {nid}\n{out}" for nid, out in valid_items)
+            await event_bus.publish(run_id, "assistant_message", {"content": fallback, "role": "assistant"})
+            return fallback
+
+    await _flush()
+
+    if ctx.is_cancelled():
+        return full_content
+
+    await event_bus.publish(run_id, "assistant_message", {"content": full_content, "role": "assistant"})
+    return full_content
+
+
 async def _execute_group_chat_plan(
     *,
     run,
@@ -379,11 +474,20 @@ async def _execute_group_chat_plan(
     )
 
     chat_history = gc_result.pop("_group_chat_history", [])
-    lines: list[str] = ["## Group Chat 讨论记录"]
-    for entry in chat_history:
-        lines.append(f"\n### [{entry.get('speaker', 'unknown')}] Round {entry.get('round', '?')}")
-        lines.append(str(entry.get("content", "")))
-    final_output = "\n".join(lines) if lines else ""
+    gc_as_dict: dict[str, str] = {}
+    for i, entry in enumerate(chat_history):
+        speaker = entry.get("speaker", "unknown")
+        round_num = entry.get("round", "?")
+        content = str(entry.get("content", ""))
+        gc_as_dict[f"{speaker}_r{round_num}_{i}"] = f"[{speaker}] Round {round_num}:\n{content}"
+
+    user_query = agent_context.get("user_query", "") or (run.input_payload or {}).get("message", "")
+    final_output = await _stream_summarize_results(
+        run_id=run_id,
+        user_query=user_query,
+        node_results=gc_as_dict,
+        ctx=ctx,
+    )
 
     await event_bus.publish(
         run_id,
@@ -642,9 +746,13 @@ async def _execute_dag_plan(
             },
         )
 
-        final_output = ""
-        if dag_results:
-            final_output = "\n\n".join(f"## {nid}\n{out}" for nid, out in dag_results.items())
+        user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
+        final_output = await _stream_summarize_results(
+            run_id=run_id,
+            user_query=user_query,
+            node_results=dag_results or {},
+            ctx=ctx,
+        )
 
         if dag_plan.verify_node and dag_plan.verify_node.status == "completed":
             verify_result = dag_plan.verify_node.result or {}
