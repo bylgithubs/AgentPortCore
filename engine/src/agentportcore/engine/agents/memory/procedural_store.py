@@ -12,15 +12,14 @@ from loguru import logger
 @dataclass
 class ProceduralMemoryEntry:
     id: str
-    name: str
-    description: str
-    steps: list[dict[str, Any]] = field(default_factory=list)
-    tools_used: list[str] = field(default_factory=list)
-    success_count: int = 0
-    avg_quality: float = 0.0
+    content: str
+    trigger: str | None = None
+    scope: str = "user"
+    quality_score: float = 0.5
+    access_count: int = 0
+    tags: list[str] = field(default_factory=list)
     extra_metadata: dict[str, Any] = field(default_factory=dict)
     created_at: str = ""
-    last_used_at: str = ""
 
     def __post_init__(self):
         if not self.created_at:
@@ -36,7 +35,37 @@ def _pg_persist_enabled() -> bool:
         return False
 
 
-async def _persist_to_pg(entry: ProceduralMemoryEntry, uid: str | None) -> None:
+def _pg_embedding_dim() -> int:
+    try:
+        from agentportcore.engine.config.settings import get_settings
+
+        return int(getattr(get_settings(), "memory_pg_embedding_dim", 1024))
+    except Exception:
+        return 1024
+
+
+async def _compute_tsv(content: str) -> str | None:
+    if not content:
+        return None
+    try:
+        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from sqlalchemy import text
+
+        db = get_database()
+        async with db.read_session() as session:
+            result = await session.execute(
+                text("SELECT to_tsvector('simple', :c) AS tsv"), {"c": content[:2000]}
+            )
+            row = result.mappings().first()
+            return str(row["tsv"]) if row and row["tsv"] else None
+    except Exception as exc:
+        logger.debug(f"tsv compute failed: {exc}")
+        return None
+
+
+async def _persist_to_pg(
+    entry: ProceduralMemoryEntry, embedding: list[float] | None, tsv: str | None, uid: str | None
+) -> None:
     try:
         from agentportcore.engine.infrastructure.postgres.database import get_database
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
@@ -46,17 +75,15 @@ async def _persist_to_pg(entry: ProceduralMemoryEntry, uid: str | None) -> None:
             pg_entry = AgentProceduralEntry(
                 id=entry.id,
                 uid=uid or "default",
-                name=entry.name,
-                description=entry.description,
-                dag_plan={
-                    "steps": entry.steps,
-                    "tools_used": entry.tools_used,
-                },
-                success_rate=float(entry.success_count),
-                usage_count=int(entry.success_count),
-                quality_score=float(entry.avg_quality),
+                content=entry.content,
+                trigger=entry.trigger,
+                scope=entry.scope,
+                quality_score=entry.quality_score,
+                tags=entry.tags,
                 extra_metadata=entry.extra_metadata,
-                last_used_at=datetime.fromisoformat(entry.last_used_at) if entry.last_used_at else None,
+                embedding=embedding,
+                content_tsv=tsv,
+                access_count=entry.access_count,
                 created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
             )
             session.merge(pg_entry)
@@ -65,7 +92,7 @@ async def _persist_to_pg(entry: ProceduralMemoryEntry, uid: str | None) -> None:
         logger.debug(f"procedural memory persist to pg failed: {exc}")
 
 
-async def _seed_from_pg(store: ProceduralMemoryStore, uid: str | None) -> int:
+async def _seed_from_pg(store: "ProceduralMemoryStore", uid: str | None) -> int:
     try:
         from agentportcore.engine.infrastructure.postgres.database import get_database
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
@@ -78,20 +105,16 @@ async def _seed_from_pg(store: ProceduralMemoryStore, uid: str | None) -> int:
             for row in result.scalars().all():
                 if row.id in store._entries:
                     continue
-                dag = dict(row.dag_plan or {})
-                created = row.created_at.isoformat() if row.created_at else ""
-                last_used = row.last_used_at.isoformat() if row.last_used_at else ""
                 store._entries[row.id] = ProceduralMemoryEntry(
                     id=row.id,
-                    name=row.name,
-                    description=row.description or "",
-                    steps=list(dag.get("steps", [])),
-                    tools_used=list(dag.get("tools_used", [])),
-                    success_count=int(row.usage_count or 0),
-                    avg_quality=float(row.quality_score or 0.0),
+                    content=row.content,
+                    trigger=row.trigger,
+                    scope=row.scope or "user",
+                    quality_score=float(row.quality_score or 0.5),
+                    access_count=int(row.access_count or 0),
+                    tags=list(row.tags or []),
                     extra_metadata=dict(row.extra_metadata or {}),
-                    created_at=created,
-                    last_used_at=last_used,
+                    created_at=row.created_at.isoformat() if row.created_at else "",
                 )
                 count += 1
         logger.info(f"seeded {count} procedural memory entries from postgres")
@@ -120,82 +143,97 @@ class ProceduralMemoryStore:
 
     async def store(
         self,
-        name: str,
-        description: str,
-        steps: list[dict[str, Any]],
-        tools_used: list[str] | None = None,
-        success: bool = True,
+        content: str,
+        trigger: str | None = None,
+        scope: str = "user",
         quality_score: float = 0.5,
+        tags: list[str] | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> str:
-        entry_id = uuid.uuid4().hex
-        existing = next((e for e in self._entries.values() if e.name == name), None)
-        if existing:
-            existing.success_count += 1 if success else 0
-            total = existing.success_count
-            existing.avg_quality = (existing.avg_quality * (total - 1) + quality_score) / total
-            existing.last_used_at = datetime.now(UTC).isoformat()
-            if _pg_persist_enabled():
-                try:
-                    asyncio.create_task(_persist_to_pg(existing, self._uid))
-                except Exception:
-                    pass
-            return existing.id
+        from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
+        from agentportcore.engine.agents.memory.dedup_service import MemoryDedupService
 
+        is_dup, dup_id = await MemoryDedupService(self._uid).is_duplicate(content, memory_type="procedural")
+        if is_dup and dup_id:
+            existing = self._entries.get(dup_id)
+            if existing:
+                existing.quality_score = max(existing.quality_score, quality_score)
+                return dup_id
+
+        entry_id = uuid.uuid4().hex
         entry = ProceduralMemoryEntry(
             id=entry_id,
-            name=name,
-            description=description,
-            steps=steps,
-            tools_used=tools_used or [],
-            success_count=1 if success else 0,
-            avg_quality=quality_score,
+            content=content,
+            trigger=trigger,
+            scope=scope,
+            quality_score=quality_score,
+            tags=tags or [],
             extra_metadata=extra_metadata or {},
         )
         self._entries[entry_id] = entry
+
+        embedding: list[float] | None = None
+        tsv: str | None = None
         if _pg_persist_enabled():
             try:
-                asyncio.create_task(_persist_to_pg(entry, self._uid))
+                from agentportcore.engine.application.deps import embeddings
+
+                embs = await embeddings.embed([content[:2000]])
+                embedding = [float(v) for v in (embs[0] if embs else [])]
+                if embedding and len(embedding) != _pg_embedding_dim():
+                    embedding = None
+            except Exception:
+                embedding = None
+            tsv = await _compute_tsv(content)
+            try:
+                asyncio.create_task(_persist_to_pg(entry, embedding, tsv, self._uid))
             except Exception:
                 pass
-        logger.info(f"procedural memory stored: {name} (quality={quality_score:.2f})")
+
+        await MemoryAuditService(self._uid).log(
+            operation="create",
+            memory_type="procedural",
+            memory_id=entry_id,
+            content_snapshot=content,
+        )
+        logger.info(f"procedural memory stored: {entry_id} (quality={quality_score:.2f})")
         return entry_id
 
-    async def retrieve(self, query: str, top_k: int = 3, min_success_rate: float = 0.3) -> list[ProceduralMemoryEntry]:
-        if not self._entries:
-            return []
-        results = sorted(
-            [e for e in self._entries.values() if e.success_count > 0 and e.avg_quality >= min_success_rate],
-            key=lambda e: e.success_count * e.avg_quality,
-            reverse=True,
+    async def store_sequence(
+        self,
+        *,
+        agent_id: str,
+        trigger: str,
+        steps: list[str],
+        success: bool = True,
+    ) -> str:
+        """将工具调用序列存储为过程记忆。"""
+        content = f"[{agent_id}] Trigger: {trigger}\nSteps:\n" + "\n".join(
+            f"- {s}" for s in steps
         )
-        return results[:top_k]
+        return await self.store(
+            content=content,
+            trigger=trigger,
+            quality_score=1.0 if success else 0.3,
+            tags=["sequence", agent_id],
+            extra_metadata={"agent_id": agent_id, "steps": steps, "success": success},
+        )
 
-    async def distill_from_dag(self, dag_plan: dict[str, Any], run_id: str, quality_score: float = 0.5) -> str | None:
-        nodes = dag_plan.get("nodes", [])
-        if not nodes:
-            return None
-        name = f"dag_{run_id[:8]}"
-        description = f"DAG plan from run {run_id}"
-        tools_used: list[str] = []
-        steps = []
-        for node in nodes:
-            steps.append(
-                {
-                    "node_id": node.get("node_id", ""),
-                    "agent_slug": node.get("agent_slug", ""),
-                    "description": node.get("description", ""),
-                }
-            )
-        entry_id = await self.store(
-            name=name,
-            description=description,
-            steps=steps,
-            tools_used=tools_used,
-            quality_score=quality_score,
-            extra_metadata={"source_run": run_id},
-        )
-        return entry_id
+    async def retrieve(self, query: str, top_k: int = 3) -> list[ProceduralMemoryEntry]:
+        from agentportcore.engine.agents.memory.retrieval import HybridRetriever
+
+        retriever = HybridRetriever(self._uid)
+        results = await retriever.retrieve(query, memory_types=["procedural"], top_k=top_k)
+
+        retrieved: list[ProceduralMemoryEntry] = []
+        for r in results:
+            entry = self._entries.get(r.id)
+            if not entry:
+                entry = ProceduralMemoryEntry(id=r.id, content=r.content)
+                self._entries[r.id] = entry
+            entry.access_count += 1
+            retrieved.append(entry)
+        return retrieved
 
     def get_all(self) -> list[ProceduralMemoryEntry]:
         return list(self._entries.values())

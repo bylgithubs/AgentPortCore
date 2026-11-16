@@ -1082,6 +1082,43 @@ class Settings(BaseSettings):
         default=1024, description="Vector dimension for pgvector column on memory tables, 与全链 1024 维统一"
     )
 
+    # ── Cognitive Memory (实施文档 v34) ────────────────────────────────
+    cognitive_memory_enabled: bool = Field(default=True, description="是否启用认知记忆架构（分层记忆 + 混合检索）")
+    core_memory_max_tokens: int = Field(default=1500, description="Core Memory 最大 token 数")
+    working_memory_max_messages: int = Field(default=30, description="工作记忆保留的最近消息数")
+    working_memory_max_tokens: int = Field(default=4000, description="工作记忆 token 上限")
+    memory_window_summary_threshold: int = Field(
+        default=20, description="消息超过该阈值触发滚动摘要"
+    )
+    memory_summary_chunk_size: int = Field(
+        default=15, description="每次摘要处理的消息块大小"
+    )
+    memory_retrieval_vector_top_k: int = Field(default=20, description="向量检索粗召回 Top-K")
+    memory_retrieval_text_top_k: int = Field(default=20, description="全文检索召回 Top-K")
+    memory_retrieval_final_top_k: int = Field(default=5, description="最终返回 Top-K")
+    memory_retrieval_rrf_k: int = Field(default=60, description="RRF 融合常数 k")
+    memory_retrieval_similarity_threshold: float = Field(
+        default=0.5, description="向量相似度过滤阈值"
+    )
+    memory_dedup_threshold: float = Field(
+        default=0.92, description="记忆去重相似度阈值"
+    )
+    memory_decay_half_life_days: float = Field(
+        default=30.0, description="记忆质量衰减半衰期（天）"
+    )
+    memory_quality_archive_threshold: float = Field(
+        default=0.2, description="质量分低于该阈值自动归档"
+    )
+    memory_consolidation_enabled: bool = Field(
+        default=True, description="Run 结束后是否执行记忆巩固"
+    )
+    memory_critic_enabled: bool = Field(
+        default=True, description="是否启用记忆 CRITIC 自检"
+    )
+    memory_distiller_enabled: bool = Field(
+        default=True, description="是否启用对话蒸馏写入语义/情景记忆"
+    )
+
     # ── Sandbox ────────────────────────────────────────────────────────
     knowledge_pg_embedding_dim: int = Field(default=1024, ge=64, le=4096, description="知识库 PG 向量嵌入维度, 与 knowledge_chunks.embedding vector(1024) 对齐")
     sandbox_workspace_dir: str = Field(

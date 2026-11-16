@@ -107,7 +107,29 @@ class AgentStreamService:
         messages: list = []
         thread_id = str(run.conversation_thread_id) if run.conversation_thread_id else None
         history = await load_messages(thread_id) if thread_id else []
-        for msg in history:
+
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        max_messages = settings.working_memory_max_messages
+
+        from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
+        from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
+        from langchain_core.messages import SystemMessage
+
+        uid = getattr(run, "uid", "default")
+        if thread_id and settings.cognitive_memory_enabled:
+            session_summary = await SessionMemoryService(uid).get_session_summary(thread_id)
+            if session_summary:
+                messages.append(SystemMessage(content=f"[Session Summary]\n{session_summary}"))
+
+            core_memories = SemanticMemoryStore(uid=uid).get_core_memories()
+            if core_memories:
+                core_block = "\n".join(f"- {e.content}" for e in core_memories)
+                messages.append(SystemMessage(content=f"[Core Memory]\n{core_block}"))
+
+        recent_history = history[-max_messages:] if len(history) > max_messages else history
+        for msg in recent_history:
             role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
             raw_content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "")
             content_blocks = msg.get("content_blocks") if isinstance(msg, dict) else getattr(msg, "content_blocks", None)
