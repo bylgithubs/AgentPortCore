@@ -98,17 +98,14 @@ class SessionMemoryService:
         self,
         *,
         conversation_thread_id: str,
-        content: str,
+        summary: str,
         node_type: str = "turn",
         parent_id: str | None = None,
-        message_id: str | None = None,
+        message_id: int | None = None,
         level: int = 0,
         position: int = 0,
     ) -> str:
-        """添加一个摘要树节点（新 schema）。
-
-        兼容旧调用：如果传入 summary 参数，自动映射到 content。
-        """
+        """添加一个摘要树节点。"""
         try:
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from agentportcore.engine.infrastructure.postgres.models import ConversationSummaryNode
@@ -124,8 +121,8 @@ class SessionMemoryService:
                     message_id=message_id,
                     level=level,
                     position=position,
-                    content=content,
-                    token_count=len(content) // 4,
+                    summary=summary,
+                    token_count=len(summary) // 4,
                 )
                 session.add(node)
                 await session.commit()
@@ -159,7 +156,7 @@ class SessionMemoryService:
                         "message_id": row.message_id,
                         "level": row.level,
                         "position": row.position,
-                        "content": row.content,
+                        "summary": row.summary,
                         "token_count": row.token_count,
                     }
                     for row in result.scalars().all()

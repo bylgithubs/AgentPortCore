@@ -101,6 +101,11 @@ def upgrade() -> None:
         if col_name not in ame_cols:
             op.add_column("agent_memory_entries", col)
 
+    # 删除旧列
+    for old_col in ("accessed_at",):
+        if old_col in ame_cols:
+            op.drop_column("agent_memory_entries", old_col)
+
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_ame_uid_kind_scope ON agent_memory_entries (uid, kind, scope)"
     )
@@ -160,10 +165,10 @@ def upgrade() -> None:
             sa.Column("conversation_thread_id", sa.String(64), nullable=False, index=True),
             sa.Column("parent_id", sa.String(64), nullable=True, index=True),
             sa.Column("node_type", sa.String(16), nullable=False, server_default="turn"),
-            sa.Column("message_id", sa.String(64), nullable=True, index=True),
+            sa.Column("message_id", sa.Integer(), nullable=True, index=True),
             sa.Column("level", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("position", sa.Integer(), nullable=False, server_default="0"),
-            sa.Column("content", sa.Text(), nullable=False),
+            sa.Column("summary", sa.Text(), nullable=True),
             sa.Column("embedding", Vector(1024), nullable=True),
             sa.Column("token_count", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
@@ -183,21 +188,24 @@ def upgrade() -> None:
             op.add_column("conversation_summary_nodes", sa.Column("parent_id", sa.String(64), nullable=True))
         new_csn_cols = {
             "node_type": sa.Column("node_type", sa.String(16), nullable=False, server_default="turn"),
-            "message_id": sa.Column("message_id", sa.String(64), nullable=True),
+            "message_id": sa.Column("message_id", sa.Integer(), nullable=True),
             "level": sa.Column("level", sa.Integer(), nullable=False, server_default="0"),
             "position": sa.Column("position", sa.Integer(), nullable=False, server_default="0"),
-            "content": sa.Column("content", sa.Text(), nullable=False, server_default=""),
+            "summary": sa.Column("summary", sa.Text(), nullable=True),
             "embedding": sa.Column("embedding", Vector(1024), nullable=True),
             "token_count": sa.Column("token_count", sa.Integer(), nullable=False, server_default="0"),
         }
         for col_name, col in new_csn_cols.items():
             if col_name not in csn_cols:
                 op.add_column("conversation_summary_nodes", col)
-        # 用 summary 内容填充 content（如果 summary 存在且 content 为空）
-        if "summary" in csn_cols and "content" in _get_columns("conversation_summary_nodes"):
-            op.execute("UPDATE conversation_summary_nodes SET content = summary WHERE content = ''")
+        # 用 content 内容填充 summary（如果 content 存在且 summary 为空）
+        if "content" in csn_cols and "summary" in _get_columns("conversation_summary_nodes"):
+            op.execute("UPDATE conversation_summary_nodes SET summary = content WHERE summary IS NULL")
+        # 修正 message_id 类型为 Integer
+        if "message_id" in csn_cols:
+            op.execute("ALTER TABLE conversation_summary_nodes ALTER COLUMN message_id TYPE INTEGER USING message_id::integer")
         # 删除旧列
-        for old_col in ("summary", "start_message_seq", "end_message_seq", "version", "metadata"):
+        for old_col in ("content", "start_message_seq", "end_message_seq", "version", "metadata"):
             if old_col in csn_cols:
                 op.drop_column("conversation_summary_nodes", old_col)
 

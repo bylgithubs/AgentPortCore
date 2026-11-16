@@ -111,7 +111,7 @@ class AgentStreamService:
         from agentportcore.engine.config.settings import get_settings
 
         settings = get_settings()
-        max_messages = settings.working_memory_max_messages
+        max_messages = settings.memory_session_recent_window
 
         from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore

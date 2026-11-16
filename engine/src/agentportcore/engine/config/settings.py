@@ -1085,8 +1085,6 @@ class Settings(BaseSettings):
     # ── Cognitive Memory (实施文档 v34) ────────────────────────────────
     cognitive_memory_enabled: bool = Field(default=True, description="是否启用认知记忆架构（分层记忆 + 混合检索）")
     core_memory_max_tokens: int = Field(default=1500, description="Core Memory 最大 token 数")
-    working_memory_max_messages: int = Field(default=30, description="工作记忆保留的最近消息数")
-    working_memory_max_tokens: int = Field(default=4000, description="工作记忆 token 上限")
     memory_window_summary_threshold: int = Field(
         default=20, description="消息超过该阈值触发滚动摘要"
     )
