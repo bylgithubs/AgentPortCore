@@ -140,12 +140,34 @@ const scrollRef = ref<HTMLElement | null>(null)
 const videoPosters = ref<Record<string, string>>({})
 const audioWaveCanvases = new Map<string, HTMLCanvasElement>()
 let closeStream: (() => void) | null = null
+let activeRunId: string | null = null
+let activePendingIdx = -1
+
+function handleCancelRun() {
+  if (!sending.value || !activeRunId) return
+  sending.value = false
+  closeStream?.()
+  closeStream = null
+  const runId = activeRunId
+  const idx = activePendingIdx
+  activeRunId = null
+  activePendingIdx = -1
+  void engineApi.cancelRun(runId, 'user_stop').catch(() => {})
+  if (idx >= 0 && messages.value[idx]) {
+    const m = messages.value[idx]
+    m.status = 'failed'
+    m.error = m.error || t('chat.cancelled', '已停止生成')
+    if (!m.content) m.content = t('chat.cancelledEmpty', '已停止生成')
+  }
+}
 
 const isNewThread = computed(() => !route.query.thread || route.query._new === '1')
 
 function regenerateThread() {
   const id = `thread-product-a-${Date.now()}`
   if (closeStream) { closeStream(); closeStream = null }
+  activeRunId = null
+  activePendingIdx = -1
   threadId.value = id
   messages.value = []
   localStorage.setItem(LS_THREAD_ID, id)
@@ -761,6 +783,8 @@ async function sendMessage() {
 
     messages.value[pendingIdx].runId = resp.run_id
     messages.value[pendingIdx].status = 'running'
+    activeRunId = resp.run_id
+    activePendingIdx = pendingIdx
 
     const streamCloser = startSSE(resp.run_id,
       (delta) => {
@@ -802,7 +826,7 @@ async function sendMessage() {
     if (streamCloser) closeStream = streamCloser
 
     let run: any = await engineApi.getRun(resp.run_id)
-    while (run.status === 'queued' || run.status === 'running') {
+    while ((run.status === 'queued' || run.status === 'running') && sending.value) {
       await new Promise((r) => setTimeout(r, 1500))
       run = await engineApi.getRun(resp.run_id)
     }
@@ -814,6 +838,12 @@ async function sendMessage() {
         messages.value[pendingIdx].content = t('productA.runCompletedNoOutput')
       }
       messages.value[pendingIdx].status = 'completed'
+    } else if (run.status === 'cancelled' || run.status === 'interrupted') {
+      messages.value[pendingIdx].status = 'failed'
+      messages.value[pendingIdx].error = t('chat.cancelled', '已停止生成')
+      if (!messages.value[pendingIdx].content) {
+        messages.value[pendingIdx].content = t('chat.cancelledEmpty', '已停止生成')
+      }
     } else if (run.status === 'failed') {
       messages.value[pendingIdx].status = 'failed'
       messages.value[pendingIdx].error = run.error_message || run.status
@@ -824,6 +854,7 @@ async function sendMessage() {
     messages.value[pendingIdx].content = t('productA.requestFailed', { message: e?.message || 'unknown error' })
   } finally {
     sending.value = false
+    if (activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
     scrollToBottom()
     localStorage.setItem(LS_THREAD_ID, threadId.value)
     router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
@@ -1221,12 +1252,20 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
             resize="none"
           />
           <el-button
+            v-if="!sending"
             type="primary"
-            :loading="sending"
             :disabled="!inputText.trim() && !pendingAttachments.some((a: any) => a.status === 'ready')"
             @click="sendMessage"
           >
             <el-icon><Promotion /></el-icon> {{ $t('chat.send') }}
+          </el-button>
+          <el-button
+            v-else
+            type="danger"
+            plain
+            @click="handleCancelRun"
+          >
+            <el-icon><CircleClose /></el-icon> {{ $t('chat.stop', '停止生成') }}
           </el-button>
         </div>
       </div>
