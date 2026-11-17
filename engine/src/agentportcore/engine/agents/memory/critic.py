@@ -50,7 +50,9 @@ class MemoryCritic:
                 temperature=0.1,
             )
 
-            text = (response or "").strip()
+            from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+            text = extract_llm_text(response).strip()
             if text.startswith("```"):
                 text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
             result = json.loads(text)
@@ -121,11 +123,11 @@ class MemoryCritic:
                         from sqlalchemy import text
 
                         db = db_manager
-                        async with db.write_session(uid=self._uid) as session:
+                        async with db.session(uid=self._uid) as session:
                             await session.execute(
                                 text(
-                                    "UPDATE agent_memory_entries SET is_archived = TRUE, "
-                                    "archived_at = now() WHERE id = :id"
+                                    "UPDATE agent_memory_entries SET is_archived = TRUE "
+                                    "WHERE id = :id"
                                 ),
                                 {"id": entry["id"]},
                             )

@@ -311,7 +311,10 @@ class HybridRetriever:
                 model=model,
                 temperature=0.0,
             )
-            scores = self._parse_rerank_scores(response or "", len(candidates))
+
+            from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+            scores = self._parse_rerank_scores(extract_llm_text(response), len(candidates))
 
             reranked = []
             for i, c in enumerate(candidates):
@@ -360,7 +363,10 @@ class HybridRetriever:
                 model=model,
                 temperature=0.0,
             )
-            rewritten = (response or "").strip()
+
+            from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+            rewritten = extract_llm_text(response).strip()
             return rewritten or query
         except Exception as exc:
             logger.debug(f"CRAG query rewrite failed: {exc}")

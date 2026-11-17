@@ -41,7 +41,7 @@ class MemoryQualityService:
             if not table:
                 return
             db = db_manager
-            async with db.write_session(uid="quality_service") as session:
+            async with db.session(uid="quality_service") as session:
                 await session.execute(
                     text(
                         f"UPDATE {table} SET quality_score = LEAST(1.0, quality_score + :boost), "
@@ -65,7 +65,7 @@ class MemoryQualityService:
             if not table:
                 return
             db = db_manager
-            async with db.write_session(uid="quality_service") as session:
+            async with db.session(uid="quality_service") as session:
                 await session.execute(
                     text(
                         f"UPDATE {table} SET quality_score = GREATEST(0.1, quality_score - :penalty), "
@@ -118,7 +118,7 @@ class MemoryQualityService:
 
             db = db_manager
             audit = MemoryAuditService()
-            async with db.write_session(uid="quality_service") as session:
+            async with db.session(uid="quality_service") as session:
                 for table, mem_type, content_col in tables:
                     decay_sql = text(
                         f"""
@@ -142,7 +142,7 @@ class MemoryQualityService:
                     archive_sql = text(
                         f"""
                         UPDATE {table}
-                        SET is_archived = TRUE, archived_at = now()
+                        SET is_archived = TRUE
                         WHERE is_archived = FALSE AND quality_score < :threshold
                         """
                     )

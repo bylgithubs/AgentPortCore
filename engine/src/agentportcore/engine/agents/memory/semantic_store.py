@@ -290,9 +290,6 @@ class SemanticMemoryStore:
             logger.debug(f"refresh existing semantic failed: {exc}")
 
     async def retrieve(self, query: str, top_k: int = 5, min_confidence: float = 0.2) -> list[SemanticMemoryEntry]:
-        if not self._entries:
-            return []
-
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever
 
         retriever = HybridRetriever(self._uid)
@@ -310,13 +307,56 @@ class SemanticMemoryStore:
             retrieved.append(entry)
         return retrieved
 
-    def get_core_memory(self, agent_slug: str | None = None) -> list[SemanticMemoryEntry]:
-        """获取 Core Memory（is_core=True），按 priority 降序。"""
-        core = [e for e in self._entries.values() if e.is_core]
-        if agent_slug:
-            core = [e for e in core if e.agent_slug in (None, agent_slug)]
-        core.sort(key=lambda e: e.core_priority, reverse=True)
-        return core
+    async def get_core_memory(self, agent_slug: str | None = None) -> list[SemanticMemoryEntry]:
+        """获取 Core Memory（is_core=True），按 priority 降序。
+
+        优先从 PG 读取（确保跨实例一致），同时合并内存中已有的 core 条目。
+        """
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry
+        from sqlalchemy import select
+
+        core: dict[str, SemanticMemoryEntry] = {}
+
+        for e in self._entries.values():
+            if e.is_core:
+                if agent_slug and e.agent_slug not in (None, agent_slug):
+                    continue
+                core[e.id] = e
+
+        if _pg_persist_enabled():
+            try:
+                db = db_manager
+                async with db.read_session(uid=self._uid) as session:
+                    stmt = select(AgentMemoryEntry).where(AgentMemoryEntry.is_core.is_(True))
+                    if agent_slug:
+                        stmt = stmt.where(
+                            (AgentMemoryEntry.agent_slug.is_(None))
+                            | (AgentMemoryEntry.agent_slug == agent_slug)
+                        )
+                    stmt = stmt.order_by(AgentMemoryEntry.core_priority.desc())
+                    result = await session.execute(stmt)
+                    for r in result.scalars().all():
+                        if r.id not in core:
+                            entry = SemanticMemoryEntry(
+                                id=r.id,
+                                content=r.value,
+                                source=r.source,
+                                scope=r.scope,
+                                confidence=r.confidence or 0.0,
+                                is_core=True,
+                                core_priority=r.core_priority or 0,
+                                agent_slug=r.agent_slug,
+                                tags=list(r.tags) if r.tags else [],
+                                quality_score=r.quality_score or 0.0,
+                            )
+                            core[r.id] = entry
+                            self._entries[r.id] = entry
+            except Exception as exc:
+                logger.debug(f"get_core_memory pg query failed: {exc}")
+
+        sorted_core = sorted(core.values(), key=lambda e: e.core_priority, reverse=True)
+        return sorted_core
 
     async def promote_to_core(self, entry_id: str, priority: int = 0) -> bool:
         entry = self._entries.get(entry_id)

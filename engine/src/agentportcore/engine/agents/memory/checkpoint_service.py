@@ -32,7 +32,7 @@ class WorkingMemoryCheckpointService:
             from sqlalchemy import select
 
             db = db_manager
-            async with db.write_session(uid=self._uid) as session:
+            async with db.session(uid=self._uid) as session:
                 result = await session.execute(
                     select(AgentRun).where(AgentRun.id == run_id)
                 )

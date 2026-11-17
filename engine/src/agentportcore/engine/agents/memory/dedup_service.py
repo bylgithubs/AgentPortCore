@@ -147,7 +147,7 @@ class MemoryDedupService:
                 }
                 table = table_map.get(memory_type, "agent_memory_entries")
                 db = db_manager
-                async with db.write_session(uid=self._uid) as session:
+                async with db.session(uid=self._uid) as session:
                     await session.execute(
                         text(
                             f"UPDATE {table} SET confidence = GREATEST(confidence, :conf), "

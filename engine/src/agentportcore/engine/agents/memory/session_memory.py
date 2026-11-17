@@ -194,7 +194,10 @@ class SessionMemoryService:
                         model=settings.memory_summary_llm_model or settings.default_llm_model,
                         temperature=0.2,
                     )
-                    summary_text = (response or "").strip()[:500]
+
+                    from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+                    summary_text = extract_llm_text(response).strip()[:500]
                     if summary_text:
                         await self.add_summary_node(
                             conversation_thread_id=conversation_thread_id,

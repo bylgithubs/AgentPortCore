@@ -339,7 +339,10 @@ class ProceduralMemoryStore:
                     model=model,
                     temperature=0.2,
                 )
-                distilled = (response or "").strip()
+
+                from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+                distilled = extract_llm_text(response).strip()
                 if distilled:
                     content = f"## 隐性流程\n{distilled}\n\n## 原始步骤\n" + "\n".join(step_lines)
             except Exception as llm_exc:

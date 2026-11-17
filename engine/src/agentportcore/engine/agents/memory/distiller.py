@@ -123,7 +123,9 @@ class MemoryDistiller:
             temperature=0.2,
         )
 
-        text = (response or "").strip()
+        from agentportcore.engine.agents.memory._llm_text import extract_llm_text
+
+        text = extract_llm_text(response).strip()
         if text.startswith("```"):
             text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
         parsed = json.loads(text)
