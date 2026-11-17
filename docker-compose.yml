@@ -18,7 +18,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    restart: always
+    restart: unless-stopped
   migration-runner:
     build:
       context: .
@@ -74,7 +74,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    restart: on-failure:3
+    restart: unless-stopped
   agentportcore-worker:
     deploy:
       replicas: 3
@@ -112,7 +112,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    restart: on-failure:3
+    restart: unless-stopped
   product-a:
     build:
       context: .
@@ -131,7 +131,7 @@ services:
         condition: service_healthy
       agentportcore-api:
         condition: service_healthy
-    restart: on-failure:3
+    restart: unless-stopped
   frontend:
     build:
       context: ./frontend
@@ -146,7 +146,7 @@ services:
         condition: service_healthy
       product-a:
         condition: service_healthy
-    restart: on-failure:3
+    restart: unless-stopped
   prometheus:
     # original: prom/prometheus:v2.54
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0
@@ -169,7 +169,7 @@ services:
     depends_on:
       agentportcore-api:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
   grafana:
     # original: grafana/grafana:11.6
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim
@@ -187,7 +187,7 @@ services:
     depends_on:
       prometheus:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
   tempo:
     image: grafana/tempo:latest
     command:
@@ -198,7 +198,7 @@ services:
     - 3200:3200
     volumes:
     - tempo_data:/var/tempo
-    restart: always
+    restart: unless-stopped
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
     command:
@@ -216,7 +216,7 @@ services:
       start_period: 10s
     depends_on:
     - tempo
-    restart: always
+    restart: unless-stopped
   alertmanager:
     image: prom/alertmanager:v0.27
     ports:
@@ -227,7 +227,7 @@ services:
     - --config.file=/etc/alertmanager/alertmanager.yml
     depends_on:
     - prometheus
-    restart: always
+    restart: unless-stopped
   redis:
     # original: redis:7-alpine
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/redis:7-alpine
@@ -243,7 +243,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-    restart: always
+    restart: unless-stopped
   minio:
     # original: alpine/minio:RELEASE.2025-10-15T17-29-55Z
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/minio:alpine-20251015
