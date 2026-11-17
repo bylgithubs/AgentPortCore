@@ -258,6 +258,40 @@ START → analyze ──┬── L1 ──→ direct_run ───────�
 
 重构后采用 **Workflow-Led 主骨架 + DagPlan 内核** 的双层编排：外层是确定性的固定工作流骨架（`FlowDefinition`），内层是 LLM 生成的动态 DagPlan，由 `flow_run` 用例驱动骨架执行，在 `execute` 节点委托 UnifiedOrchestrator 运行内核 DagPlan。
 
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 多 Agent 自主规划 + Workflow 整合架构                                         │
+│                                                                              │
+│  RunInputPayload ──► trigger ──► plan ──► security_gate ──► approval         │
+│  (输入契约)        (START)     (PLAN)    (SECURITY_GATE)     (APPROVAL)      │
+│                                                                              │
+│    ┌─────────────────────────────────────────────────────────────────────┐   │
+│    │ approval 条件分支                                                   │   │
+│    │  ├─ approved ─────────────► execute ──► closure ──► end              │   │
+│    │  └─ rejected / timeout ──► closure ──► end                           │   │
+│    │                              (CLOSURE)      (END)                    │   │
+│    └─────────────────────────────────────────────────────────────────────┘   │
+│                                                                              │
+│    sla_monitor (SLA 守护节点，后台监控成本与延迟，不在主链路)                │
+│                                                                              │
+│    │                                                                         │
+│    ▼  execute 节点委托内核                                                   │
+┌───┴──────────────────────────────────────────────────────────────────────────┐
+│ 内核：动态 DagPlan (UnifiedOrchestrator)                                      │
+│                                                                              │
+│  analyze（复杂度判定 L1-L4）                                                  │
+│    ├─ L1 单任务 ──► direct_run                                               │
+│    └─ L2+ ──► plan (TaskSpec/TaskPlan)                                       │
+│                  └─ plan_review ──► execute_waves (Wave 级并行)              │
+│                                       ├─ validate                            │
+│                                       ├─ collaboration_consensus             │
+│                                       └─ deep_dispatch (L4 递归)             │
+│                                                                              │
+│  DynamicExecutionModeClassifier：节点执行前根据历史延迟/错误率动态重分类     │
+│  ExecutionMode（COLLABORATIVE / ISOLATED / HYBRID），每节点限频 3 次切换     │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
 ### 固定骨架（Workflow-Led）
 
 主工作流骨架由 `MainWorkflowBuilder` 构建为 `FlowDefinition`，主链路为线性流程，approval 节点带条件分支，另有 `sla_monitor` 后台守护节点：
@@ -298,6 +332,56 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 ## 认知记忆分层架构
 
 AgentPortCore 采用 **六层认知记忆架构**，由 `CognitiveMemoryOrchestrator`（`agents/memory/orchestrator.py`）统一协调读写，按 Agent 角色差异化配置记忆策略。
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 认知记忆分层架构                                                              │
+│                                                                              │
+│  CognitiveMemoryOrchestrator（统一协调层）                                    │
+│    ├─ AGENT_MEMORY_POLICY（按角色差异化配置读写策略）                        │
+│    │    ├─ planner     ├─ executor    ├─ coder    ├─ analyst    ├─ default   │
+│    ├─ build_context()  ──► 按角色策略组装 WorkingMemory                      │
+│    └─ active_search()  ──► HybridRetriever 跨层检索                          │
+│                                                                              │
+│  六层记忆（按持久性递减）                                                    │
+│    ┌─ Core Memory ──────────────────────────────────────────────────────┐    │
+│    │  职责：Agent 身份 / 偏好 / 长期目标                                  │    │
+│    │  存储：semantic_store.py（core_priority 字段区分）                   │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│    ┌─ Semantic Memory ──────────────────────────────────────────────────┐    │
+│    │  职责：事实知识 / 领域概念                                            │    │
+│    │  存储：semantic_store.py（向量检索）                                 │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│    ┌─ Episodic Memory ──────────────────────────────────────────────────┐    │
+│    │  职责：历史交互事件 / 决策上下文                                      │    │
+│    │  存储：episodic_store.py                                            │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│    ┌─ Procedural Memory ────────────────────────────────────────────────┐    │
+│    │  职责：操作模式 / 技能序列 / 成功策略                                 │    │
+│    │  存储：procedural_store.py                                          │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│    ┌─ Session Memory ───────────────────────────────────────────────────┐    │
+│    │  职责：当前会话短期上下文                                             │    │
+│    │  存储：session_memory.py                                            │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│    ┌─ Working Memory ───────────────────────────────────────────────────┐    │
+│    │  职责：单次推理临时上下文（token 预算裁剪）                           │    │
+│    │  存储：working_memory.py                                            │    │
+│    └─────────────────────────────────────────────────────────────────────┘    │
+│                                                                              │
+│  生命周期钩子                                                                 │
+│    pre_run_boost(query)  ──►  Agent 运行  ──►  post_run_consolidation()      │
+│    （检索注入+投毒过滤）          （推理/工具）       （蒸馏回写各层记忆）   │
+│                                                                              │
+│  质量与安全配套                                                               │
+│    MemoryDistiller        蒸馏摘要                                            │
+│    MemoryDedupService     语义去重                                            │
+│    MemoryQualityService   质量评分 / 衰减                                     │
+│    MemoryCritic           写入审查                                            │
+│    PoisoningGuard         投毒检测                                            │
+│    MemoryAuditService     审计日志                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
 
 ### 六层记忆
 
