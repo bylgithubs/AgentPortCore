@@ -276,7 +276,10 @@ class SemanticMemoryStore:
             db = db_manager
             async with db.session(uid=self._uid) as session:
                 result = await session.execute(
-                    select(AgentMemoryEntry).where(AgentMemoryEntry.id == entry.id)
+                    select(AgentMemoryEntry).where(
+                        AgentMemoryEntry.id == entry.id,
+                        AgentMemoryEntry.uid == (self._uid or "default"),
+                    )
                 )
                 pg = result.scalars().first()
                 if pg:

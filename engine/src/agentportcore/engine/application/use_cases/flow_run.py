@@ -37,6 +37,7 @@ class FlowRunState:
     error_message: str | None = None
     step_count: int = 0
     dag_plan: Any = None
+    dag_results: dict[str, Any] = field(default_factory=dict)
     gate_result: Any = None
     approval_result: Any = None
 
@@ -341,8 +342,9 @@ class FlowRunUseCase:
             run_id=state.run_id,
             plan=dag_plan,
             run_handler=run_handler,
-            agent_context={"plan_type": "research", "complexity_level": "L2"},
+            agent_context={"plan_type": "research", "complexity_level": "L2", "uid": state.variable_store.get("uid")},
         )
+        state.dag_results = results
         return {"status": "completed", "results": results}
 
     async def _execute_sla_node(self, node: FlowNode, state: FlowRunState) -> dict[str, Any]:
@@ -530,6 +532,70 @@ class FlowRunUseCase:
                 "completed_nodes": list(state.completed_nodes.keys()),
                 "step_count": state.step_count,
             })
+
+        try:
+            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+            uid = state.variable_store.get("uid") or state.variable_store.get("user_id") or "default"
+            user_query = state.variable_store.get("user_query", "")
+            dag_run_result = None
+            if state.dag_plan is not None:
+                node_map = {n.node_id: n for n in getattr(state.dag_plan, "nodes", []) or []}
+                ordered_node_ids: list[str] = []
+                for wave in getattr(state.dag_plan, "waves", []) or []:
+                    for nid in wave:
+                        if nid not in ordered_node_ids:
+                            ordered_node_ids.append(nid)
+                for nid in node_map:
+                    if nid not in ordered_node_ids:
+                        ordered_node_ids.append(nid)
+                steps = []
+                for nid in ordered_node_ids:
+                    node = node_map.get(nid)
+                    if node is None:
+                        continue
+                    steps.append({
+                        "node_id": nid,
+                        "agent_slug": getattr(node, "agent_slug", ""),
+                        "description": getattr(node, "description", "") or nid,
+                        "result": state.dag_results.get(nid, ""),
+                    })
+                dag_run_result = {
+                    "user_query": user_query,
+                    "trigger": user_query,
+                    "steps": steps,
+                    "plan_graph": {
+                        "plan_type": getattr(state.dag_plan, "plan_type", "dag"),
+                        "complexity_level": getattr(state.dag_plan, "complexity_level", "L2"),
+                        "nodes": [n.node_id for n in node_map.values()],
+                        "waves": list(getattr(state.dag_plan, "waves", []) or []),
+                    },
+                    "success": not state.failed,
+                    "agent_slug": "flow_runner",
+                }
+
+            final_output = ""
+            end_result = state.completed_nodes.get(self.flow.end_node_id)
+            if end_result is not None and isinstance(end_result.output, dict):
+                final_output = str(end_result.output)[:2000]
+
+            run_result = {
+                "conversation": [
+                    {"role": "user", "content": str(user_query)},
+                    {"role": "assistant", "content": final_output},
+                ],
+                "agent_slug": "flow_runner",
+                "run_output": final_output,
+            }
+            await cognitive_orchestrator.consolidate_after_run(
+                run_id=state.run_id,
+                run_result=run_result,
+                success=not state.failed and not state.cancelled,
+                dag_run_result=dag_run_result,
+                uid=uid,
+            )
+        except Exception as _mem_exc:
+            logger.debug(f"flow_run {state.run_id} memory consolidation failed: {_mem_exc}")
 
         return state
 

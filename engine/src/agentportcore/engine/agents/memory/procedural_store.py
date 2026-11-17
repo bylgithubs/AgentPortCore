@@ -81,9 +81,25 @@ async def _persist_to_pg(
     try:
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
+        from sqlalchemy import select
 
         db = db_manager
         async with db.session(uid=uid) as session:
+            existing_pg = (await session.execute(
+                select(AgentProceduralEntry).where(
+                    AgentProceduralEntry.id == entry.id,
+                    AgentProceduralEntry.uid == (uid or "default"),
+                )
+            )).scalars().first()
+
+            final_embedding = embedding
+            final_tsv = tsv
+            if existing_pg is not None:
+                if final_embedding is None:
+                    final_embedding = existing_pg.embedding
+                if final_tsv is None:
+                    final_tsv = existing_pg.content_tsv
+
             pg_entry = AgentProceduralEntry(
                 id=entry.id,
                 uid=uid or "default",
@@ -93,8 +109,8 @@ async def _persist_to_pg(
                 name=entry.name,
                 content=entry.content,
                 plan_graph=entry.plan_graph,
-                embedding=embedding,
-                content_tsv=tsv,
+                embedding=final_embedding,
+                content_tsv=final_tsv,
                 success_count=entry.success_count,
                 fail_count=entry.fail_count,
                 confidence=entry.confidence,
@@ -181,9 +197,38 @@ class ProceduralMemoryStore:
         is_dup, dup_id = await MemoryDedupService(self._uid).is_duplicate(content, memory_type="procedural")
         if is_dup and dup_id:
             existing = self._entries.get(dup_id)
-            if existing:
-                existing.quality_score = max(existing.quality_score, quality_score)
-                existing.confidence = max(existing.confidence, confidence)
+            if existing is None and _pg_persist_enabled():
+                existing = await self._load_entry_from_pg(dup_id)
+            if existing is not None:
+                existing.success_count += success_count
+                existing.fail_count += fail_count
+                if success_count > 0 and fail_count == 0:
+                    existing.confidence = min(1.0, existing.confidence + 0.1)
+                elif fail_count > 0 and success_count == 0:
+                    existing.confidence = max(0.1, existing.confidence * 0.7)
+                else:
+                    total = existing.success_count + existing.fail_count
+                    if total > 0:
+                        existing.confidence = (existing.success_count + 1.0) / (total + 2.0)
+                existing.quality_score = min(1.0, max(0.1, existing.quality_score + (0.1 if success_count > 0 else -0.1 if fail_count > 0 else 0)))
+                if plan_graph and not existing.plan_graph:
+                    existing.plan_graph = plan_graph
+                if _pg_persist_enabled():
+                    asyncio.create_task(_persist_to_pg(existing, None, None, self._uid))
+                try:
+                    await MemoryAuditService(self._uid).log(
+                        action="update",
+                        memory_type="procedural",
+                        memory_id=dup_id,
+                        new_value=f"success_count={existing.success_count}, fail_count={existing.fail_count}, confidence={existing.confidence:.3f}",
+                        source="distiller",
+                    )
+                except Exception:
+                    pass
+                logger.info(
+                    f"procedural memory updated: {dup_id} "
+                    f"(success={existing.success_count}, fail={existing.fail_count}, confidence={existing.confidence:.3f})"
+                )
                 return dup_id
 
         entry_id = uuid.uuid4().hex
@@ -315,6 +360,42 @@ class ProceduralMemoryStore:
         except Exception as exc:
             logger.debug(f"distill_from_dag failed: {exc}")
             return ""
+
+    async def _load_entry_from_pg(self, entry_id: str) -> ProceduralMemoryEntry | None:
+        """从 PG 加载单条过程记忆到内存（用于重复记忆更新时确保数据完整）。"""
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
+            from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
+            from sqlalchemy import select
+
+            db = db_manager
+            async with db.read_session(uid=self._uid) as session:
+                stmt = select(AgentProceduralEntry).where(
+                    AgentProceduralEntry.id == entry_id,
+                    AgentProceduralEntry.uid == (self._uid or "default"),
+                )
+                row = (await session.execute(stmt)).scalars().first()
+                if row is None:
+                    return None
+                entry = ProceduralMemoryEntry(
+                    id=row.id,
+                    content=row.content,
+                    trigger=row.trigger,
+                    name=row.name or "",
+                    scope=row.scope or "agent",
+                    agent_slug=row.agent_slug,
+                    plan_graph=dict(row.plan_graph or {}),
+                    success_count=int(row.success_count or 0),
+                    fail_count=int(row.fail_count or 0),
+                    confidence=float(row.confidence or 0.6),
+                    quality_score=float(row.quality_score or 0.5),
+                    access_count=int(row.access_count or 0),
+                )
+                self._entries[row.id] = entry
+                return entry
+        except Exception as exc:
+            logger.debug(f"_load_entry_from_pg failed: {exc}")
+            return None
 
     async def retrieve(self, query: str, top_k: int = 3) -> list[ProceduralMemoryEntry]:
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever

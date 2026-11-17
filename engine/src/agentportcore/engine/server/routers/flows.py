@@ -296,18 +296,20 @@ async def run_flow(flow_id: str, req: FlowRunRequest) -> FlowRunResponse:
 
     from agentportcore.engine.application.use_cases.dag_exec import execute_dag_node
 
+    _flow_uid = (req.initial_input or {}).get("user_id") or (req.initial_input or {}).get("uid") or "default"
+
     async def default_agent_executor(agent_slug: str, node_input: dict[str, Any]) -> dict[str, Any]:
         try:
             inputs = node_input.get("inputs") if isinstance(node_input.get("inputs"), dict) else node_input
             result = await execute_dag_node(
                 agent_slug=agent_slug,
                 node_id=node_input.get("node_id", "unknown"),
-                task_description=str(node_input.get("store", {}).get("user_query", "")),
+                task_description=str((req.initial_input or {}).get("query", "")),
                 dag_thread_id=f"flow_{flow_id}",
                 run_id=node_input.get("flow_id", flow_id),
                 parent_output=inputs or {},
                 input_vars={},
-                context={},
+                context={"uid": _flow_uid, "user_query": (req.initial_input or {}).get("query", "")},
                 execution_mode="sequential",
             )
             return result

@@ -692,6 +692,7 @@ async def _persist_plan_memory(state: OrchestratorState, update: dict[str, Any])
             embedding=embedding,
             complexity=complexity,
             plan_json=plan_json,
+            tenant_id=state.get("uid") or "global",
         )
         if plan_id:
             update["plan_memory_id"] = plan_id
@@ -727,7 +728,11 @@ async def _try_plan_memory_reuse(state: OrchestratorState) -> dict[str, Any]:
         service = PlanMemoryService(
             retriever=retriever, plan_learning=_plan_learning, embedder=_embedder,
         )
-        pm_result = await service.search(query=query, complexity=complexity)
+        pm_result = await service.search(
+            query=query,
+            complexity=complexity,
+            tenant_id=state.get("uid") or "global",
+        )
     except Exception as exc:
         logger.debug(f"[plan] memory search failed: {exc}, proceeding to planner")
         return {"plan_memory_hit": False}

@@ -97,7 +97,7 @@ class MemoryQualityService:
         return quality_score < self._archive_threshold
 
     async def decay_all(self) -> dict[str, Any]:
-        """对所有未归档记忆执行衰减 + 归档。"""
+        """对所有未归档记忆执行衰减 + 归档（覆盖 semantic / procedural / episodic 三类）。"""
         from agentportcore.engine.config.settings import get_settings
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from sqlalchemy import text
@@ -106,32 +106,11 @@ class MemoryQualityService:
         half_life = settings.memory_decay_half_life_days
         archive_threshold = settings.memory_quality_archive_threshold
 
-        decay_sql = text(
-            """
-            UPDATE agent_memory_entries
-            SET quality_score = GREATEST(0.0, quality_score * 0.5 ^ (
-                EXTRACT(EPOCH FROM (now() - COALESCE(last_accessed_at, created_at))) / 86400.0
-                / :half_life
-            ))
-            WHERE is_archived = FALSE
-            """
-        )
-
-        select_to_archive_sql = text(
-            """
-            SELECT id, value, quality_score
-            FROM agent_memory_entries
-            WHERE is_archived = FALSE AND quality_score < :threshold
-            """
-        )
-
-        archive_sql = text(
-            """
-            UPDATE agent_memory_entries
-            SET is_archived = TRUE, archived_at = now()
-            WHERE is_archived = FALSE AND quality_score < :threshold
-            """
-        )
+        tables = [
+            ("agent_memory_entries", "semantic", "value"),
+            ("agent_procedural_entries", "procedural", "content"),
+            ("episodic_memory_entries", "episodic", "content"),
+        ]
 
         archived_count = 0
         try:
@@ -140,28 +119,54 @@ class MemoryQualityService:
             db = db_manager
             audit = MemoryAuditService()
             async with db.write_session(uid="quality_service") as session:
-                await session.execute(decay_sql, {"half_life": half_life})
+                for table, mem_type, content_col in tables:
+                    decay_sql = text(
+                        f"""
+                        UPDATE {table}
+                        SET quality_score = GREATEST(0.0, quality_score * 0.5 ^ (
+                            EXTRACT(EPOCH FROM (now() - COALESCE(last_accessed_at, created_at))) / 86400.0
+                            / :half_life
+                        ))
+                        WHERE is_archived = FALSE
+                        """
+                    )
+                    await session.execute(decay_sql, {"half_life": half_life})
 
-                to_archive = (await session.execute(
-                    select_to_archive_sql, {"threshold": archive_threshold}
-                )).mappings().all()
+                    select_to_archive_sql = text(
+                        f"""
+                        SELECT id, {content_col} AS content, quality_score
+                        FROM {table}
+                        WHERE is_archived = FALSE AND quality_score < :threshold
+                        """
+                    )
+                    archive_sql = text(
+                        f"""
+                        UPDATE {table}
+                        SET is_archived = TRUE, archived_at = now()
+                        WHERE is_archived = FALSE AND quality_score < :threshold
+                        """
+                    )
 
-                result = await session.execute(archive_sql, {"threshold": archive_threshold})
-                archived_count = result.rowcount or 0
+                    to_archive = (await session.execute(
+                        select_to_archive_sql, {"threshold": archive_threshold}
+                    )).mappings().all()
 
-                for row in to_archive:
-                    try:
-                        await audit.log(
-                            memory_id=str(row["id"]),
-                            memory_type="semantic",
-                            action="archive",
-                            old_value=row["value"][:500] if row["value"] else "",
-                            new_value="",
-                            source="quality_service",
-                            operator_uid="quality_service",
-                        )
-                    except Exception as audit_exc:
-                        logger.debug(f"audit log for archive failed: {audit_exc}")
+                    result = await session.execute(archive_sql, {"threshold": archive_threshold})
+                    archived_count += result.rowcount or 0
+
+                    for row in to_archive:
+                        try:
+                            await audit.log(
+                                memory_id=str(row["id"]),
+                                memory_type=mem_type,
+                                action="archive",
+                                old_value=str(row.get("content", ""))[:500],
+                                new_value="",
+                                source="quality_service",
+                                operator_uid="quality_service",
+                            )
+                        except Exception as audit_exc:
+                            logger.debug(f"audit log for archive failed: {audit_exc}")
         except Exception as exc:
             logger.debug(f"decay_all failed: {exc}")
 

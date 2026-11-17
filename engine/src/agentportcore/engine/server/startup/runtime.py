@@ -123,6 +123,15 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
     except Exception as exc:
         logger.warning(f"Data retention janitor start failed: {exc}")
 
+    try:
+        from agentportcore.engine.agents.memory.maintenance import start_janitor_loop as start_memory_maintenance
+
+        memory_maint_task = await start_memory_maintenance()
+        _JANITOR_TASKS.append(memory_maint_task)
+        logger.info("Memory maintenance janitor started")
+    except Exception as exc:
+        logger.warning(f"Memory maintenance janitor start failed: {exc}")
+
     if settings.enable_runtime_registry:
         try:
             import asyncio

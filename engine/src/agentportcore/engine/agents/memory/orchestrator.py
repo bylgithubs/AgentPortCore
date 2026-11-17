@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from loguru import logger
@@ -155,6 +156,22 @@ class CognitiveMemoryOrchestrator:
                 recent_messages=wm.session_recent_messages,
                 recalled_fragments=wm.recalled_fragments,
             )
+
+            try:
+                from agentportcore.engine.agents.memory.quality_service import memory_quality_service
+
+                used_ids = {f.get("id") for f in wm.recalled_fragments if f.get("id")}
+                for frag in wm.recalled_fragments:
+                    fid = frag.get("id")
+                    if not fid:
+                        continue
+                    mem_type = frag.get("memory_type", "semantic")
+                    if fid in used_ids:
+                        asyncio.create_task(
+                            memory_quality_service.on_memory_used(fid, memory_type=mem_type)
+                        )
+            except Exception as q_exc:
+                logger.debug(f"quality feedback failed: {q_exc}")
         except Exception as exc:
             logger.debug(f"build_context failed: {exc}")
 
@@ -175,6 +192,17 @@ class CognitiveMemoryOrchestrator:
         retriever = HybridRetriever(_uid)
         types = None if memory_type == "all" else [memory_type]
         results = await retriever.retrieve(query, memory_types=types, top_k=top_k)
+
+        try:
+            from agentportcore.engine.agents.memory.quality_service import memory_quality_service
+
+            for r in results:
+                asyncio.create_task(
+                    memory_quality_service.on_memory_used(r.id, memory_type=r.memory_type)
+                )
+        except Exception as q_exc:
+            logger.debug(f"active_search quality feedback failed: {q_exc}")
+
         return [
             {
                 "id": r.id,
