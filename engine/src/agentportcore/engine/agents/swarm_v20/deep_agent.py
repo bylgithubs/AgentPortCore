@@ -122,8 +122,10 @@ class DeepAgentBuilder:
             get_knowledge_tools,
             get_web_search_tools,
         )
+        from agentportcore.engine.agents.memory.tools import get_memory_tools
 
-        fallback_tools = get_knowledge_tools(uid="default-user")
+        fallback_tools = get_memory_tools(uid="default-user")
+        fallback_tools.extend(get_knowledge_tools(uid="default-user"))
         fallback_tools.extend(get_web_search_tools())
 
         fallback_system_prompt = (

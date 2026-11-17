@@ -230,10 +230,18 @@ class CognitiveMemoryOrchestrator:
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
 
         _uid = uid or self._uid
+
+        try:
+            from agentportcore.engine.planning.execution_service import ExecutionService
+
+            _sanitize = ExecutionService.sanitize_pii
+        except Exception:
+            _sanitize = lambda x: x
+
         if action == "create_semantic":
             store = SemanticMemoryStore(uid=_uid)
             mid = await store.store(
-                content=payload.get("content", ""),
+                content=_sanitize(payload.get("content", "")),
                 source=payload.get("source", "agent_tool"),
                 entity=payload.get("entity"),
                 scope=payload.get("scope", "user"),
@@ -246,7 +254,7 @@ class CognitiveMemoryOrchestrator:
         if action == "create_procedural":
             store = ProceduralMemoryStore(uid=_uid)
             mid = await store.store(
-                content=payload.get("content", ""),
+                content=_sanitize(payload.get("content", "")),
                 trigger=payload.get("trigger", ""),
                 scope=payload.get("scope", "agent"),
                 agent_slug=agent_slug,
@@ -256,8 +264,8 @@ class CognitiveMemoryOrchestrator:
         if action == "create_episodic":
             store = EpisodicMemoryStore(uid=_uid)
             mid = await store.store(
-                title=payload.get("title", ""),
-                content=payload.get("content", ""),
+                title=_sanitize(payload.get("title", "")),
+                content=_sanitize(payload.get("content", "")),
                 scene_tags=payload.get("scene_tags", []),
                 outcome=payload.get("outcome"),
                 source_thread_id=payload.get("source_thread_id"),
@@ -336,10 +344,20 @@ class CognitiveMemoryOrchestrator:
 
         _uid = uid or self._uid
         mtype = mem.get("memory_type", "semantic")
+
+        try:
+            from agentportcore.engine.planning.execution_service import ExecutionService
+
+            content = ExecutionService.sanitize_pii(mem.get("content", ""))
+            title = ExecutionService.sanitize_pii(mem.get("title", "")) if mem.get("title") else ""
+        except Exception:
+            content = mem.get("content", "")
+            title = mem.get("title", "")
+
         if mtype == "semantic":
             store = SemanticMemoryStore(uid=_uid)
             await store.store(
-                content=mem.get("content", ""),
+                content=content,
                 source=f"distiller:{run_id}" if run_id else "distiller",
                 entity=mem.get("entity"),
                 scope=mem.get("scope", "user"),
@@ -349,7 +367,7 @@ class CognitiveMemoryOrchestrator:
         elif mtype == "procedural":
             store = ProceduralMemoryStore(uid=_uid)
             await store.store(
-                content=mem.get("content", ""),
+                content=content,
                 trigger=mem.get("trigger", ""),
                 scope=mem.get("scope", "agent"),
                 agent_slug=agent_slug,
@@ -357,8 +375,8 @@ class CognitiveMemoryOrchestrator:
         elif mtype == "episodic":
             store = EpisodicMemoryStore(uid=_uid)
             await store.store(
-                title=mem.get("title", ""),
-                content=mem.get("content", ""),
+                title=title,
+                content=content,
                 scene_tags=mem.get("scene_tags", []),
                 outcome=mem.get("outcome"),
                 agent_slug=agent_slug,

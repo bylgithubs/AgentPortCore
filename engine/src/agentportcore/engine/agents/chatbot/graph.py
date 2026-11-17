@@ -204,6 +204,7 @@ class ChatbotAgent(BaseAgent):
             get_multimodal_tools,
             get_web_search_tools,
         )
+        from agentportcore.engine.agents.memory.tools import get_memory_tools
 
         tools: list[Any] = [
             _wrap(sandbox_execute, "sandbox_execute", "在沙箱中执行命令（Python/Shell），返回 stdout + stderr。"),
@@ -213,6 +214,7 @@ class ChatbotAgent(BaseAgent):
             _wrap(sandbox_write_file, "sandbox_write_file", "写入文件到沙箱工作区。"),
             _wrap(sandbox_rm, "sandbox_rm", "删除沙箱工作区中的文件或目录。"),
         ]
+        tools.extend(get_memory_tools(uid=uid))
         tools.extend(get_knowledge_tools(uid=uid))
         tools.extend(get_multimodal_tools(uid=uid))
         tools.extend(get_web_search_tools())

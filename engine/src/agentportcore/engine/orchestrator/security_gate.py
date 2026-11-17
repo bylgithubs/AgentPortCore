@@ -9,7 +9,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from loguru import logger
 
-from agentportcore.engine.planning.execution_service import ExecutionService
 from agentportcore.engine.planning.risk_governance import (
     RiskLevel,
     get_risk_governance_engine,
@@ -188,6 +187,8 @@ async def high_risk_detect_node(state: SecurityGateState) -> dict[str, Any]:
 
 
 async def pii_mask_node(state: SecurityGateState) -> dict[str, Any]:
+    from agentportcore.engine.planning.execution_service import ExecutionService
+
     plan = state.get("plan", {})
     tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     masked_count = 0

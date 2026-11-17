@@ -11,7 +11,6 @@ from agentportcore.engine.orchestrator.clarify import QueryClarityDetector
 from agentportcore.engine.orchestrator.collaboration_node import collaboration_consensus_node
 from agentportcore.engine.orchestrator.plan_review_node import plan_review_node
 from agentportcore.engine.orchestrator.security_gate import build_security_gate
-from agentportcore.engine.planning.execution_service import ExecutionService
 from agentportcore.engine.planning.llm_gateway import llm_gateway
 from agentportcore.engine.planning.models import TaskPlan
 from agentportcore.engine.planning.preflight import preflight_dag_validate
@@ -960,6 +959,8 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
         except Exception as _mem_exc:
             logger.debug(f"[_execute_single_task] cognitive memory build failed: {_mem_exc}")
 
+        from agentportcore.engine.planning.execution_service import ExecutionService
+
         exec_service = ExecutionService()
         result_dict = await exec_service.execute_task(
             task=task,
@@ -1392,6 +1393,8 @@ def _build_sends_from_plan(
     executed_tasks: set[str] | None = None,
     tenant_id: str | None = None,
 ) -> list[Send]:
+    from agentportcore.engine.planning.execution_service import ExecutionService
+
     if isinstance(plan, dict) and tenant_id:
         for t in plan.get("tasks", []):
             if isinstance(t, dict) and "tenant_id" not in t:
@@ -1471,6 +1474,8 @@ async def execute_waves_node(state: OrchestratorState, config: RunnableConfig | 
             completed_tasks = await TaskProgressStore().get_completed_tasks(thread_id)
         except Exception as exc:
             logger.debug(f"[execute_waves] task_progress_store init failed: {exc}")
+
+    from agentportcore.engine.planning.execution_service import ExecutionService
 
     segments = ExecutionService.segment_plan(plan_dict)
     if len(segments) > 1:

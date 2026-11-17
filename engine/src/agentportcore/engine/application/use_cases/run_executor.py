@@ -114,13 +114,6 @@ async def execute_run(run_id: str) -> None:
                 input_data={"run_type": str(run.run_type), "plan_type": run.plan_type},
             )
 
-            messages = await build_langchain_messages(run)
-            await event_bus.publish(
-                run_id,
-                "run_input",
-                {"message_count": len(messages), "preview": messages[-1].content[:200] if messages else ""},
-            )
-
             input_data = run.input_payload or {}
             agent_context = input_data.get("agent_context", {}) if isinstance(input_data, dict) else {}
 
@@ -141,6 +134,9 @@ async def execute_run(run_id: str) -> None:
                 if wm.merged_context:
                     agent_context["working_memory"] = wm.merged_context
                     agent_context["wm_actual_tokens"] = wm.actual_tokens
+                    if isinstance(input_data, dict):
+                        input_data["agent_context"] = agent_context
+                        run.input_payload = input_data
 
                 try:
                     await working_memory_checkpoint.save_checkpoint(
@@ -152,6 +148,13 @@ async def execute_run(run_id: str) -> None:
                     logger.debug(f"run {run_id} working memory checkpoint save failed: {cp_exc}")
             except Exception as wm_exc:
                 logger.debug(f"run {run_id} working memory build failed: {wm_exc}")
+
+            messages = await build_langchain_messages(run)
+            await event_bus.publish(
+                run_id,
+                "run_input",
+                {"message_count": len(messages), "preview": messages[-1].content[:200] if messages else ""},
+            )
 
             manifest, fingerprint = await _compute_manifest(run.agent_slug, agent_context)
             await _persist_manifest(run_id, manifest, fingerprint)

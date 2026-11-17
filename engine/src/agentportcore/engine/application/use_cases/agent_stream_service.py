@@ -164,6 +164,7 @@ class AgentStreamService:
 
         from agentportcore.engine.config_loader import AgentFactory
         from agentportcore.engine.agents.domain_tools import get_knowledge_tools, get_web_search_tools
+        from agentportcore.engine.agents.memory.tools import get_memory_tools
 
         uid = getattr(run, "uid", "default-user")
         ctx_kb_ids = agent_context.get("kb_ids")
@@ -174,7 +175,8 @@ class AgentStreamService:
         else:
             default_kb_ids = None
 
-        domain_tools = get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids)
+        domain_tools = get_memory_tools(uid=uid)
+        domain_tools.extend(get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids))
         domain_tools.extend(get_web_search_tools())
 
         af = AgentFactory()

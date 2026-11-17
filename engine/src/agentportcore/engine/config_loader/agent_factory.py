@@ -183,9 +183,11 @@ class AgentFactory:
                 get_knowledge_tools,
                 get_web_search_tools,
             )
+            from agentportcore.engine.agents.memory.tools import get_memory_tools
 
             resolved_uid = uid or "default-user"
-            tools = get_knowledge_tools(uid=resolved_uid)
+            tools = get_memory_tools(uid=resolved_uid)
+            tools.extend(get_knowledge_tools(uid=resolved_uid))
             tools.extend(get_web_search_tools())
 
         if tools:

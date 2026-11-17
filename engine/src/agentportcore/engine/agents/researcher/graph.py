@@ -204,9 +204,11 @@ class DeepResearcherAgent(BaseAgent):
 
     def _default_tools(self) -> list:
         from agentportcore.engine.agents.domain_tools import get_web_search_tools
+        from agentportcore.engine.agents.memory.tools import get_memory_tools
         from agentportcore.engine.domain.entities.tool_result import ToolResult, ok
 
         web_search = get_web_search_tools()[0]
+        memory_tools = get_memory_tools(uid="default-user")
 
         from langchain_core.tools import StructuredTool
         import functools
@@ -227,4 +229,4 @@ class DeepResearcherAgent(BaseAgent):
             response_format="content_and_artifact",
         )
 
-        return [web_search, ks_tool]
+        return [*memory_tools, web_search, ks_tool]

@@ -366,12 +366,17 @@ def inject_domain_tools(
     tools: list | None,
     *,
     uid: str = "default-user",
+    include_memory: bool = True,
     include_knowledge: bool = True,
     include_multimodal: bool = True,
     include_web_search: bool = True,
     skip: set[str] | None = None,
 ) -> list:
     merged: list = list(tools or [])
+    if include_memory:
+        from agentportcore.engine.agents.memory.tools import get_memory_tools
+
+        merged.extend(get_memory_tools(uid=uid))
     if include_knowledge:
         merged.extend(get_knowledge_tools(uid=uid, skip=skip))
     if include_multimodal:
