@@ -14,6 +14,8 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Send
 from loguru import logger
 
+from agentportcore.engine.domain.entities.task_result import TaskResult, task_error, task_ok, task_result_to_text, task_skipped
+
 logger = logging.getLogger(__name__)
 
 
@@ -543,7 +545,7 @@ class ExecutionService:
                 f"task={task_id} degraded to lightweight mode"
             )
             await _emit("degraded", reason="token_budget_exhausted", token_used=token_used, token_budget=token_budget)
-            return {task_id: f"[DEGRADED] token budget exhausted ({token_used}/{token_budget}), task skipped"}
+            return {task_id: task_skipped(text=f"token budget exhausted ({token_used}/{token_budget}), task skipped")}
 
         degraded_mode = False
         if token_budget is not None and token_used >= int(token_budget * 0.8):
@@ -571,7 +573,7 @@ class ExecutionService:
             if not allowed:
                 logger.warning(f"[ExecutionService] circuit breaker OPEN for {agent_slug}, task={task_id}")
                 await _emit("skipped", reason="circuit_breaker_open")
-                return {task_id: f"[SKIPPED] circuit breaker OPEN for {agent_slug}"}
+                return {task_id: task_skipped(text=f"circuit breaker OPEN for {agent_slug}")}
 
         tenant_id = str(task.get("tenant_id") or "default")
         rate_limited = await self._check_rate_limit(tenant_id, has_redis=has_redis)
@@ -580,7 +582,7 @@ class ExecutionService:
                 f"[ExecutionService] rate limit exceeded for tenant={tenant_id}, task={task_id}"
             )
             await _emit("skipped", reason="rate_limited", tenant_id=tenant_id)
-            return {task_id: f"[SKIPPED] rate limit exceeded for tenant={tenant_id}"}
+            return {task_id: task_skipped(text=f"rate limit exceeded for tenant={tenant_id}")}
 
         idem_key = self._idempotency_key(task_id, task, dependency_results)
 
@@ -620,7 +622,7 @@ class ExecutionService:
             logger.error(f"[ExecutionService] AgentFactory.create failed ({complexity}/{agent_slug}): {exc}")
             if has_redis:
                 await circuit_breaker_record_failure(agent_slug)
-            return {task_id: f"[ERROR] agent unavailable: {exc}"}
+            return {task_id: task_error(error=f"agent unavailable: {exc}")}
 
         prompt = self._build_task_prompt(task, dependency_results, query)
         if memory_context:
@@ -682,11 +684,11 @@ class ExecutionService:
                 break
 
         if result is None:
-            err_msg = f"[ERROR] {last_exc}" if last_exc else "[ERROR] unknown failure"
+            err_text = f"{last_exc}" if last_exc else "unknown failure"
             if has_redis:
                 await circuit_breaker_record_failure(agent_slug)
-            await _emit("failed", error=err_msg[:200])
-            return {task_id: err_msg}
+            await _emit("failed", error=err_text[:200])
+            return {task_id: task_error(error=err_text)}
 
         if has_redis:
             await circuit_breaker_record_success(agent_slug)
@@ -702,7 +704,7 @@ class ExecutionService:
         final_text = self.sanitize_pii(final_text)
         final_text = self.summarize_large_result(final_text, max_chars=self._result_max_chars)
 
-        result_dict = {task_id: final_text}
+        result_dict = {task_id: task_ok(text=final_text)}
         if has_redis:
             try:
                 await cache_set(f"exec:idem:{idem_key}", result_dict, ttl=self.IDEMPOTENCY_TTL)
@@ -839,7 +841,7 @@ class ExecutionService:
             for dep_id in deps:
                 dep_result = dependency_results.get(dep_id)
                 if dep_result is not None:
-                    dep_text = str(dep_result)
+                    dep_text = task_result_to_text(dep_result)
                     if len(dep_text) > 2000:
                         dep_text = dep_text[:2000] + "...(truncated)"
                     parts.append(f"  [{dep_id}]: {dep_text}")

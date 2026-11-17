@@ -19,6 +19,8 @@ from typing import Any
 
 from loguru import logger
 
+from agentportcore.engine.domain.entities.task_result import TaskStatus, task_result_to_text, task_status_of
+
 logger = logging.getLogger(__name__)
 
 _QUALITY_GATE_DEFAULTS: dict[str, Any] = {
@@ -113,10 +115,10 @@ def _check_format(answer: str) -> tuple[bool, str]:
     """格式: 答案格式符合要求 (非错误标记, 非纯错误输出)."""
     if not isinstance(answer, str):
         return False, "答案非字符串"
-    if answer.startswith("[ERROR]") or answer.startswith("[SKIPPED]"):
+    lower = answer.lower()
+    if lower.startswith("[error]") or lower.startswith("[skipped]"):
         return False, "答案为错误标记"
     return True, ""
-
 
 def _check_safety(answer: str, cfg: dict[str, Any]) -> tuple[bool, str]:
     """安全: 答案不含 PII / 危险指令."""
@@ -143,7 +145,7 @@ def _fact_check(answer: str, task_results: dict[str, Any]) -> tuple[bool, str]:
         return True, ""
 
     all_results_text = " ".join(
-        str(v) for v in task_results.values() if v is not None
+        task_result_to_text(v) for v in task_results.values() if v is not None
     )
     for num in numbers_in_answer:
         if num not in all_results_text:
@@ -209,7 +211,7 @@ def quality_gate_check(
     answer = state.get("final_answer", "") or ""
     if not answer and task_results:
         synthesis_id = plan.get("synthesis_task_id") if isinstance(plan, dict) else None
-        answer = task_results.get(synthesis_id, "") if synthesis_id else ""
+        answer = task_result_to_text(task_results.get(synthesis_id, "")) if synthesis_id else ""
 
     min_tasks = int(qg_cfg.get("min_task_count", 1))
     max_tasks = int(qg_cfg.get("max_task_count", 20))
@@ -235,7 +237,7 @@ def quality_gate_check(
         errors = sum(
             1
             for v in task_results.values()
-            if isinstance(v, str) and (v.startswith("[ERROR]") or v.startswith("[SKIPPED]"))
+            if task_status_of(v) in (TaskStatus.ERROR, TaskStatus.SKIPPED)
         )
         error_rate = errors / total if total > 0 else 0.0
         if error_rate > max_error_rate:

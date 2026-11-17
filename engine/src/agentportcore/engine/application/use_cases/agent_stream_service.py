@@ -325,7 +325,7 @@ class AgentStreamService:
                         run_id, node.node_id, "failed",
                         error_message=f"subagent depth exceeded: {exc}",
                     )
-                    return f"[ERROR] {exc}"
+                    return f"[error] {exc}"
                 raise
         else:
             graph = agent

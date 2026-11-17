@@ -4,6 +4,7 @@ import hashlib
 from typing import Literal
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.entities.task_result import TaskStatus, task_result_to_text, task_status_of
 from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -161,7 +162,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
     agent_calls = list({(t.get("agent_slug") or "") for t in tasks}) if tasks else []
     success_count = sum(
         1 for v in task_results.values()
-        if v and isinstance(v, str) and not v.startswith("[ERROR") and not v.startswith("[SKIPPED")
+        if task_status_of(v) == TaskStatus.SUCCESS
     )
 
     trace_id = request.headers.get("x-trace-id") or f"orch-{thread_id}"
@@ -188,7 +189,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
                         "node_id": t.get("task_id") or f"task_{i}",
                         "agent_slug": t.get("agent_slug", ""),
                         "description": t.get("description") or t.get("name", ""),
-                        "result": task_results.get(t.get("task_id") or f"task_{i}", ""),
+                        "result": task_result_to_text(task_results.get(t.get("task_id") or f"task_{i}", "")),
                     }
                     for i, t in enumerate(plan_data.get("tasks", []))
                 ],
@@ -207,6 +208,11 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
     except Exception as _mem_exc:
         logger.debug(f"[orchestrator_run] memory consolidation failed: {_mem_exc}")
 
+    serializable_task_results = {
+        k: (v.to_dict() if hasattr(v, "to_dict") else v)
+        for k, v in task_results.items()
+    }
+
     return OrchestratorRunResponse(
         trace_id=trace_id,
         thread_id=thread_id,
@@ -216,7 +222,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
         evaluation_score=result.get("evaluation_score", 0.0),
         iteration=result.get("iteration", 0),
         plan=plan if plan else None,
-        task_results=task_results,
+        task_results=serializable_task_results,
         nested_results=result.get("nested_results", []),
         total_tasks=len(tasks),
         success_count=success_count,

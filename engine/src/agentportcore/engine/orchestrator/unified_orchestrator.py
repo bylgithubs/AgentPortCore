@@ -254,9 +254,11 @@ def _parse_score(text: str) -> float:
 def _format_deps(deps: dict[str, Any]) -> str:
     if not deps:
         return "(无前置依赖结果)"
+    from agentportcore.engine.domain.entities.task_result import task_result_to_text
+
     lines = []
     for tid, result in deps.items():
-        text = str(result)
+        text = task_result_to_text(result)
         if len(text) > 500:
             text = text[:500] + "..."
         lines.append(f"  [{tid}]: {text}")
@@ -1053,10 +1055,12 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
 
     task_results = state.get("task_results", {})
     if task_results:
+        from agentportcore.engine.domain.entities.task_result import TaskStatus, task_status_of
+
         total = len(task_results)
         errors = sum(
             1 for v in task_results.values()
-            if isinstance(v, str) and (v.startswith("[ERROR]") or v.startswith("[SKIPPED]"))
+            if task_status_of(v) in (TaskStatus.ERROR, TaskStatus.SKIPPED)
         )
         failure_rate = errors / total if total > 0 else 0.0
         if failure_rate > 0.5:
@@ -1100,7 +1104,8 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
     plan_data = state.get("plan")
     if plan_data:
         plan = TaskPlan(**plan_data)
-        synthesis_result = state["task_results"].get(plan.synthesis_task_id, "")
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
+        synthesis_result = task_result_to_text(state["task_results"].get(plan.synthesis_task_id, ""))
     else:
         synthesis_result = state.get("final_answer", "")
 
@@ -1225,7 +1230,8 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
         final_answer = state.get("final_answer", "")
         if not final_answer and plan_data:
             synth_id = plan_data.get("synthesis_task_id", "")
-            final_answer = task_results.get(synth_id, "")
+            from agentportcore.engine.domain.entities.task_result import task_result_to_text
+            final_answer = task_result_to_text(task_results.get(synth_id, ""))
         if score >= 7.0:
             update["final_answer"] = final_answer
             return Command(goto=END, update=update)
@@ -1275,7 +1281,8 @@ async def validate_node(state: OrchestratorState, config: RunnableConfig | None 
             final_answer = state.get("final_answer", "")
             if not final_answer and plan_data:
                 synth_id = plan_data.get("synthesis_task_id", "")
-                final_answer = task_results.get(synth_id, "")
+                from agentportcore.engine.domain.entities.task_result import task_result_to_text
+                final_answer = task_result_to_text(task_results.get(synth_id, ""))
             update["final_answer"] = (
                 f"⚠️ 重规划震荡超限，已终止迭代。最近分数: {score_history}，无实质改善。\n\n"
                 f"以下是当前最佳结果：\n\n{final_answer}"

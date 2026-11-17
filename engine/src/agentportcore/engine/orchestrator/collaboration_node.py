@@ -81,6 +81,8 @@ async def collaboration_consensus_node(state: dict[str, Any], config: Any = None
         return {"collaboration_skipped": True}
 
     synthesis_result = task_results.get(synthesis_id, "")
+    from agentportcore.engine.domain.entities.task_result import task_result_to_text
+    synthesis_result_text = task_result_to_text(synthesis_result)
     reviewers = _pick_reviewers(state, synthesis_id)
 
     if len(reviewers) < 1:
@@ -95,11 +97,11 @@ async def collaboration_consensus_node(state: dict[str, Any], config: Any = None
         orch.add_collaborator(rv, role="reviewer")
 
     orch.transition_to(CollaborationState.PROPOSAL)
-    orch.submit_proposal(synthesis_agent, str(synthesis_result)[:2000], confidence=0.7)
+    orch.submit_proposal(synthesis_agent, synthesis_result_text[:2000], confidence=0.7)
 
     orch.transition_to(CollaborationState.DEBATE)
 
-    proposal_text = str(synthesis_result)[:1000]
+    proposal_text = synthesis_result_text[:1000]
     query = state.get("query", "")
 
     review_votes: list[bool] = []
@@ -164,10 +166,11 @@ async def _reviewer_vote(
     """
     try:
         from agentportcore.engine.planning.llm_gateway import llm_gateway
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
 
         llm = llm_gateway.get_chat_model(temperature=0.0)
         results_preview = "\n".join(
-            f"[{tid}]: {str(res)[:300]}" for tid, res in list(task_results.items())[:5]
+            f"[{tid}]: {task_result_to_text(res)[:300]}" for tid, res in list(task_results.items())[:5]
         )
         prompt = f"""你是评审者 ({reviewer_agent})，请对以下综合方案进行投票。
 

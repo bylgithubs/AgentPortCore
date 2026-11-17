@@ -299,7 +299,7 @@ async def execute_run(run_id: str) -> None:
                     run_result = {
                         "conversation": [
                             {"role": "user", "content": str((run.input_payload or {}).get("message", ""))},
-                            {"role": "assistant", "content": f"[ERROR] {type(exc).__name__}: {str(exc)[:2000]}"},
+                            {"role": "assistant", "content": f"[error] {type(exc).__name__}: {str(exc)[:2000]}"},
                         ],
                         "agent_slug": run.agent_slug,
                         "run_output": "",
@@ -494,12 +494,12 @@ async def _execute_group_chat_plan(
 
         target_agent = await agent_registry.get(node.agent_slug)
         if target_agent is None:
-            return f"[ERROR] agent not registered: {node.agent_slug}"
+            return f"[error] agent not registered: {node.agent_slug}"
 
         try:
             graph = await target_agent.get_graph(context=agent_context)
         except Exception as exc:
-            return f"[ERROR] graph build failed for {node.agent_slug}: {exc}"
+            return f"[error] graph build failed for {node.agent_slug}: {exc}"
 
         user_msg = HumanMessage(
             content=f"[GroupChat Round] 作为 {node.agent_slug}, 你需要基于上面的讨论继续发言。"
@@ -523,7 +523,7 @@ async def _execute_group_chat_plan(
             else:
                 full_content = str(result)
         except Exception as exc:
-            full_content = f"[ERROR] agent invocation failed: {exc}"
+            full_content = f"[error] agent invocation failed: {exc}"
 
         return full_content
 
