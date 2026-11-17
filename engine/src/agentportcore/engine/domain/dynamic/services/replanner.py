@@ -722,7 +722,7 @@ class Replanner:
             try:
                 from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
 
-                store = ProceduralMemoryStore(uid="default")
+                store = ProceduralMemoryStore(uid=dag_session.uid or "default")
                 query = f"{failed_node.agent_slug} {dag_session.last_error or ''}"
                 memories = await store.retrieve(query, top_k=3)
                 if memories:

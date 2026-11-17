@@ -200,6 +200,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
             run_result=run_result,
             success=success_count >= len(tasks) if tasks else True,
             dag_run_result=dag_run_result,
+            uid=request.headers.get("x-user-uid", "default"),
         )
     except Exception as _mem_exc:
         logger.debug(f"[orchestrator_run] memory consolidation failed: {_mem_exc}")

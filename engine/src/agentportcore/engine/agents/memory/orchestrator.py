@@ -91,6 +91,7 @@ class CognitiveMemoryOrchestrator:
         current_query: str,
         conversation_thread_id: str | None = None,
         plan: Any = None,
+        uid: str | None = None,
     ) -> Any:
         """构建工作记忆上下文：按 Agent 策略检索 + 组装为 WorkingMemory。"""
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever
@@ -98,6 +99,7 @@ class CognitiveMemoryOrchestrator:
         from agentportcore.engine.agents.memory.working_memory import WorkingMemory, WorkingMemoryAssembler
         from agentportcore.engine.config.settings import get_settings
 
+        _uid = uid or self._uid
         settings = get_settings()
         wm = WorkingMemory(current_query=current_query, pending_plan=plan)
 
@@ -109,7 +111,7 @@ class CognitiveMemoryOrchestrator:
         try:
             memory_types = [t for t in ["semantic", "episodic", "procedural"] if t in policy]
             if memory_types:
-                retriever = HybridRetriever(self._uid)
+                retriever = HybridRetriever(_uid)
                 results = await retriever.retrieve(
                     current_query,
                     memory_types=memory_types,
@@ -127,14 +129,14 @@ class CognitiveMemoryOrchestrator:
 
             if "session" in policy and conversation_thread_id:
                 try:
-                    wm.session_summary = await SessionMemoryService(self._uid).get_session_summary(
+                    wm.session_summary = await SessionMemoryService(_uid).get_session_summary(
                         conversation_thread_id
                     )
                 except Exception as exc:
                     logger.debug(f"session summary fetch failed: {exc}")
 
                 try:
-                    recent = await SessionMemoryService(self._uid).get_recent_messages(
+                    recent = await SessionMemoryService(_uid).get_recent_messages(
                         conversation_thread_id,
                         limit=settings.memory_session_recent_window,
                     )
@@ -164,11 +166,13 @@ class CognitiveMemoryOrchestrator:
         query: str,
         memory_type: str = "all",
         top_k: int = 5,
+        uid: str | None = None,
     ) -> list[dict[str, Any]]:
         """Agent 主动检索记忆。"""
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever
 
-        retriever = HybridRetriever(self._uid)
+        _uid = uid or self._uid
+        retriever = HybridRetriever(_uid)
         types = None if memory_type == "all" else [memory_type]
         results = await retriever.retrieve(query, memory_types=types, top_k=top_k)
         return [
@@ -186,6 +190,7 @@ class CognitiveMemoryOrchestrator:
         agent_slug: str,
         action: str,
         payload: dict[str, Any],
+        uid: str | None = None,
     ) -> dict[str, Any]:
         """Agent 主动写入记忆。
 
@@ -196,8 +201,9 @@ class CognitiveMemoryOrchestrator:
         from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
 
+        _uid = uid or self._uid
         if action == "create_semantic":
-            store = SemanticMemoryStore(uid=self._uid)
+            store = SemanticMemoryStore(uid=_uid)
             mid = await store.store(
                 content=payload.get("content", ""),
                 source=payload.get("source", "agent_tool"),
@@ -210,7 +216,7 @@ class CognitiveMemoryOrchestrator:
             return {"memory_id": mid, "memory_type": "semantic"}
 
         if action == "create_procedural":
-            store = ProceduralMemoryStore(uid=self._uid)
+            store = ProceduralMemoryStore(uid=_uid)
             mid = await store.store(
                 content=payload.get("content", ""),
                 trigger=payload.get("trigger", ""),
@@ -220,7 +226,7 @@ class CognitiveMemoryOrchestrator:
             return {"memory_id": mid, "memory_type": "procedural"}
 
         if action == "create_episodic":
-            store = EpisodicMemoryStore(uid=self._uid)
+            store = EpisodicMemoryStore(uid=_uid)
             mid = await store.store(
                 title=payload.get("title", ""),
                 content=payload.get("content", ""),
@@ -232,7 +238,7 @@ class CognitiveMemoryOrchestrator:
             return {"memory_id": mid, "memory_type": "episodic"}
 
         if action == "archive":
-            store = SemanticMemoryStore(uid=self._uid)
+            store = SemanticMemoryStore(uid=_uid)
             await store.archive(payload.get("memory_id", ""))
             return {"memory_id": payload.get("memory_id"), "action": "archived"}
 
@@ -244,10 +250,12 @@ class CognitiveMemoryOrchestrator:
         run_result: dict[str, Any],
         success: bool,
         dag_run_result: dict[str, Any] | None = None,
+        uid: str | None = None,
     ) -> None:
         """Run 结束后记忆巩固：蒸馏 + 写入 + 质量更新 + DAG 过程记忆蒸馏。"""
         from agentportcore.engine.config.settings import get_settings
 
+        _uid = uid or self._uid
         settings = get_settings()
         if not settings.cognitive_memory_enabled or not settings.memory_consolidation_enabled:
             return
@@ -266,7 +274,7 @@ class CognitiveMemoryOrchestrator:
 
             for mem in distilled:
                 try:
-                    await self._persist_distilled(mem, agent_slug=agent_slug, run_id=run_id)
+                    await self._persist_distilled(mem, agent_slug=agent_slug, run_id=run_id, uid=_uid)
                 except Exception as exc:
                     logger.debug(f"persist distilled memory failed: {exc}")
 
@@ -274,7 +282,7 @@ class CognitiveMemoryOrchestrator:
                 try:
                     from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
 
-                    procedural = ProceduralMemoryStore(uid=self._uid)
+                    procedural = ProceduralMemoryStore(uid=_uid)
                     dag_run_result["success"] = success
                     await procedural.distill_from_dag(dag_run_result)
                     logger.info(f"procedural memory distilled from dag: run={run_id}, success={success}")
@@ -292,14 +300,16 @@ class CognitiveMemoryOrchestrator:
         *,
         agent_slug: str | None,
         run_id: str | None,
+        uid: str | None = None,
     ) -> None:
         from agentportcore.engine.agents.memory.episodic_store import EpisodicMemoryStore
         from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
 
+        _uid = uid or self._uid
         mtype = mem.get("memory_type", "semantic")
         if mtype == "semantic":
-            store = SemanticMemoryStore(uid=self._uid)
+            store = SemanticMemoryStore(uid=_uid)
             await store.store(
                 content=mem.get("content", ""),
                 source=f"distiller:{run_id}" if run_id else "distiller",
@@ -309,7 +319,7 @@ class CognitiveMemoryOrchestrator:
                 agent_slug=agent_slug,
             )
         elif mtype == "procedural":
-            store = ProceduralMemoryStore(uid=self._uid)
+            store = ProceduralMemoryStore(uid=_uid)
             await store.store(
                 content=mem.get("content", ""),
                 trigger=mem.get("trigger", ""),
@@ -317,7 +327,7 @@ class CognitiveMemoryOrchestrator:
                 agent_slug=agent_slug,
             )
         elif mtype == "episodic":
-            store = EpisodicMemoryStore(uid=self._uid)
+            store = EpisodicMemoryStore(uid=_uid)
             await store.store(
                 title=mem.get("title", ""),
                 content=mem.get("content", ""),
@@ -332,10 +342,12 @@ class CognitiveMemoryOrchestrator:
         query: str,
         conversation_thread_id: str | None = None,
         system_prompt: str | None = None,
+        uid: str | None = None,
     ) -> dict[str, Any]:
         """Run 前记忆增强（兼容旧 API）：检索 Core Memory + 相关记忆。"""
         from agentportcore.engine.config.settings import get_settings
 
+        _uid = uid or self._uid
         settings = get_settings()
         if not settings.cognitive_memory_enabled:
             return {"memory_injected": False, "chunks": [], "sources": []}
@@ -344,10 +356,10 @@ class CognitiveMemoryOrchestrator:
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
         from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
 
-        store = SemanticMemoryStore(uid=self._uid)
+        store = SemanticMemoryStore(uid=_uid)
         core_memories = store.get_core_memory()
 
-        retriever = HybridRetriever(self._uid)
+        retriever = HybridRetriever(_uid)
         retrieved = await retriever.retrieve(query, top_k=settings.memory_retrieval_final_top_k)
 
         chunks: list[str] = []
@@ -364,7 +376,7 @@ class CognitiveMemoryOrchestrator:
         session_summary = None
         if conversation_thread_id:
             try:
-                session_summary = await SessionMemoryService(self._uid).get_session_summary(conversation_thread_id)
+                session_summary = await SessionMemoryService(_uid).get_session_summary(conversation_thread_id)
             except Exception as exc:
                 logger.debug(f"session summary failed: {exc}")
             if session_summary:
@@ -387,10 +399,12 @@ class CognitiveMemoryOrchestrator:
         conversation_thread_id: str | None = None,
         run_context: dict[str, Any] | None = None,
         agent_slug: str | None = None,
+        uid: str | None = None,
     ) -> dict[str, Any]:
         """Run 后记忆巩固（兼容旧 API）。"""
         from agentportcore.engine.config.settings import get_settings
 
+        _uid = uid or self._uid
         settings = get_settings()
         if not settings.cognitive_memory_enabled or not settings.memory_consolidation_enabled:
             return {"entries_added": 0, "entry_ids": []}
@@ -404,7 +418,7 @@ class CognitiveMemoryOrchestrator:
         output_preview = run_output[:2000]
 
         if check_poisoning_risk(output_preview).risk_level == "safe":
-            semantic_store = SemanticMemoryStore(uid=self._uid)
+            semantic_store = SemanticMemoryStore(uid=_uid)
             sid = await semantic_store.store(
                 content=output_preview,
                 source=f"run:{run_id}",
@@ -418,7 +432,7 @@ class CognitiveMemoryOrchestrator:
         if run_context:
             tools_used = run_context.get("tools_used", [])
             if tools_used:
-                proc_store = ProceduralMemoryStore(uid=self._uid)
+                proc_store = ProceduralMemoryStore(uid=_uid)
                 pid = await proc_store.store_sequence(
                     agent_id=run_context.get("agent_slug", agent_slug or "unknown"),
                     trigger=run_context.get("user_query", "")[:200],
@@ -429,7 +443,7 @@ class CognitiveMemoryOrchestrator:
 
         if conversation_thread_id and settings.memory_distiller_enabled:
             try:
-                epi_store = EpisodicMemoryStore(uid=self._uid)
+                epi_store = EpisodicMemoryStore(uid=_uid)
                 eid = await epi_store.store(
                     title=f"Run {run_id[:8]}",
                     content=output_preview,
@@ -451,16 +465,18 @@ class CognitiveMemoryOrchestrator:
         agent_id: str | None = None,
         memory_type: str = "semantic",
         scope: str = "user",
+        uid: str | None = None,
     ) -> str:
         """统一记忆写入接口（兼容旧 API，供 blackboard 等外部调用）。"""
         from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
 
+        _uid = uid or self._uid
         if memory_type == "procedural":
-            store = ProceduralMemoryStore(uid=self._uid)
+            store = ProceduralMemoryStore(uid=_uid)
             return await store.store(content=content, trigger=source, scope=scope)
 
-        store = SemanticMemoryStore(uid=self._uid)
+        store = SemanticMemoryStore(uid=_uid)
         return await store.store(content=content, source=source, scope=scope, agent_slug=agent_id)
 
 

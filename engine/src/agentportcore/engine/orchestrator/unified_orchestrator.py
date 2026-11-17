@@ -613,6 +613,7 @@ async def plan_node(state: OrchestratorState, config: RunnableConfig | None = No
                 agent_slug="orchestrator",
                 current_query=state.get("query", ""),
                 conversation_thread_id=state.get("thread_id"),
+                uid=state.get("uid"),
             )
             if wm.merged_context:
                 state = {**state, "cognitive_memory_context": wm.merged_context}

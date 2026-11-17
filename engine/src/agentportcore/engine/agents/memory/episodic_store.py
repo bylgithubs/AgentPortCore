@@ -194,7 +194,10 @@ class EpisodicMemoryStore:
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(PGEntry)
-                    .where(PGEntry.source_thread_id == source_thread_id)
+                    .where(
+                        PGEntry.source_thread_id == source_thread_id,
+                        PGEntry.uid == self._uid,
+                    )
                     .order_by(PGEntry.occurred_at.desc())
                 )
                 return [

@@ -689,6 +689,7 @@ async def _try_replanner_v2(
         instance_candidates=instance_candidates,
         user_query=user_query,
         last_error=failed_error,
+        uid=(agent_context or {}).get("uid"),
     )
 
     try:

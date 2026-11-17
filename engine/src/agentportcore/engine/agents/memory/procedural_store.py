@@ -117,7 +117,8 @@ async def _seed_from_pg(store: "ProceduralMemoryStore", uid: str | None) -> int:
         db = db_manager
         count = 0
         async with db.read_session(uid=uid) as session:
-            result = await session.execute(select(AgentProceduralEntry))
+            stmt = select(AgentProceduralEntry).where(AgentProceduralEntry.uid == (uid or "default"))
+            result = await session.execute(stmt)
             for row in result.scalars().all():
                 if row.id in store._entries:
                     continue

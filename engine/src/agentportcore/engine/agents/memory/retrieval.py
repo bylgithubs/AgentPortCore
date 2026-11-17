@@ -183,7 +183,7 @@ class HybridRetriever:
                 """
                 SELECT id, value AS content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM agent_memory_entries
-                WHERE kind = 'semantic' AND is_archived = FALSE
+                WHERE uid = :uid AND kind = 'semantic' AND is_archived = FALSE
                   AND embedding IS NOT NULL
                   AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                 ORDER BY embedding <=> CAST(:qvec AS vector)
@@ -195,7 +195,7 @@ class HybridRetriever:
                 """
                 SELECT id, content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM episodic_memory_entries
-                WHERE is_archived = FALSE
+                WHERE uid = :uid AND is_archived = FALSE
                   AND embedding IS NOT NULL
                   AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                 ORDER BY embedding <=> CAST(:qvec AS vector)
@@ -207,7 +207,7 @@ class HybridRetriever:
                 """
                 SELECT id, content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM agent_procedural_entries
-                WHERE is_archived = FALSE
+                WHERE uid = :uid AND is_archived = FALSE
                   AND embedding IS NOT NULL
                   AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                 ORDER BY embedding <=> CAST(:qvec AS vector)
@@ -216,7 +216,7 @@ class HybridRetriever:
             )
 
         result = await session.execute(
-            sql, {"qvec": qvec_str, "threshold": threshold, "limit": top_k}
+            sql, {"qvec": qvec_str, "threshold": threshold, "limit": top_k, "uid": self._uid}
         )
         return [
             RetrievalResult(id=row["id"], content=row["content"], score=float(row["score"]), memory_type=mtype)
@@ -241,7 +241,7 @@ class HybridRetriever:
                                 SELECT id, value AS content,
                                        ts_rank_cd(content_tsv, plainto_tsquery('simple', :q)) AS score
                                 FROM agent_memory_entries
-                                WHERE kind = 'semantic' AND is_archived = FALSE
+                                WHERE uid = :uid AND kind = 'semantic' AND is_archived = FALSE
                                   AND content_tsv @@ plainto_tsquery('simple', :q)
                                 ORDER BY score DESC
                                 LIMIT :limit
@@ -253,7 +253,7 @@ class HybridRetriever:
                                 SELECT id, content,
                                        ts_rank_cd(content_tsv, plainto_tsquery('simple', :q)) AS score
                                 FROM episodic_memory_entries
-                                WHERE is_archived = FALSE
+                                WHERE uid = :uid AND is_archived = FALSE
                                   AND content_tsv @@ plainto_tsquery('simple', :q)
                                 ORDER BY score DESC
                                 LIMIT :limit
@@ -265,13 +265,13 @@ class HybridRetriever:
                                 SELECT id, content,
                                        ts_rank_cd(content_tsv, plainto_tsquery('simple', :q)) AS score
                                 FROM agent_procedural_entries
-                                WHERE is_archived = FALSE
+                                WHERE uid = :uid AND is_archived = FALSE
                                   AND content_tsv @@ plainto_tsquery('simple', :q)
                                 ORDER BY score DESC
                                 LIMIT :limit
                                 """
                             )
-                        result = await session.execute(sql, {"q": query, "limit": top_k})
+                        result = await session.execute(sql, {"q": query, "limit": top_k, "uid": self._uid})
                         results.extend(
                             RetrievalResult(id=row["id"], content=row["content"], score=float(row["score"]), memory_type=mtype)
                             for row in result.mappings().all()

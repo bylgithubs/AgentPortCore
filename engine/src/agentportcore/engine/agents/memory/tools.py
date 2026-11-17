@@ -19,10 +19,11 @@ class MemorySearchTool:
 
         try:
             results = await cognitive_orchestrator.active_search(
-                agent_slug=self._uid,
+                agent_slug="default",
                 query=query,
                 memory_type=memory_type,
                 top_k=top_k,
+                uid=self._uid,
             )
             return {"success": True, "results": results}
         except Exception as exc:
@@ -44,9 +45,10 @@ class MemoryUpdateTool:
 
         try:
             result = await cognitive_orchestrator.active_update_memory(
-                agent_slug=self._uid,
+                agent_slug="default",
                 action=action,
                 payload=payload,
+                uid=self._uid,
             )
             return {"success": True, "result": result}
         except Exception as exc:

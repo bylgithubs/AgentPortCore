@@ -373,6 +373,7 @@ class DagSession:
     user_query: str = ""
     last_error: str = ""
     replan_checkpoints: list[dict[str, Any]] = field(default_factory=list)
+    uid: str | None = None
 
     def is_complete(self) -> bool:
         return self.status == "dag_completed"

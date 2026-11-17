@@ -7,8 +7,13 @@ from agentportcore.engine.agents.memory.poisoning_guard import check_poisoning_r
 from loguru import logger
 
 
-async def pre_run_memory_boost(run_id: str, query: str, memory_scope: str = "semantic") -> dict[str, Any]:
-    result = await cognitive_orchestrator.pre_run_boost(query=query)
+async def pre_run_memory_boost(
+    run_id: str,
+    query: str,
+    memory_scope: str = "semantic",
+    uid: str | None = None,
+) -> dict[str, Any]:
+    result = await cognitive_orchestrator.pre_run_boost(query=query, uid=uid)
     safe_chunks = []
     for chunk in result.get("chunks", []):
         if check_poisoning_risk(chunk).risk_level == "safe":
@@ -28,12 +33,14 @@ async def post_run_memory_consolidation(
     run_output: str,
     run_context: dict[str, Any] | None = None,
     memory_scope: str = "semantic",
+    uid: str | None = None,
 ) -> dict[str, Any]:
     return await cognitive_orchestrator.post_run_consolidation(
         run_id=run_id,
         run_output=run_output,
         run_context=run_context,
         agent_slug=(run_context or {}).get("agent_slug") if run_context else None,
+        uid=uid,
     )
 
 
@@ -59,11 +66,13 @@ class MemoryAutoOrchestrator:
         content: str,
         source: str = "auto_distilled",
         agent_id: str | None = None,
+        uid: str | None = None,
     ) -> str:
         return await self._orchestrator.store_memory(
             content=content,
             source=source,
             agent_id=agent_id,
+            uid=uid,
         )
 
 

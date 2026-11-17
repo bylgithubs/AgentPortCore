@@ -46,7 +46,7 @@ class MemoryDedupService:
                         """
                         SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM agent_memory_entries
-                        WHERE kind = 'semantic' AND is_archived = FALSE
+                        WHERE uid = :uid AND kind = 'semantic' AND is_archived = FALSE
                           AND embedding IS NOT NULL
                           AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                         ORDER BY embedding <=> CAST(:qvec AS vector)
@@ -58,7 +58,7 @@ class MemoryDedupService:
                         """
                         SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM episodic_memory_entries
-                        WHERE embedding IS NOT NULL
+                        WHERE uid = :uid AND embedding IS NOT NULL
                           AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                         ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT 1
@@ -69,14 +69,14 @@ class MemoryDedupService:
                         """
                         SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM agent_procedural_entries
-                        WHERE is_archived = FALSE
+                        WHERE uid = :uid AND is_archived = FALSE
                           AND embedding IS NOT NULL
                           AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                         ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT 1
                         """
                     )
-                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold})
+                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold, "uid": self._uid})
                 row = result.mappings().first()
                 if row:
                     return True, row["id"]
@@ -117,13 +117,13 @@ class MemoryDedupService:
                     f"""
                     SELECT id, {content_col}, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                     FROM {table}
-                    WHERE is_archived = FALSE AND embedding IS NOT NULL
+                    WHERE uid = :uid AND is_archived = FALSE AND embedding IS NOT NULL
                       AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
                     ORDER BY embedding <=> CAST(:qvec AS vector)
                     LIMIT 10
                     """
                 )
-                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold})
+                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold, "uid": self._uid})
                 return [dict(r) for r in result.mappings().all()]
         except Exception as exc:
             logger.debug(f"find_similar failed: {exc}")

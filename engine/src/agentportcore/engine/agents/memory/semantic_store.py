@@ -120,7 +120,10 @@ async def _seed_from_pg(store: "SemanticMemoryStore", uid: str | None) -> int:
         count = 0
         async with db.read_session(uid=uid) as session:
             result = await session.execute(
-                select(AgentMemoryEntry).where(AgentMemoryEntry.kind == "semantic")
+                select(AgentMemoryEntry).where(
+                    AgentMemoryEntry.kind == "semantic",
+                    AgentMemoryEntry.uid == (uid or "default"),
+                )
             )
             for row in result.scalars().all():
                 if row.id in store._entries:

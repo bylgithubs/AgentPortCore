@@ -358,6 +358,7 @@ class AgentStreamService:
                 agent_slug=node_agent_slug,
                 current_query=f"{_user_query}\n{_task_desc}",
                 conversation_thread_id=thread_id,
+                uid=uid,
             )
             if wm.merged_context:
                 _memory_ctx = wm.merged_context

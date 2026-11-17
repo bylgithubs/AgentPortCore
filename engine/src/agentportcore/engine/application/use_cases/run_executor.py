@@ -136,6 +136,7 @@ async def execute_run(run_id: str) -> None:
                     current_query=current_query,
                     conversation_thread_id=str(run.conversation_thread_id) if run.conversation_thread_id else None,
                     plan=run.plan_data,
+                    uid=run.uid,
                 )
                 if wm.merged_context:
                     agent_context["working_memory"] = wm.merged_context
@@ -267,6 +268,7 @@ async def execute_run(run_id: str) -> None:
                             run_result=run_result,
                             success=True,
                             dag_run_result=dag_run_result,
+                            uid=run.uid,
                         )
                 except Exception as mem_exc:
                     logger.error(f"run {run_id} memory consolidation error: {mem_exc}")
@@ -293,6 +295,7 @@ async def execute_run(run_id: str) -> None:
                 if memory_orchestrator.is_enabled:
                     from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
 
+                    failed_dag_run_result = getattr(exc, "dag_run_result", None)
                     run_result = {
                         "conversation": [
                             {"role": "user", "content": str((run.input_payload or {}).get("message", ""))},
@@ -305,6 +308,8 @@ async def execute_run(run_id: str) -> None:
                         run_id=run_id,
                         run_result=run_result,
                         success=False,
+                        dag_run_result=failed_dag_run_result,
+                        uid=run.uid,
                     )
             except Exception as mem_exc:
                 logger.debug(f"run {run_id} failed-memory consolidation error: {mem_exc}")
@@ -601,8 +606,10 @@ async def _execute_dag_plan(
             "verify_phase": need_verify,
         },
     )
+    dag_plan = None
+    dag_results: dict[str, Any] | None = None
+    user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
     try:
-        user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
         try:
             tiered_result = await build_plan_tiered(
                 user_query=user_query,
@@ -804,7 +811,6 @@ async def _execute_dag_plan(
             },
         )
 
-        user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
         final_output = await _stream_summarize_results(
             run_id=run_id,
             user_query=user_query,
@@ -863,6 +869,18 @@ async def _execute_dag_plan(
         return final_output, dag_run_result
     except Exception as exc:
         dag_span.record_exception(exc)
+        if dag_plan is not None:
+            try:
+                failed_dag_run_result = _build_dag_run_result(
+                    run=run,
+                    dag_plan=dag_plan,
+                    dag_results=dag_results,
+                    user_query=user_query,
+                    success=False,
+                )
+                setattr(exc, "dag_run_result", failed_dag_run_result)
+            except Exception as _build_exc:
+                logger.debug(f"build failed dag_run_result skipped: {_build_exc}")
         raise
     finally:
         dag_span.end()

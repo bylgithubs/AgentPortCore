@@ -172,6 +172,7 @@ class BatchReplanner:
                     dag_thread_id=str(_uuid.uuid4()),
                     dag_plan=plan_copy,
                     user_query=ctx.get("query", ""),
+                    uid=ctx.get("uid"),
                 )
 
                 result_patch = None

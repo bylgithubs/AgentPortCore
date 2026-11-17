@@ -96,12 +96,12 @@ class MemoryCritic:
                         """
                         SELECT id, name, value AS content, quality_score, confidence, source
                         FROM agent_memory_entries
-                        WHERE is_archived = FALSE AND quality_score < :threshold
+                        WHERE uid = :uid AND is_archived = FALSE AND quality_score < :threshold
                         ORDER BY quality_score ASC
                         LIMIT :limit
                         """
                     ),
-                    {"threshold": threshold, "limit": limit},
+                    {"uid": self._uid, "threshold": threshold, "limit": limit},
                 )
                 entries = [dict(r) for r in result.mappings().all()]
         except Exception as exc:
