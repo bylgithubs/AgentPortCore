@@ -55,112 +55,71 @@ class MemoryUpdateTool:
 
 
 class MemoryTimeTravelTool:
-    """记忆回溯工具：查询某时刻的记忆状态。"""
+    """时间旅行工具：从历史推理步骤分叉，尝试不同处理路径。
+
+    复用 TimeTravelService 的 fork_from_checkpoint 能力。
+    """
 
     name = "memory_time_travel"
-    description = "回溯到指定时间点，查看当时的记忆状态"
+    description = "从历史某个推理步骤分叉，尝试不同的处理方案"
 
     def __init__(self, uid: str | None = None) -> None:
         self._uid = uid or "default"
 
-    async def run(self, memory_type: str, at_time: str) -> dict[str, Any]:
+    async def run(
+        self,
+        run_id: str,
+        checkpoint_version: int | str,
+        modifications: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """从指定 checkpoint 分叉出新执行路径。"""
         try:
             from agentportcore.engine.application import deps
-            from agentportcore.engine.infrastructure.postgres.database import get_database
-            from sqlalchemy import text
 
-            db = get_database()
-            async with db.read_session(uid=self._uid) as session:
-                if memory_type == "semantic":
-                    sql = text(
-                        """
-                        SELECT id, value AS content, quality_score, valid_from, valid_to, created_at
-                        FROM agent_memory_entries
-                        WHERE is_archived = FALSE AND created_at <= :at_time
-                        ORDER BY created_at DESC
-                        LIMIT 50
-                        """
-                    )
-                elif memory_type == "procedural":
-                    sql = text(
-                        """
-                        SELECT id, name, content, trigger, created_at
-                        FROM agent_procedural_entries
-                        WHERE is_archived = FALSE AND created_at <= :at_time
-                        ORDER BY created_at DESC
-                        LIMIT 50
-                        """
-                    )
-                else:
-                    return {"success": False, "error": f"unsupported memory_type: {memory_type}"}
+            tt = deps.time_travel
+            if tt is None:
+                return {"success": False, "error": "time_travel service not available"}
 
-                result = await session.execute(sql, {"at_time": at_time})
-                rows = [dict(r) for r in result.mappings().all()]
-                return {"success": True, "memories": rows}
+            new_thread = await tt.fork_from_checkpoint(
+                thread_id=run_id,
+                checkpoint_id=str(checkpoint_version),
+                modifications=modifications or {},
+            )
+            return {
+                "success": True,
+                "new_thread_id": new_thread,
+                "message": f"已从步骤 {checkpoint_version} 分叉出新处理路径: {new_thread}",
+            }
         except Exception as exc:
             logger.debug(f"memory_time_travel tool failed: {exc}")
             return {"success": False, "error": str(exc)}
 
 
 class MemoryDiffTool:
-    """记忆差异对比工具：比较两个时间点的记忆差异。"""
+    """记忆差异对比工具：比较两个推理步骤之间的工作记忆状态差异。"""
 
     name = "memory_diff"
-    description = "对比两个时间点之间记忆的变化（新增/修改/删除）"
+    description = "比较两个历史推理步骤之间的状态差异"
 
     def __init__(self, uid: str | None = None) -> None:
         self._uid = uid or "default"
 
-    async def run(self, memory_type: str, from_time: str, to_time: str) -> dict[str, Any]:
+    async def run(
+        self,
+        run_id: str,
+        version_a: int | str,
+        version_b: int | str,
+    ) -> dict[str, Any]:
+        """比较两个 checkpoint 之间的状态差异。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
-            from sqlalchemy import text
+            from agentportcore.engine.application import deps
 
-            db = get_database()
-            async with db.read_session(uid=self._uid) as session:
-                table_map = {
-                    "semantic": "agent_memory_entries",
-                    "procedural": "agent_procedural_entries",
-                    "episodic": "episodic_memory_entries",
-                }
-                table = table_map.get(memory_type)
-                if not table:
-                    return {"success": False, "error": f"unsupported memory_type: {memory_type}"}
+            tt = deps.time_travel
+            if tt is None:
+                return {"success": False, "error": "time_travel service not available"}
 
-                content_col = "value AS content" if memory_type == "semantic" else "content"
-                added_sql = text(
-                    f"""
-                    SELECT id, {content_col}, created_at
-                    FROM {table}
-                    WHERE created_at > :from_time AND created_at <= :to_time
-                    ORDER BY created_at ASC
-                    """
-                )
-                result = await session.execute(
-                    added_sql, {"from_time": from_time, "to_time": to_time}
-                )
-                added = [dict(r) for r in result.mappings().all()]
-
-                archived_sql = text(
-                    f"""
-                    SELECT id, {content_col}, updated_at
-                    FROM {table}
-                    WHERE is_archived = TRUE AND updated_at > :from_time AND updated_at <= :to_time
-                    ORDER BY updated_at ASC
-                    """
-                )
-                result = await session.execute(
-                    archived_sql, {"from_time": from_time, "to_time": to_time}
-                )
-                archived = [dict(r) for r in result.mappings().all()]
-
-                return {
-                    "success": True,
-                    "added": added,
-                    "archived": archived,
-                    "added_count": len(added),
-                    "archived_count": len(archived),
-                }
+            diff = await tt.get_state_diff(run_id, str(version_a), str(version_b))
+            return {"success": True, "diff": diff}
         except Exception as exc:
             logger.debug(f"memory_diff tool failed: {exc}")
             return {"success": False, "error": str(exc)}

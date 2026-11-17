@@ -68,13 +68,23 @@ class MemoryCritic:
             }
 
     async def review_batch(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        batch_size = settings.memory_critic_batch_size
         results = []
-        for entry in entries:
-            results.append(await self.review(entry))
+        for i in range(0, len(entries), batch_size):
+            batch = entries[i:i + batch_size]
+            for entry in batch:
+                results.append(await self.review(entry))
         return results
 
     async def review_low_quality(self, limit: int = 100) -> list[dict[str, Any]]:
         """批量审查低质量记忆，标记为归档/删除。"""
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        threshold = settings.memory_critic_review_threshold
         try:
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from sqlalchemy import text
@@ -86,12 +96,12 @@ class MemoryCritic:
                         """
                         SELECT id, name, value AS content, quality_score, confidence, source
                         FROM agent_memory_entries
-                        WHERE is_archived = FALSE AND quality_score < 0.3
+                        WHERE is_archived = FALSE AND quality_score < :threshold
                         ORDER BY quality_score ASC
                         LIMIT :limit
                         """
                     ),
-                    {"limit": limit},
+                    {"threshold": threshold, "limit": limit},
                 )
                 entries = [dict(r) for r in result.mappings().all()]
         except Exception as exc:

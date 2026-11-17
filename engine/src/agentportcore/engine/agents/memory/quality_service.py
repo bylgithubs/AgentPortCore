@@ -31,9 +31,12 @@ class MemoryQualityService:
     async def on_memory_used(self, memory_id: str, *, memory_type: str = "semantic") -> None:
         """LLM 实际采纳某条记忆 → quality + boost，access_count +1。"""
         try:
+            from agentportcore.engine.config.settings import get_settings
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from sqlalchemy import text
 
+            settings = get_settings()
+            boost = settings.memory_quality_boost_on_use
             table = self._table_for(memory_type)
             if not table:
                 return
@@ -44,7 +47,7 @@ class MemoryQualityService:
                         f"UPDATE {table} SET quality_score = LEAST(1.0, quality_score + :boost), "
                         f"access_count = access_count + 1, last_accessed_at = now() WHERE id = :id"
                     ),
-                    {"boost": self._boost_on_use, "id": memory_id},
+                    {"boost": boost, "id": memory_id},
                 )
         except Exception as exc:
             logger.debug(f"on_memory_used failed: {exc}")
@@ -52,9 +55,12 @@ class MemoryQualityService:
     async def on_memory_ignored(self, memory_id: str, *, memory_type: str = "semantic") -> None:
         """检索到但未采纳 → quality - penalty，更新 last_accessed_at。"""
         try:
+            from agentportcore.engine.config.settings import get_settings
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from sqlalchemy import text
 
+            settings = get_settings()
+            penalty = settings.memory_quality_penalty_on_ignore
             table = self._table_for(memory_type)
             if not table:
                 return
@@ -65,7 +71,7 @@ class MemoryQualityService:
                         f"UPDATE {table} SET quality_score = GREATEST(0.1, quality_score - :penalty), "
                         f"last_accessed_at = now() WHERE id = :id"
                     ),
-                    {"penalty": self._penalty_on_ignore, "id": memory_id},
+                    {"penalty": penalty, "id": memory_id},
                 )
         except Exception as exc:
             logger.debug(f"on_memory_ignored failed: {exc}")

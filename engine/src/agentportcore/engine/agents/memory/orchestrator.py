@@ -5,7 +5,7 @@ from typing import Any
 from loguru import logger
 
 
-AGENT_MEMORY_POLICY = """你有长期记忆能力，可读写个人/会话/Agent 记忆。
+AGENT_MEMORY_POLICY_HINT = """你有长期记忆能力，可读写个人/会话/Agent 记忆。
 记忆分四类：
 - semantic：事实、偏好、约束（带有效期）
 - episodic：过往任务事件（诉求+过程+结果）
@@ -22,6 +22,15 @@ AGENT_MEMORY_POLICY = """你有长期记忆能力，可读写个人/会话/Agent
 - 不得写入与当前任务无关的内容
 - 不确定真实性时 confidence < 0.5
 """
+
+
+AGENT_MEMORY_POLICY: dict[str, list[str]] = {
+    "default": ["session", "semantic"],
+    "planner": ["session", "procedural", "semantic"],
+    "executor": ["session", "procedural"],
+    "coder": ["session", "episodic", "procedural"],
+    "analyst": ["session", "semantic", "episodic"],
+}
 
 
 class CognitiveMemoryOrchestrator:
@@ -60,6 +69,8 @@ class CognitiveMemoryOrchestrator:
         store = SemanticMemoryStore(uid=self._uid)
         try:
             cores = store.get_core_memory(agent_slug=agent_slug)
+            max_entries = settings.memory_core_max_entries
+            cores = cores[:max_entries]
             return [
                 {
                     "id": c.id,
@@ -81,7 +92,7 @@ class CognitiveMemoryOrchestrator:
         conversation_thread_id: str | None = None,
         plan: Any = None,
     ) -> Any:
-        """构建工作记忆上下文：检索 + 组装为 WorkingMemory。"""
+        """构建工作记忆上下文：按 Agent 策略检索 + 组装为 WorkingMemory。"""
         from agentportcore.engine.agents.memory.retrieval import HybridRetriever
         from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
         from agentportcore.engine.agents.memory.working_memory import WorkingMemory, WorkingMemoryAssembler
@@ -93,23 +104,28 @@ class CognitiveMemoryOrchestrator:
         if not settings.cognitive_memory_enabled:
             return wm
 
-        try:
-            retriever = HybridRetriever(self._uid)
-            results = await retriever.retrieve(
-                current_query,
-                top_k=settings.memory_retrieval_final_top_k,
-            )
-            for r in results:
-                frag = {"id": r.id, "content": r.content, "memory_type": r.memory_type, "score": r.score}
-                wm.recalled_fragments.append(frag)
-                if r.memory_type == "semantic":
-                    wm.semantic_materials.append(frag)
-                elif r.memory_type == "episodic":
-                    wm.episodic_materials.append(frag)
-                elif r.memory_type == "procedural":
-                    wm.procedural_materials.append(frag)
+        policy = AGENT_MEMORY_POLICY.get(agent_slug, AGENT_MEMORY_POLICY["default"])
 
-            if conversation_thread_id:
+        try:
+            memory_types = [t for t in ["semantic", "episodic", "procedural"] if t in policy]
+            if memory_types:
+                retriever = HybridRetriever(self._uid)
+                results = await retriever.retrieve(
+                    current_query,
+                    memory_types=memory_types,
+                    top_k=settings.memory_retrieval_final_top_k,
+                )
+                for r in results:
+                    frag = {"id": r.id, "content": r.content, "memory_type": r.memory_type, "score": r.score}
+                    wm.recalled_fragments.append(frag)
+                    if r.memory_type == "semantic":
+                        wm.semantic_materials.append(frag)
+                    elif r.memory_type == "episodic":
+                        wm.episodic_materials.append(frag)
+                    elif r.memory_type == "procedural":
+                        wm.procedural_materials.append(frag)
+
+            if "session" in policy and conversation_thread_id:
                 try:
                     wm.session_summary = await SessionMemoryService(self._uid).get_session_summary(
                         conversation_thread_id

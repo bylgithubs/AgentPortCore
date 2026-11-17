@@ -68,9 +68,16 @@ class SessionMemoryService:
             return []
 
     async def build_session_context(
-        self, conversation_thread_id: str, *, recent_limit: int | None = None
+        self,
+        conversation_thread_id: str,
+        *,
+        recent_limit: int | None = None,
+        query: str | None = None,
     ) -> dict[str, Any]:
-        """构建会话上下文：全局摘要 + 最近消息 + 摘要节点。"""
+        """构建会话上下文：全局摘要 + 最近消息 + 摘要节点。
+
+        若提供 query，则对摘要节点做向量召回，返回与 query 最相关的 top_k 个节点。
+        """
         from agentportcore.engine.config.settings import get_settings
 
         settings = get_settings()
@@ -79,12 +86,64 @@ class SessionMemoryService:
         summary = await self.get_session_summary(conversation_thread_id)
         recent = await self.get_recent_messages(conversation_thread_id, limit=limit)
         nodes = await self.get_summary_nodes(conversation_thread_id)
+
+        relevant_nodes = nodes
+        if query and settings.memory_session_vector_top_k > 0:
+            relevant_nodes = await self._vector_search_nodes(
+                conversation_thread_id, query, settings.memory_session_vector_top_k
+            )
+
         return {
             "conversation_thread_id": conversation_thread_id,
             "summary": summary,
             "recent_messages": recent,
-            "summary_nodes": nodes,
+            "summary_nodes": relevant_nodes,
         }
+
+    async def _vector_search_nodes(
+        self, conversation_thread_id: str, query: str, top_k: int
+    ) -> list[dict[str, Any]]:
+        """对会话摘要节点做向量召回。"""
+        try:
+            from agentportcore.engine.application.deps import embeddings
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from sqlalchemy import text
+
+            embs = await embeddings.embed([query])
+            if not embs:
+                return []
+            qvec = [float(v) for v in embs[0]]
+
+            db = get_database()
+            async with db.read_session(uid=self._uid) as session:
+                result = await session.execute(
+                    text(
+                        """
+                        SELECT id, summary, level, position,
+                               1 - (embedding <=> :qvec) AS score
+                        FROM conversation_summary_nodes
+                        WHERE conversation_thread_id = :tid
+                          AND embedding IS NOT NULL
+                        ORDER BY embedding <=> :qvec
+                        LIMIT :limit
+                        """
+                    ),
+                    {"qvec": qvec, "tid": conversation_thread_id, "limit": top_k},
+                )
+                rows = result.mappings().all()
+                return [
+                    {
+                        "id": r["id"],
+                        "summary": r["summary"],
+                        "level": r["level"],
+                        "position": r["position"],
+                        "score": r["score"],
+                    }
+                    for r in rows
+                ]
+        except Exception as exc:
+            logger.debug(f"vector search nodes failed: {exc}")
+            return []
 
     async def update_summary_tree(
         self, conversation_thread_id: str, messages: list[dict[str, Any]]
@@ -93,7 +152,7 @@ class SessionMemoryService:
         from agentportcore.engine.config.settings import get_settings
 
         settings = get_settings()
-        chunk_size = settings.memory_summary_chunk_size
+        branch_factor = settings.memory_summary_branch_factor
         threshold = settings.memory_window_summary_threshold
 
         if not messages:
@@ -118,21 +177,21 @@ class SessionMemoryService:
                 )
                 position += 1
 
-            if position >= threshold and position % chunk_size == 0:
+            if position >= threshold and position % branch_factor == 0:
                 try:
                     from agentportcore.engine.application import deps
 
                     llm = deps.llm_gateway
                     recent_text = "\n".join(
                         f"[{m.get('role', 'user')}] {m.get('content', '')}"
-                        for m in messages[-chunk_size:]
+                        for m in messages[-branch_factor:]
                     )
                     response = await llm.chat(
                         messages=[
                             {"role": "system", "content": "请将以下对话摘要为一段话，不超过200字。"},
                             {"role": "user", "content": recent_text},
                         ],
-                        model=settings.memory_distill_llm_model or settings.default_llm_model,
+                        model=settings.memory_summary_llm_model or settings.default_llm_model,
                         temperature=0.2,
                     )
                     summary_text = (response or "").strip()[:500]
@@ -142,7 +201,7 @@ class SessionMemoryService:
                             summary=summary_text,
                             node_type="internal",
                             level=1,
-                            position=position // chunk_size,
+                            position=position // branch_factor,
                         )
                         await self.update_session_summary(conversation_thread_id, summary_text)
                 except Exception as exc:
@@ -271,3 +330,37 @@ class SessionMemoryService:
                     await session.commit()
         except Exception as exc:
             logger.debug(f"archive session failed: {exc}")
+
+    async def archive_idle_sessions(self) -> int:
+        """归档空闲超过 memory_archive_after_idle_hours 的会话，返回归档数。"""
+        from datetime import UTC, datetime, timedelta
+
+        from agentportcore.engine.config.settings import get_settings
+
+        settings = get_settings()
+        idle_hours = settings.memory_archive_after_idle_hours
+        cutoff = datetime.now(UTC) - timedelta(hours=idle_hours)
+
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.models import Conversation
+            from sqlalchemy import select
+
+            db = get_database()
+            async with db.session(uid=self._uid) as session:
+                result = await session.execute(
+                    select(Conversation).where(
+                        Conversation.is_archived == False,
+                        Conversation.updated_at < cutoff,
+                    )
+                )
+                convs = result.scalars().all()
+                now = datetime.now(UTC)
+                for conv in convs:
+                    conv.is_archived = True
+                    conv.archived_at = now
+                await session.commit()
+                return len(convs)
+        except Exception as exc:
+            logger.debug(f"archive_idle_sessions failed: {exc}")
+            return 0

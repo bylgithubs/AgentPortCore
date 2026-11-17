@@ -33,6 +33,12 @@ class MemoryAuditService:
         - 兼容参数：operation（映射到 action）/ content_snapshot（映射到 new_value）
         """
         try:
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            if not settings.memory_audit_enabled:
+                return
+
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from agentportcore.engine.infrastructure.postgres.models import MemoryAuditLog
 

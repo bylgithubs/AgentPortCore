@@ -21,6 +21,12 @@ class WorkingMemoryCheckpointService:
         snapshot: dict[str, Any],
     ) -> None:
         try:
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            if not settings.memory_checkpoint_enabled:
+                return
+
             from agentportcore.engine.infrastructure.postgres.database import get_database
             from agentportcore.engine.infrastructure.postgres.models import AgentRun
             from sqlalchemy import select

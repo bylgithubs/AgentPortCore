@@ -83,9 +83,16 @@ class HybridRetriever:
         vector_results = await self._vector_retrieve(
             query, types, vector_top_k, similarity_threshold
         )
-        text_results = await self._text_retrieve(query, types, text_top_k)
+        text_results = (
+            await self._text_retrieve(query, types, text_top_k)
+            if settings.memory_retrieval_hybrid_enabled
+            else []
+        )
 
-        fused = self._rrf_fuse(vector_results, text_results, rrf_k)
+        if settings.memory_retrieval_hybrid_enabled and text_results:
+            fused = self._rrf_fuse(vector_results, text_results, rrf_k)
+        else:
+            fused = vector_results
 
         if not fused:
             return []
@@ -143,11 +150,20 @@ class HybridRetriever:
 
         results: list[RetrievalResult] = []
         try:
+            from agentportcore.engine.config.settings import get_settings
+
+            settings = get_settings()
+            type_top_k = {
+                "semantic": settings.memory_semantic_top_k,
+                "episodic": settings.memory_episodic_top_k,
+                "procedural": settings.memory_procedural_top_k,
+            }
             db = get_database()
             async with db.read_session(uid=self._uid) as session:
                 for mtype in types:
                     try:
-                        rows = await self._vector_query(session, mtype, qvec, top_k, threshold)
+                        mtop_k = type_top_k.get(mtype, top_k)
+                        rows = await self._vector_query(session, mtype, qvec, mtop_k, threshold)
                         results.extend(rows)
                     except Exception as exc:
                         logger.debug(f"vector query failed for {mtype}: {exc}")

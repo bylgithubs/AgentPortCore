@@ -1088,9 +1088,6 @@ class Settings(BaseSettings):
     memory_window_summary_threshold: int = Field(
         default=20, description="消息超过该阈值触发滚动摘要"
     )
-    memory_summary_chunk_size: int = Field(
-        default=15, description="每次摘要处理的消息块大小"
-    )
     memory_retrieval_vector_top_k: int = Field(default=20, description="向量检索粗召回 Top-K")
     memory_retrieval_text_top_k: int = Field(default=20, description="全文检索召回 Top-K")
     memory_retrieval_final_top_k: int = Field(default=5, description="最终返回 Top-K")
@@ -1146,6 +1143,27 @@ class Settings(BaseSettings):
     memory_critic_llm_model: str | None = Field(
         default=None, description="记忆 CRITIC 使用的 LLM 模型，默认使用 default_llm_model"
     )
+    memory_session_vector_top_k: int = Field(default=5, description="会话内向量召回 Top-K")
+    memory_summary_branch_factor: int = Field(default=8, description="摘要树中间节点最大子节点数")
+    memory_summary_llm_model: str | None = Field(
+        default=None, description="摘要生成使用的 LLM 模型，默认使用 default_llm_model"
+    )
+    memory_core_max_entries: int = Field(default=10, description="Core Memory 最大条目数")
+    memory_retrieval_hybrid_enabled: bool = Field(
+        default=True, description="是否启用混合检索（向量 + 全文）"
+    )
+    memory_quality_boost_on_use: float = Field(default=0.1, description="记忆被使用时加分")
+    memory_quality_penalty_on_ignore: float = Field(default=0.05, description="记忆被忽略时减分")
+    memory_episodic_top_k: int = Field(default=5, description="情景记忆召回 Top-K")
+    memory_semantic_top_k: int = Field(default=5, description="语义记忆召回 Top-K")
+    memory_procedural_top_k: int = Field(default=3, description="程序记忆召回 Top-K")
+    memory_archive_after_idle_hours: int = Field(default=72, description="会话空闲超过该时长自动归档")
+    memory_dedup_enabled: bool = Field(default=True, description="写入前是否启用相似度去重")
+    memory_checkpoint_enabled: bool = Field(default=True, description="工作记忆每步 Checkpoint 持久化")
+    memory_critic_review_threshold: float = Field(default=0.4, description="低于此分的记忆需 Critic 评估")
+    memory_critic_batch_size: int = Field(default=20, description="Critic 每批评估条数")
+    memory_critic_run_interval_hours: int = Field(default=24, description="Critic 运行间隔（小时）")
+    memory_audit_enabled: bool = Field(default=True, description="是否启用记忆操作审计日志")
 
     # ── Sandbox ────────────────────────────────────────────────────────
     knowledge_pg_embedding_dim: int = Field(default=1024, ge=64, le=4096, description="知识库 PG 向量嵌入维度, 与 knowledge_chunks.embedding vector(1024) 对齐")

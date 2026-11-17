@@ -21,6 +21,8 @@ class MemoryDedupService:
         from agentportcore.engine.config.settings import get_settings
 
         settings = get_settings()
+        if not settings.memory_dedup_enabled:
+            return False, None
         threshold = threshold if threshold is not None else settings.memory_dedup_threshold
 
         try:
