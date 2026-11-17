@@ -1,7 +1,8 @@
 # AgentPortCore
 
 > 分布式多 Agent 编排平台 — **契约优先的双核心六边形架构（CFDCHA），短名 DCHA**。
-> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，**UnifiedOrchestrator**（LangGraph 1.2+ StateGraph）驱动 L1-L4 复杂度路由编排，Swarm V20 提供 PG 配置驱动的动态路由，PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
+> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，**UnifiedOrchestrator**（LangGraph 1.2+ StateGraph）驱动 L1-L4 复杂度路由编排，**Swarm V20** 提供 PG 配置驱动的动态路由，**Workflow-Led 主骨架**（trigger→plan→security_gate→approval→execute→closure）统一确定性外壳与内核 DagPlan。
+> 运行时配套 **认知记忆分层架构**（core / semantic / episodic / procedural / session / working 六层）和 **输入输出结构化契约**（RunInputPayload + ContentBlock），PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
 
 ### 架构命名
 
@@ -140,14 +141,14 @@ AgentPortCore/
 │       │   │   └── services/   #   core_facade_impl / governance / token_governor / auth_service / ...
 │       │   ├── dynamic/        #   动态核心域 — 4 Port 组 + Bundle
 │       │   │   ├── ports/port_groups.py
-│       │   │   └── services/   #   port_group_impl / plan_compiler / bounded_collaboration / complexity_estimator / ...
-│       │   ├── entities/       #   DagPlan / DagSession / Run / ContentBlock / PlanTree / Supervisor / ...
+│       │   │   └── services/   #   port_group_impl / plan_compiler / bounded_collaboration / complexity_estimator / main_workflow / workflow_nodes / dynamic_execution_mode / subflow_executor / time_travel / ...
+│       │   ├── entities/       #   DagPlan / DagSession / Run / RunInputPayload / ContentBlock / PlanTree / Supervisor / ...
 │       │   ├── ports/          #   跨域 Port 协议 (40+ 端口)
 │       │   └── value_objects/  #   ComplexityLevel / TokenBudget / RunStatus / ...
 │       ├── application/        # Layer 2 应用门面层 (中间编排)
 │       │   ├── engine_orchestrator.py
 │       │   ├── deps.py         #   DI 工厂（唯一允许 domain.service 访问入口）
-│       │   └── use_cases/      #   run_executor / agent_stream / dag_plan / flow_run / ...
+│       │   └── use_cases/      #   run_executor / agent_stream / dag_plan / flow_run / memory_service / ...
 │       ├── orchestrator/       # ⭐ Layer 3 编排运行时 — UnifiedOrchestrator (LangGraph StateGraph)
 │       │   ├── unified_orchestrator.py   #   L1-L4 复杂度路由 + 8 节点 StateGraph
 │       │   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定
@@ -158,12 +159,15 @@ AgentPortCore/
 │       ├── planning/           # ⭐ Layer 3 规划管道 — 25+ 模块
 │       │   ├── execution_service.py  llm_gateway.py  models.py
 │       │   ├── preflight.py  validator.py  quality_gate.py
-│       │   ├── plan_memory_service.py  task_decomposition.py  bounded_collaboration.py
+│       │   ├── plan_memory_service.py  plan_learning.py  task_decomposition.py  bounded_collaboration.py
 │       │   └── ...
 │       ├── agents/             # Layer 3 适配器层 — Agent 实现 + LangGraph middleware
 │       │   ├── swarm_v20/      #   Swarm V20 配置驱动动态路由（默认启用）
+│       │   ├── memory/         #   ⭐ 认知记忆分层架构 (orchestrator / semantic / episodic / procedural / core / session / working + distiller / dedup / quality / critic / poisoning_guard / audit / tools)
+│       │   ├── tools/          #   Agent 工具集
+│       │   ├── workspaces/     #   Agent 工作空间
 │       │   ├── chatbot/ legal/ critic/ risk/ researcher/ subagent/
-│       │   └── middlewares/ skills/ memory/
+│       │   └── middlewares/ skills/
 │       ├── infrastructure/     # Layer 3 适配器层出站方向实现
 │       │   ├── postgres/       #   CAS Lease / RunRepository / SQLAlchemy / Alembic
 │       │   ├── event_bus/      #   PG LISTEN/NOTIFY 事件流
@@ -249,6 +253,163 @@ START → analyze ──┬── L1 ──→ direct_run ───────�
 | OTel 全链路 | `_tracer_span` contextmanager 包裹所有核心节点，自动注入 thread_id / complexity_level |
 | 熔断器 | Redis 租户级 + 全局 circuit breaker（失败记录 / 成功复位） |
 | 循环工程 | `plan_review` + `quality_gate` 驱动 replan 循环 |
+
+## 多 Agent 自主规划与 Workflow 整合架构
+
+重构后采用 **Workflow-Led 主骨架 + DagPlan 内核** 的双层编排：外层是确定性的固定工作流骨架（`FlowDefinition`），内层是 LLM 生成的动态 DagPlan，由 `flow_run` 用例驱动骨架执行，在 `execute` 节点委托 UnifiedOrchestrator 运行内核 DagPlan。
+
+### 固定骨架（Workflow-Led）
+
+主工作流骨架由 `MainWorkflowBuilder` 构建为 `FlowDefinition`，主链路为线性流程，approval 节点带条件分支，另有 `sla_monitor` 后台守护节点：
+
+```
+trigger → plan → security_gate → approval ──approved──→ execute → closure → end
+                                            └─rejected/timeout─→ closure
+```
+
+| 节点 | 类型 | 职责 |
+|------|------|------|
+| `trigger` | START | 接收结构化输入，初始化 Blackboard |
+| `plan` | PLAN | 调用 Planner 生成内核 DagPlan |
+| `security_gate` | SECURITY_GATE | 风险分级（LOW/MEDIUM/HIGH/CRITICAL），仅判风险不 interrupt |
+| `approval` | APPROVAL | 人工审批闭环（LOW 自动通过 / MEDIUM 通知 / HIGH+ 阻塞） |
+| `execute` | EXECUTE | 执行内核 DagPlan（委托 UnifiedOrchestrator） |
+| `sla_monitor` | SLA | 后台守护节点，监控成本与延迟 |
+| `closure` | CLOSURE | 合规闭环（审计 / 脱敏 / 资源释放 / 合规校验） |
+
+骨架由 `MainWorkflowBuilder` 构建：
+`engine/src/agentportcore/engine/domain/dynamic/services/main_workflow.py`
+
+节点处理器：`security_gate_node` / `approval_node` / `closure_node` 在 `domain/dynamic/services/workflow_nodes.py`；`plan_node` 在 `orchestrator/unified_orchestrator.py`；`trigger` / `execute` 由 `application/use_cases/flow_run.py` 统一调度。
+
+领域模型位于 `domain/entities/flow.py`：`FlowDefinition` / `FlowNode` / `FlowEdge` / `FlowNodeType`（16 种节点类型），支持子流程嵌套与运行时指标采集。
+
+### 内核 DagPlan（动态规划）
+
+内核 DagPlan 由 UnifiedOrchestrator 的 `plan` 节点生成，包含：
+- `TaskSpec`：任务规格（task_id / agent_slug / description / depends_on / can_parallel / tool）
+- `TaskPlan`：DAG 拓扑（tasks + synthesis_task_id + reasoning，内置 task_id 去重、依赖存在性校验、循环依赖检测）
+- 执行时由 `execute_waves` 按 Wave 级并行调度
+
+### 运行时动态 ExecutionMode 重分类
+
+`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）在节点执行前根据历史延迟、错误率、Blackboard 状态动态重分类 ExecutionMode（COLLABORATIVE / ISOLATED / HYBRID），支持 LLM 辅助决策（可关闭），每节点限频 3 次切换。
+
+## 认知记忆分层架构
+
+AgentPortCore 采用 **六层认知记忆架构**，由 `CognitiveMemoryOrchestrator`（`agents/memory/orchestrator.py`）统一协调读写，按 Agent 角色差异化配置记忆策略。
+
+### 六层记忆
+
+| 层级 | 类型 | 职责 | 存储 |
+|------|------|------|------|
+| **Core Memory** | 核心身份 | Agent 身份、偏好、长期目标 | `semantic_store.py`（`core_priority` 字段） |
+| **Semantic Memory** | 语义事实 | 事实知识、领域概念（向量检索） | `semantic_store.py` |
+| **Episodic Memory** | 情景事件 | 历史交互事件、决策上下文 | `episodic_store.py` |
+| **Procedural Memory** | 程序技能 | 操作模式、技能序列、成功策略 | `procedural_store.py` |
+| **Session Memory** | 会话上下文 | 当前会话的短期上下文 | `session_memory.py` |
+| **Working Memory** | 推理黑板 | 单次推理的临时上下文（token 预算裁剪） | `working_memory.py` |
+
+### 生命周期钩子
+
+```python
+# 运行前：预检索相关记忆注入上下文
+pre_run_boost(query, uid) → {chunks, sources}
+
+# 运行后：蒸馏运行结果回写各层记忆
+post_run_consolidation(run_id, run_output, run_context)
+```
+
+应用层门面：`application/use_cases/memory_service.py`（`pre_run_memory_boost` / `post_run_memory_consolidation`）。
+
+### 角色差异化策略
+
+`AGENT_MEMORY_POLICY` 按 Agent 角色配置各层记忆的读写开关、检索优先级、token 预算：
+
+| 角色 | semantic | episodic | procedural | working 预算 |
+|------|----------|----------|------------|-------------|
+| `planner` | ✅ 高优 | ✅ | ✅ | 高 |
+| `executor` | ✅ | ✅ | ✅ 高优 | 高 |
+| `coder` | ✅ | ✅ | ✅ 高优 | 高 |
+| `analyst` | ✅ 高优 | ✅ | ✅ | 中 |
+| `default` | ✅ | ✅ | ✅ | 中 |
+
+### 质量与安全配套
+
+| 服务 | 职责 |
+|------|------|
+| `MemoryDistiller` | 运行后蒸馏，生成摘要条目回写 semantic/procedural |
+| `MemoryDedupService` | 语义去重，避免记忆冗余 |
+| `MemoryQualityService` | 记忆质量评分与衰减 |
+| `MemoryCritic` | 记忆写入前的内容审查 |
+| `PoisoningGuard` | 检索内容的投毒风险检测（`check_poisoning_risk`） |
+| `MemoryAuditService` | 记忆操作审计日志 |
+| `WorkingMemoryCheckpointService` | Working Memory 断点恢复 |
+
+### Memory Tools
+
+Agent 可通过工具直接操作记忆：`MemorySearchTool` / `MemoryUpdateTool` / `MemoryDiffTool` / `MemoryTimeTravelTool`，由 `get_memory_tools()` 统一注册。
+
+## 输入输出结构化契约
+
+重构后所有跨边界数据均通过强类型模型传递，替代松散 `dict[str, Any]`。
+
+### 输入：RunInputPayload
+
+`domain/entities/run_input.py` 定义统一输入负载（Pydantic BaseModel）：
+
+```python
+class RunInputPayload(BaseModel):
+    message: str = ""                         # 用户原始消息
+    agent_context: dict[str, Any] = {}        # Agent 上下文（角色、能力等）
+    content_blocks: list[dict[str, Any]] = [] # 多模态内容块（dict 形式）
+    multimodal_summary: str = ""              # 多模态摘要（供 LLM 快速理解）
+```
+
+`Run` 实体的 `input_payload` 字段存储原始 dict，通过 `Run.parsed_input` 属性解析为 `RunInputPayload`。
+
+### 内容块：ContentBlock
+
+`domain/entities/content_block.py` 定义多模态内容块：
+
+```python
+@dataclass
+class ContentBlock:
+    type: str                          # text / image / audio / video / file
+    storage_url: str | None = None     # 对象存储 URL
+    mime: str | None = None            # MIME 类型
+    text: str | None = None            # 文本内容
+    metadata: dict | None = None       # 元数据
+```
+
+### 规划：TaskSpec / TaskPlan
+
+`planning/models.py` 定义强类型规划模型（Pydantic BaseModel，内置校验）：
+
+```python
+class TaskSpec(BaseModel):
+    task_id: str                       # t1/t2/... (顶层) 或 a1/a2/... (并行分支)
+    description: str                   # 可执行子任务描述
+    agent_slug: str                    # 分配的 agent slug
+    depends_on: list[str] = []         # 依赖的 task_ids
+    can_parallel: bool = True          # 是否可与无依赖任务并行
+    expected_output: str | None = None # 期望产出说明
+    tool: str | None = None            # 调用的工具名
+    tool_args: dict[str, Any] | None = None
+
+class TaskPlan(BaseModel):
+    tasks: list[TaskSpec]              # 子任务列表（1-20 个）
+    synthesis_task_id: str             # 综合/最终任务的 task_id
+    reasoning: str                     # 规划逻辑说明
+    # 内置校验: unique_task_ids / depends_on_refs_exist / no_cyclic_dependency
+```
+
+### 输出
+
+Run 实体输出字段：
+- `output_preview: str` — 最终输出预览
+- `execution_history: list[dict]` — 执行历史（含 attempt_no / latency / status）
+- `manifest: dict` — 运行清单（含 content_blocks 等结构化输出）
 
 ## Swarm V20 — PG 驱动的动态路由体系
 

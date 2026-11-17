@@ -546,6 +546,200 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 ---
 
+## 8. 重构核心能力
+
+### 8.1 多 Agent 自主规划与 Workflow 整合架构
+
+重构后采用 **Workflow-Led 主骨架 + DagPlan 内核** 的双层编排模型。外层 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建确定性 `FlowDefinition` 骨架，由 `flow_run` 用例驱动执行；内层 DagPlan 由 LLM 动态生成，在 `execute` 节点委托 UnifiedOrchestrator 运行。
+
+#### 外层：确定性主骨架
+
+主骨架为 `FlowDefinition`，主链路线性，approval 节点带条件分支，另有 `sla_monitor` 后台守护节点：
+
+```
+trigger → plan → security_gate → approval ──approved──→ execute → closure → end
+                                            └─rejected/timeout─→ closure
+```
+
+| 骨架节点 | 类型 | 职责 |
+|----------|------|------|
+| `trigger` | START | 接收 RunInputPayload，初始化 Blackboard |
+| `plan` | PLAN | 调用 Planner 生成内核 DagPlan |
+| `security_gate` | SECURITY_GATE | 风险分级（LOW/MEDIUM/HIGH/CRITICAL），仅判风险不 interrupt |
+| `approval` | APPROVAL | 人工审批闭环（LOW 自动通过 / MEDIUM 通知 / HIGH+ 阻塞） |
+| `execute` | EXECUTE | 委托 UnifiedOrchestrator 执行内核 DagPlan |
+| `sla_monitor` | SLA | 后台守护节点，监控成本与延迟 |
+| `closure` | CLOSURE | 合规闭环（审计 / 脱敏 / 资源释放 / 合规校验） |
+
+节点处理器分布：
+- `security_gate_node` / `approval_node` / `closure_node` → `domain/dynamic/services/workflow_nodes.py`
+- `plan_node` → `orchestrator/unified_orchestrator.py`
+- `trigger` / `execute` 调度 → `application/use_cases/flow_run.py`
+
+#### 内核：动态 DagPlan
+
+内核 DagPlan 由 UnifiedOrchestrator 的 `plan` 节点 LLM 生成，包含 `TaskSpec`（任务规格）和 `TaskPlan`（DAG 拓扑），执行时由 `execute_waves` 按 Wave 级并行调度。
+
+#### 领域模型
+
+`domain/entities/flow.py` 定义：
+- `FlowDefinition`：流程定义（nodes + edges + start_node_id + end_node_id + version + metadata）
+- `FlowNode`：流程节点（node_id / node_type / scope / label / metadata / is_guardian）
+- `FlowEdge`：流程边（source / target / condition）
+- `FlowNodeType`：16 种节点类型枚举（START / END / AGENT / CODE / CONDITION / PARALLEL / LOOP / PLAN / SECURITY_GATE / APPROVAL / EXECUTE / SLA / CLOSURE / SUBFLOW 等）
+
+支持子流程嵌套与运行时指标采集。
+
+#### 运行时动态 ExecutionMode 重分类
+
+`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）在节点执行前根据以下信号动态重分类 ExecutionMode：
+- 节点历史延迟（`node_latency_ms`）
+- 节点错误计数（`node_error_count`）
+- 模式切换计数（`node_mode_switch_count`）
+- Blackboard 当前状态
+
+支持 LLM 辅助决策（`enable_dynamic_mode_llm` 开关），每节点限频 3 次切换（`dynamic_mode_per_node_limit`），置信度阈值 `dynamic_mode_confidence_threshold`（默认 0.7）。
+
+---
+
+### 8.2 认知记忆分层架构
+
+`CognitiveMemoryOrchestrator`（`agents/memory/orchestrator.py`）是记忆系统的统一入口，协调六层记忆的读写、检索、蒸馏与归档。
+
+#### 六层记忆
+
+| 层级 | 类型 | 职责 | 存储实现 |
+|------|------|------|---------|
+| **Core Memory** | 核心身份 | Agent 身份、偏好、长期目标 | `semantic_store.py`（`core_priority` 字段） |
+| **Semantic Memory** | 语义事实 | 事实知识、领域概念（向量检索） | `semantic_store.py` |
+| **Episodic Memory** | 情景事件 | 历史交互事件、决策上下文 | `episodic_store.py` |
+| **Procedural Memory** | 程序技能 | 操作模式、技能序列、成功策略 | `procedural_store.py` |
+| **Session Memory** | 会话上下文 | 当前会话的短期上下文 | `session_memory.py` |
+| **Working Memory** | 推理黑板 | 单次推理的临时上下文（token 预算裁剪） | `working_memory.py` |
+
+#### 生命周期钩子
+
+```python
+# 运行前：预检索相关记忆注入上下文（含投毒风险过滤）
+pre_run_boost(query: str, uid: str | None) → {chunks, sources, total_entries}
+
+# 运行后：蒸馏运行结果回写各层记忆
+post_run_consolidation(run_id, run_output, run_context, agent_slug, uid)
+```
+
+应用层门面位于 `application/use_cases/memory_service.py`，提供 `pre_run_memory_boost` 和 `post_run_memory_consolidation` 两个用例。
+
+#### 角色差异化策略
+
+`AGENT_MEMORY_POLICY` 字典按 Agent 角色配置各层记忆的读写开关、检索优先级、token 预算：
+
+| 角色 | semantic | episodic | procedural | working 预算 |
+|------|----------|----------|------------|-------------|
+| `planner` | ✅ 高优 | ✅ | ✅ | 高 |
+| `executor` | ✅ | ✅ | ✅ 高优 | 高 |
+| `coder` | ✅ | ✅ | ✅ 高优 | 高 |
+| `analyst` | ✅ 高优 | ✅ | ✅ | 中 |
+| `default` | ✅ | ✅ | ✅ | 中 |
+
+策略在 `CognitiveMemoryOrchestrator.__init__` 中加载，按 `agent_slug` 匹配。
+
+#### 质量与安全配套服务
+
+| 服务 | 职责 | 文件 |
+|------|------|------|
+| `MemoryDistiller` | 运行后蒸馏，生成摘要条目回写 semantic/procedural | `distiller.py` |
+| `MemoryDedupService` | 语义去重，避免记忆冗余 | `dedup_service.py` |
+| `MemoryQualityService` | 记忆质量评分与衰减 | `quality_service.py` |
+| `MemoryCritic` | 记忆写入前的内容审查 | `critic.py` |
+| `PoisoningGuard` | 检索内容的投毒风险检测（`check_poisoning_risk`） | `poisoning_guard.py` |
+| `MemoryAuditService` | 记忆操作审计日志 | `audit_service.py` |
+| `WorkingMemoryCheckpointService` | Working Memory 断点恢复 | `checkpoint_service.py` |
+
+#### Memory Tools
+
+Agent 可通过工具直接操作记忆，由 `get_memory_tools()` 统一注册：
+- `MemorySearchTool`：跨层记忆检索
+- `MemoryUpdateTool`：记忆写入/更新
+- `MemoryDiffTool`：记忆版本对比
+- `MemoryTimeTravelTool`：记忆历史回溯
+
+#### Working Memory 预算裁剪
+
+`WorkingMemoryAssembler`（`working_memory.py`）按 token 预算对 Working Memory 条目进行优先级裁剪，确保单次推理上下文不超限。优先级由 `AGENT_MEMORY_POLICY` 中各角色的配置决定。
+
+---
+
+### 8.3 输入输出结构化契约
+
+重构后所有跨边界数据均通过强类型模型（Pydantic BaseModel / dataclass）传递，替代松散 `dict[str, Any]`。
+
+#### RunInputPayload — 统一输入负载
+
+`domain/entities/run_input.py`（Pydantic BaseModel）：
+
+```python
+class RunInputPayload(BaseModel):
+    message: str = ""                         # 用户原始消息
+    agent_context: dict[str, Any] = {}        # Agent 上下文（角色、能力等）
+    content_blocks: list[dict[str, Any]] = [] # 多模态内容块（dict 形式）
+    multimodal_summary: str = ""              # 多模态摘要（供 LLM 快速理解）
+```
+
+提供 `from_dict(data: dict) -> RunInputPayload` 和 `to_dict() -> dict` 方法，支持与存储层的 dict 互转。另含 `query`、`plan_type` 便捷属性。
+
+#### ContentBlock — 多模态内容块
+
+`domain/entities/content_block.py`（dataclass）：
+
+```python
+@dataclass
+class ContentBlock:
+    type: str                          # text / image / audio / video / file
+    storage_url: str | None = None     # 对象存储 URL
+    mime: str | None = None            # MIME 类型
+    text: str | None = None            # 文本内容
+    metadata: dict | None = None       # 元数据
+```
+
+提供 `from_text(content)`、`image(storage_url, mime)` 工厂方法和 `to_dict()` 序列化。
+
+#### TaskSpec / TaskPlan — 强类型规划模型
+
+`planning/models.py`（Pydantic BaseModel，内置校验）：
+
+```python
+class TaskSpec(BaseModel):
+    task_id: str                       # t1/t2/... (顶层) 或 a1/a2/... (并行分支)
+    description: str                   # 可执行子任务描述 (2-500 字)
+    agent_slug: str                    # 分配的 agent slug
+    depends_on: list[str] = []         # 依赖的 task_ids
+    can_parallel: bool = True          # 是否可与无依赖任务并行
+    expected_output: str | None = None # 期望产出说明
+    tool: str | None = None            # 调用的工具名（风险分级用）
+    tool_args: dict[str, Any] | None = None
+
+class TaskPlan(BaseModel):
+    tasks: list[TaskSpec]              # 子任务列表（1-20 个）
+    synthesis_task_id: str             # 综合/最终任务的 task_id
+    reasoning: str                     # 规划逻辑说明 (<300 字)
+```
+
+内置 Pydantic 校验器：
+- `unique_task_ids`：task_id 去重
+- `depends_on_refs_exist`：依赖的 task_id 必须存在
+- `no_cyclic_dependency`：循环依赖检测
+
+#### Run 实体集成
+
+`domain/entities/run.py` 中：
+- `input_payload: dict[str, Any]` 存储原始输入 dict
+- `Run.parsed_input` 属性将其解析为 `RunInputPayload`
+- 输出字段：`output_preview: str`、`execution_history: list[dict]`、`manifest: dict`（含 content_blocks 等结构化输出）
+
+这种设计兼顾存储灵活性（dict 持久化）与类型安全（运行时解析为强类型模型）。
+
+---
+
 ## 多 Agent 融合执行模型 (ExecutionMode Fusion)
 
 > 融合 Agent 方案: 主-子隔离(①) + 平级黑板(②) + 联邦(④) + Handoff(⑥) → 统一 ExecutionMode 抽象.

@@ -152,6 +152,48 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 
 **LangGraph v1.2 核心 API**：`Command(goto=list[Send])` + `Annotated[dict, reducer]` 解决并行状态写入
 
+## Workflow-Led 主骨架 + DagPlan 内核
+
+外层确定性 `FlowDefinition` 骨架，内层动态 DagPlan，在 `execute` 节点委托 UnifiedOrchestrator 运行：
+
+```
+trigger → plan → security_gate → approval ──approved──→ execute → closure → end
+                                            └─rejected/timeout─→ closure
+```
+
+- 骨架节点：trigger / plan / security_gate / approval / execute / sla_monitor(守护) / closure
+- 领域模型：`FlowDefinition` / `FlowNode` / `FlowEdge` / `FlowNodeType`（`domain/entities/flow.py`）
+- 骨架构建：`MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）
+- 节点处理器：security_gate/approval/closure 在 `workflow_nodes.py`；plan 在 `unified_orchestrator.py`
+- 运行时动态重分类：`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）
+
+## 认知记忆六层架构
+
+`CognitiveMemoryOrchestrator`（`agents/memory/orchestrator.py`）统一协调：
+
+| 层 | 职责 | 入口 |
+|----|------|------|
+| core | 身份/偏好/目标 | `semantic_store.py`（`core_priority` 字段） |
+| semantic | 事实知识（向量检索） | `semantic_store.py` |
+| episodic | 事件历史 | `episodic_store.py` |
+| procedural | 技能/操作模式 | `procedural_store.py` |
+| session | 会话上下文 | `session_memory.py` |
+| working | 单次推理黑板（token 裁剪） | `working_memory.py` |
+
+生命周期：`pre_run_boost(query)` → 运行 → `post_run_consolidation(run_id, output)`
+
+角色策略：`AGENT_MEMORY_POLICY`（planner/executor/coder/analyst/default 差异化配置）
+
+## 输入输出结构化契约
+
+| 模型 | 位置 | 用途 |
+|------|------|------|
+| `RunInputPayload` | `domain/entities/run_input.py` | 统一输入（message / agent_context / content_blocks / multimodal_summary） |
+| `ContentBlock` | `domain/entities/content_block.py` | 多模态内容块（type/storage_url/mime/text/metadata） |
+| `TaskSpec` / `TaskPlan` | `planning/models.py` | 强类型 DAG 规划（Pydantic BaseModel，内置去重/依赖/循环校验） |
+
+`Run.parsed_input` 将 `input_payload` dict 解析为 `RunInputPayload`。
+
 ## 技术栈速查
 
 | 层 | 选型 |
