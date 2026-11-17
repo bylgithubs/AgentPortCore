@@ -916,6 +916,7 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
         dependency_results = state.get("dependency_results", {})
         query = state.get("query", "")
         complexity = str(state.get("complexity_level", "L2"))
+        uid = state.get("uid")
 
         progress_events: list[dict[str, Any]] = []
 
@@ -935,6 +936,22 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
             except Exception as _exc:
                 logger.debug(f"[_execute_single_task] claim_task check skipped: {_exc}")
 
+        _memory_ctx = ""
+        try:
+            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+            node_agent_slug = task.get("agent_slug") or "primary"
+            wm = await cognitive_orchestrator.build_context(
+                agent_slug=node_agent_slug,
+                current_query=f"{query}\n{task.get('description', '')}",
+                conversation_thread_id=thread_id,
+                uid=uid,
+            )
+            if wm.merged_context:
+                _memory_ctx = wm.merged_context
+        except Exception as _mem_exc:
+            logger.debug(f"[_execute_single_task] cognitive memory build failed: {_mem_exc}")
+
         exec_service = ExecutionService()
         result_dict = await exec_service.execute_task(
             task=task,
@@ -945,6 +962,8 @@ async def _execute_single_task(state: OrchestratorState) -> dict[str, Any]:
             progress_callback=_progress_cb,
             token_budget=state.get("token_budget"),
             token_used=state.get("token_used", 0),
+            memory_context=_memory_ctx,
+            uid=uid,
         )
 
         try:
@@ -1331,9 +1350,12 @@ async def deep_dispatch_node(state: OrchestratorState, config: RunnableConfig | 
         try:
             sub_graph = build_unified_orchestrator()
             thread_id = f"deep_{state.get('thread_id', 'root')}_{hash(sub_query) % 100000}"
+            sub_input = {"query": sub_query, "messages": []}
+            if state.get("uid"):
+                sub_input["uid"] = state["uid"]
             sub_result = await sub_graph.ainvoke(
-                {"query": sub_query, "messages": []},
-                config={"configurable": {"thread_id": thread_id}},
+                sub_input,
+                config={"configurable": {"thread_id": thread_id, "uid": state.get("uid")}},
             )
             nested = state.get("nested_results", [])
             nested.append({
@@ -1706,6 +1728,7 @@ async def run_unified_orchestrator(
     thread_id: str | None = None,
     messages: list[AnyMessage] | None = None,
     max_iterations: int | None = None,
+    uid: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     graph = await build_unified_orchestrator()
@@ -1729,8 +1752,12 @@ async def run_unified_orchestrator(
         "evaluation_feedback": "",
         "final_answer": "",
     }
+    if uid:
+        initial_state["uid"] = uid
 
     run_config = {"configurable": {"thread_id": tid, "session_id": tid, "max_iterations": max_iters}}
+    if uid:
+        run_config["configurable"]["uid"] = uid
     final_state = await runnable.ainvoke(initial_state, config=run_config)
 
     plan = final_state.get("plan", {})

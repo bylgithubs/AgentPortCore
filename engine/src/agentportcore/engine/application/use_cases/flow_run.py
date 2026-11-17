@@ -567,8 +567,16 @@ class FlowRunUseCase:
                     "plan_graph": {
                         "plan_type": getattr(state.dag_plan, "plan_type", "dag"),
                         "complexity_level": getattr(state.dag_plan, "complexity_level", "L2"),
-                        "nodes": [n.node_id for n in node_map.values()],
-                        "waves": list(getattr(state.dag_plan, "waves", []) or []),
+                        "nodes": [
+                            {
+                                "id": n.node_id,
+                                "agent_slug": getattr(n, "agent_slug", ""),
+                                "label": getattr(n, "description", "") or n.node_id,
+                                "depends_on": list(getattr(n, "depends_on", []) or []),
+                            }
+                            for n in getattr(state.dag_plan, "nodes", []) or []
+                        ],
+                        "waves": [list(w) for w in getattr(state.dag_plan, "waves", []) or []],
                     },
                     "success": not state.failed,
                     "agent_slug": "flow_runner",

@@ -487,6 +487,8 @@ class ExecutionService:
         progress_callback: Any | None = None,
         token_budget: int | None = None,
         token_used: int = 0,
+        memory_context: str = "",
+        uid: str | None = None,
     ) -> dict[str, Any]:
         """单任务执行 — 生产级增强全链路.
 
@@ -602,6 +604,8 @@ class ExecutionService:
             return {task_id: f"[ERROR] agent unavailable: {exc}"}
 
         prompt = self._build_task_prompt(task, dependency_results, query)
+        if memory_context:
+            prompt = f"[相关记忆]\n{memory_context}\n\n{prompt}"
         tid = thread_id or f"task_{task_id}_{hashlib.md5(query.encode()).hexdigest()[:8]}"
 
         heartbeat_key = f"exec:heartbeat:{tid}:{task_id}"

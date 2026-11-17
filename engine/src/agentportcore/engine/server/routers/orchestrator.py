@@ -134,9 +134,10 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
         if use_enhanced:
             from agentportcore.engine.orchestrator import build_enhanced_orchestrator
             enhanced_graph = await build_enhanced_orchestrator()
+            _orch_uid = request.headers.get("x-user-uid", "default")
             result = await enhanced_graph.ainvoke(
-                {"query": req.query, "messages": history},
-                config={"configurable": {"thread_id": thread_id}},
+                {"query": req.query, "messages": history, "uid": _orch_uid},
+                config={"configurable": {"thread_id": thread_id, "uid": _orch_uid}},
             )
             canary.record_result(success=True)
         else:
@@ -145,6 +146,7 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
                 query=req.query,
                 thread_id=thread_id,
                 messages=history,
+                uid=request.headers.get("x-user-uid", "default"),
             )
     except Exception as exc:
         logger.error(f"[orchestrator_run] failed: {exc}")
@@ -261,8 +263,9 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
                 "task_results": {},
                 "plan": {},
                 "evaluation_score": 0.0,
+                "uid": request.headers.get("x-user-uid", "default"),
             }
-            config = {"configurable": {"thread_id": thread_id, "session_id": thread_id}}
+            config = {"configurable": {"thread_id": thread_id, "session_id": thread_id, "uid": request.headers.get("x-user-uid", "default")}}
 
             yield f"event: start\ndata: {OrchestratorStreamEvent(type='start', data={'thread_id': thread_id}).model_dump_json()}\n\n"
 
