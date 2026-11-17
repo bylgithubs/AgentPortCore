@@ -1071,7 +1071,7 @@ class Settings(BaseSettings):
     memory_post_run_consolidation: bool = Field(default=True)
     memory_poisoning_guard: bool = Field(default=True)
     memory_pg_persist: bool = Field(
-        default=False,
+        default=True,
         description="Persist semantic/procedural memory entries to Postgres for durability across restarts",
     )
     memory_pg_seed_on_startup: bool = Field(

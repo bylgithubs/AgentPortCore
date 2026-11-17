@@ -27,7 +27,7 @@ class MemoryDedupService:
 
         try:
             from agentportcore.engine.application.deps import embeddings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
             embs = await embeddings.embed([content])
@@ -39,44 +39,44 @@ class MemoryDedupService:
             return False, None
 
         try:
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 if memory_type == "semantic":
                     sql = text(
                         """
-                        SELECT id, (1 - (embedding <=> :qvec)) AS sim
+                        SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM agent_memory_entries
                         WHERE kind = 'semantic' AND is_archived = FALSE
                           AND embedding IS NOT NULL
-                          AND (1 - (embedding <=> :qvec)) >= :threshold
-                        ORDER BY embedding <=> :qvec
+                          AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                        ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT 1
                         """
                     )
                 elif memory_type == "episodic":
                     sql = text(
                         """
-                        SELECT id, (1 - (embedding <=> :qvec)) AS sim
+                        SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM episodic_memory_entries
                         WHERE embedding IS NOT NULL
-                          AND (1 - (embedding <=> :qvec)) >= :threshold
-                        ORDER BY embedding <=> :qvec
+                          AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                        ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT 1
                         """
                     )
                 else:
                     sql = text(
                         """
-                        SELECT id, (1 - (embedding <=> :qvec)) AS sim
+                        SELECT id, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                         FROM agent_procedural_entries
                         WHERE is_archived = FALSE
                           AND embedding IS NOT NULL
-                          AND (1 - (embedding <=> :qvec)) >= :threshold
-                        ORDER BY embedding <=> :qvec
+                          AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                        ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT 1
                         """
                     )
-                result = await session.execute(sql, {"qvec": qvec, "threshold": threshold})
+                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold})
                 row = result.mappings().first()
                 if row:
                     return True, row["id"]
@@ -95,7 +95,7 @@ class MemoryDedupService:
 
         try:
             from agentportcore.engine.application.deps import embeddings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
             embs = await embeddings.embed([content])
@@ -111,19 +111,19 @@ class MemoryDedupService:
             table = table_map.get(memory_type, "agent_memory_entries")
             content_col = "value AS content" if memory_type == "semantic" else "content"
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 sql = text(
                     f"""
-                    SELECT id, {content_col}, (1 - (embedding <=> :qvec)) AS sim
+                    SELECT id, {content_col}, (1 - (embedding <=> CAST(:qvec AS vector))) AS sim
                     FROM {table}
                     WHERE is_archived = FALSE AND embedding IS NOT NULL
-                      AND (1 - (embedding <=> :qvec)) >= :threshold
-                    ORDER BY embedding <=> :qvec
+                      AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                    ORDER BY embedding <=> CAST(:qvec AS vector)
                     LIMIT 10
                     """
                 )
-                result = await session.execute(sql, {"qvec": qvec, "threshold": threshold})
+                result = await session.execute(sql, {"qvec": str(qvec), "threshold": threshold})
                 return [dict(r) for r in result.mappings().all()]
         except Exception as exc:
             logger.debug(f"find_similar failed: {exc}")
@@ -137,7 +137,7 @@ class MemoryDedupService:
 
         if is_dup and dup_id:
             try:
-                from agentportcore.engine.infrastructure.postgres.database import get_database
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
                 from sqlalchemy import text
 
                 table_map = {
@@ -146,7 +146,7 @@ class MemoryDedupService:
                     "procedural": "agent_procedural_entries",
                 }
                 table = table_map.get(memory_type, "agent_memory_entries")
-                db = get_database()
+                db = db_manager
                 async with db.write_session(uid=self._uid) as session:
                     await session.execute(
                         text(

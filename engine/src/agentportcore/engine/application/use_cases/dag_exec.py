@@ -541,6 +541,7 @@ async def _execute_dag_with_replan_inner(
                 replan_count=replan_count,
                 max_replans=max_replans,
                 use_llm_replan=use_llm_replan,
+                uid=(agent_context or {}).get("uid"),
             )
 
         await _publish_replan_event(
@@ -730,6 +731,7 @@ async def _try_llm_replan_fallback(
     replan_count: int,
     max_replans: int,
     use_llm_replan: bool,
+    uid: str | None = None,
 ) -> DagPlan | None:
     """Fallback: 原有 llm_replan 路径 (非 Replanner S1-S4)."""
     try:
@@ -745,6 +747,7 @@ async def _try_llm_replan_fallback(
             completed_results={nid: all_results.get(nid, "") for nid in completed},
             available_agents=available_agents,
             use_llm=use_llm_replan and replan_count < max_replans,
+            uid=uid,
         )
 
         if not replan_result.success or not replan_result.new_nodes:

@@ -60,10 +60,10 @@ async def _compute_tsv(content: str) -> str | None:
     if not content:
         return None
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from sqlalchemy import text
 
-        db = get_database()
+        db = db_manager
         async with db.read_session() as session:
             result = await session.execute(
                 text("SELECT to_tsvector('simple', :c) AS tsv"), {"c": content[:2000]}
@@ -79,10 +79,10 @@ async def _persist_to_pg(
     entry: ProceduralMemoryEntry, embedding: list[float] | None, tsv: str | None, uid: str | None
 ) -> None:
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
 
-        db = get_database()
+        db = db_manager
         async with db.session(uid=uid) as session:
             pg_entry = AgentProceduralEntry(
                 id=entry.id,
@@ -102,7 +102,7 @@ async def _persist_to_pg(
                 access_count=entry.access_count,
                 created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
             )
-            session.merge(pg_entry)
+            await session.merge(pg_entry)
             await session.commit()
     except Exception as exc:
         logger.debug(f"procedural memory persist to pg failed: {exc}")
@@ -110,11 +110,11 @@ async def _persist_to_pg(
 
 async def _seed_from_pg(store: "ProceduralMemoryStore", uid: str | None) -> int:
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry
         from sqlalchemy import select
 
-        db = get_database()
+        db = db_manager
         count = 0
         async with db.read_session(uid=uid) as session:
             result = await session.execute(select(AgentProceduralEntry))
@@ -213,7 +213,10 @@ class ProceduralMemoryStore:
                     embedding = None
             except Exception:
                 embedding = None
-            tsv = await _compute_tsv(content)
+            try:
+                tsv = await _compute_tsv(content)
+            except Exception:
+                tsv = None
             try:
                 asyncio.create_task(_persist_to_pg(entry, embedding, tsv, self._uid))
             except Exception:

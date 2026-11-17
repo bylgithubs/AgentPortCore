@@ -86,10 +86,10 @@ class MemoryCritic:
         settings = get_settings()
         threshold = settings.memory_critic_review_threshold
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     text(
@@ -117,10 +117,10 @@ class MemoryCritic:
                 verdict = await self.review(entry)
                 if verdict.get("action") in ("archive", "delete"):
                     try:
-                        from agentportcore.engine.infrastructure.postgres.database import get_database
+                        from agentportcore.engine.infrastructure.postgres.database import db_manager
                         from sqlalchemy import text
 
-                        db = get_database()
+                        db = db_manager
                         async with db.write_session(uid=self._uid) as session:
                             await session.execute(
                                 text(

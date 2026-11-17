@@ -53,10 +53,10 @@ async def _compute_tsv(content: str) -> str | None:
     if not content:
         return None
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from sqlalchemy import text
 
-        db = get_database()
+        db = db_manager
         async with db.read_session() as session:
             result = await session.execute(
                 text("SELECT to_tsvector('simple', :c) AS tsv"), {"c": content[:2000]}
@@ -112,7 +112,7 @@ class EpisodicMemoryStore:
 
         if _pg_persist_enabled():
             try:
-                from agentportcore.engine.infrastructure.postgres.database import get_database
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
                 from agentportcore.engine.infrastructure.postgres.models import EpisodicMemoryEntry as PGEntry
 
                 embedding: list[float] | None = None
@@ -125,9 +125,12 @@ class EpisodicMemoryStore:
                         embedding = None
                 except Exception:
                     embedding = None
-                tsv = await _compute_tsv(f"{title} {content}")
+                try:
+                    tsv = await _compute_tsv(f"{title} {content}")
+                except Exception:
+                    tsv = None
 
-                db = get_database()
+                db = db_manager
                 async with db.session(uid=self._uid) as session:
                     pg_entry = PGEntry(
                         id=entry.id,
@@ -183,11 +186,11 @@ class EpisodicMemoryStore:
 
     async def get_by_thread(self, source_thread_id: str) -> list[EpisodicMemoryEntry]:
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import EpisodicMemoryEntry as PGEntry
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(PGEntry)

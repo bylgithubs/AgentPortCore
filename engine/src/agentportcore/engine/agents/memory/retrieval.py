@@ -138,7 +138,7 @@ class HybridRetriever:
     ) -> list[RetrievalResult]:
         try:
             from agentportcore.engine.application.deps import embeddings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
 
             embs = await embeddings.embed([query])
             if not embs:
@@ -158,7 +158,7 @@ class HybridRetriever:
                 "episodic": settings.memory_episodic_top_k,
                 "procedural": settings.memory_procedural_top_k,
             }
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 for mtype in types:
                     try:
@@ -176,45 +176,47 @@ class HybridRetriever:
     ) -> list[RetrievalResult]:
         from sqlalchemy import text
 
+        qvec_str = str(qvec)
+
         if mtype == "semantic":
             sql = text(
                 """
-                SELECT id, value AS content, 1 - (embedding <=> :qvec) AS score
+                SELECT id, value AS content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM agent_memory_entries
                 WHERE kind = 'semantic' AND is_archived = FALSE
                   AND embedding IS NOT NULL
-                  AND (1 - (embedding <=> :qvec)) >= :threshold
-                ORDER BY embedding <=> :qvec
+                  AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                ORDER BY embedding <=> CAST(:qvec AS vector)
                 LIMIT :limit
                 """
             )
         elif mtype == "episodic":
             sql = text(
                 """
-                SELECT id, content, 1 - (embedding <=> :qvec) AS score
+                SELECT id, content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM episodic_memory_entries
                 WHERE is_archived = FALSE
                   AND embedding IS NOT NULL
-                  AND (1 - (embedding <=> :qvec)) >= :threshold
-                ORDER BY embedding <=> :qvec
+                  AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                ORDER BY embedding <=> CAST(:qvec AS vector)
                 LIMIT :limit
                 """
             )
         else:
             sql = text(
                 """
-                SELECT id, content, 1 - (embedding <=> :qvec) AS score
+                SELECT id, content, 1 - (embedding <=> CAST(:qvec AS vector)) AS score
                 FROM agent_procedural_entries
                 WHERE is_archived = FALSE
                   AND embedding IS NOT NULL
-                  AND (1 - (embedding <=> :qvec)) >= :threshold
-                ORDER BY embedding <=> :qvec
+                  AND (1 - (embedding <=> CAST(:qvec AS vector))) >= :threshold
+                ORDER BY embedding <=> CAST(:qvec AS vector)
                 LIMIT :limit
                 """
             )
 
         result = await session.execute(
-            sql, {"qvec": qvec, "threshold": threshold, "limit": top_k}
+            sql, {"qvec": qvec_str, "threshold": threshold, "limit": top_k}
         )
         return [
             RetrievalResult(id=row["id"], content=row["content"], score=float(row["score"]), memory_type=mtype)
@@ -225,10 +227,10 @@ class HybridRetriever:
         self, query: str, types: list[str], top_k: int
     ) -> list[RetrievalResult]:
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
-            db = get_database()
+            db = db_manager
             results: list[RetrievalResult] = []
             async with db.read_session(uid=self._uid) as session:
                 for mtype in types:

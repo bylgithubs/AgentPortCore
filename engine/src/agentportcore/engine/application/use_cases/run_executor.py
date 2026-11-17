@@ -800,6 +800,7 @@ async def _execute_dag_plan(
                 "instance_candidates": plan_data.get("instance_candidates"),
                 "complexity_level": complexity_level,
                 "primary_agent": primary_agent,
+                "uid": run.uid,
             },
         )
 

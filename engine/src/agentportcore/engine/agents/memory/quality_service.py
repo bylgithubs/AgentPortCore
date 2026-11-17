@@ -32,7 +32,7 @@ class MemoryQualityService:
         """LLM 实际采纳某条记忆 → quality + boost，access_count +1。"""
         try:
             from agentportcore.engine.config.settings import get_settings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
             settings = get_settings()
@@ -40,7 +40,7 @@ class MemoryQualityService:
             table = self._table_for(memory_type)
             if not table:
                 return
-            db = get_database()
+            db = db_manager
             async with db.write_session(uid="quality_service") as session:
                 await session.execute(
                     text(
@@ -56,7 +56,7 @@ class MemoryQualityService:
         """检索到但未采纳 → quality - penalty，更新 last_accessed_at。"""
         try:
             from agentportcore.engine.config.settings import get_settings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
             settings = get_settings()
@@ -64,7 +64,7 @@ class MemoryQualityService:
             table = self._table_for(memory_type)
             if not table:
                 return
-            db = get_database()
+            db = db_manager
             async with db.write_session(uid="quality_service") as session:
                 await session.execute(
                     text(
@@ -99,7 +99,7 @@ class MemoryQualityService:
     async def decay_all(self) -> dict[str, Any]:
         """对所有未归档记忆执行衰减 + 归档。"""
         from agentportcore.engine.config.settings import get_settings
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from sqlalchemy import text
 
         settings = get_settings()
@@ -137,7 +137,7 @@ class MemoryQualityService:
         try:
             from agentportcore.engine.agents.memory.audit_service import MemoryAuditService
 
-            db = get_database()
+            db = db_manager
             audit = MemoryAuditService()
             async with db.write_session(uid="quality_service") as session:
                 await session.execute(decay_sql, {"half_life": half_life})

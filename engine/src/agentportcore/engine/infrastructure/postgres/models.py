@@ -801,6 +801,7 @@ class AgentProceduralEntry(Base):
     plan_graph = Column(JSONB, default=dict, nullable=False)
     embedding = Column(Vector(1024), nullable=True)
     content_tsv = Column(TSVECTOR, nullable=True, comment="PG全文检索向量")
+    extra_metadata = Column(JSONB, default=dict, nullable=False)
 
     success_count = Column(Integer, nullable=False, default=0)
     fail_count = Column(Integer, nullable=False, default=0)

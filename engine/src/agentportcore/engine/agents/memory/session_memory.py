@@ -20,11 +20,11 @@ class SessionMemoryService:
     async def get_session_summary(self, conversation_thread_id: str) -> str | None:
         """获取会话全局摘要。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import Conversation
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(Conversation).where(
@@ -42,11 +42,11 @@ class SessionMemoryService:
     ) -> list[dict[str, Any]]:
         """获取会话最近 N 条消息。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import Message
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(Message)
@@ -106,7 +106,7 @@ class SessionMemoryService:
         """对会话摘要节点做向量召回。"""
         try:
             from agentportcore.engine.application.deps import embeddings
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from sqlalchemy import text
 
             embs = await embeddings.embed([query])
@@ -114,21 +114,21 @@ class SessionMemoryService:
                 return []
             qvec = [float(v) for v in embs[0]]
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     text(
                         """
                         SELECT id, summary, level, position,
-                               1 - (embedding <=> :qvec) AS score
+                               1 - (embedding <=> CAST(:qvec AS vector)) AS score
                         FROM conversation_summary_nodes
                         WHERE conversation_thread_id = :tid
                           AND embedding IS NOT NULL
-                        ORDER BY embedding <=> :qvec
+                        ORDER BY embedding <=> CAST(:qvec AS vector)
                         LIMIT :limit
                         """
                     ),
-                    {"qvec": qvec, "tid": conversation_thread_id, "limit": top_k},
+                    {"qvec": str(qvec), "tid": conversation_thread_id, "limit": top_k},
                 )
                 rows = result.mappings().all()
                 return [
@@ -214,11 +214,11 @@ class SessionMemoryService:
     ) -> None:
         """更新会话全局摘要。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import Conversation
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 result = await session.execute(
                     select(Conversation).where(
@@ -249,11 +249,11 @@ class SessionMemoryService:
     ) -> str:
         """添加一个摘要树节点。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import ConversationSummaryNode
 
             node_id = uuid.uuid4().hex
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 node = ConversationSummaryNode(
                     id=node_id,
@@ -278,11 +278,11 @@ class SessionMemoryService:
     ) -> list[dict[str, Any]]:
         """获取会话的所有摘要节点。"""
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import ConversationSummaryNode
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(ConversationSummaryNode)
@@ -312,11 +312,11 @@ class SessionMemoryService:
         try:
             from datetime import UTC, datetime
 
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import Conversation
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 result = await session.execute(
                     select(Conversation).where(
@@ -342,11 +342,11 @@ class SessionMemoryService:
         cutoff = datetime.now(UTC) - timedelta(hours=idle_hours)
 
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import Conversation
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 result = await session.execute(
                     select(Conversation).where(

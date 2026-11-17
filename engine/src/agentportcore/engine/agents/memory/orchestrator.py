@@ -270,13 +270,14 @@ class CognitiveMemoryOrchestrator:
                 except Exception as exc:
                     logger.debug(f"persist distilled memory failed: {exc}")
 
-            if success and dag_run_result:
+            if dag_run_result:
                 try:
                     from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
 
                     procedural = ProceduralMemoryStore(uid=self._uid)
+                    dag_run_result["success"] = success
                     await procedural.distill_from_dag(dag_run_result)
-                    logger.info(f"procedural memory distilled from dag: run={run_id}")
+                    logger.info(f"procedural memory distilled from dag: run={run_id}, success={success}")
                 except Exception as exc:
                     logger.debug(f"distill_from_dag failed: {exc}")
 

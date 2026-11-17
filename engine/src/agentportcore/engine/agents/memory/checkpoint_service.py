@@ -27,11 +27,11 @@ class WorkingMemoryCheckpointService:
             if not settings.memory_checkpoint_enabled:
                 return
 
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import AgentRun
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.write_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(AgentRun).where(AgentRun.id == run_id)
@@ -51,11 +51,11 @@ class WorkingMemoryCheckpointService:
 
     async def get_checkpoint(self, run_id: str) -> dict[str, Any] | None:
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import AgentRun
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 result = await session.execute(
                     select(AgentRun).where(AgentRun.id == run_id)

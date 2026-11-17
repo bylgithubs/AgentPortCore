@@ -57,10 +57,10 @@ async def _compute_tsv(content: str) -> str | None:
     if not content:
         return None
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from sqlalchemy import text
 
-        db = get_database()
+        db = db_manager
         async with db.read_session() as session:
             result = await session.execute(
                 text("SELECT to_tsvector('simple', :c) AS tsv"), {"c": content[:2000]}
@@ -76,10 +76,10 @@ async def _persist_to_pg(
     entry: SemanticMemoryEntry, embedding: list[float] | None, tsv: str | None, uid: str | None
 ) -> None:
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry
 
-        db = get_database()
+        db = db_manager
         async with db.session(uid=uid) as session:
             pg_entry = AgentMemoryEntry(
                 id=entry.id,
@@ -104,7 +104,7 @@ async def _persist_to_pg(
                 access_count=entry.access_count,
                 created_at=datetime.fromisoformat(entry.created_at) if entry.created_at else None,
             )
-            session.merge(pg_entry)
+            await session.merge(pg_entry)
             await session.commit()
     except Exception as exc:
         logger.debug(f"semantic memory persist to pg failed: {exc}")
@@ -112,11 +112,11 @@ async def _persist_to_pg(
 
 async def _seed_from_pg(store: "SemanticMemoryStore", uid: str | None) -> int:
     try:
-        from agentportcore.engine.infrastructure.postgres.database import get_database
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry
         from sqlalchemy import select
 
-        db = get_database()
+        db = db_manager
         count = 0
         async with db.read_session(uid=uid) as session:
             result = await session.execute(
@@ -246,7 +246,10 @@ class SemanticMemoryStore:
                     embedding = None
             except Exception:
                 embedding = None
-            tsv = await _compute_tsv(content)
+            try:
+                tsv = await _compute_tsv(content)
+            except Exception:
+                tsv = None
             try:
                 asyncio.create_task(_persist_to_pg(entry, embedding, tsv, self._uid))
             except Exception:
@@ -263,11 +266,11 @@ class SemanticMemoryStore:
 
     async def _refresh_existing(self, entry: SemanticMemoryEntry) -> None:
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry
             from sqlalchemy import select
 
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 result = await session.execute(
                     select(AgentMemoryEntry).where(AgentMemoryEntry.id == entry.id)
@@ -318,10 +321,10 @@ class SemanticMemoryStore:
 
         if _pg_persist_enabled():
             try:
-                from agentportcore.engine.infrastructure.postgres.database import get_database
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
                 from sqlalchemy import text
 
-                db = get_database()
+                db = db_manager
                 async with db.session(uid=self._uid) as session:
                     await session.execute(
                         text(
@@ -348,10 +351,10 @@ class SemanticMemoryStore:
 
         if _pg_persist_enabled():
             try:
-                from agentportcore.engine.infrastructure.postgres.database import get_database
+                from agentportcore.engine.infrastructure.postgres.database import db_manager
                 from sqlalchemy import text
 
-                db = get_database()
+                db = db_manager
                 async with db.session(uid=self._uid) as session:
                     await session.execute(
                         text("UPDATE agent_memory_entries SET is_core = FALSE WHERE id = :id"),

@@ -29,7 +29,7 @@ Decision:"""
 
 _REWRITE_PROMPT = """You are a DAG subgraph replanner.
 A node FAILED in this DAG and needs replacement.
-
+{memory_block}
 Original DAG (node_id → agent_slug, desc, deps):
 {nodes_raw}
 
@@ -718,6 +718,22 @@ class Replanner:
             else:
                 agents_raw = "  (unknown)"
 
+            memory_block = ""
+            try:
+                from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
+
+                store = ProceduralMemoryStore(uid="default")
+                query = f"{failed_node.agent_slug} {dag_session.last_error or ''}"
+                memories = await store.retrieve(query, top_k=3)
+                if memories:
+                    lines = []
+                    for m in memories:
+                        content = m.content if hasattr(m, "content") else str(m)
+                        lines.append(f"- {content[:300]}")
+                    memory_block = "\nRelevant past experience:\n" + "\n".join(lines) + "\n"
+            except Exception as mem_exc:
+                logger.debug(f"replanner memory retrieval failed: {mem_exc}")
+
             prompt = _REWRITE_PROMPT.format(
                 nodes_raw=nodes_raw,
                 failed_id=failed_node.node_id,
@@ -727,6 +743,7 @@ class Replanner:
                 complexity=complexity,
                 round=dag_session.replan_round,
                 agents_raw=agents_raw,
+                memory_block=memory_block,
             )
             try:
                 text = await llm_gateway.invoke_text(prompt, temperature=0.2)

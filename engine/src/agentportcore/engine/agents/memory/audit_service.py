@@ -39,7 +39,7 @@ class MemoryAuditService:
             if not settings.memory_audit_enabled:
                 return
 
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import MemoryAuditLog
 
             final_action = action or operation or "update"
@@ -47,7 +47,7 @@ class MemoryAuditService:
             if final_new_value is None and content_snapshot:
                 final_new_value = content_snapshot[:2000]
 
-            db = get_database()
+            db = db_manager
             async with db.session(uid=self._uid) as session:
                 log_entry = MemoryAuditLog(
                     memory_type=memory_type,
@@ -79,11 +79,11 @@ class MemoryAuditService:
             limit: 返回条数上限
         """
         try:
-            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.database import db_manager
             from agentportcore.engine.infrastructure.postgres.models import MemoryAuditLog
             from sqlalchemy import desc, select
 
-            db = get_database()
+            db = db_manager
             async with db.read_session(uid=self._uid) as session:
                 stmt = select(MemoryAuditLog)
                 if memory_id:

@@ -33,6 +33,7 @@ def build_replan_prompt(
     failed_error: str,
     failed_node_agent: str = "",
     available_agents: list[str] | None = None,
+    memory_context: str = "",
 ) -> str:
     """构建 LLM 重规划提示"""
     completed_summary = []
@@ -51,8 +52,12 @@ def build_replan_prompt(
 
     agents_str = ", ".join(available_agents) if available_agents else "系统内置"
 
-    return f"""你是 AgentPortCore 的 DAG 重规划器。一个多Agent任务的执行过程中出现失败，请重新规划剩余步骤。
+    memory_block = ""
+    if memory_context:
+        memory_block = f"\n## 历史经验记忆（参考类似失败的处理方式）:\n{memory_context}\n"
 
+    return f"""你是 AgentPortCore 的 DAG 重规划器。一个多Agent任务的执行过程中出现失败，请重新规划剩余步骤。
+{memory_block}
 ## 原始 DAG 节点:
 {chr(10).join(original_summary)}
 
@@ -94,12 +99,30 @@ async def replan_dag(
     failed_error: str,
     failed_node_agent: str = "",
     available_agents: list[str] | None = None,
+    uid: str | None = None,
 ) -> ReplanResult:
     """调用 LLM 重新规划 DAG"""
     try:
         from agentportcore.engine.application.deps import llm_gateway
 
         gateway = llm_gateway
+
+        memory_context = ""
+        try:
+            from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
+
+            store = ProceduralMemoryStore(uid=uid or "default")
+            query = f"{failed_node_agent} {failed_error}"
+            memories = await store.retrieve(query, top_k=3)
+            if memories:
+                lines = []
+                for m in memories:
+                    content = m.content if hasattr(m, "content") else str(m)
+                    lines.append(f"- {content[:300]}")
+                memory_context = "\n".join(lines)
+        except Exception as mem_exc:
+            logger.debug(f"replan memory retrieval failed: {mem_exc}")
+
         prompt = build_replan_prompt(
             original_nodes=original_nodes,
             completed_results=completed_results,
@@ -107,6 +130,7 @@ async def replan_dag(
             failed_error=failed_error,
             failed_node_agent=failed_node_agent,
             available_agents=available_agents,
+            memory_context=memory_context,
         )
 
         response = await gateway.chat(
@@ -208,6 +232,7 @@ async def handle_node_failure_with_replan(
     completed_results: dict[str, Any],
     available_agents: list[str] | None = None,
     use_llm: bool = True,
+    uid: str | None = None,
 ) -> ReplanResult:
     """处理节点失败，自动选择 LLM 重规划或降级跳过"""
     if use_llm:
@@ -217,6 +242,7 @@ async def handle_node_failure_with_replan(
             failed_node_id=failed_node_id,
             failed_error=failed_error,
             available_agents=available_agents,
+            uid=uid,
         )
         if result.success and result.new_nodes:
             return result
