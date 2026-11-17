@@ -2,12 +2,22 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 _log = logging.getLogger(__name__)
+
+
+def _estimate_tokens(text: str) -> int:
+    """粗估 token 数：中文 1 字 ≈ 1.5 token，英文 4 字符 ≈ 1 token。"""
+    if not text:
+        return 0
+    char_count = len(text)
+    cjk_count = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
+    ascii_count = char_count - cjk_count
+    return int(cjk_count * 1.5 + ascii_count / 4)
 
 
 @dataclass
@@ -96,3 +106,86 @@ class TokenGovernor:
 
     def release(self, run_id: str) -> TokenBudget | None:
         return self._budgets.pop(run_id, None)
+
+    def estimate_tool_call_tokens(self, tool_name: str, args: dict[str, Any]) -> int:
+        """估算工具调用输入的 token 数。
+
+        将参数序列化为 JSON 后估算 token，用于工具调用前的预算预检查。
+        """
+        import json
+
+        try:
+            serialized = json.dumps(args, ensure_ascii=False, default=str)
+        except Exception:
+            serialized = str(args)
+        return _estimate_tokens(serialized)
+
+    async def check_tool_call(
+        self,
+        run_id: str,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        category: str = "mcp_tool",
+        estimated_output_tokens: int = 500,
+    ) -> tuple[bool, int]:
+        """工具调用前的 token 预算预检查。
+
+        估算输入 token + 预估输出 token，检查是否超出预算。
+        返回 (allowed, estimated_total_tokens)。
+        """
+        input_tokens = self.estimate_tool_call_tokens(tool_name, args)
+        total_estimate = input_tokens + estimated_output_tokens
+
+        budget = self._budgets.get(run_id)
+        if budget is None:
+            budget = self.create_budget(run_id)
+
+        if budget.would_exceed(category, total_estimate):
+            _log.warning(
+                "TokenGovernor tool REJECT run=%s tool=%s need=%d (in=%d out=%d) remaining=%d",
+                run_id,
+                tool_name,
+                total_estimate,
+                input_tokens,
+                estimated_output_tokens,
+                budget.remaining,
+            )
+            return False, total_estimate
+
+        return True, total_estimate
+
+    async def consume_tool_result(
+        self,
+        run_id: str,
+        tool_name: str,
+        result_text: str,
+        *,
+        category: str = "mcp_tool",
+        input_tokens: int = 0,
+    ) -> int:
+        """工具调用完成后，根据实际输出消耗 token 预算。
+
+        返回实际消耗的 token 数。
+        """
+        output_tokens = _estimate_tokens(result_text)
+        total = input_tokens + output_tokens
+
+        budget = self._budgets.get(run_id)
+        if budget is None:
+            budget = self.create_budget(run_id)
+
+        actual = budget.consume(category, total)
+        _log.debug(
+            "TokenGovernor tool consume run=%s tool=%s in=%d out=%d actual=%d remaining=%d",
+            run_id,
+            tool_name,
+            input_tokens,
+            output_tokens,
+            actual,
+            budget.remaining,
+        )
+        return actual
+
+
+token_governor = TokenGovernor()

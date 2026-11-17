@@ -66,40 +66,65 @@ def build_remote_handoff_tool(target_slug: str, *, remote_endpoint: str | None =
 
     try:
         from langchain_core.tools import StructuredTool
+        import functools
 
-        async def _remote_execute(query: str, *, reason: str = "") -> str:
+        from agentportcore.engine.domain.entities.tool_result import ToolResult, fail, ok
+
+        async def _remote_execute(query: str, *, reason: str = ""):
             """执行远程 Agent 调用 via FederationPlanDispatcherV2."""
             from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
                 FederationPlanDispatcherV2,
                 DagNode,
             )
 
-            dispatcher = FederationPlanDispatcherV2()
-            node = DagNode(
-                node_id=f"remote_{target_slug}",
-                agent_slug=target_slug,
-                description=query,
-                depends_on=[],
-            )
-            result = await dispatcher.dispatch_v2(
-                plan_id=f"swarm_v20_federation_{target_slug}_{abs(hash(query)) % 10000}",
-                source_engine_id="swarm_v20",
-                target_engine_id=remote_endpoint or "auto_discover",
-                nodes=[node],
-            )
-            return (
-                f"[Federation dispatched] agent={target_slug}, "
-                f"task={result.a2a_task_id}, status={result.task_status}, "
-                f"reason={reason or 'swarm_v20 automatic handoff'}"
-            )
+            try:
+                dispatcher = FederationPlanDispatcherV2()
+                node = DagNode(
+                    node_id=f"remote_{target_slug}",
+                    agent_slug=target_slug,
+                    description=query,
+                    depends_on=[],
+                )
+                result = await dispatcher.dispatch_v2(
+                    plan_id=f"swarm_v20_federation_{target_slug}_{abs(hash(query)) % 10000}",
+                    source_engine_id="swarm_v20",
+                    target_engine_id=remote_endpoint or "auto_discover",
+                    nodes=[node],
+                )
+                text = (
+                    f"[Federation dispatched] agent={target_slug}, "
+                    f"task={result.a2a_task_id}, status={result.task_status}, "
+                    f"reason={reason or 'swarm_v20 automatic handoff'}"
+                )
+                return ok(
+                    text=text,
+                    data={
+                        "agent": target_slug,
+                        "task_id": getattr(result, "a2a_task_id", None),
+                        "status": getattr(result, "task_status", None),
+                        "reason": reason,
+                    },
+                    metadata={"remote": True, "endpoint": remote_endpoint},
+                )
+            except Exception as exc:
+                return fail(
+                    error=str(exc),
+                    text=f"[Federation dispatch failed] agent={target_slug}: {exc}",
+                )
+
+        @functools.wraps(_remote_execute)
+        async def _wrapped(*args, **kwargs):
+            result = await _remote_execute(*args, **kwargs)
+            return result.to_llm_text(), result
 
         tool = StructuredTool.from_function(
-            coroutine=_remote_execute,
+            coroutine=_wrapped,
             name=f"handoff_to_{target_slug}",
             description=(
                 f"[远程 Agent] 将请求 handoff 到 {target_slug} (运行在 Federation 远程引擎上). "
                 f"适用场景: 该 Agent 的能力不在本地 swarm_v20 中可用, 需要跨引擎调度."
             ),
+            response_format="content_and_artifact",
         )
         _remote_tool_cache[cache_key] = tool
         logger.info(f"[swarm_v20_federation] built remote handoff tool → {target_slug}")

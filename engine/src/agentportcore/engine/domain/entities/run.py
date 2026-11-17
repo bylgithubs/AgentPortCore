@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from agentportcore.engine.domain.entities.run_input import RunInputPayload
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
 from agentportcore.engine.domain.value_objects.run_status import RunStatus, RunType
 
@@ -67,3 +68,8 @@ class Run:
         self.error_message = None
         self.execution_history = list(previous.execution_history)
         self.replan_count = previous.replan_count
+
+    @property
+    def parsed_input(self) -> RunInputPayload:
+        """将 input_payload dict 解析为结构化的 RunInputPayload。"""
+        return RunInputPayload.from_dict(self.input_payload)

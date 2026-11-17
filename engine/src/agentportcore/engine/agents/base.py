@@ -550,7 +550,7 @@ class BaseAgent:
     def as_tool(self, *, context: dict[str, Any] | None = None) -> Any:
         """将骨架封装为 LangChain tool, 供 primary 骨架的 LangGraph 调用.
 
-        返回一个 @tool 装饰的异步函数, 内部通过 SubagentExecutor
+        返回一个 StructuredTool (content_and_artifact 模式), 内部通过 SubagentExecutor
         委派执行目标骨架的 LangGraph.
 
         需要 exposes_as_tool=True + is_subagent_capable=True.
@@ -565,20 +565,17 @@ class BaseAgent:
                 f"as_tool() called on non-subagent-capable skeleton: {self.id}"
             )
 
-        from langchain_core.tools import tool
+        from langchain_core.tools import StructuredTool
+        import functools
+
+        from agentportcore.engine.domain.entities.tool_result import ToolResult, fail, ok
 
         _skel_id = self.id
         _skel_name = self.name
         _skel_desc = self.description
         _ctx = context or {}
 
-        @tool
-        async def invoke_subagent(task: str) -> str:
-            """调用子智能体 {_skel_name} — {_skel_desc}
-
-            Args:
-                task: 要委派给 {_skel_name} 的具体子任务描述
-            """
+        async def invoke_subagent(task: str):
             try:
                 from agentportcore.engine.domain.dynamic.services.subagent_executor import execute_subagent_task
 
@@ -587,17 +584,29 @@ class BaseAgent:
                     task=task,
                     context=_ctx,
                 )
-                return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+                if isinstance(result, str):
+                    return ok(text=result, metadata={"subagent": _skel_id})
+                if isinstance(result, ToolResult):
+                    return result
+                return ok(data={"result": result}, text=str(result), metadata={"subagent": _skel_id})
             except Exception as exc:
                 logger.error(f"as_tool subagent invoke failed [{_skel_id}]: {exc}")
-                return f"[subagent {_skel_id} error] {exc}"
+                return fail(error=str(exc), text=f"[subagent {_skel_id} error] {exc}")
 
-        invoke_subagent.name = f"invoke_{self.id.lower()}"
-        invoke_subagent.description = (
-            f"调用子智能体 {self.name} — {self.description}. "
-            f"适用于: {', '.join(self.capabilities[:3])}."
+        @functools.wraps(invoke_subagent)
+        async def _wrapped(*args, **kwargs):
+            result = await invoke_subagent(*args, **kwargs)
+            return result.to_llm_text(), result
+
+        return StructuredTool.from_function(
+            coroutine=_wrapped,
+            name=f"invoke_{self.id.lower()}",
+            description=(
+                f"调用子智能体 {self.name} — {self.description}. "
+                f"适用于: {', '.join(self.capabilities[:3])}."
+            ),
+            response_format="content_and_artifact",
         )
-        return invoke_subagent
 
     def handoff_to(self, target_agent_id: str, *, description: str | None = None) -> Any:
         """为 LangGraph 骨架创建 handoff tool, 实现 node-to-node 任务转交.

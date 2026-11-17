@@ -1,5 +1,37 @@
 from __future__ import annotations
 
+import functools
+from typing import Any, Callable
+
+from agentportcore.engine.domain.entities.tool_result import ToolResult, estimate_tokens, fail, ok
+
+
+def _make_lc_tool(
+    func: Callable[..., Any],
+    *,
+    name: str | None = None,
+    description: str | None = None,
+):
+    """将返回 ToolResult 的异步函数包装为 LangChain StructuredTool。
+
+    使用 response_format="content_and_artifact"：
+    - content: 给 LLM 看的纯文本
+    - artifact: ToolResult 结构化数据（供审计/持久化）
+    """
+    from langchain_core.tools import StructuredTool
+
+    @functools.wraps(func)
+    async def _wrapped(*args: Any, **kwargs: Any):
+        result = await func(*args, **kwargs)
+        return result.to_llm_text(), result
+
+    return StructuredTool.from_function(
+        coroutine=_wrapped,
+        name=name or func.__name__,
+        description=description or (func.__doc__ or "").strip(),
+        response_format="content_and_artifact",
+    )
+
 
 def _rank_kbs_by_relevance(kbs: list, query: str) -> list[str]:
     q = (query or "").lower().strip()
@@ -35,14 +67,11 @@ def get_knowledge_tools(
     skip: set[str] | None = None,
     default_kb_ids: list[str] | None = None,
 ) -> list:
-    from langchain_core.tools import tool as lc_tool
-
     skipped = skip or set()
 
     tools: list = []
 
     if "kb_search" not in skipped:
-        @lc_tool
         async def kb_search(
             query: str,
             kb_id: str | None = None,
@@ -50,7 +79,7 @@ def get_knowledge_tools(
             top_k: int = 8,
             retrieval_strategy: str = "hybrid_rerank",
             max_tokens: int = 3000,
-        ) -> str:
+        ) -> ToolResult:
             """从知识库检索相关内容（内置语义去重 + token 预算压缩）。
             kb_ids 可传列表或逗号分隔字符串，kb_id 为单库简写；
             retrieval_strategy 可选: vector / bm25 / hybrid / hybrid_rerank / graph / hybrid_graph。
@@ -102,7 +131,7 @@ def get_knowledge_tools(
                     retrieval_strategy=resolved,
                 )
                 if not results:
-                    return f"(kb_ids={resolved_kb_ids}) 无匹配内容"
+                    return ok(text=f"(kb_ids={resolved_kb_ids}) 无匹配内容", data={"kb_ids": resolved_kb_ids})
 
                 if not kb_name_map:
                     try:
@@ -132,6 +161,7 @@ def get_knowledge_tools(
                     )
 
                     lines = []
+                    data_items = []
                     for i, c in enumerate(compressed):
                         parts = [f"[{i + 1}] (score={c.score:.4f}"]
                         if c.kb_id:
@@ -144,12 +174,37 @@ def get_knowledge_tools(
                         content_preview = (c.content or "")[:1000]
                         parts.append(content_preview)
                         lines.append(" ".join(parts))
+                        data_items.append({
+                            "index": i + 1,
+                            "score": c.score,
+                            "kb_id": c.kb_id,
+                            "file_id": c.file_id,
+                            "source": c.source,
+                            "content_preview": content_preview,
+                        })
 
                     meta = f"\n\n[压缩报告: {report.input_chunks}→{report.output_chunks} chunks, {report.input_tokens}→{report.output_tokens} tokens, 压缩率 {report.compression_ratio:.1%}, 合并 {report.merged_groups} 组]"
-                    return "\n---\n".join(lines) + meta
+                    text = "\n---\n".join(lines) + meta
+                    return ok(
+                        text=text,
+                        data={
+                            "results": data_items,
+                            "kb_ids": resolved_kb_ids,
+                            "compression_report": {
+                                "input_chunks": report.input_chunks,
+                                "output_chunks": report.output_chunks,
+                                "input_tokens": report.input_tokens,
+                                "output_tokens": report.output_tokens,
+                                "compression_ratio": report.compression_ratio,
+                                "merged_groups": report.merged_groups,
+                            },
+                        },
+                        tokens_used=report.output_tokens,
+                    )
 
                 except Exception:
                     lines = []
+                    data_items = []
                     for i, r in enumerate(results[:top_k]):
                         parts = [
                             f"[{i + 1}] (score={r.final_score or r.rrf_score or r.dense_score or 0:.4f}, src={r.source})"
@@ -161,36 +216,52 @@ def get_knowledge_tools(
                         content_preview = (r.content or "")[:800]
                         parts.append(content_preview)
                         lines.append(" ".join(parts))
-                    return "\n---\n".join(lines)
+                        data_items.append({
+                            "index": i + 1,
+                            "score": r.final_score or r.rrf_score or r.dense_score or 0,
+                            "kb_id": r.kb_id,
+                            "file_id": r.file_id,
+                            "source": r.source,
+                            "content_preview": content_preview,
+                        })
+                    return ok(
+                        text="\n---\n".join(lines),
+                        data={"results": data_items, "kb_ids": resolved_kb_ids},
+                    )
             except Exception as exc:
-                return f"kb_search error: {exc!r}"
+                return fail(error=f"kb_search error: {exc!r}", text=f"kb_search error: {exc!r}")
 
-        tools.append(kb_search)
+        tools.append(_make_lc_tool(kb_search))
 
     if "kb_list" not in skipped:
-        @lc_tool
-        async def kb_list() -> str:
+        async def kb_list() -> ToolResult:
             """列出当前用户可访问的所有知识库及其基本信息（名称、ID、chunks 数量、文件数量）。"""
             from agentportcore.engine.application.deps import knowledge_base
 
             try:
                 kbs = await knowledge_base.list_kbs(uid=uid)
                 if not kbs:
-                    return "(当前无可用知识库)"
+                    return ok(text="(当前无可用知识库)", data={"kbs": []})
                 lines = []
+                kb_data = []
                 for kb in kbs:
                     lines.append(
                         f"- id={kb.id} | name={kb.name} | chunks={getattr(kb, 'chunk_count', '?')} | files={getattr(kb, 'file_count', '?')}"
                     )
-                return "\n".join(lines)
+                    kb_data.append({
+                        "id": kb.id,
+                        "name": kb.name,
+                        "chunk_count": getattr(kb, "chunk_count", None),
+                        "file_count": getattr(kb, "file_count", None),
+                    })
+                return ok(text="\n".join(lines), data={"kbs": kb_data})
             except Exception as exc:
-                return f"kb_list error: {exc!r}"
+                return fail(error=f"kb_list error: {exc!r}", text=f"kb_list error: {exc!r}")
 
-        tools.append(kb_list)
+        tools.append(_make_lc_tool(kb_list))
 
     if "kb_sources" not in skipped:
-        @lc_tool
-        async def kb_add_url_source(kb_id: str, url: str, chunking_strategy: str | None = None) -> str:
+        async def kb_add_url_source(kb_id: str, url: str, chunking_strategy: str | None = None) -> ToolResult:
             """向指定知识库添加 URL 源（网页），系统会自动下载、解析、分块、索引。
             kb_id 可通过 kb_list 查询；url 为完整网页链接。"""
             from agentportcore.engine.application.deps import knowledge_base
@@ -202,90 +273,91 @@ def get_knowledge_tools(
                     uid=uid,
                     chunking_strategy=chunking_strategy,
                 )
-                return f"URL 源已提交: task_id={task.id} status={task.status}"
+                return ok(
+                    text=f"URL 源已提交: task_id={task.id} status={task.status}",
+                    data={"task_id": task.id, "status": task.status, "kb_id": kb_id, "url": url},
+                )
             except Exception as exc:
-                return f"kb_add_url_source error: {exc!r}"
+                return fail(error=f"kb_add_url_source error: {exc!r}", text=f"kb_add_url_source error: {exc!r}")
 
-        tools.append(kb_add_url_source)
+        tools.append(_make_lc_tool(kb_add_url_source))
 
     return tools
 
 
 def get_multimodal_tools(*, uid: str = "tool-multimodal", skip: set[str] | None = None) -> list:
-    from langchain_core.tools import tool as lc_tool
-
     skipped = skip or set()
     tools: list = []
 
     if "multimodal_ocr" not in skipped:
 
-        @lc_tool
-        async def multimodal_ocr(image_url: str) -> str:
+        async def multimodal_ocr(image_url: str) -> ToolResult:
             """对图片执行 OCR 识别，提取图片中的文字内容。支持 HTTP/HTTPS URL、MinIO 对象路径、data: URL。"""
             from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
 
             try:
-                return await get_multimodal_provider().ocr(image_url) or "(OCR 未检测到文字)"
+                text = await get_multimodal_provider().ocr(image_url) or "(OCR 未检测到文字)"
+                return ok(text=text, data={"image_url": image_url, "text": text})
             except Exception as exc:
-                return f"multimodal_ocr error: {exc!r}"
+                return fail(error=f"multimodal_ocr error: {exc!r}", text=f"multimodal_ocr error: {exc!r}")
 
-        tools.append(multimodal_ocr)
+        tools.append(_make_lc_tool(multimodal_ocr))
 
     if "multimodal_vision_analyze" not in skipped:
 
-        @lc_tool
-        async def multimodal_vision_analyze(image_url: str, prompt: str) -> str:
+        async def multimodal_vision_analyze(image_url: str, prompt: str) -> ToolResult:
             """调用多模态视觉模型分析图片，返回对图片的视觉理解结果（描述、问答、内容提取等）。"""
             from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
 
             try:
-                return await get_multimodal_provider().vision_analyze(image_url, prompt)
+                text = await get_multimodal_provider().vision_analyze(image_url, prompt)
+                return ok(text=text or "", data={"image_url": image_url, "prompt": prompt, "result": text})
             except Exception as exc:
-                return f"multimodal_vision_analyze error: {exc!r}"
+                return fail(error=f"multimodal_vision_analyze error: {exc!r}", text=f"multimodal_vision_analyze error: {exc!r}")
 
-        tools.append(multimodal_vision_analyze)
+        tools.append(_make_lc_tool(multimodal_vision_analyze))
 
     if "multimodal_audio_transcribe" not in skipped:
 
-        @lc_tool
-        async def multimodal_audio_transcribe(audio_url: str) -> str:
+        async def multimodal_audio_transcribe(audio_url: str) -> ToolResult:
             """对音频文件执行语音转写（ASR），返回文本 transcript。支持 wav/mp3/m4a 等格式。"""
             from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
 
             try:
-                return await get_multimodal_provider().transcribe(audio_url) or "(ASR 转写失败)"
+                text = await get_multimodal_provider().transcribe(audio_url) or "(ASR 转写失败)"
+                return ok(text=text, data={"audio_url": audio_url, "text": text})
             except Exception as exc:
-                return f"multimodal_audio_transcribe error: {exc!r}"
+                return fail(error=f"multimodal_audio_transcribe error: {exc!r}", text=f"multimodal_audio_transcribe error: {exc!r}")
 
-        tools.append(multimodal_audio_transcribe)
+        tools.append(_make_lc_tool(multimodal_audio_transcribe))
 
     if "multimodal_generate_image" not in skipped:
 
-        @lc_tool
-        async def multimodal_generate_image(prompt: str, size: str = "square_hd") -> str:
+        async def multimodal_generate_image(prompt: str, size: str = "square_hd") -> ToolResult:
             """根据文本 prompt 生成图片并返回图片 URL。size 可选: square_hd / square / portrait_4_3 / portrait_16_9 / landscape_4_3 / landscape_16_9。"""
             from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
 
             try:
-                return await get_multimodal_provider().generate_image(prompt, size) or "(图片生成失败)"
+                url = await get_multimodal_provider().generate_image(prompt, size) or "(图片生成失败)"
+                return ok(text=url, data={"prompt": prompt, "size": size, "image_url": url})
             except Exception as exc:
-                return f"multimodal_generate_image error: {exc!r}"
+                return fail(error=f"multimodal_generate_image error: {exc!r}", text=f"multimodal_generate_image error: {exc!r}")
 
-        tools.append(multimodal_generate_image)
+        tools.append(_make_lc_tool(multimodal_generate_image))
 
     if "multimodal_table_extract" not in skipped:
 
-        @lc_tool
-        async def multimodal_table_extract(image_url: str) -> str:
+        async def multimodal_table_extract(image_url: str) -> ToolResult:
             """从图片中提取结构化表格，返回 Markdown / CSV。使用 PaddleX 做表格结构化识别，PaddleX 不可用时 fallback 到 OCR 原始文本。"""
             from agentportcore.engine.infrastructure.multimodal.provider import get_multimodal_provider
 
             try:
-                return await get_multimodal_provider().table_extract(image_url) or "(表格提取失败)"
+                text = await get_multimodal_provider().table_extract(image_url) or "(表格提取失败)"
+                return ok(text=text, data={"image_url": image_url, "table": text})
             except Exception as exc:
-                return f"multimodal_table_extract error: {exc!r}"
+                return fail(error=f"multimodal_table_extract error: {exc!r}", text=f"multimodal_table_extract error: {exc!r}")
 
-        tools.append(multimodal_table_extract)
+        tools.append(_make_lc_tool(multimodal_table_extract))
 
     return tools
 
@@ -310,15 +382,12 @@ def inject_domain_tools(
 
 
 def get_web_search_tools(*, skip: set[str] | None = None) -> list:
-    from langchain_core.tools import tool as lc_tool
-
     skipped = skip or set()
     tools: list = []
 
     if "web_search" not in skipped:
 
-        @lc_tool
-        async def web_search(query: str, max_results: int = 5) -> str:
+        async def web_search(query: str, max_results: int = 5) -> ToolResult:
             """实时搜索工具。天气/日期/时间类 query 自动走精准 API，其他 query 走 Bing/DuckDuckGo。
             适合回答：城市天气、今天几号、新闻、事实查询、API文档等需要联网的问题。"""
             import re
@@ -444,7 +513,7 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
                 if city:
                     weather_result = await _weather_api(city, query)
                     if weather_result:
-                        return weather_result
+                        return ok(text=weather_result, data={"type": "weather", "city": city, "result": weather_result})
 
             def _strip_tags(html: str) -> str:
                 html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE)
@@ -518,13 +587,16 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
                 try:
                     results = await _ddg(query)
                 except httpx.HTTPError as exc2:
-                    return f"web_search: 所有可用搜索引擎均无法连通 ({exc2})。请稍后重试或检查网络。"
+                    return fail(
+                        error=f"web_search: 所有可用搜索引擎均无法连通 ({exc2})。请稍后重试或检查网络。",
+                        text=f"web_search: 所有可用搜索引擎均无法连通 ({exc2})。请稍后重试或检查网络。",
+                    )
             except Exception as exc:
-                return f"web_search: {exc!r}"
+                return fail(error=f"web_search: {exc!r}", text=f"web_search: {exc!r}")
 
             results = results[:max_results]
             if not results:
-                return f"web_search: 未找到与「{query}」相关的结果。请尝试更简短的关键词。"
+                return ok(text=f"web_search: 未找到与「{query}」相关的结果。请尝试更简短的关键词。", data={"query": query, "results": []})
             lines = [f"### 搜索结果（{query}）\n"]
             for i, r in enumerate(results, 1):
                 lines.append(f"{i}. **{r.get('title') or '(无标题)'}**")
@@ -533,8 +605,8 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
                 if r.get("url"):
                     lines.append(f"   {r['url']}")
                 lines.append("")
-            return "\n".join(lines)
+            return ok(text="\n".join(lines), data={"query": query, "results": results})
 
-        tools.append(web_search)
+        tools.append(_make_lc_tool(web_search))
 
     return tools

@@ -204,14 +204,27 @@ class DeepResearcherAgent(BaseAgent):
 
     def _default_tools(self) -> list:
         from agentportcore.engine.agents.domain_tools import get_web_search_tools
+        from agentportcore.engine.domain.entities.tool_result import ToolResult, ok
 
         web_search = get_web_search_tools()[0]
 
-        from langchain_core.tools import tool
+        from langchain_core.tools import StructuredTool
+        import functools
 
-        @tool
-        async def knowledge_search(query: str, top_k: int = 5) -> str:
+        async def knowledge_search(query: str, top_k: int = 5):
             """在内部知识库中检索相关文档片段。"""
-            return f"[knowledge_search stub] query={query}, top_k={top_k}"
+            return ok(text=f"[knowledge_search stub] query={query}, top_k={top_k}")
 
-        return [web_search, knowledge_search]
+        @functools.wraps(knowledge_search)
+        async def _ks_wrapped(*args, **kwargs):
+            result = await knowledge_search(*args, **kwargs)
+            return result.to_llm_text(), result
+
+        ks_tool = StructuredTool.from_function(
+            coroutine=_ks_wrapped,
+            name="knowledge_search",
+            description="在内部知识库中检索相关文档片段。",
+            response_format="content_and_artifact",
+        )
+
+        return [web_search, ks_tool]

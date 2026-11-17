@@ -407,9 +407,13 @@ class ExecutionService:
     def _wrap_single_tool(tool: Any) -> Any:
         from langchain_core.tools import StructuredTool
 
+        from agentportcore.engine.domain.entities.tool_result import coerce_to_tool_result
+
         original_name = getattr(tool, "name", "tool")
         original_desc = getattr(tool, "description", "")
         original_args_schema = getattr(tool, "args_schema", None)
+
+        is_content_artifact = getattr(tool, "response_format", None) == "content_and_artifact"
 
         async def _arun(*args: Any, **kwargs: Any) -> Any:
             try:
@@ -429,6 +433,8 @@ class ExecutionService:
                 try:
                     cached = await cache_get(f"tool:idem:{original_name}:{idem_key}", ttl=3600)
                     if cached is not None:
+                        if is_content_artifact and isinstance(cached, (list, tuple)) and len(cached) == 2:
+                            return tuple(cached)
                         return cached
                 except Exception:
                     pass
@@ -446,10 +452,19 @@ class ExecutionService:
                 input_payload = kwargs if not args else {**dict(zip(getattr(tool, "args", {}).keys(), args)), **kwargs}
                 result = tool.invoke(input_payload)
 
-            if isinstance(result, str):
+            if is_content_artifact and isinstance(result, (tuple, list)) and len(result) == 2:
+                text, artifact = result
+                if isinstance(text, str):
+                    text = ExecutionService.sanitize_pii(text)
+                    if len(text) > 8000:
+                        text = text[:8000] + "...[TRUNCATED]"
+                result = (text, artifact)
+            elif isinstance(result, str):
                 result = ExecutionService.sanitize_pii(result)
                 if len(result) > 8000:
                     result = result[:8000] + "...[TRUNCATED]"
+            else:
+                _ = coerce_to_tool_result(result)
 
             if has_redis:
                 try:
@@ -469,13 +484,17 @@ class ExecutionService:
                 return asyncio.ensure_future(_arun(*args, **kwargs))
             return asyncio.run(_arun(*args, **kwargs))
 
-        return StructuredTool.from_function(
-            func=_run,
-            coroutine=_arun,
-            name=original_name,
-            description=original_desc,
-            args_schema=original_args_schema,
-        )
+        tool_kwargs = {
+            "func": _run,
+            "coroutine": _arun,
+            "name": original_name,
+            "description": original_desc,
+            "args_schema": original_args_schema,
+        }
+        if is_content_artifact:
+            tool_kwargs["response_format"] = "content_and_artifact"
+
+        return StructuredTool.from_function(**tool_kwargs)
 
     async def execute_task(
         self,

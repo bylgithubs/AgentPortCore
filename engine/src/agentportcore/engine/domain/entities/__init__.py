@@ -4,6 +4,8 @@ from agentportcore.engine.domain.entities.evaluation import DatasetEvalResult, E
 from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
 from agentportcore.engine.domain.entities.prompt import PromptTemplate
 from agentportcore.engine.domain.entities.run import Run
+from agentportcore.engine.domain.entities.run_input import RunInputPayload
+from agentportcore.engine.domain.entities.tool_result import ToolResult
 
 __all__ = [
     "AgentManifest",
@@ -17,7 +19,9 @@ __all__ = [
     "PlanStep",
     "PromptTemplate",
     "Run",
+    "RunInputPayload",
     "StepStatus",
     "TokenUsage",
     "ToolManifest",
+    "ToolResult",
 ]

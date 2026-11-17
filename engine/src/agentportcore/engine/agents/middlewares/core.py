@@ -340,11 +340,41 @@ class LoopDetectorMiddleware(AgentMiddleware):
                 name=tool_name,
             )
 
+        run_id = ""
+        state = getattr(request, "state", None)
+        if isinstance(state, dict):
+            run_id = state.get("run_id") or state.get("thread_id") or ""
+
+        input_tokens = 0
+        if run_id:
+            from agentportcore.engine.domain.stable import token_governor
+
+            allowed, estimated = await token_governor.check_tool_call(
+                run_id, tool_name, tool_args,
+                category="mcp_tool",
+            )
+            input_tokens = estimated - 500
+            if not allowed:
+                return ToolMessage(
+                    content=f"[TokenGovernor] 工具调用被拒绝：{tool_name} 预估消耗 {estimated} tokens 超出预算剩余。请简化任务或减少工具调用。",
+                    tool_call_id=call_id,
+                    name=tool_name,
+                )
+
         result = await handler(request)
 
         raw_content = getattr(result, "content", str(result)) or ""
         is_bad = _is_bad_result(str(raw_content))
         self._history.append((tool_name, args_fp, str(raw_content)[:200], is_bad))
+
+        if run_id:
+            from agentportcore.engine.domain.stable import token_governor
+
+            await token_governor.consume_tool_result(
+                run_id, tool_name, str(raw_content),
+                category="mcp_tool",
+                input_tokens=max(0, input_tokens),
+            )
 
         if is_bad:
             recent_bad = [
