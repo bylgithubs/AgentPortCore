@@ -427,7 +427,8 @@ class MCPServerManager:
                             ov_err_resp["progressToken"] = active_progress_token
                             ov_err_resp["taskId"] = active_task_id
                         return ov_err_resp
-            text_result = str(raw_result) if raw_result is not None else ""
+            from agentportcore.engine.domain.entities.tool_result import coerce_to_llm_text
+            text_result = coerce_to_llm_text(raw_result) if raw_result is not None else ""
 
             resp: dict[str, Any] = {
                 "content": [{"type": "text", "text": text_result}],

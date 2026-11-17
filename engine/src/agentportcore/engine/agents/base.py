@@ -588,7 +588,8 @@ class BaseAgent:
                     return ok(text=result, metadata={"subagent": _skel_id})
                 if isinstance(result, ToolResult):
                     return result
-                return ok(data={"result": result}, text=str(result), metadata={"subagent": _skel_id})
+                from agentportcore.engine.domain.entities.task_result import task_result_to_text
+                return ok(data={"result": result}, text=task_result_to_text(result), metadata={"subagent": _skel_id})
             except Exception as exc:
                 logger.error(f"as_tool subagent invoke failed [{_skel_id}]: {exc}")
                 return fail(error=str(exc), text=f"[subagent {_skel_id} error] {exc}")

@@ -266,7 +266,13 @@ def _format_deps(deps: dict[str, Any]) -> str:
 
 
 def _extract_text(result: Any) -> str:
+    from agentportcore.engine.domain.entities.task_result import TaskResult, task_result_to_text
+
+    if isinstance(result, TaskResult):
+        return result.to_llm_text()
     if isinstance(result, dict):
+        if "status" in result and isinstance(result.get("status"), str):
+            return task_result_to_text(result)
         if "final_answer" in result:
             return str(result["final_answer"])
         if "messages" in result:
@@ -418,7 +424,7 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
             )
         except Exception as exc:
             logger.error(f"[direct_run] AgentFactory.create failed ({complexity}): {exc}")
-            return Command(goto=END, update={"final_answer": f"[Agent unavailable: {exc}]"})
+            return Command(goto=END, update={"final_answer": f"[error] agent unavailable: {exc}"})
 
         run_messages = [*state.get("messages", []), HumanMessage(content=state.get("query", ""))]
         thread_id = state.get("thread_id", f"L1_{hash(state.get('query','')) % 100000}")
@@ -429,7 +435,7 @@ async def direct_run_node(state: OrchestratorState, config: RunnableConfig | Non
             )
             final_text = _extract_text(result)
         except Exception as exc:
-            final_text = f"[Error: {exc}]"
+            final_text = f"[error] {exc}"
 
         return Command(
             goto=END,

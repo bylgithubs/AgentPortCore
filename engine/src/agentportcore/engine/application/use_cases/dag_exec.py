@@ -263,13 +263,14 @@ async def _execute_single_node(node: DagNode, results: dict, run_handler: Any, *
         )
 
     inputs: dict[str, Any] = {}
+    from agentportcore.engine.domain.entities.task_result import task_result_to_text
     for dep_id in node.depends_on:
         if dep_id in results:
-            inputs[dep_id] = results[dep_id]
+            inputs[dep_id] = task_result_to_text(results[dep_id])
 
     for inherit_id in getattr(node, "inherit_from", []) or []:
         if inherit_id in results and inherit_id not in inputs:
-            inputs[f"inherit_{inherit_id}"] = results[inherit_id]
+            inputs[f"inherit_{inherit_id}"] = task_result_to_text(results[inherit_id])
 
     if getattr(node, "fork_context", False):
         inputs["_forked"] = True
@@ -292,10 +293,10 @@ def _make_tracking_handler(
     run_id: str,
     base_handler: Any,
     completed_set: set[str],
-    results: dict[str, str],
+    results: dict[str, Any],
     failed_collector: list[tuple[str, str, str]],
 ) -> Any:
-    async def tracked_handler(node: Any, inputs: dict) -> str:
+    async def tracked_handler(node: Any, inputs: dict) -> Any:
         try:
             output = await base_handler(node, inputs)
             completed_set.add(node.node_id)
@@ -378,7 +379,7 @@ async def _execute_dag_with_replan_inner(
     _start_time = time.perf_counter()
     completed: set[str] = set()
     failed_nodes_info: list[tuple[str, str, str]] = []
-    all_results: dict[str, str] = {}
+    all_results: dict[str, Any] = {}
 
     current_plan = plan
     replan_count = 0
@@ -855,6 +856,8 @@ async def execute_dag_node(
     thread_id = dag_thread_id or run_id or f"node_{node_id}"
 
     try:
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
+
         output = await run_dag_node(
             run_id=run_id or thread_id,
             node=node,
@@ -863,6 +866,6 @@ async def execute_dag_node(
             thread_id=thread_id,
             uid=uid,
         )
-        return {"agent_slug": agent_slug, "status": "completed", "output": output}
+        return {"agent_slug": agent_slug, "status": "completed", "output": task_result_to_text(output)}
     except Exception as exc:
         return {"agent_slug": agent_slug, "status": "failed", "error": str(exc)}

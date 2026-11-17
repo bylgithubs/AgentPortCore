@@ -37,8 +37,9 @@ def build_replan_prompt(
 ) -> str:
     """构建 LLM 重规划提示"""
     completed_summary = []
+    from agentportcore.engine.domain.entities.task_result import task_result_to_text
     for nid, result in completed_results.items():
-        content = str(result)[:300] if result else "(无输出)"
+        content = task_result_to_text(result)[:300] if result else "(无输出)"
         completed_summary.append(f"  - {nid}: {content}")
 
     original_summary = []

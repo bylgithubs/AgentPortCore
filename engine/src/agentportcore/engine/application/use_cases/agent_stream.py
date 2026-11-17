@@ -74,7 +74,7 @@ async def run_dag_node(
     inputs: dict,
     thread_id: str,
     uid: str,
-) -> str:
+) -> "TaskResult":
     return await agent_stream_service.run_dag_node(
         run_id=run_id,
         node=node,

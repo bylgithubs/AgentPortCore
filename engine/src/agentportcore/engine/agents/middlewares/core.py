@@ -363,7 +363,12 @@ class LoopDetectorMiddleware(AgentMiddleware):
 
         result = await handler(request)
 
-        raw_content = getattr(result, "content", str(result)) or ""
+        if hasattr(result, "content"):
+            raw_content = result.content or ""
+        else:
+            from agentportcore.engine.domain.entities.tool_result import coerce_to_llm_text
+
+            raw_content = coerce_to_llm_text(result)
         is_bad = _is_bad_result(str(raw_content))
         self._history.append((tool_name, args_fp, str(raw_content)[:200], is_bad))
 

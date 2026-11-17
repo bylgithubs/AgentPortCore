@@ -354,7 +354,7 @@ async def _stream_summarize_results(
     *,
     run_id: str,
     user_query: str,
-    node_results: dict[str, str],
+    node_results: dict[str, Any],
     ctx: Any,
     max_sources_for_prompt: int = 6,
 ) -> str:
@@ -364,9 +364,20 @@ async def _stream_summarize_results(
     前端收到 assistant_message 后做全量替换, 实现打字效果.
     如果只有一个有效结果, 跳过汇总直接透传.
     """
-    valid_items = [(nid, out) for nid, out in node_results.items() if out and not out.startswith("[ERROR")]
+    from agentportcore.engine.domain.entities.task_result import (
+        TaskStatus,
+        task_result_to_text,
+        task_status_of,
+    )
+
+    valid_items = [
+        (nid, task_result_to_text(out)) for nid, out in node_results.items()
+        if out and task_status_of(out) == TaskStatus.SUCCESS
+    ]
     if not valid_items:
-        all_out = "\n\n".join(node_results.values()) if node_results else ""
+        all_out = "\n\n".join(
+            task_result_to_text(v) for v in node_results.values()
+        ) if node_results else ""
         await event_bus.publish(run_id, "assistant_message", {"content": all_out, "role": "assistant"})
         return all_out
 
@@ -478,8 +489,9 @@ async def _execute_group_chat_plan(
         group_chat_orchestrator=orchestrator,
     )
 
-    async def _gc_run_handler(node: Any, inputs: dict) -> str:
+    async def _gc_run_handler(node: Any, inputs: dict) -> "TaskResult":
         from agentportcore.engine.agents.registry import agent_registry
+        from agentportcore.engine.domain.entities.task_result import TaskResult, task_error, task_ok
         from langchain_core.messages import AIMessage, HumanMessage
 
         chat_history: list[dict] = inputs.get("chat_history", [])
@@ -494,12 +506,12 @@ async def _execute_group_chat_plan(
 
         target_agent = await agent_registry.get(node.agent_slug)
         if target_agent is None:
-            return f"[error] agent not registered: {node.agent_slug}"
+            return task_error(error=f"agent not registered: {node.agent_slug}")
 
         try:
             graph = await target_agent.get_graph(context=agent_context)
         except Exception as exc:
-            return f"[error] graph build failed for {node.agent_slug}: {exc}"
+            return task_error(error=f"graph build failed for {node.agent_slug}: {exc}")
 
         user_msg = HumanMessage(
             content=f"[GroupChat Round] 作为 {node.agent_slug}, 你需要基于上面的讨论继续发言。"
@@ -523,9 +535,9 @@ async def _execute_group_chat_plan(
             else:
                 full_content = str(result)
         except Exception as exc:
-            full_content = f"[error] agent invocation failed: {exc}"
+            return task_error(error=f"agent invocation failed: {exc}")
 
-        return full_content
+        return task_ok(text=full_content)
 
     executor = GroupChatExecutor()
     gc_result = await executor.execute(
@@ -713,7 +725,7 @@ async def _execute_dag_plan(
                 {"error": f"Approval rejected: {approval_result.comment}", "risk_level": gate_result.risk_level},
                 namespace="wf",
             )
-            return f"[Approval Rejected] risk_level={gate_result.risk_level}, comment={approval_result.comment}"
+            return f"[error] Approval rejected: risk_level={gate_result.risk_level}, comment={approval_result.comment}"
 
         # Phase 2 (Workflow-Led): SLA 守护节点启动
         from agentportcore.engine.domain.dynamic.services.sla_monitor import (
@@ -783,7 +795,7 @@ async def _execute_dag_plan(
         for n in dag_plan.nodes:
             await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
 
-        async def _dag_run_handler(node: Any, inputs: dict) -> str:
+        async def _dag_run_handler(node: Any, inputs: dict) -> "TaskResult":
             await dag_state_repository.persist_node_state(run_id, node.node_id, "running")
             return await run_dag_node(
                 run_id=run_id,
@@ -908,6 +920,7 @@ def _build_dag_run_result(
                 ordered_node_ids.append(nid)
 
         steps: list[dict[str, Any]] = []
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
         for nid in ordered_node_ids:
             node = node_map.get(nid)
             if node is None:
@@ -916,7 +929,7 @@ def _build_dag_run_result(
                 "node_id": nid,
                 "agent_slug": getattr(node, "agent_slug", ""),
                 "description": getattr(node, "description", "") or nid,
-                "result": (dag_results or {}).get(nid, ""),
+                "result": task_result_to_text((dag_results or {}).get(nid, "")),
             })
 
         plan_graph = {

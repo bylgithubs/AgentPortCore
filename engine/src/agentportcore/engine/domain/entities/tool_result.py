@@ -57,6 +57,9 @@ class ToolResult:
             "metadata": self.metadata,
         }
 
+    def __str__(self) -> str:
+        return self.to_llm_text()
+
 
 def ok(
     *,

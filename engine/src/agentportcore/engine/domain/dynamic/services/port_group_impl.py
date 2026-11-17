@@ -1362,10 +1362,9 @@ class InterventionPortImpl(InterventionPort):
         return question
 
     async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]:
-        run_id = f"port_eval_{abs(hash(str(output))) % 10**8}"
-        result_str: str = str(output) if not isinstance(output, dict) else str(
-            output.get("result", output.get("output", str(output)))
-        )
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
+        run_id = f"port_eval_{abs(hash(task_result_to_text(output))) % 10**8}"
+        result_str: str = task_result_to_text(output)
         query = output.get("query", "") if isinstance(output, dict) else ""
         if not query:
             query = "port_intervention_eval"

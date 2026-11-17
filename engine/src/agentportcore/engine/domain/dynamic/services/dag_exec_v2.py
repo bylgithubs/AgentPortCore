@@ -511,7 +511,10 @@ class DagExecutorV2:
                 try:
                     import json as _json
 
-                    jsonable = _json.loads(_json.dumps(node.result, default=str))
+                    _result_value = node.result
+                    if hasattr(_result_value, "to_dict"):
+                        _result_value = _result_value.to_dict()
+                    jsonable = _json.loads(_json.dumps(_result_value, default=str))
                     self._blackboard.import_from_isolated_node(
                         run_id=session.dag_thread_id,
                         isolated_key=f"isolated_{node.node_id}_export",
@@ -806,11 +809,13 @@ class GroupChatExecutor:
 
             try:
                 output = await run_handler(fake_node, {"chat_history": chat_history})
+                from agentportcore.engine.domain.entities.task_result import task_result_to_text
+                output_text = task_result_to_text(output)
                 fake_node.status = "completed"
                 fake_node.result = output
                 chat_history.append({
                     "speaker": speaker,
-                    "content": str(output),
+                    "content": output_text,
                     "round": round_idx,
                 })
                 results[node_id] = output
@@ -818,7 +823,7 @@ class GroupChatExecutor:
                 if run_id:
                     await dag_state_repository.persist_node_state(
                         run_id, node_id, "completed",
-                        output_preview=str(output)[:500],
+                        output_preview=output_text[:500],
                     )
             except Exception as exc:
                 fake_node.status = "failed"

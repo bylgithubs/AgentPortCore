@@ -11,6 +11,7 @@ from agentportcore.engine.domain.entities.flow import (
     FlowNode,
     FlowNodeType,
 )
+from agentportcore.engine.domain.entities.task_result import task_result_to_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -558,7 +559,7 @@ class FlowRunUseCase:
                         "node_id": nid,
                         "agent_slug": getattr(node, "agent_slug", ""),
                         "description": getattr(node, "description", "") or nid,
-                        "result": state.dag_results.get(nid, ""),
+                        "result": task_result_to_text(state.dag_results.get(nid, "")),
                     })
                 dag_run_result = {
                     "user_query": user_query,
@@ -584,8 +585,12 @@ class FlowRunUseCase:
 
             final_output = ""
             end_result = state.completed_nodes.get(self.flow.end_node_id)
-            if end_result is not None and isinstance(end_result.output, dict):
-                final_output = str(end_result.output)[:2000]
+            if end_result is not None:
+                output = end_result.output
+                if isinstance(output, str):
+                    final_output = output[:2000]
+                elif output is not None:
+                    final_output = task_result_to_text(output)[:2000]
 
             run_result = {
                 "conversation": [

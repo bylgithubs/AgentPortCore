@@ -166,7 +166,7 @@ class DagSessionAdapter(DagSessionPort):
             "waves": session.dag_plan.waves,
         }
 
-    async def update_node_result(self, dag_thread_id: str, node_id: str, result: dict) -> None:
+    async def update_node_result(self, dag_thread_id: str, node_id: str, result: Any) -> None:
         session = self._sessions.get(dag_thread_id)
         if session is not None:
             for node in session.dag_plan.nodes:
@@ -177,13 +177,15 @@ class DagSessionAdapter(DagSessionPort):
 
         if self._check_pg():
             try:
+                from agentportcore.engine.domain.entities.task_result import task_result_to_text
                 from agentportcore.engine.infrastructure.postgres.dag_persistence import persist_dag_node_state
 
+                result_preview = task_result_to_text(result)[:500] if result else None
                 await persist_dag_node_state(
                     run_id=dag_thread_id,
                     node_id=node_id,
                     state="completed",
-                    extra={"result_preview": json.dumps(result, default=str)[:500] if result else None},
+                    extra={"result_preview": result_preview},
                 )
             except Exception:
                 pass

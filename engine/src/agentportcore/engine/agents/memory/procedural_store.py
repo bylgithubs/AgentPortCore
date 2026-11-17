@@ -313,14 +313,15 @@ class ProceduralMemoryStore:
             agent_slug = dag_run_result.get("agent_slug")
 
             step_lines = []
+            from agentportcore.engine.domain.entities.task_result import task_result_to_text
             for i, s in enumerate(steps):
                 if isinstance(s, dict):
                     tool = s.get("tool") or s.get("name") or s.get("agent_slug", "")
                     desc = s.get("description") or s.get("task", "")
-                    result = str(s.get("result", s.get("output", "")))[:200]
+                    result = task_result_to_text(s.get("result", s.get("output", "")))[:200]
                     step_lines.append(f"{i+1}. [{tool}] {desc} -> {result}")
                 else:
-                    step_lines.append(f"{i+1}. {str(s)[:200]}")
+                    step_lines.append(f"{i+1}. {task_result_to_text(s)[:200]}")
             raw_content = f"Trigger: {trigger}\nSteps:\n" + "\n".join(step_lines)
 
             content = raw_content

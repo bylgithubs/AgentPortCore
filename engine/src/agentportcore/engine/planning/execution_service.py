@@ -466,7 +466,10 @@ class ExecutionService:
                 if len(result) > 8000:
                     result = result[:8000] + "...[TRUNCATED]"
             else:
-                _ = coerce_to_tool_result(result)
+                tool_res = coerce_to_tool_result(result)
+                result = tool_res.to_llm_text()
+                if len(result) > 8000:
+                    result = result[:8000] + "...[TRUNCATED]"
 
             if has_redis:
                 try:
@@ -853,9 +856,15 @@ class ExecutionService:
 
     @staticmethod
     def _extract_text(result: Any) -> str:
+        from agentportcore.engine.domain.entities.task_result import TaskResult, task_result_to_text
+
+        if isinstance(result, TaskResult):
+            return result.to_llm_text()
         if isinstance(result, str):
             return result
         if isinstance(result, dict):
+            if "status" in result and isinstance(result.get("status"), str):
+                return task_result_to_text(result)
             messages = result.get("messages")
             if messages:
                 last = messages[-1]
@@ -941,7 +950,7 @@ class ExecutionService:
                 "agent_slug": task.get("agent_slug", ""),
                 "depends_on": task.get("depends_on", []),
                 "dep_results": {
-                    k: (str(v)[:500] if v is not None else None)
+                    k: (task_result_to_text(v)[:500] if v is not None else None)
                     for k, v in dependency_results.items()
                 },
             },

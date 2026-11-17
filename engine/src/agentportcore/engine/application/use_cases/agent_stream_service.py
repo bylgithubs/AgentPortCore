@@ -301,7 +301,7 @@ class AgentStreamService:
         thread_id: str,
         uid: str,
         agent: Any | None = None,
-    ) -> str:
+    ) -> "TaskResult":
         if agent is None:
             complexity = str(agent_context.get("complexity_level", "L2"))
             user_query = agent_context.get("user_query", "")
@@ -316,6 +316,7 @@ class AgentStreamService:
         ctx["subagent_depth"] = int(ctx["subagent_depth"]) + 1
 
         from agentportcore.engine.agents.base import BaseAgent, SubAgentDepthExceeded
+        from agentportcore.engine.domain.entities.task_result import task_error, task_ok
         if isinstance(agent, BaseAgent):
             try:
                 graph = await agent.get_graph(context=ctx)
@@ -325,7 +326,7 @@ class AgentStreamService:
                         run_id, node.node_id, "failed",
                         error_message=f"subagent depth exceeded: {exc}",
                     )
-                    return f"[error] {exc}"
+                    return task_error(error=str(exc))
                 raise
         else:
             graph = agent
@@ -396,10 +397,11 @@ class AgentStreamService:
                 await event_bus.publish(run_id, AgentEventType.TOOL_START.value, data, thread_id=thread_id)
             elif event_type == "tool_end":
                 await _flush_batch()
+                from agentportcore.engine.domain.entities.tool_result import coerce_to_llm_text
                 await event_bus.publish(
                     run_id,
                     AgentEventType.TOOL_END.value,
-                    {**data, "output": str(data.get("output", ""))[:500]},
+                    {**data, "output": coerce_to_llm_text(data.get("output", ""))[:500]},
                     thread_id=thread_id,
                 )
             elif event_type == "chat_model_end":
@@ -426,7 +428,7 @@ class AgentStreamService:
         except Exception as cp_exc:
             logger.debug(f"dag_node {node.node_id} checkpoint save failed: {cp_exc}")
 
-        return full_content
+        return task_ok(text=full_content)
 
     @staticmethod
     async def _iter_graph_events(
@@ -590,7 +592,8 @@ class AgentStreamService:
 
     async def _handle_tool_end(self, payload: dict, active_spans: dict[str, Any]) -> None:
         tool_name = payload.get("tool_name", "")
-        output_preview = str(payload.get("output", ""))[:500]
+        from agentportcore.engine.domain.entities.tool_result import coerce_to_llm_text
+        output_preview = coerce_to_llm_text(payload.get("output", ""))[:500]
 
         span_step_id = None
         for sid, span in list(active_spans.items()):

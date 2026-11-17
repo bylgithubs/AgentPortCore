@@ -8,6 +8,7 @@ from agentportcore.engine.application.use_cases.dag_exec import (
     topological_sort,
 )
 from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
+from agentportcore.engine.domain.entities.task_result import task_result_to_text
 
 
 async def get_dag_snapshot(dag_thread_id: str) -> dict[str, Any]:
@@ -32,7 +33,7 @@ async def get_dag_snapshot(dag_thread_id: str) -> dict[str, Any]:
             "agent_slug": n.agent_slug,
             "status": n.status,
             "depends_on": n.depends_on,
-            "result_preview": (str(n.result)[:200] if getattr(n, "result", None) else None),
+            "result_preview": (task_result_to_text(n.result)[:200] if getattr(n, "result", None) else None),
             "error": getattr(n, "error", None),
         }
         for n in (plan.nodes if isinstance(plan, DagPlan) else [])
@@ -127,8 +128,8 @@ async def debug_dag_step(
                 "dag_thread_id": dag_thread_id,
                 "node_id": node_id,
                 "status": "completed",
-                "output_preview": str(output)[:500] if output else None,
-                "context_snapshot": {k: (str(v)[:200]) for k, v in results.items()},
+                "output_preview": task_result_to_text(output)[:500] if output else None,
+                "context_snapshot": {k: (task_result_to_text(v)[:200]) for k, v in results.items()},
             }
         except Exception as exc:
             return {
@@ -136,7 +137,7 @@ async def debug_dag_step(
                 "node_id": node_id,
                 "status": "failed",
                 "error": str(exc)[:500],
-                "context_snapshot": {k: (str(v)[:200]) for k, v in results.items()},
+                "context_snapshot": {k: (task_result_to_text(v)[:200]) for k, v in results.items()},
             }
 
     return {
@@ -257,7 +258,7 @@ async def replay_dag_session(
         results.update(partial_results)
 
         for node_id, output in partial_results.items():
-            await adapter.update_node_result(dag_thread_id, node_id, {"output": str(output)[:1000]})
+            await adapter.update_node_result(dag_thread_id, node_id, {"output": task_result_to_text(output)[:1000]})
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
@@ -270,6 +271,6 @@ async def replay_dag_session(
         "skipped_nodes": len(completed) if skip_completed else 0,
         "waves": len(dag_plan.waves),
         "elapsed_ms": elapsed_ms,
-        "results_preview": {k: (str(v)[:200] if v else None) for k, v in results.items()},
+        "results_preview": {k: (task_result_to_text(v)[:200] if v else None) for k, v in results.items()},
         "status": "replay_completed" if run_handler else "replay_planned",
     }

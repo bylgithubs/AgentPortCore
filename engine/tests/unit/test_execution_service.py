@@ -179,7 +179,7 @@ async def test_hard_timeout_returns_error_when_agent_slow():
         )
 
     assert "t_slow" in result
-    assert "ERROR" in str(result["t_slow"]) or "Timeout" in str(result["t_slow"])
+    assert "[error]" in str(result["t_slow"]) or "Timeout" in str(result["t_slow"])
 
 
 def test_hard_timeout_config_loaded_from_dict():
@@ -311,7 +311,7 @@ async def test_exhaust_retries_returns_error():
         )
 
     assert call_count["n"] == 2
-    assert "ERROR" in str(result.get("t_fail", ""))
+    assert "[error]" in str(result.get("t_fail", ""))
 
 
 class TestBuildTaskPrompt:
@@ -725,7 +725,7 @@ class TestExecuteTaskAgentFactoryFailure:
              patch("agentportcore.engine.infrastructure.cache.redis_cache.circuit_breaker_check", new_callable=AsyncMock, return_value=True), \
              patch("agentportcore.engine.infrastructure.cache.redis_cache.circuit_breaker_record_failure", new_callable=AsyncMock) as mock_rec:
             result = await svc.execute_task(task=task, query="q")
-        assert "ERROR" in str(result.get("t1", ""))
+        assert "[error]" in str(result.get("t1", ""))
         mock_rec.assert_called_once()
 
 
@@ -925,4 +925,4 @@ class TestExecuteTaskExceptions:
              patch("agentportcore.engine.infrastructure.cache.redis_cache.cache_set", new_callable=AsyncMock), \
              patch("agentportcore.engine.infrastructure.cache.redis_cache.circuit_breaker_record_failure", new_callable=AsyncMock):
             result = await svc.execute_task(task={"task_id": "t1", "agent_slug": "a", "description": "d"}, query="q")
-        assert "ERROR" in str(result.get("t1", "")) or "Timeout" in str(result.get("t1", ""))
+        assert "[error]" in str(result.get("t1", "")) or "Timeout" in str(result.get("t1", ""))

@@ -290,7 +290,11 @@ async def orchestrator_run_stream(req: OrchestratorRunRequest, request: Request)
             async for event in runnable.astream(initial, config=config, stream_mode="updates"):
                 for node_name, node_output in event.items():
                     etype = _TYPE_MAP.get(node_name, "task_done")
-                    yield f"event: {etype}\ndata: {OrchestratorStreamEvent(type=etype, data=node_output if isinstance(node_output, dict) else {'output': str(node_output)[:500]}).model_dump_json()}\n\n"
+                    if isinstance(node_output, dict):
+                        stream_data = node_output
+                    else:
+                        stream_data = {"output": task_result_to_text(node_output)[:500]}
+                    yield f"event: {etype}\ndata: {OrchestratorStreamEvent(type=etype, data=stream_data).model_dump_json()}\n\n"
 
             yield f"event: end\ndata: {OrchestratorStreamEvent(type='end', data={'thread_id': thread_id}).model_dump_json()}\n\n"
         except Exception as exc:
