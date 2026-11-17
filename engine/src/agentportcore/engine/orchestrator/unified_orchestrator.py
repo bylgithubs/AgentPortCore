@@ -606,6 +606,19 @@ async def plan_node(state: OrchestratorState, config: RunnableConfig | None = No
       4. 运行 plan_validator 验证 (合并自原 plan_validator 节点)
     """
     with _tracer_span("plan", complexity_level=state.get("complexity_level")):
+        try:
+            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+            wm = await cognitive_orchestrator.build_context(
+                agent_slug="orchestrator",
+                current_query=state.get("query", ""),
+                conversation_thread_id=state.get("thread_id"),
+            )
+            if wm.merged_context:
+                state = {**state, "cognitive_memory_context": wm.merged_context}
+        except Exception as _mem_exc:
+            logger.debug(f"[plan] cognitive memory build failed: {_mem_exc}")
+
         update = await _try_plan_memory_reuse(state)
         if update.get("plan_memory_hit"):
             plan = update.get("plan") or {}
@@ -821,6 +834,9 @@ async def _build_llm_plan(state: OrchestratorState) -> dict[str, Any]:
     structured_llm = llm.with_structured_output(TaskPlan)
 
     messages: list[Any] = [SystemMessage(content=prompt)]
+    cognitive_ctx = state.get("cognitive_memory_context")
+    if cognitive_ctx:
+        messages.append(SystemMessage(content=f"[Relevant Memory]\n{cognitive_ctx}"))
     history = state.get("messages", [])
     if history:
         messages.extend(history[-10:])

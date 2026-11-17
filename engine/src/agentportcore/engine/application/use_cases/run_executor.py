@@ -157,6 +157,7 @@ async def execute_run(run_id: str) -> None:
 
             plan_type = run.plan_type or agent_context.get("plan_type")
             final_output = ""
+            dag_run_result: dict[str, Any] | None = None
 
             if plan_type and plan_type == "group_chat":
                 final_output = await _execute_group_chat_plan(
@@ -172,7 +173,7 @@ async def execute_run(run_id: str) -> None:
                     agent_context.setdefault("complexity_source", _pd["complexity_source"])
                 if _pd.get("complexity_confidence") is not None:
                     agent_context.setdefault("complexity_confidence", _pd["complexity_confidence"])
-                final_output = await _execute_dag_plan(
+                final_output, dag_run_result = await _execute_dag_plan(
                     run=run,
                     run_id=run_id,
                     plan_type=plan_type,
@@ -265,6 +266,7 @@ async def execute_run(run_id: str) -> None:
                             run_id=run_id,
                             run_result=run_result,
                             success=True,
+                            dag_run_result=dag_run_result,
                         )
                 except Exception as mem_exc:
                     logger.error(f"run {run_id} memory consolidation error: {mem_exc}")
@@ -286,6 +288,26 @@ async def execute_run(run_id: str) -> None:
             )
             await step_tracer.complete_step(failed_step, status="failed", error_message=str(exc)[:2000])
             await event_bus.publish(run_id, "run_failed", {"error": str(exc)[:500]})
+
+            try:
+                if memory_orchestrator.is_enabled:
+                    from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+                    run_result = {
+                        "conversation": [
+                            {"role": "user", "content": str((run.input_payload or {}).get("message", ""))},
+                            {"role": "assistant", "content": f"[ERROR] {type(exc).__name__}: {str(exc)[:2000]}"},
+                        ],
+                        "agent_slug": run.agent_slug,
+                        "run_output": "",
+                    }
+                    await cognitive_orchestrator.consolidate_after_run(
+                        run_id=run_id,
+                        run_result=run_result,
+                        success=False,
+                    )
+            except Exception as mem_exc:
+                logger.debug(f"run {run_id} failed-memory consolidation error: {mem_exc}")
         finally:
             await ctx.close()
 
@@ -558,7 +580,7 @@ async def _execute_dag_plan(
     plan_type: str,
     agent_context: dict,
     ctx: RunContext,
-) -> str:
+) -> tuple[str, dict[str, Any] | None]:
     plan_data = run.plan_data or {}
     complexity_level = plan_data.get("complexity_level", "L3")
     primary_agent = plan_data.get("primary_agent", run.agent_slug)
@@ -749,7 +771,7 @@ async def _execute_dag_plan(
 
         if _fed_handled:
             final_output = dag_plan.get("federated_output") if isinstance(dag_plan, dict) else getattr(dag_plan, "federated_output", None)
-            return final_output or "[FederationPlan] distributed execution completed (local fallback empty)"
+            return final_output or "[FederationPlan] distributed execution completed (local fallback empty)", None
 
         for n in dag_plan.nodes:
             await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
@@ -830,13 +852,81 @@ async def _execute_dag_plan(
         except Exception as _closure_exc:
             logger.debug(f"[closure] skipped: {_closure_exc}")
 
-        return final_output
+        dag_run_result = _build_dag_run_result(
+            run=run,
+            dag_plan=dag_plan,
+            dag_results=dag_results,
+            user_query=user_query,
+            success=True,
+        )
+        return final_output, dag_run_result
     except Exception as exc:
         dag_span.record_exception(exc)
         raise
     finally:
         dag_span.end()
         tracer.end_span(dag_span)
+
+
+def _build_dag_run_result(
+    *,
+    run: Any,
+    dag_plan: Any,
+    dag_results: dict | None,
+    user_query: str,
+    success: bool,
+) -> dict[str, Any]:
+    """将 DAG 执行结果转换为记忆蒸馏所需的结构。"""
+    try:
+        node_map = {n.node_id: n for n in getattr(dag_plan, "nodes", []) or []}
+        ordered_node_ids: list[str] = []
+        for wave in getattr(dag_plan, "waves", []) or []:
+            for nid in wave:
+                if nid not in ordered_node_ids:
+                    ordered_node_ids.append(nid)
+        for nid in node_map:
+            if nid not in ordered_node_ids:
+                ordered_node_ids.append(nid)
+
+        steps: list[dict[str, Any]] = []
+        for nid in ordered_node_ids:
+            node = node_map.get(nid)
+            if node is None:
+                continue
+            steps.append({
+                "node_id": nid,
+                "agent_slug": getattr(node, "agent_slug", ""),
+                "description": getattr(node, "description", "") or nid,
+                "result": (dag_results or {}).get(nid, ""),
+            })
+
+        plan_graph = {
+            "plan_type": getattr(dag_plan, "plan_type", "dag"),
+            "complexity_level": getattr(dag_plan, "complexity_level", "L2"),
+            "nodes": [
+                {
+                    "id": n.node_id,
+                    "agent_slug": getattr(n, "agent_slug", ""),
+                    "label": getattr(n, "description", "") or n.node_id,
+                    "depends_on": list(getattr(n, "depends_on", []) or []),
+                }
+                for n in getattr(dag_plan, "nodes", []) or []
+            ],
+            "waves": [list(w) for w in getattr(dag_plan, "waves", []) or []],
+        }
+
+        return {
+            "user_query": user_query,
+            "trigger": user_query,
+            "steps": steps,
+            "plan_graph": plan_graph,
+            "success": success,
+            "agent_slug": getattr(run, "agent_slug", ""),
+            "run_id": str(getattr(run, "id", "")),
+        }
+    except Exception as exc:
+        logger.debug(f"_build_dag_run_result failed: {exc}")
+        return {"user_query": user_query, "success": success}
 
 
 async def _record_dag_outcome_post_hooks(

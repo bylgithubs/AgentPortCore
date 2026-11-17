@@ -243,8 +243,9 @@ class CognitiveMemoryOrchestrator:
         run_id: str,
         run_result: dict[str, Any],
         success: bool,
+        dag_run_result: dict[str, Any] | None = None,
     ) -> None:
-        """Run 结束后记忆巩固：蒸馏 + 写入 + 质量更新。"""
+        """Run 结束后记忆巩固：蒸馏 + 写入 + 质量更新 + DAG 过程记忆蒸馏。"""
         from agentportcore.engine.config.settings import get_settings
 
         settings = get_settings()
@@ -268,6 +269,16 @@ class CognitiveMemoryOrchestrator:
                     await self._persist_distilled(mem, agent_slug=agent_slug, run_id=run_id)
                 except Exception as exc:
                     logger.debug(f"persist distilled memory failed: {exc}")
+
+            if success and dag_run_result:
+                try:
+                    from agentportcore.engine.agents.memory.procedural_store import ProceduralMemoryStore
+
+                    procedural = ProceduralMemoryStore(uid=self._uid)
+                    await procedural.distill_from_dag(dag_run_result)
+                    logger.info(f"procedural memory distilled from dag: run={run_id}")
+                except Exception as exc:
+                    logger.debug(f"distill_from_dag failed: {exc}")
 
             if success:
                 logger.info(f"consolidate_after_run success: run={run_id}, distilled={len(distilled)}")

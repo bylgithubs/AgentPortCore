@@ -163,6 +163,47 @@ async def orchestrator_run(req: OrchestratorRunRequest, request: Request) -> Orc
     )
 
     trace_id = request.headers.get("x-trace-id") or f"orch-{thread_id}"
+
+    try:
+        from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+        run_result = {
+            "conversation": [
+                {"role": "user", "content": req.query},
+                {"role": "assistant", "content": result.get("final_answer", "")},
+            ],
+            "agent_slug": "orchestrator",
+            "run_output": result.get("final_answer", ""),
+        }
+        dag_run_result = None
+        plan_data = result.get("plan") or {}
+        if plan_data.get("tasks"):
+            dag_run_result = {
+                "user_query": req.query,
+                "trigger": req.query,
+                "steps": [
+                    {
+                        "node_id": t.get("task_id") or f"task_{i}",
+                        "agent_slug": t.get("agent_slug", ""),
+                        "description": t.get("description") or t.get("name", ""),
+                        "result": task_results.get(t.get("task_id") or f"task_{i}", ""),
+                    }
+                    for i, t in enumerate(plan_data.get("tasks", []))
+                ],
+                "plan_graph": plan_data,
+                "success": success_count >= len(tasks),
+                "agent_slug": "orchestrator",
+                "run_id": thread_id,
+            }
+        await cognitive_orchestrator.consolidate_after_run(
+            run_id=thread_id,
+            run_result=run_result,
+            success=success_count >= len(tasks) if tasks else True,
+            dag_run_result=dag_run_result,
+        )
+    except Exception as _mem_exc:
+        logger.debug(f"[orchestrator_run] memory consolidation failed: {_mem_exc}")
+
     return OrchestratorRunResponse(
         trace_id=trace_id,
         thread_id=thread_id,

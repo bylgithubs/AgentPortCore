@@ -9,6 +9,14 @@ from typing import Any
 from loguru import logger
 
 
+_DAG_DISTILL_PROMPT = (
+    "你是一个执行流程提炼专家。给定一个 DAG 工作流的执行步骤序列，"
+    "请提炼出可复用的'隐性流程'描述：包括关键决策点、工具调用顺序、"
+    "数据流转路径、以及对同类任务的通用处理范式。"
+    "输出简洁的步骤化描述，不要包含原始执行结果的细节。"
+)
+
+
 @dataclass
 class ProceduralMemoryEntry:
     id: str
@@ -247,7 +255,7 @@ class ProceduralMemoryStore:
         )
 
     async def distill_from_dag(self, dag_run_result: dict[str, Any]) -> str:
-        """从 DAG 执行结果中蒸馏过程记忆：trigger=用户诉求，content=执行步骤序列，plan_graph=DAG 结构。"""
+        """从 DAG 执行结果中蒸馏过程记忆：trigger=用户诉求，content=LLM 提炼的隐性流程，plan_graph=DAG 结构。"""
         try:
             trigger = str(dag_run_result.get("trigger") or dag_run_result.get("user_query") or "")[:500]
             steps = dag_run_result.get("steps") or dag_run_result.get("tool_sequence") or []
@@ -258,10 +266,35 @@ class ProceduralMemoryStore:
             step_lines = []
             for i, s in enumerate(steps):
                 if isinstance(s, dict):
-                    step_lines.append(f"{i+1}. {s.get('tool', s.get('name', ''))}: {s.get('result', s.get('output', ''))[:200]}")
+                    tool = s.get("tool") or s.get("name") or s.get("agent_slug", "")
+                    desc = s.get("description") or s.get("task", "")
+                    result = str(s.get("result", s.get("output", "")))[:200]
+                    step_lines.append(f"{i+1}. [{tool}] {desc} -> {result}")
                 else:
                     step_lines.append(f"{i+1}. {str(s)[:200]}")
-            content = f"Trigger: {trigger}\nSteps:\n" + "\n".join(step_lines)
+            raw_content = f"Trigger: {trigger}\nSteps:\n" + "\n".join(step_lines)
+
+            content = raw_content
+            try:
+                from agentportcore.engine.application import deps
+                from agentportcore.engine.config.settings import get_settings
+
+                settings = get_settings()
+                model = settings.memory_distill_llm_model or settings.default_llm_model
+                llm = deps.llm_gateway
+                response = await llm.chat(
+                    messages=[
+                        {"role": "system", "content": _DAG_DISTILL_PROMPT},
+                        {"role": "user", "content": raw_content[:4000]},
+                    ],
+                    model=model,
+                    temperature=0.2,
+                )
+                distilled = (response or "").strip()
+                if distilled:
+                    content = f"## 隐性流程\n{distilled}\n\n## 原始步骤\n" + "\n".join(step_lines)
+            except Exception as llm_exc:
+                logger.debug(f"distill_from_dag llm refine failed, fallback to raw: {llm_exc}")
 
             return await self.store(
                 content=content,

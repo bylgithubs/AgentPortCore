@@ -348,13 +348,31 @@ class AgentStreamService:
         _task_desc = getattr(node, "task_description", None) or getattr(node, "description", "")
         _user_query = agent_context.get("user_query", "")
         _ctx_preview = json.dumps({k: str(v)[:500] for k, v in inputs.items()}, ensure_ascii=False)
+
+        _memory_ctx = ""
+        try:
+            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+            node_agent_slug = getattr(node, "agent_slug", None) or agent_context.get("primary_agent", "")
+            wm = await cognitive_orchestrator.build_context(
+                agent_slug=node_agent_slug,
+                current_query=f"{_user_query}\n{_task_desc}",
+                conversation_thread_id=thread_id,
+            )
+            if wm.merged_context:
+                _memory_ctx = wm.merged_context
+        except Exception as _mem_exc:
+            logger.debug(f"dag_node memory build failed: {_mem_exc}")
+
         if _user_query:
             node_input = HumanMessage(
                 content=f"用户问题: {_user_query}\n任务: {_task_desc}\n上下文: {_ctx_preview}"
+                + (f"\n[相关记忆]\n{_memory_ctx}" if _memory_ctx else "")
             )
         else:
             node_input = HumanMessage(
                 content=f"任务: {_task_desc}\n上下文: {_ctx_preview}"
+                + (f"\n[相关记忆]\n{_memory_ctx}" if _memory_ctx else "")
             )
 
         full_content = ""
@@ -390,6 +408,23 @@ class AgentStreamService:
         await _flush_batch()
         await event_bus.publish(run_id, AgentEventType.DAG_NODE_DONE.value, {"node_id": node.node_id, "output_preview": full_content[:300]})
         await dag_state_repository.persist_node_state(run_id, node.node_id, "completed", output_preview=full_content[:500])
+
+        try:
+            from agentportcore.engine.agents.memory.checkpoint_service import working_memory_checkpoint
+
+            await working_memory_checkpoint.save_checkpoint(
+                run_id=run_id,
+                conversation_thread_id=thread_id,
+                snapshot={
+                    "node_id": node.node_id,
+                    "agent_slug": getattr(node, "agent_slug", ""),
+                    "query": f"{_user_query}\n{_task_desc}",
+                    "output_preview": full_content[:500],
+                },
+            )
+        except Exception as cp_exc:
+            logger.debug(f"dag_node {node.node_id} checkpoint save failed: {cp_exc}")
+
         return full_content
 
     @staticmethod
