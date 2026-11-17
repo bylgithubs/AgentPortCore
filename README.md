@@ -254,131 +254,133 @@ START → analyze ──┬── L1 ──→ direct_run ───────�
 | 熔断器 | Redis 租户级 + 全局 circuit breaker（失败记录 / 成功复位） |
 | 循环工程 | `plan_review` + `quality_gate` 驱动 replan 循环 |
 
-## 多 Agent 自主规划与 Workflow 整合架构
+## 多 Agent 自主规划与 固定 DAG Workflow 整合架构
 
-重构后采用 **Workflow-Led 主骨架 + DagPlan 内核** 的双层编排：外层是确定性的固定工作流骨架（`FlowDefinition`），内层是 LLM 生成的动态 DagPlan，由 `flow_run` 用例驱动骨架执行，在 `execute` 节点委托 UnifiedOrchestrator 运行内核 DagPlan。
+重构后采用 **Workflow-Led 固定骨架 + DagPlan 动态内核** 的双层编排：外层是确定性的固定工作流骨架（`FlowDefinition`），内层是 LLM 生成的动态 DagPlan，由 `FlowRunUseCase` 驱动骨架执行，在 `execute` 节点委托 `execute_dag_with_replan` 运行内核 DagPlan。
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ 多 Agent 自主规划 + Workflow 整合架构                                         │
+│ 多 Agent 自主规划 + 固定 DAG Workflow 整合架构                                │
 │                                                                              │
-│  RunInputPayload ──► trigger ──► plan ──► security_gate ──► approval         │
-│  (输入契约)        (START)     (PLAN)    (SECURITY_GATE)     (APPROVAL)      │
-│                                                                              │
-│    ┌─────────────────────────────────────────────────────────────────────┐   │
-│    │ approval 条件分支                                                   │   │
-│    │  ├─ approved ─────────────► execute ──► closure ──► end              │   │
-│    │  └─ rejected / timeout ──► closure ──► end                           │   │
-│    │                              (CLOSURE)      (END)                    │   │
-│    └─────────────────────────────────────────────────────────────────────┘   │
-│                                                                              │
-│    sla_monitor (SLA 守护节点，后台监控成本与延迟，不在主链路)                │
-│                                                                              │
-│  ▲ 外层骨架由 FlowRunUseCase 驱动执行（application/use_cases/flow_run.py）   │
+│  外层：固定骨架 (Workflow-Led)                                               │
 │  ┌────────────────────────────────────────────────────────────────────────┐  │
-│  │ 固定 DAG Workflow 执行引擎 (FlowRunUseCase)                            │  │
 │  │                                                                        │  │
-│  │  run_async(initial_input)                                              │  │
-│  │   ├─ FlowDefinition.validate()  DAG 合法性校验                         │  │
-│  │   ├─ 从 start_node_id 出发，逐节点 execute_node()                      │  │
-│  │   │    ├─ START     四层安全门禁 + SlaMonitor 启动                     │  │
-│  │   │    ├─ PLAN      build_plan_tiered() 生成 DagPlan（含 PlanMemory）  │  │
-│  │   │    ├─ SECURITY_GATE  security_gate_node 风险分级                   │  │
-│  │   │    ├─ APPROVAL  approval_node（auto_approve / force_reject）       │  │
-│  │   │    ├─ EXECUTE   execute_dag_with_replan 执行 DagPlan               │  │
-│  │   │    ├─ SLA       SlaMonitor 启动/续期                               │  │
-│  │   │    ├─ CLOSURE   SlaMonitor 停止 + closure_node 合规闭环            │  │
-│  │   │    ├─ SUBFLOW   execute_subflow 子流程嵌套                         │  │
-│  │   │    └─ AGENT/CODE/PARALLEL/CONDITION/END 通用节点                   │  │
-│  │   ├─ select_next_edges()  条件边解析 + 并行分支汇合 + fallback 回退     │  │
-│  │   ├─ SLA 超时 / 节点失败 → 强制跳转到 CLOSURE 节点                     │  │
-│  │   └─ 结束 → cognitive_orchestrator.consolidate_after_run 记忆固化      │  │
+│  │  RunInputPayload ─► trigger ─► plan ─► security_gate ─► approval       │  │
+│  │                                                                    │   │  │
+│  │                                              ┌─ approved ─► execute ─┐  │  │
+│  │                                              │                        │  │  │
+│  │  sla_monitor (后台守护)                    └─ rejected/timeout ─┐    │  │  │
+│  │                                                                 ▼    │  │  │
+│  │                                                        closure ─► end │  │  │
+│  │                                                                ▲     │  │  │
+│  │                                                                └─────┘  │  │
 │  │                                                                        │  │
-│  │  持久化：FlowDefinition 可由 flow_loader 从 PG 加载（支持热更新），    │  │
-│  │         失败回退到 MainWorkflowBuilder 内置骨架                         │  │
+│  │  节点失败 / SLA 超时 ────────────────────────► closure（强制跳转）      │  │
 │  └────────────────────────────────────────────────────────────────────────┘  │
 │                                                                              │
-│    │                                                                         │
-│    ▼  execute 节点委托内核                                                   │
-┌───┴──────────────────────────────────────────────────────────────────────────┐
-│ 内核：动态 DagPlan (UnifiedOrchestrator)                                      │
+│       plan 节点 ──────► 生成内核 DagPlan                                      │
+│       closure 节点 ◄──── 内核执行结束                                        │
 │                                                                              │
-│  analyze（复杂度判定 L1-L4）                                                  │
-│    ├─ L1 单任务 ──► direct_run                                               │
-│    └─ L2+ ──► plan (TaskSpec/TaskPlan)                                       │
-│                  │                                                            │
-│                  ▼ PlanMemory 缓存检索（命中则跳过 Planner）                  │
-│       ┌────────────────────────────────────────────────────────────┐         │
-│       │ PlanMemoryService.search(query, complexity, tenant_id)     │         │
-│       │  ├─ 嵌入缓存：内存 dict (TTL=3600s) + Redis (pm:embed:)    │         │
-│       │  └─ PlanMemoryRetriever.retrieve → PG Hybrid Search        │         │
-│       │       pgvector BQ+HNSW 向量 + tsvector 全文 + RRF 融合      │         │
-│       │       + 时间衰减 (half_life=720h) + 推荐字段 LEFT JOIN      │         │
-│       │       阈值过滤 similarity ≥ min_similarity(0.85), top_k=50  │         │
-│       └────────────────────────────────────────────────────────────┘         │
-│                  │                                                            │
-│         ┌────────┴────────┐                                                   │
-│         ▼ 命中             ▼ 未命中                                           │
-│    复用 plan_json     Planner 生成新计划                                      │
-│    (plan_memory_hit)   │                                                       │
-│                        ▼ 写回缓存                                             │
-│             ┌──────────────────────────────────────────────┐                 │
-│             │ PlanMemoryRetriever.store()                  │                 │
-│             │  embed(query) → plan_memory_v20 表持久化      │                 │
-│             └──────────────────────────────────────────────┘                 │
-│                  │                                                            │
-│                  ▼                                                            │
-│              plan_review ──► execute_waves (Wave 级并行)                       │
-│                                  ├─ validate                                  │
-│                                  ├─ collaboration_consensus                   │
-│                                  └─ deep_dispatch (L4 递归)                   │
-│                                                                              │
-│  执行后反馈闭环：                                                             │
-│   PlanMemoryService.write_feedback ──► PlanLearningMiddleware._complete_     │
-│   feedback 更新 success_rate；collect_plan_execution_deviation 收集规划-执行 │
-│   偏差，喂回 plan_feedback 供后续检索排序参考                                 │
-│                                                                              │
-│  DynamicExecutionModeClassifier：节点执行前根据历史延迟/错误率动态重分类     │
-│  ExecutionMode（COLLABORATIVE / ISOLATED / HYBRID），每节点限频 3 次切换     │
+│  ┌────────────────────────────────────────────────────────────────────────┐  │
+│  │ 内核：动态 DagPlan                                                      │  │
+│  │                                                                        │  │
+│  │  ┌─ analyze: ComplexityEvaluator 评估复杂度 L1-L4 ─────────────────┐   │  │
+│  │  │  输出 complexity_level → 作为后续规划与检索的过滤条件            │   │  │
+│  │  └──────────────────────────────────────────────────────────────────┘   │  │
+│  │                                                                        │  │
+│  │  ┌─ plan: 三级阶梯规划 (complexity 驱动) ───────────────────────────┐   │  │
+│  │  │                                                                  │   │  │
+│  │  │  ① PlanMemory 检索 (complexity 过滤同等级历史计划)               │   │  │
+│  │  │     ├─ 命中 → 复用 plan_json (plan_memory_hit=True)              │   │  │
+│  │  │     └─ 未命中 ↓                                                  │   │  │
+│  │  │  ② 固定模板 (按 L1-L4 生成预设拓扑)                               │   │  │
+│  │  │     ├─ L1: [main] 单节点                                         │   │  │
+│  │  │     ├─ L2: step1 → step2                                         │   │  │
+│  │  │     ├─ L3: analyze → implement → integrate                      │   │  │
+│  │  │     └─ L4: plan → analyze → impl_a ∥ impl_b → integrate         │   │  │
+│  │  │  ③ LLM 规划 (L3+ 优先)                                           │   │  │
+│  │  └──────────────────────────────────────────────────────────────────┘   │  │
+│  │                                                                        │  │
+│  │  执行 (Wave 级并行):                                                    │  │
+│  │    DagPlan.nodes ─► topological_sort ─► waves ─► 逐 wave 并行执行      │  │
+│  │                         │                                              │  │
+│  │                         ▼ 节点失败                                     │  │
+│  │                    LLM 重规划 (≤3 次) ─► 继续执行                      │  │
+│  │                                                                        │  │
+│  │  结束 ─► cognitive_orchestrator.consolidate_after_run 记忆固化         │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 固定骨架（Workflow-Led）
 
-主工作流骨架由 `MainWorkflowBuilder` 构建为 `FlowDefinition`，主链路为线性流程，approval 节点带条件分支，另有 `sla_monitor` 后台守护节点：
+主工作流骨架由 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建为 `FlowDefinition`，主链路为线性流程，approval 节点带条件分支，另有 `sla_monitor` 后台守护节点（`is_guardian=True`，不参与 edges）：
 
 ```
 trigger → plan → security_gate → approval ──approved──→ execute → closure → end
-                                            └─rejected/timeout─→ closure
+                                            └─rejected|timeout─→ closure
 ```
 
-| 节点 | 类型 | 职责 |
-|------|------|------|
-| `trigger` | START | 接收结构化输入，初始化 Blackboard |
-| `plan` | PLAN | 调用 Planner 生成内核 DagPlan |
-| `security_gate` | SECURITY_GATE | 风险分级（LOW/MEDIUM/HIGH/CRITICAL），仅判风险不 interrupt |
-| `approval` | APPROVAL | 人工审批闭环（LOW 自动通过 / MEDIUM 通知 / HIGH+ 阻塞） |
-| `execute` | EXECUTE | 执行内核 DagPlan（委托 UnifiedOrchestrator） |
-| `sla_monitor` | SLA | 后台守护节点，监控成本与延迟 |
-| `closure` | CLOSURE | 合规闭环（审计 / 脱敏 / 资源释放 / 合规校验） |
+| 节点 | 类型 | scope | 职责 |
+|------|------|-------|------|
+| `trigger` | START | outer | 四层安全门禁 `verify_four_layer_gate` + 启动 `SlaMonitor` |
+| `plan` | PLAN | outer | 调用 `build_plan_tiered()` 生成内核 DagPlan（metadata: planner_mode=tiered） |
+| `security_gate` | SECURITY_GATE | outer | 风险分级（LOW/MEDIUM/HIGH/CRITICAL），仅判风险不 interrupt |
+| `approval` | APPROVAL | outer | 人工审批闭环（LOW/MEDIUM 自动通过，HIGH+ 阻塞 HITL） |
+| `execute` | EXECUTE | outer | 委托 `execute_dag_with_replan` 执行内核 DagPlan |
+| `sla_monitor` | SLA | outer | 后台守护节点，监控成本与延迟（monitor=cost_latency） |
+| `closure` | CLOSURE | outer | 合规闭环（PII 脱敏 / 审计日志 / 停止 SLA / 合规校验） |
+| `end` | END | outer | 输出 final_store |
 
-骨架由 `MainWorkflowBuilder` 构建：
-`engine/src/agentportcore/engine/domain/dynamic/services/main_workflow.py`
+骨架构建器：`engine/src/agentportcore/engine/domain/dynamic/services/main_workflow.py`
 
-节点处理器：`security_gate_node` / `approval_node` / `closure_node` 在 `domain/dynamic/services/workflow_nodes.py`；`plan_node` 在 `orchestrator/unified_orchestrator.py`；`trigger` / `execute` 由 `application/use_cases/flow_run.py` 统一调度。
+节点处理器：
+- `security_gate_node` / `approval_node` / `closure_node` → `domain/dynamic/services/workflow_nodes.py`
+- 骨架节点统一调度 → `application/use_cases/flow_run.py` 的 `FlowRunUseCase`
 
-领域模型位于 `domain/entities/flow.py`：`FlowDefinition` / `FlowNode` / `FlowEdge` / `FlowNodeType`（16 种节点类型），支持子流程嵌套与运行时指标采集。
+领域模型位于 `domain/entities/flow.py`：
+- `FlowDefinition`：`flow_id` / `name` / `nodes` / `edges` / `start_node_id` / `end_node_id` / `version` / `metadata`
+- `FlowNode`：`node_id` / `node_type` / `scope`（outer|kernel）/ `is_guardian` / `agent_slug` / `code_callable` / `condition_expr` / `parallel_node_ids` / `max_iterations` / `metadata`
+- `FlowEdge`：`from_node` / `to_node` / `condition` / `fallback`
+- `FlowNodeType`（14 种）：START / END / AGENT / CODE / CONDITION / PARALLEL / LOOP / PLAN / SECURITY_GATE / APPROVAL / EXECUTE / SLA / CLOSURE / SUBFLOW
+- `FlowDefinition.validate()` 校验项：start/end 节点存在性、START 无入边/END 无出边、OUTER_ONLY 类型 scope 约束、guardian 不参与 edges、PARALLEL 引用存在性、拓扑环检测
+
+`FlowRunUseCase.run_async()` 执行流程：
+1. 初始化 `FlowRunState`（含 `variable_store` / `dag_plan` / `dag_results` / `gate_result` / `approval_result`）
+2. 从 `start_node_id` 循环执行：`execute_node()` → `select_next_edges()` → 条件边解析（支持 `approved`/`rejected|timeout` 等状态匹配 + eval 表达式）
+3. 并行分支汇合：多条出边同时命中时，并行执行并选取共同后继节点
+4. fallback 回退：节点失败时沿 `FlowEdge.fallback` 跳转
+5. SLA 超时 / 节点失败 → 强制跳转到 CLOSURE 节点
+6. 结束 → `cognitive_orchestrator.consolidate_after_run` 记忆固化（组装 dag_run_result + conversation）
 
 ### 内核 DagPlan（动态规划）
 
-内核 DagPlan 由 UnifiedOrchestrator 的 `plan` 节点生成，包含：
-- `TaskSpec`：任务规格（task_id / agent_slug / description / depends_on / can_parallel / tool）
-- `TaskPlan`：DAG 拓扑（tasks + synthesis_task_id + reasoning，内置 task_id 去重、依赖存在性校验、循环依赖检测）
-- 执行时由 `execute_waves` 按 Wave 级并行调度
+内核 DagPlan 由 `build_plan_tiered()`（`application/use_cases/dag_plan.py`）三级阶梯生成：
+
+| 优先级 | 来源 | 启用开关 | source 值 |
+|--------|------|---------|-----------|
+| ① | PlanMemory 匹配 | `plan_memory_match_enabled` | `plan_memory` |
+| ② | 固定 DAG 模板 | `fixed_template_enabled` | `fixed_template` |
+| ③ | LLM 规划 | `llm_planning_enabled` | `llm` |
+| 兜底 | 强制固定模板 | — | `fixed_template`（带 warning） |
+
+固定模板按复杂度生成拓扑（`build_plan_from_query`）：
+- **L1**：`[main]` 单节点直跑
+- **L2**：`step1 → step2(inherit_from=step1)`
+- **L3**：`analyze → implement(ISOLATED if sub-agent, fork_context) → integrate`
+- **L4**：`plan → analyze → implement_a ∥ implement_b → integrate`
+
+DagPlan 执行由 `execute_dag_with_replan()`（`application/use_cases/dag_exec.py`）驱动：
+- **Wave 级并行**：`topological_sort` 生成 waves，每 wave 内 `asyncio.gather` 并行，受 `dag_wave_concurrency` 信号量约束
+- **节点输入聚合**：`depends_on` 输出作为 inputs，`inherit_from` 映射为 `inherit_{id}`，`fork_context=True` 注入 `_forked` 标记
+- **Scope 隔离**：`scope='kernel'` 节点经 `ScopeGuard.filter_state_for_scope` 过滤状态
+- **Subflow 嵌套**：`SubflowNode` 触发 `execute_subflow`，含循环检测（`validate_subflow_chain`）和深度限制
+- **LLM 重规划**：节点失败触发 Replanner v2（S1-S4 策略）主路径，fallback 到 `handle_node_failure_with_replan`；重规划后经 ScopeGuard 三道校验（outer 不可变性 / scope 白名单 / 风险复审）；同一节点失败 ≥ 3 次振荡检测升级人工审批
+- **Verify 节点**：`need_verify=True` 时追加验收节点
 
 ### 运行时动态 ExecutionMode 重分类
 
-`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）在节点执行前根据历史延迟、错误率、Blackboard 状态动态重分类 ExecutionMode（COLLABORATIVE / ISOLATED / HYBRID），支持 LLM 辅助决策（可关闭），每节点限频 3 次切换。
+`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）在节点执行前根据历史延迟、错误率、Blackboard 状态动态重分类 `ExecutionMode`（COLLABORATIVE / ISOLATED / HYBRID），支持 LLM 辅助决策（可关闭），每节点限频 3 次切换。
 
 ## 认知记忆分层架构
 
