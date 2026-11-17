@@ -128,6 +128,15 @@ class AgentStreamService:
                 core_block = "\n".join(f"- {e.content}" for e in core_memories)
                 messages.append(SystemMessage(content=f"[Core Memory]\n{core_block}"))
 
+        input_data = run.input_payload or {}
+        working_memory_ctx = None
+        if isinstance(input_data, dict):
+            agent_ctx = input_data.get("agent_context", {})
+            if isinstance(agent_ctx, dict):
+                working_memory_ctx = agent_ctx.get("working_memory")
+        if working_memory_ctx:
+            messages.append(SystemMessage(content=f"[Working Memory]\n{working_memory_ctx}"))
+
         recent_history = history[-max_messages:] if len(history) > max_messages else history
         for msg in recent_history:
             role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)

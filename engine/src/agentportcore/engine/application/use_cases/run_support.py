@@ -28,9 +28,23 @@ async def load_messages(thread_id: str) -> list[dict]:
 
 
 async def persist_assistant_message(thread_id: str, uid: str, content: str) -> None:
+    import asyncio
+
     from agentportcore.engine.application.deps import message_repository
 
     await message_repository.create(thread_id=thread_id, role="assistant", content=content)
+
+    try:
+        from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
+
+        messages = [{"role": "assistant", "content": content}]
+        asyncio.create_task(
+            SessionMemoryService(uid).update_summary_tree(thread_id, messages)
+        )
+    except Exception as exc:
+        from agentportcore.engine.application.deps import logger
+
+        logger.debug(f"summary tree update failed for thread {thread_id}: {exc}")
 
 
 async def _compute_manifest(agent_slug: str, context: dict) -> tuple[dict, str]:

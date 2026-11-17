@@ -57,3 +57,51 @@ class MemoryAuditService:
                 await session.commit()
         except Exception as exc:
             logger.debug(f"memory audit log failed: {exc}")
+
+    async def query(
+        self,
+        memory_id: str | None = None,
+        *,
+        memory_type: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """查询记忆操作审计日志。
+
+        Args:
+            memory_id: 按记忆 ID 过滤（可选）
+            memory_type: 按记忆类型过滤（可选）
+            limit: 返回条数上限
+        """
+        try:
+            from agentportcore.engine.infrastructure.postgres.database import get_database
+            from agentportcore.engine.infrastructure.postgres.models import MemoryAuditLog
+            from sqlalchemy import desc, select
+
+            db = get_database()
+            async with db.read_session(uid=self._uid) as session:
+                stmt = select(MemoryAuditLog)
+                if memory_id:
+                    stmt = stmt.where(MemoryAuditLog.memory_id == memory_id)
+                if memory_type:
+                    stmt = stmt.where(MemoryAuditLog.memory_type == memory_type)
+                stmt = stmt.order_by(desc(MemoryAuditLog.created_at)).limit(limit)
+                result = await session.execute(stmt)
+                rows = result.scalars().all()
+                return [
+                    {
+                        "id": r.id,
+                        "memory_type": r.memory_type,
+                        "memory_id": r.memory_id,
+                        "action": r.action,
+                        "old_value": r.old_value,
+                        "new_value": r.new_value,
+                        "source": r.source,
+                        "operator_uid": r.operator_uid,
+                        "run_id": r.run_id,
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                    }
+                    for r in rows
+                ]
+        except Exception as exc:
+            logger.debug(f"memory audit query failed: {exc}")
+            return []

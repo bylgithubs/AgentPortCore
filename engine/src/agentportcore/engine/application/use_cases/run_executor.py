@@ -25,7 +25,6 @@ from agentportcore.engine.application.use_cases.dag_plan import (
 )
 from agentportcore.engine.application.use_cases.memory_service import (
     memory_orchestrator,
-    post_run_memory_consolidation,
 )
 from agentportcore.engine.application.use_cases.run_support import (
     _compute_manifest,
@@ -124,6 +123,34 @@ async def execute_run(run_id: str) -> None:
 
             input_data = run.input_payload or {}
             agent_context = input_data.get("agent_context", {}) if isinstance(input_data, dict) else {}
+
+            try:
+                from dataclasses import asdict
+
+                from agentportcore.engine.agents.memory.checkpoint_service import working_memory_checkpoint
+                from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+                current_query = str(agent_context.get("query", "") or input_data.get("message", ""))
+                wm = await cognitive_orchestrator.build_context(
+                    agent_slug=run.agent_slug,
+                    current_query=current_query,
+                    conversation_thread_id=str(run.conversation_thread_id) if run.conversation_thread_id else None,
+                    plan=run.plan_data,
+                )
+                if wm.merged_context:
+                    agent_context["working_memory"] = wm.merged_context
+                    agent_context["wm_actual_tokens"] = wm.actual_tokens
+
+                try:
+                    await working_memory_checkpoint.save_checkpoint(
+                        run_id=run_id,
+                        conversation_thread_id=str(run.conversation_thread_id) if run.conversation_thread_id else "",
+                        snapshot=asdict(wm),
+                    )
+                except Exception as cp_exc:
+                    logger.debug(f"run {run_id} working memory checkpoint save failed: {cp_exc}")
+            except Exception as wm_exc:
+                logger.debug(f"run {run_id} working memory build failed: {wm_exc}")
 
             manifest, fingerprint = await _compute_manifest(run.agent_slug, agent_context)
             await _persist_manifest(run_id, manifest, fingerprint)
@@ -224,12 +251,20 @@ async def execute_run(run_id: str) -> None:
                     logger.error(f"run {run_id} post-completion step tracer error: {cleanup_exc}")
                 try:
                     if memory_orchestrator.is_enabled:
-                        await post_run_memory_consolidation(
-                            run_id,
-                            final_output,
-                            memory_scope=run.input_payload.get("memory_scope", "semantic")
-                            if isinstance(run.input_payload, dict)
-                            else "semantic",
+                        from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+
+                        run_result = {
+                            "conversation": [
+                                {"role": "user", "content": str((run.input_payload or {}).get("message", ""))},
+                                {"role": "assistant", "content": final_output},
+                            ],
+                            "agent_slug": run.agent_slug,
+                            "run_output": final_output,
+                        }
+                        await cognitive_orchestrator.consolidate_after_run(
+                            run_id=run_id,
+                            run_result=run_result,
+                            success=True,
                         )
                 except Exception as mem_exc:
                     logger.error(f"run {run_id} memory consolidation error: {mem_exc}")
