@@ -274,6 +274,30 @@ START → analyze ──┬── L1 ──→ direct_run ───────�
 │                                                                              │
 │    sla_monitor (SLA 守护节点，后台监控成本与延迟，不在主链路)                │
 │                                                                              │
+│  ▲ 外层骨架由 FlowRunUseCase 驱动执行（application/use_cases/flow_run.py）   │
+│  ┌────────────────────────────────────────────────────────────────────────┐  │
+│  │ 固定 DAG Workflow 执行引擎 (FlowRunUseCase)                            │  │
+│  │                                                                        │  │
+│  │  run_async(initial_input)                                              │  │
+│  │   ├─ FlowDefinition.validate()  DAG 合法性校验                         │  │
+│  │   ├─ 从 start_node_id 出发，逐节点 execute_node()                      │  │
+│  │   │    ├─ START     四层安全门禁 + SlaMonitor 启动                     │  │
+│  │   │    ├─ PLAN      build_plan_tiered() 生成 DagPlan（含 PlanMemory）  │  │
+│  │   │    ├─ SECURITY_GATE  security_gate_node 风险分级                   │  │
+│  │   │    ├─ APPROVAL  approval_node（auto_approve / force_reject）       │  │
+│  │   │    ├─ EXECUTE   execute_dag_with_replan 执行 DagPlan               │  │
+│  │   │    ├─ SLA       SlaMonitor 启动/续期                               │  │
+│  │   │    ├─ CLOSURE   SlaMonitor 停止 + closure_node 合规闭环            │  │
+│  │   │    ├─ SUBFLOW   execute_subflow 子流程嵌套                         │  │
+│  │   │    └─ AGENT/CODE/PARALLEL/CONDITION/END 通用节点                   │  │
+│  │   ├─ select_next_edges()  条件边解析 + 并行分支汇合 + fallback 回退     │  │
+│  │   ├─ SLA 超时 / 节点失败 → 强制跳转到 CLOSURE 节点                     │  │
+│  │   └─ 结束 → cognitive_orchestrator.consolidate_after_run 记忆固化      │  │
+│  │                                                                        │  │
+│  │  持久化：FlowDefinition 可由 flow_loader 从 PG 加载（支持热更新），    │  │
+│  │         失败回退到 MainWorkflowBuilder 内置骨架                         │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+│                                                                              │
 │    │                                                                         │
 │    ▼  execute 节点委托内核                                                   │
 ┌───┴──────────────────────────────────────────────────────────────────────────┐
@@ -282,10 +306,37 @@ START → analyze ──┬── L1 ──→ direct_run ───────�
 │  analyze（复杂度判定 L1-L4）                                                  │
 │    ├─ L1 单任务 ──► direct_run                                               │
 │    └─ L2+ ──► plan (TaskSpec/TaskPlan)                                       │
-│                  └─ plan_review ──► execute_waves (Wave 级并行)              │
-│                                       ├─ validate                            │
-│                                       ├─ collaboration_consensus             │
-│                                       └─ deep_dispatch (L4 递归)             │
+│                  │                                                            │
+│                  ▼ PlanMemory 缓存检索（命中则跳过 Planner）                  │
+│       ┌────────────────────────────────────────────────────────────┐         │
+│       │ PlanMemoryService.search(query, complexity, tenant_id)     │         │
+│       │  ├─ 嵌入缓存：内存 dict (TTL=3600s) + Redis (pm:embed:)    │         │
+│       │  └─ PlanMemoryRetriever.retrieve → PG Hybrid Search        │         │
+│       │       pgvector BQ+HNSW 向量 + tsvector 全文 + RRF 融合      │         │
+│       │       + 时间衰减 (half_life=720h) + 推荐字段 LEFT JOIN      │         │
+│       │       阈值过滤 similarity ≥ min_similarity(0.85), top_k=50  │         │
+│       └────────────────────────────────────────────────────────────┘         │
+│                  │                                                            │
+│         ┌────────┴────────┐                                                   │
+│         ▼ 命中             ▼ 未命中                                           │
+│    复用 plan_json     Planner 生成新计划                                      │
+│    (plan_memory_hit)   │                                                       │
+│                        ▼ 写回缓存                                             │
+│             ┌──────────────────────────────────────────────┐                 │
+│             │ PlanMemoryRetriever.store()                  │                 │
+│             │  embed(query) → plan_memory_v20 表持久化      │                 │
+│             └──────────────────────────────────────────────┘                 │
+│                  │                                                            │
+│                  ▼                                                            │
+│              plan_review ──► execute_waves (Wave 级并行)                       │
+│                                  ├─ validate                                  │
+│                                  ├─ collaboration_consensus                   │
+│                                  └─ deep_dispatch (L4 递归)                   │
+│                                                                              │
+│  执行后反馈闭环：                                                             │
+│   PlanMemoryService.write_feedback ──► PlanLearningMiddleware._complete_     │
+│   feedback 更新 success_rate；collect_plan_execution_deviation 收集规划-执行 │
+│   偏差，喂回 plan_feedback 供后续检索排序参考                                 │
 │                                                                              │
 │  DynamicExecutionModeClassifier：节点执行前根据历史延迟/错误率动态重分类     │
 │  ExecutionMode（COLLABORATIVE / ISOLATED / HYBRID），每节点限频 3 次切换     │
