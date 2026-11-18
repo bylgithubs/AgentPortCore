@@ -141,6 +141,7 @@ export const engineApi = {
         'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
         'tool_start', 'tool_end', 'custom',
         'approval_required', 'approval_resumed',
+        'system_warning',
       ]
       eventNames.forEach(name => es!.addEventListener(name, handle(name)))
       es.onopen = () => { retryCount = 0; options?.onStatus?.('open') }

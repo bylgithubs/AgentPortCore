@@ -68,6 +68,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_observability(settings)
 
     try:
+        import asyncio
+
+        from agentportcore.engine.infrastructure.observability.otel_tracer import set_langsmith_main_loop
+
+        set_langsmith_main_loop(asyncio.get_running_loop())
+    except Exception:
+        pass
+
+    try:
         await init_database()
     except Exception as exc:
         logger.warning(f"init_database failed (no Postgres?): {exc}")

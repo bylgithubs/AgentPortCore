@@ -51,18 +51,23 @@ async def execute_run(run_id: str) -> None:
         logger.warning(f"run {run_id} owned by {run.owner_worker_id}, not ours ({lease_manager.worker_id})")
         return
 
-    from agentportcore.engine.infrastructure.observability.otel_tracer import RunTraceContext
+    from agentportcore.engine.infrastructure.observability.otel_tracer import (
+        RunTraceContext,
+        _current_run_id,
+        reset_langsmith_run,
+    )
 
     async with RunTraceContext(
         run_id=run_id,
         agent_slug=run.agent_slug,
         attributes={"run_type": str(run.run_type)},
     ):
-        ctx = lease_manager.create_run_context(run_id)
-        _run_start = time.time()
-        metrics.start_run(run_id)
-
+        _run_id_token = _current_run_id.set(run_id)
         try:
+            ctx = lease_manager.create_run_context(run_id)
+            _run_start = time.time()
+            metrics.start_run(run_id)
+
             await ctx.start()
 
             await _setup_tenant_isolation(run_id=run_id, uid=run.uid)
@@ -220,10 +225,9 @@ async def execute_run(run_id: str) -> None:
                             break
 
             if ctx.lease_lost:
-                logger.warning(f"run {run_id} lease lost during execution")
+                logger.warning(f"run {run_id} lease lost during execution, will mark terminal")
                 metrics.observe("agentportcore_run_duration_seconds", time.time() - _run_start)
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "lease_lost"})
-                return
 
             _duration = time.time() - _run_start
             metrics.observe("agentportcore_run_duration_seconds", _duration)
@@ -318,6 +322,8 @@ async def execute_run(run_id: str) -> None:
                 logger.debug(f"run {run_id} failed-memory consolidation error: {mem_exc}")
         finally:
             await ctx.close()
+            _current_run_id.reset(_run_id_token)
+            reset_langsmith_run(run_id)
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:

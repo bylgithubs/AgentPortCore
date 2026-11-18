@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElNotification } from 'element-plus'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
@@ -488,6 +489,17 @@ function startSSE(
         if (!eventName) return
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
         if (terminalEvents.includes(eventName)) { onDone(); return }
+        if (eventName === 'system_warning') {
+          const p = data.payload || data
+          if (p?.type === 'langsmith_rate_limited') {
+            ElNotification.warning({
+              title: 'LangSmith 限流',
+              message: p.message || 'LangSmith 429 限流，追踪已暂停',
+              duration: 5000,
+            })
+          }
+          return
+        }
         if (eventName === 'approval_required') {
           const p = data.payload || data
           if (onApproval) onApproval({
