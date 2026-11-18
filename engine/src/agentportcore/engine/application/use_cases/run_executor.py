@@ -234,11 +234,23 @@ async def execute_run(run_id: str) -> None:
             _duration = time.time() - _run_start
             metrics.observe("agentportcore_run_duration_seconds", _duration)
 
-            if ctx.is_cancelled():
+            has_output = bool(final_output and final_output.strip())
+            is_user_cancel = ctx.is_cancelled() and not ctx.lease_lost
+
+            if is_user_cancel:
+                await lease_manager.mark_run_terminal(run_id, "cancelled")
+                await event_bus.publish(run_id, "run_cancelled", {})
+                metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "cancelled"})
+            elif ctx.lease_lost and not has_output:
                 await lease_manager.mark_run_terminal(run_id, "cancelled")
                 await event_bus.publish(run_id, "run_cancelled", {})
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "cancelled"})
             else:
+                if ctx.lease_lost and has_output:
+                    logger.info(
+                        f"run {run_id} lease lost but output generated ({len(final_output)} chars), "
+                        "marking as completed"
+                    )
                 await lease_manager.mark_run_terminal(
                     run_id,
                     "completed",

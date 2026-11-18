@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     run_heartbeat_seconds: int = Field(default=30)
     run_heartbeat_max_failures: int = Field(default=2)
     run_heartbeat_retry_base_seconds: float = Field(default=1.0)
+    run_heartbeat_max_consecutive_failures: int = Field(default=3)
     run_cancel_poll_seconds: float = Field(default=0.2)
     run_durable_cancel_poll_seconds: float = Field(default=1.0)
     run_timeout_seconds: int = Field(default=1800)

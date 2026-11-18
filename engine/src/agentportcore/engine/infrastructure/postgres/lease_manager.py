@@ -101,6 +101,16 @@ class RunContext(_RunContextBase):
             row = result.scalar_one_or_none()
             return bool(row)
 
+    @staticmethod
+    def _cfg_int(settings: Any, name: str, default: int) -> int:
+        val = getattr(settings, name, default)
+        return val if isinstance(val, int) else default
+
+    @staticmethod
+    def _cfg_float(settings: Any, name: str, default: float) -> float:
+        val = getattr(settings, name, default)
+        return val if isinstance(val, (int, float)) else default
+
     def _record_heartbeat_metrics(self, *, success: bool, latency_ms: float) -> None:
         try:
             from agentportcore.engine.application.deps import metrics
@@ -115,8 +125,9 @@ class RunContext(_RunContextBase):
 
     async def _heartbeat(self) -> None:
         settings = get_settings()
-        max_failures = max(settings.run_heartbeat_max_failures, 1)
-        base_retry = max(settings.run_heartbeat_retry_base_seconds, 0.1)
+        max_failures = max(self._cfg_int(settings, "run_heartbeat_max_failures", 2), 1)
+        base_retry = max(self._cfg_float(settings, "run_heartbeat_retry_base_seconds", 1.0), 0.1)
+        max_consecutive = max(self._cfg_int(settings, "run_heartbeat_max_consecutive_failures", 3), 1)
 
         while not self.cancel_event.is_set():
             await asyncio.sleep(settings.run_heartbeat_seconds)
@@ -124,6 +135,7 @@ class RunContext(_RunContextBase):
                 return
 
             renewed = False
+            lease_gone = False
             t0 = time.monotonic()
             last_exc: Exception | None = None
 
@@ -132,6 +144,7 @@ class RunContext(_RunContextBase):
                     renewed = await renew_run_lease(self.run_id, self.worker_id)
                     if renewed:
                         break
+                    lease_gone = True
                 except Exception as exc:
                     last_exc = exc
                     logger.error(
@@ -152,15 +165,29 @@ class RunContext(_RunContextBase):
                     logger.info(
                         f"heartbeat recovered after transient error: run={self.run_id}, latency_ms={latency_ms:.0f}"
                     )
-            else:
-                self._heartbeat_failures += 1
+            elif lease_gone:
                 logger.warning(
-                    f"heartbeat lease lost after {self._heartbeat_failures} consecutive failures: "
+                    f"heartbeat lease gone (run status changed or stolen): "
                     f"run={self.run_id}, worker={self.worker_id}, latency_ms={latency_ms:.0f}"
                 )
                 self.lease_lost = True
                 self.cancel_event.set()
                 return
+            else:
+                self._heartbeat_failures += 1
+                if self._heartbeat_failures >= max_consecutive:
+                    logger.warning(
+                        f"heartbeat lease lost after {self._heartbeat_failures} consecutive failures "
+                        f"(threshold={max_consecutive}): "
+                        f"run={self.run_id}, worker={self.worker_id}, latency_ms={latency_ms:.0f}"
+                    )
+                    self.lease_lost = True
+                    self.cancel_event.set()
+                    return
+                logger.warning(
+                    f"heartbeat lease transient failure {self._heartbeat_failures}/{max_consecutive}: "
+                    f"run={self.run_id}, worker={self.worker_id}, latency_ms={latency_ms:.0f}"
+                )
 
 
 async def mark_run_running(run_id: str, worker_id: str) -> bool:
