@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElNotification } from 'element-plus'
+import { ElNotification, ElMessageBox } from 'element-plus'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
@@ -13,6 +13,7 @@ interface CreateRunResponse {
   run_id: string
   thread_id: string
   created: boolean
+  user_message_id?: number
 }
 
 type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
@@ -74,11 +75,12 @@ interface HandoffInfo {
 }
 
 interface ChatMessage {
+  id?: number
   role: 'user' | 'assistant'
   content: string
   content_blocks?: Array<{ type: string; url: string; mime_type?: string; metadata?: Record<string, unknown> }>
   runId?: string
-  status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed' | 'loaded'
+  status?: 'pending' | 'running' | 'streaming' | 'completed' | 'failed' | 'cancelled' | 'loaded'
   dagPlan?: DagPlanProgress
   groupChat?: GroupChatInfo
   handoff?: HandoffInfo
@@ -156,9 +158,59 @@ function handleCancelRun() {
   void engineApi.cancelRun(runId, 'user_stop').catch(() => {})
   if (idx >= 0 && messages.value[idx]) {
     const m = messages.value[idx]
-    m.status = 'failed'
-    m.error = m.error || t('chat.cancelled', '已停止生成')
-    if (!m.content) m.content = t('chat.cancelledEmpty', '已停止生成')
+    m.status = 'cancelled'
+    m.error = '用户已取消'
+    if (!m.content) m.content = '用户已取消'
+  }
+}
+
+function copyMessage(msg: ChatMessage) {
+  navigator.clipboard.writeText(msg.content || '').then(() => {
+    ElNotification.success({ message: '已复制到剪贴板', duration: 1500 })
+  }).catch(() => {
+    ElNotification.error({ message: '复制失败', duration: 1500 })
+  })
+}
+
+async function deleteMessage(msg: ChatMessage) {
+  if (!msg.id) return
+  try {
+    await ElMessageBox.confirm('确定要删除这条消息吗？', '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await engineApi.deleteThreadMessage(threadId.value, msg.id, uid.value)
+    const idx = messages.value.indexOf(msg)
+    if (idx >= 0) messages.value.splice(idx, 1)
+  } catch {
+    ElNotification.error({ message: '删除失败', duration: 1500 })
+  }
+}
+
+async function rollbackToMessage(msg: ChatMessage) {
+  if (!msg.id) return
+  try {
+    await ElMessageBox.confirm('回退将删除本条及之后的所有消息，确定要回退吗？', '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await engineApi.rollbackThread(threadId.value, msg.id, uid.value)
+    const idx = messages.value.indexOf(msg)
+    if (idx >= 0) {
+      messages.value = messages.value.slice(0, idx)
+    }
+  } catch {
+    ElNotification.error({ message: '回退失败', duration: 1500 })
   }
 }
 
@@ -224,6 +276,7 @@ async function loadHistory() {
   try {
     const data = await engineApi.listThreadMessages(threadId.value, uid.value)
     const msgs: ChatMessage[] = (data?.messages || []).map((m: any) => ({
+      id: m.id,
       role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
       content: m.content || '',
       createdAt: new Date(m.created_at || Date.now()).getTime(),
@@ -773,6 +826,7 @@ async function sendMessage() {
   const pendingIdx = messages.value.length - 1
   scrollToBottom()
 
+  let resp: CreateRunResponse | undefined
   try {
     const kbIds = selectedKbs.value
     const req: any = {
@@ -788,9 +842,12 @@ async function sendMessage() {
     if (content_blocks.length) req.content_blocks = content_blocks
     if (kbIds.length) req.metadata = { ...(req.metadata || {}), kb_ids: kbIds }
 
-    const resp = await engineApi.createRun(req) as unknown as CreateRunResponse
+    resp = await engineApi.createRun(req) as unknown as CreateRunResponse
     if (resp.thread_id && resp.thread_id !== threadId.value) {
       threadId.value = resp.thread_id
+    }
+    if (resp.user_message_id && pendingIdx > 0) {
+      messages.value[pendingIdx - 1].id = resp.user_message_id
     }
 
     messages.value[pendingIdx].runId = resp.run_id
@@ -851,10 +908,12 @@ async function sendMessage() {
       }
       messages.value[pendingIdx].status = 'completed'
     } else if (run.status === 'cancelled' || run.status === 'interrupted') {
-      messages.value[pendingIdx].status = 'failed'
-      messages.value[pendingIdx].error = t('chat.cancelled', '已停止生成')
-      if (!messages.value[pendingIdx].content) {
-        messages.value[pendingIdx].content = t('chat.cancelledEmpty', '已停止生成')
+      if ((messages.value[pendingIdx].status as string) !== 'cancelled') {
+        messages.value[pendingIdx].status = 'cancelled'
+        messages.value[pendingIdx].error = '用户已取消'
+        if (!messages.value[pendingIdx].content) {
+          messages.value[pendingIdx].content = '用户已取消'
+        }
       }
     } else if (run.status === 'failed') {
       messages.value[pendingIdx].status = 'failed'
@@ -866,7 +925,7 @@ async function sendMessage() {
     messages.value[pendingIdx].content = t('productA.requestFailed', { message: e?.message || 'unknown error' })
   } finally {
     sending.value = false
-    if (activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
+    if (resp && activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
     scrollToBottom()
     localStorage.setItem(LS_THREAD_ID, threadId.value)
     router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
@@ -888,6 +947,7 @@ const statusText = (s?: string) => {
     case 'completed': return t('run.completed')
     case 'loaded': return ''
     case 'failed': return t('run.failed')
+    case 'cancelled': return '已取消'
     default: return ''
   }
 }
@@ -1154,9 +1214,26 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
               Run: {{ msg.runId.slice(0, 12) }}…
               <el-tag
                 v-if="msg.status"
-                :type="msg.status === 'failed' ? 'danger' : msg.status === 'completed' ? 'success' : 'warning'"
+                :type="msg.status === 'failed' ? 'danger' : msg.status === 'completed' ? 'success' : msg.status === 'cancelled' ? 'info' : 'warning'"
                 size="small"
               >{{ statusText(msg.status) }}</el-tag>
+            </div>
+            <div v-if="msg.role === 'user' && msg.id" class="user-actions">
+              <el-tooltip content="复制" placement="top" :show-after="200">
+                <el-button size="small" text @click="copyMessage(msg)">
+                  <el-icon><DocumentCopy /></el-icon>
+                </el-button>
+              </el-tooltip>
+              <el-tooltip content="删除" placement="top" :show-after="200">
+                <el-button size="small" text @click="deleteMessage(msg)">
+                  <el-icon><Delete /></el-icon>
+                </el-button>
+              </el-tooltip>
+              <el-tooltip content="回退到本轮对话发起前" placement="top" :show-after="200">
+                <el-button size="small" text @click="rollbackToMessage(msg)">
+                  <el-icon><RefreshLeft /></el-icon>
+                </el-button>
+              </el-tooltip>
             </div>
           </div>
         </div>
@@ -1395,6 +1472,15 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         .msg-text { white-space: pre-wrap; }
       }
       .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
+      .user-actions {
+        margin-top: 6px;
+        display: flex;
+        gap: 4px;
+        justify-content: flex-end;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        :deep(.el-button) { color: inherit; padding: 2px 4px; }
+      }
       .approval-card {
         margin-top: 10px;
         padding: 10px 12px;
@@ -1494,6 +1580,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
       .typing { display: flex; gap: 4px; padding: 4px 0; span { width: 8px; height: 8px; background: #c0c4cc; border-radius: 50%; animation: blink 1.4s infinite both; &:nth-child(2){animation-delay:.2s} &:nth-child(3){animation-delay:.4s} } }
       .running { display: flex; align-items: center; gap: 6px; color: #909399; font-size: 13px; }
     }
+    &.user:hover .bubble .user-actions { opacity: 1; }
   }
 }
 

@@ -471,7 +471,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             f"[PlanAndExecute] done: run_id={result.run_id} score={score} "
             f"iteration={iteration} via={via}"
         )
-        return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created)
+        return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created, user_message_id=result.user_message_id)
 
     if decision is not None and getattr(settings, "enable_instance_selector", True):
         try:
@@ -677,6 +677,27 @@ async def list_thread_messages(thread_id: str) -> ListMessagesResponse:
             for m in messages
         ]
     )
+
+
+@router.delete("/threads/{thread_id}/messages/{message_id}")
+async def delete_thread_message(thread_id: str, message_id: int):
+    ok = await run_service.delete_message(message_id)
+    if not ok:
+        return _err("MESSAGE_NOT_FOUND", f"message {message_id} not found", status=404)
+    return JSONResponse(content={"ok": True, "message_id": message_id})
+
+
+@router.post("/threads/{thread_id}/rollback")
+async def rollback_thread(thread_id: str, body: dict):
+    message_id = body.get("message_id")
+    if message_id is None:
+        return _err("MESSAGE_ID_REQUIRED", "message_id is required", status=400)
+    try:
+        message_id = int(message_id)
+    except (TypeError, ValueError):
+        return _err("INVALID_MESSAGE_ID", "message_id must be an integer", status=400)
+    deleted = await run_service.rollback_thread(thread_id, message_id)
+    return JSONResponse(content={"ok": True, "thread_id": thread_id, "deleted_count": deleted})
 
 
 @router.get("/graph/stats", response_model=GraphStatsResponse)

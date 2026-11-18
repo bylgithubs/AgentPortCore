@@ -173,6 +173,12 @@ export const engineApi = {
   listThreadMessages: (threadId: string, uid = 'default-user') =>
     engineClient.get<{ messages: any[] }>(`/v1/threads/${threadId}/messages`, { params: { uid } }).then(r => r.data),
 
+  deleteThreadMessage: (threadId: string, messageId: number, uid = 'default-user') =>
+    engineClient.delete<{ ok: boolean; message_id: number }>(`/v1/threads/${threadId}/messages/${messageId}`, { params: { uid } }).then(r => r.data),
+
+  rollbackThread: (threadId: string, messageId: number, uid = 'default-user') =>
+    engineClient.post<{ ok: boolean; thread_id: string; deleted_count: number }>(`/v1/threads/${threadId}/rollback`, { message_id: messageId }, { params: { uid } }).then(r => r.data),
+
   listThreadRuns: (threadId: string, uid = 'default-user', limit = 20) =>
     engineClient.get<any[]>(`/v1/threads/${threadId}/runs`, { params: { uid, limit } }).then(r => r.data),
 

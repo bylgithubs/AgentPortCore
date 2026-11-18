@@ -54,6 +54,27 @@ class PostgresMessageRepository(MessageRepositoryPort):
             "created_at": msg.created_at.isoformat() if msg.created_at else None,
         }
 
+    async def delete(self, message_id: int) -> bool:
+        from agentportcore.engine.infrastructure.postgres.models import Message
+        from sqlalchemy import delete
+
+        async with self._db.session() as db:
+            result = await db.execute(delete(Message).where(Message.id == message_id))
+            return (result.rowcount or 0) > 0
+
+    async def delete_from(self, thread_id: str, message_id: int) -> int:
+        from agentportcore.engine.infrastructure.postgres.models import Message
+        from sqlalchemy import delete
+
+        async with self._db.session() as db:
+            result = await db.execute(
+                delete(Message).where(
+                    Message.conversation_thread_id == thread_id,
+                    Message.id >= message_id,
+                )
+            )
+            return result.rowcount or 0
+
 
 class PostgresConversationRepository(ConversationRepositoryPort):
     def __init__(self) -> None:

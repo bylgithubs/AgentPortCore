@@ -41,6 +41,7 @@ class CreateRunResponse(BaseModel):
     run_id: str
     thread_id: str = ""
     created: bool = True
+    user_message_id: int | None = None
 
 
 class RunDetailResponse(BaseModel):

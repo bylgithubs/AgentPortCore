@@ -20,6 +20,7 @@ class CreateRunResult:
     run_id: str
     thread_id: str = ""
     created: bool = True
+    user_message_id: int | None = None
 
 
 def subagent_child_thread_id(parent_thread_id: str, agent_slug: str, tool_call_id: str) -> str:
@@ -186,7 +187,7 @@ async def create_chat_run(
             span.record_exception(PermissionError(f"Security gate failed at level {gate.level}"))
             raise PermissionError(f"Security gate failed at level {gate.level}: {gate.details}")
 
-        await message_repository.create(
+        user_msg = await message_repository.create(
             thread_id=thread_id,
             role="user",
             content=text_message,
@@ -219,7 +220,7 @@ async def create_chat_run(
         await scheduler.submit_run(run_id)
         span.set_attribute("run_id", run_id)
         span.set_attribute("result", "queued")
-        return CreateRunResult(run_id=run_id, thread_id=thread_id)
+        return CreateRunResult(run_id=run_id, thread_id=thread_id, user_message_id=user_msg.get("id"))
     except Exception as exc:
         span.record_exception(exc)
         raise
@@ -343,3 +344,11 @@ async def list_runs_by_thread(thread_id: str) -> list[dict]:
 
 async def list_messages(thread_id: str) -> list[dict]:
     return await message_repository.list_by_thread(thread_id)
+
+
+async def delete_message(message_id: int) -> bool:
+    return await message_repository.delete(message_id)
+
+
+async def rollback_thread(thread_id: str, message_id: int) -> int:
+    return await message_repository.delete_from(thread_id, message_id)
