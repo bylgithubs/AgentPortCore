@@ -381,10 +381,16 @@ class AgentStreamService:
 
         full_content = ""
         _pending_batch = ""
+        import time as _time
+        _last_flush = _time.monotonic()
+        _flush_interval = 0.05
 
         async def _flush_batch():
-            nonlocal _pending_batch
-            _pending_batch = ""
+            nonlocal _pending_batch, _last_flush
+            if _pending_batch:
+                await event_bus.publish(run_id, AgentEventType.LOADING.value, {"content": _pending_batch})
+                _pending_batch = ""
+            _last_flush = _time.monotonic()
 
         async for event_type, data, _ in self._iter_graph_events(graph, [node_input], dag_config):
             if event_type is None:
@@ -394,6 +400,8 @@ class AgentStreamService:
             if event_type == "chat_model_stream":
                 full_content += data["content"]
                 _pending_batch += data["content"]
+                if (_time.monotonic() - _last_flush) >= _flush_interval:
+                    await _flush_batch()
             elif event_type == "tool_start":
                 await _flush_batch()
                 await event_bus.publish(run_id, AgentEventType.TOOL_START.value, data, thread_id=thread_id)

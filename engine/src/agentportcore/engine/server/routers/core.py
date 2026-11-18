@@ -548,7 +548,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         plan_data=merged_plan_data,
     )
     metrics.incr("runs_created", labels={"agent": agent_slug_for_service, "via": via})
-    return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created)
+    return CreateRunResponse(run_id=result.run_id, thread_id=result.thread_id, created=result.created, user_message_id=result.user_message_id)
 
 
 @router.get("/runs/{run_id}", response_model=RunDetailResponse)
