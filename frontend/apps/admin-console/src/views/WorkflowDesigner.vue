@@ -78,6 +78,7 @@ const running = ref(false)
 const runResult = ref<any>(null)
 const connecting = ref(false)
 const connectFrom = ref<string | null>(null)
+const tempLine = ref('')
 const draggingType = ref<string | null>(null)
 const canvasRef = ref<HTMLElement | null>(null)
 const dragOffset = reactive({ x: 0, y: 0 })
@@ -142,29 +143,56 @@ function edgePath(edge: FlowEdge): string {
   return `M ${from.x + 60} ${from.y + 20} L ${to.x} ${to.y + 20}`
 }
 
-function startConnect(nodeId: string) {
+function startConnect(e: MouseEvent, nodeId: string) {
+  e.stopPropagation()
+  e.preventDefault()
   connecting.value = true
   connectFrom.value = nodeId
+  updateTempLine(e)
+  document.addEventListener('mousemove', onConnectMove)
+  document.addEventListener('mouseup', onConnectUp)
 }
 
-function endConnect(nodeId: string) {
-  if (!connecting.value || !connectFrom.value) return
-  if (connectFrom.value === nodeId) {
-    connecting.value = false
-    connectFrom.value = null
-    return
+function onConnectMove(e: MouseEvent) {
+  updateTempLine(e)
+}
+
+function updateTempLine(e: MouseEvent) {
+  if (!canvasRef.value || !connectFrom.value) return
+  const rect = canvasRef.value.getBoundingClientRect()
+  const mx = e.clientX - rect.left
+  const my = e.clientY - rect.top
+  const from = nodes.value.find(n => n.node_id === connectFrom.value)
+  if (from) {
+    tempLine.value = `M ${from.x + 60} ${from.y + 20} L ${mx} ${my}`
   }
-  const exists = edges.value.some(e => e.from_node === connectFrom.value && e.to_node === nodeId)
-  if (!exists) {
-    edges.value.push({ from_node: connectFrom.value, to_node: nodeId })
+}
+
+function onConnectUp(e: MouseEvent) {
+  document.removeEventListener('mousemove', onConnectMove)
+  document.removeEventListener('mouseup', onConnectUp)
+  if (connectFrom.value) {
+    const target = e.target as HTMLElement
+    const nodeEl = target.closest('.flow-node')
+    if (nodeEl) {
+      const nodeId = nodeEl.getAttribute('data-node-id')
+      if (nodeId && nodeId !== connectFrom.value) {
+        const exists = edges.value.some(ed => ed.from_node === connectFrom.value && ed.to_node === nodeId)
+        if (!exists) {
+          edges.value.push({ from_node: connectFrom.value, to_node: nodeId })
+        }
+      }
+    }
   }
   connecting.value = false
   connectFrom.value = null
+  tempLine.value = ''
 }
 
 function cancelConnect() {
   connecting.value = false
   connectFrom.value = null
+  tempLine.value = ''
 }
 
 function onCanvasDrop(e: DragEvent) {
@@ -551,12 +579,21 @@ onMounted(async () => {
             :class="{ selected: selectedEdgeIdx === idx }"
             @click.stop="selectedEdgeIdx = idx; selectedNodeId = null"
           />
+          <path
+            v-if="tempLine"
+            :d="tempLine"
+            stroke="#3b82f6"
+            stroke-width="2"
+            stroke-dasharray="5,3"
+            fill="none"
+          />
         </svg>
 
         <div
           v-for="node in nodes"
           :key="node.node_id"
           class="flow-node"
+          :data-node-id="node.node_id"
           :class="{ selected: selectedNodeId === node.node_id, connecting: connectFrom === node.node_id }"
           :style="{ left: node.x + 'px', top: node.y + 'px', borderColor: nodeTypeMap[node.node_type]?.color }"
           @mousedown="onNodeMouseDown($event, node)"
@@ -577,8 +614,8 @@ onMounted(async () => {
               <span v-if="node.is_guardian" class="guardian-tag">🛡</span>
             </div>
           </div>
-          <div class="node-port port-out" @click.stop="startConnect(node.node_id)" title="拖出连线"></div>
-          <div class="node-port port-in" @click.stop="endConnect(node.node_id)" title="连入"></div>
+          <div class="node-port port-out" @mousedown="startConnect($event, node.node_id)" title="按住拖到目标节点连线"></div>
+          <div class="node-port port-in" title="入端口"></div>
           <button class="node-delete" @click.stop="removeNode(node.node_id)">×</button>
         </div>
 

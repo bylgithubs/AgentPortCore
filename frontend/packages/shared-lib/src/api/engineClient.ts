@@ -343,7 +343,9 @@ export const portApi = {
   getCapabilityGraphDump: () =>
     engineClient.get<any>('/v1/dynamic/capability-graph/dump').then(r => r.data),
   getDynamicSwitches: () =>
-    engineClient.get<any>("/v1/dynamic/switches").then(r => r.data),}
+    engineClient.get<any>("/v1/dynamic/switches").then(r => r.data),
+  getPhaseSwitches: () =>
+    engineClient.get<any>("/v1/dynamic/phase-switches").then(r => r.data),}
 
 export const knowledgeApi = {
   listKBs: (uid = 'default-user') =>

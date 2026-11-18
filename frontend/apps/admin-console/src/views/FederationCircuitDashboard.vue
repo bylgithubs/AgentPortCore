@@ -10,34 +10,44 @@
         </div>
       </template>
 
-      <el-row :gutter="16" class="stats-row">
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-label">Total Agents</div>
-            <div class="stat-value">{{ circuits.length }}</div>
+      <el-empty v-if="!phase14Enabled" description="Federation Circuit v2 未启用" :image-size="120">
+        <template #description>
+          <div>
+            <p>Federation Circuit v2 功能未启用</p>
+            <p style="font-size: 12px; color: #909399; margin-top: 4px;">请在后端配置中开启 <code>federation_circuit_v2_enabled</code> 后查看</p>
           </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card state-closed">
-            <div class="stat-label">CLOSED (正常)</div>
-            <div class="stat-value">{{ countByState('CLOSED') }}</div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card state-half">
-            <div class="stat-label">HALF_OPEN (探测)</div>
-            <div class="stat-value">{{ countByState('HALF_OPEN') }}</div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card state-open">
-            <div class="stat-label">OPEN (熔断)</div>
-            <div class="stat-value">{{ countByState('OPEN') }}</div>
-          </div>
-        </el-col>
-      </el-row>
+        </template>
+      </el-empty>
 
-      <el-table :data="circuits" v-loading="loading" stripe class="circuit-table" highlight-current-row @row-click="openDetail">
+      <template v-else>
+        <el-row :gutter="16" class="stats-row">
+          <el-col :span="6">
+            <div class="stat-card">
+              <div class="stat-label">Total Agents</div>
+              <div class="stat-value">{{ circuits.length }}</div>
+            </div>
+          </el-col>
+          <el-col :span="6">
+            <div class="stat-card state-closed">
+              <div class="stat-label">CLOSED (正常)</div>
+              <div class="stat-value">{{ countByState('CLOSED') }}</div>
+            </div>
+          </el-col>
+          <el-col :span="6">
+            <div class="stat-card state-half">
+              <div class="stat-label">HALF_OPEN (探测)</div>
+              <div class="stat-value">{{ countByState('HALF_OPEN') }}</div>
+            </div>
+          </el-col>
+          <el-col :span="6">
+            <div class="stat-card state-open">
+              <div class="stat-label">OPEN (熔断)</div>
+              <div class="stat-value">{{ countByState('OPEN') }}</div>
+            </div>
+          </el-col>
+        </el-row>
+
+        <el-table :data="circuits" v-loading="loading" stripe class="circuit-table" highlight-current-row @row-click="openDetail">
         <el-table-column prop="engine_id" label="Engine" width="160" />
         <el-table-column prop="agent_slug" label="Agent" width="140" />
         <el-table-column prop="circuit_state" label="State" width="120">
@@ -61,6 +71,7 @@
           </template>
         </el-table-column>
       </el-table>
+      </template>
     </el-card>
 
     <el-dialog v-model="detailVisible" width="640px" :title="detailTitle">
@@ -143,25 +154,21 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { FederationCircuitStateResponse } from "@agentportcore/engine-ui-kit"
-import { engineClient } from "@agentportcore/shared-lib"
+import { engineClient, portApi } from "@agentportcore/shared-lib"
 import { PlanCompilerPanel, SelfReflectionBanner, CapabilityMatchBadge, PlanTreeView } from "@agentportcore/engine-ui-kit"
 
 const circuits = ref<FederationCircuitStateResponse[]>([])
 const loading = ref(false)
+const phase14Enabled = ref(false)
 
 
 async function load() {
+  if (!phase14Enabled.value) return
   loading.value = true
   try {
     circuits.value = (await engineClient.get<FederationCircuitStateResponse[]>('/v1/supervisor/federation-circuits')).data
   } catch (e: any) {
-    const now = Math.floor(Date.now() / 1000)
-    circuits.value = [
-      { engine_id: 'engine-alpha', agent_slug: 'ResearchAgent', circuit_state: 'CLOSED', failure_count: 0, success_count: 42, last_state_change: now - 3600, total_requests: 42, avg_latency_ms: 320 },
-      { engine_id: 'engine-alpha', agent_slug: 'CodeGenAgent', circuit_state: 'HALF_OPEN', failure_count: 2, success_count: 18, last_state_change: now - 120, total_requests: 20, avg_latency_ms: 540 },
-      { engine_id: 'engine-beta', agent_slug: 'ReviewAgent', circuit_state: 'CLOSED', failure_count: 0, success_count: 67, last_state_change: now - 7200, total_requests: 67, avg_latency_ms: 210 },
-      { engine_id: 'engine-beta', agent_slug: 'DataPipelineAgent', circuit_state: 'OPEN', failure_count: 5, success_count: 0, last_state_change: now - 60, total_requests: 5, avg_latency_ms: 0 },
-    ] as any
+    circuits.value = []
   } finally {
     loading.value = false
   }
@@ -191,10 +198,18 @@ function formatTs(ts: number | null | undefined | Record<string, unknown>): stri
 }
 
 let refreshTimer: any = null
-onMounted(() => {
-  load()
+onMounted(async () => {
+  try {
+    const ps = await portApi.getPhaseSwitches()
+    phase14Enabled.value = !!ps?.phases?.phase14_federation_circuit_v2
+  } catch {
+    phase14Enabled.value = false
+  }
+  if (phase14Enabled.value) {
+    load()
+    refreshTimer = setInterval(() => { load(); loadPhase24Features(); }, 30000)
+  }
   loadPhase24Features()
-  refreshTimer = setInterval(() => { load(); loadPhase24Features(); }, 30000)
 })
 onBeforeUnmount(() => {
   if (refreshTimer) clearInterval(refreshTimer)
