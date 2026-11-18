@@ -213,6 +213,9 @@ async def reconcile_stale_runs() -> list[dict[str, Any]]:
     """定期 reconcile 过期的 running 状态 Run（租约过期收敛）
 
     原来的 reconcile 只重置 run 状态，现在增加 DAG 节点级别的 reconcile。
+
+    附加 grace period: 只重置过期超过 30s 的 run，与 lease_manager 的
+    reconcile_expired_run_leases 保持一致，避免心跳与启动 reconcile 竞态。
     """
     reconciled: list[dict[str, Any]] = []
     async with db_manager.session() as db:
@@ -220,7 +223,7 @@ async def reconcile_stale_runs() -> list[dict[str, Any]]:
             select(AgentRun).where(
                 AgentRun.status == "running",
                 AgentRun.lease_expires_at.isnot(None),
-                text("lease_expires_at < NOW()"),
+                text("lease_expires_at < NOW() - INTERVAL '30 seconds'"),
             )
         )
         expired_runs = expired.scalars().all()

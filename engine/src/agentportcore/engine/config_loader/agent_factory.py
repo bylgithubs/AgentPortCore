@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import warnings
 from typing import Any
 
 from loguru import logger
+
+warnings.filterwarnings("ignore", message=".*RubricMiddleware.*beta.*")
 
 logger = logging.getLogger(__name__)
 

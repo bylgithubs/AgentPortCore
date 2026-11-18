@@ -2,10 +2,22 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElNotification, ElMessageBox } from 'element-plus'
+import { marked } from 'marked'
 import { engineApi, knowledgeApi } from '@agentportcore/shared-lib'
 import type { AgentConfigInstance, KnowledgeBase } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import { useAuthStore } from '../stores/auth'
+
+marked.setOptions({ breaks: true, gfm: true })
+
+function renderMarkdown(text: string): string {
+  if (!text) return ''
+  try {
+    return marked.parse(text) as string
+  } catch {
+    return text.replace(/\n/g, '<br>')
+  }
+}
 
 const auth = useAuthStore()
 
@@ -140,6 +152,21 @@ const selectedInstanceDisplay = computed(() => {
 const availableKBs = ref<KnowledgeBase[]>([])
 const selectedKbs = ref<string[]>([])
 const scrollRef = ref<HTMLElement | null>(null)
+const isUserAtBottom = ref(true)
+const SCROLL_THRESHOLD = 80
+
+function handleScroll() {
+  const el = scrollRef.value
+  if (!el) return
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+  isUserAtBottom.value = distanceFromBottom <= SCROLL_THRESHOLD
+}
+
+function scrollToBottomIfAtBottom() {
+  if (isUserAtBottom.value) {
+    scrollToBottom()
+  }
+}
 const videoPosters = ref<Record<string, string>>({})
 const audioWaveCanvases = new Map<string, HTMLCanvasElement>()
 let closeStream: (() => void) | null = null
@@ -824,6 +851,7 @@ async function sendMessage() {
   }
   messages.value.push(pendingMsg)
   const pendingIdx = messages.value.length - 1
+  isUserAtBottom.value = true
   scrollToBottom()
 
   let resp: CreateRunResponse | undefined
@@ -861,7 +889,7 @@ async function sendMessage() {
           messages.value[pendingIdx].status = 'streaming'
         }
         messages.value[pendingIdx].content += delta
-        scrollToBottom()
+        scrollToBottomIfAtBottom()
       },
       () => {
         messages.value[pendingIdx].status = 'completed'
@@ -869,7 +897,7 @@ async function sendMessage() {
       (full) => {
         messages.value[pendingIdx].status = 'streaming'
         messages.value[pendingIdx].content = full
-        scrollToBottom()
+        scrollToBottomIfAtBottom()
       },
       (dagPlan) => {
     messages.value[pendingIdx].dagPlan = dagPlan
@@ -926,7 +954,7 @@ async function sendMessage() {
   } finally {
     sending.value = false
     if (resp && activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
-    scrollToBottom()
+    scrollToBottomIfAtBottom()
     localStorage.setItem(LS_THREAD_ID, threadId.value)
     router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
   }
@@ -986,7 +1014,7 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
 <template>
   <div class="chat-page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
     <div class="chat-main">
-      <div ref="scrollRef" class="chat-body">
+      <div ref="scrollRef" class="chat-body" @scroll="handleScroll">
         <div v-if="messages.length === 0" class="empty-state">
           <template v-if="currentInstance">
             <div class="agent-intro-card">
@@ -1061,7 +1089,10 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
       </a>
     </template>
   </div>
-  <div v-if="msg.content" class="msg-text">{{ msg.content }}</div>
+  <div v-if="msg.content" class="msg-text" :class="{ 'markdown-body': msg.role === 'assistant' }">
+    <span v-if="msg.role === 'assistant'" v-html="renderMarkdown(msg.content)"></span>
+    <span v-else>{{ msg.content }}</span>
+  </div>
 </div>
             <div
               v-if="msg.role === 'assistant' && msg.approval"
@@ -1469,7 +1500,99 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
     &:hover { background: #d9ecff; }
   }
 }
-        .msg-text { white-space: pre-wrap; }
+        .msg-text {
+          white-space: pre-wrap;
+          line-height: 1.7;
+          word-break: break-word;
+          &.markdown-body {
+            white-space: normal;
+            font-size: 14px;
+            color: #303133;
+            :deep(p) { margin: 0 0 12px 0; }
+            :deep(p:last-child) { margin-bottom: 0; }
+            :deep(h1), :deep(h2), :deep(h3), :deep(h4), :deep(h5), :deep(h6) {
+              font-weight: 600;
+              margin: 18px 0 10px 0;
+              line-height: 1.35;
+              color: #1f2329;
+            }
+            :deep(h1) { font-size: 20px; }
+            :deep(h2) { font-size: 18px; }
+            :deep(h3) { font-size: 16px; }
+            :deep(h4) { font-size: 15px; }
+            :deep(h5), :deep(h6) { font-size: 14px; }
+            :deep(ul), :deep(ol) {
+              margin: 8px 0;
+              padding-left: 22px;
+            }
+            :deep(li) { margin: 4px 0; line-height: 1.6; }
+            :deep(blockquote) {
+              margin: 10px 0;
+              padding: 6px 14px;
+              border-left: 3px solid #dcdfe6;
+              background: #f7f8fa;
+              color: #606266;
+              border-radius: 0 4px 4px 0;
+            }
+            :deep(blockquote p) { margin: 0; }
+            :deep(code) {
+              font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+              font-size: 13px;
+              background: #f4f4f5;
+              padding: 2px 6px;
+              border-radius: 4px;
+              color: #c7254e;
+            }
+            :deep(pre) {
+              margin: 10px 0;
+              padding: 12px 14px;
+              background: #1e1e2e;
+              border-radius: 6px;
+              overflow-x: auto;
+            }
+            :deep(pre code) {
+              background: transparent;
+              color: #e0e0e0;
+              padding: 0;
+              font-size: 13px;
+              line-height: 1.5;
+            }
+            :deep(table) {
+              width: 100%;
+              margin: 12px 0;
+              border-collapse: collapse;
+              font-size: 13px;
+              display: block;
+              overflow-x: auto;
+            }
+            :deep(thead) { background: #f5f7fa; }
+            :deep(th), :deep(td) {
+              border: 1px solid #ebeef5;
+              padding: 8px 12px;
+              text-align: left;
+              vertical-align: top;
+              white-space: nowrap;
+            }
+            :deep(th) {
+              font-weight: 600;
+              color: #1f2329;
+              background: #f5f7fa;
+            }
+            :deep(tr:nth-child(even)) { background: #fafafa; }
+            :deep(tr:hover) { background: #f0f2f5; }
+            :deep(a) {
+              color: #409eff;
+              text-decoration: none;
+              &:hover { text-decoration: underline; }
+            }
+            :deep(hr) {
+              margin: 16px 0;
+              border: none;
+              border-top: 1px solid #ebeef5;
+            }
+            :deep(img) { max-width: 100%; border-radius: 4px; }
+          }
+        }
       }
       .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
       .user-actions {

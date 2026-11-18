@@ -4,7 +4,7 @@ import asyncio
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from agentportcore.engine.config.settings import get_settings
@@ -12,7 +12,7 @@ from agentportcore.engine.domain.value_objects.run_context import RunContext as 
 from agentportcore.engine.infrastructure.postgres.database import db_manager, utc_now
 from agentportcore.engine.infrastructure.postgres.models import TERMINAL_RUN_STATUSES, AgentRun
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 WORKER_ID = f"worker-{uuid.uuid4().hex}"
 
@@ -195,11 +195,12 @@ async def mark_run_running(run_id: str, worker_id: str) -> bool:
 
     多 worker 同时 poll 同一个 queued run 时，只有第一个成功。
     select-then-update 有竞态窗口，这里用 SQL 原子更新消除。
+
+    注意: lease_expires_at 使用 PostgreSQL NOW() 计算，避免 Python 端
+    生成 naive datetime 写入 TIMESTAMPTZ 列时被会话时区错误解释。
     """
     settings = get_settings()
     now = utc_now()
-    lease_expires = now.timestamp() + settings.run_lease_seconds
-    expires_dt = datetime.fromtimestamp(lease_expires, tz=UTC).replace(tzinfo=None)
     async with db_manager.session() as db:
         result = await db.execute(
             update(AgentRun)
@@ -207,7 +208,7 @@ async def mark_run_running(run_id: str, worker_id: str) -> bool:
             .values(
                 status="running",
                 owner_worker_id=worker_id,
-                lease_expires_at=expires_dt,
+                lease_expires_at=func.now() + timedelta(seconds=settings.run_lease_seconds),
                 started_at=now,
             )
             .execution_options(synchronize_session=False)
@@ -232,11 +233,11 @@ async def renew_run_lease(run_id: str, worker_id: str) -> bool:
     """原子续约: UPDATE ... WHERE owner_worker_id=worker_id AND status='running'
 
     如果 run 已被别的 worker 抢走或已变 terminal，rowcount!=1 返回 False。
+
+    注意: lease_expires_at 使用 PostgreSQL NOW() 计算，与 mark_run_running
+    保持一致，避免时区漂移导致租约被误判过期。
     """
     settings = get_settings()
-    now = utc_now()
-    lease_expires = now.timestamp() + settings.run_lease_seconds
-    expires_dt = datetime.fromtimestamp(lease_expires, tz=UTC).replace(tzinfo=None)
     async with db_manager.session() as db:
         result = await db.execute(
             update(AgentRun)
@@ -245,7 +246,7 @@ async def renew_run_lease(run_id: str, worker_id: str) -> bool:
                 AgentRun.owner_worker_id == worker_id,
                 AgentRun.status == "running",
             )
-            .values(lease_expires_at=expires_dt)
+            .values(lease_expires_at=func.now() + timedelta(seconds=settings.run_lease_seconds))
             .execution_options(synchronize_session=False)
         )
         return result.rowcount == 1
@@ -413,14 +414,22 @@ async def increment_run_attempt(run_id: str) -> int:
 
 
 async def reconcile_expired_run_leases() -> list[str]:
-    now = utc_now()
+    """收敛过期租约: 将其他 worker 持有的、已过期的 running run 重置为 queued。
+
+    使用 PostgreSQL NOW() 比较，与 mark_run_running/renew_run_lease 的
+    func.now() 保持同一时钟，避免 Python/PG 时区差异导致误判。
+
+    附加 grace period: 只重置过期超过 30s 的 run，留给正在心跳的 worker
+    一个续约窗口，避免心跳与 reconcile 的竞态。
+    """
+    grace_seconds = 30
     reconciled: list[str] = []
     async with db_manager.session() as db:
         result = await db.execute(
             select(AgentRun).where(
                 AgentRun.status == "running",
                 AgentRun.lease_expires_at.isnot(None),
-                AgentRun.lease_expires_at < now,
+                AgentRun.lease_expires_at < func.now() - timedelta(seconds=grace_seconds),
             )
         )
         expired_runs = result.scalars().all()
