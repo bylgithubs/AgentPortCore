@@ -357,6 +357,7 @@ class LangSmithCircuitBreaker:
         self._daily_open = False
         self._daily_notified = False
         self._original_create_run: Any = None
+        self._active_run_id: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -366,24 +367,28 @@ class LangSmithCircuitBreaker:
     def is_daily_open(self) -> bool:
         return self._daily_open
 
+    def set_active_run(self, run_id: str) -> None:
+        self._active_run_id = run_id
+
     def install(self, client: Any) -> None:
         try:
             from langsmith.client import Client
 
             self._original_create_run = Client._create_run
-            Client._create_run = self._guarded_create_run
+
+            def _guarded_create_run(client_self: Any, *args: Any, **kwargs: Any) -> Any:
+                if self._daily_open:
+                    return None
+                run_id = _current_run_id.get() or self._active_run_id
+                if run_id and run_id in self._open_run_ids:
+                    return None
+                return self._original_create_run(client_self, *args, **kwargs)
+
+            Client._create_run = _guarded_create_run
             client._tracing_error_callback = self._on_error
             logger.info("[LangSmithCircuitBreaker] installed on langsmith client")
         except Exception as exc:
             logger.warning(f"[LangSmithCircuitBreaker] install failed: {exc}")
-
-    def _guarded_create_run(self, client_self: Any, *args: Any, **kwargs: Any) -> None:
-        if self._daily_open:
-            return
-        run_id = _current_run_id.get()
-        if run_id and run_id in self._open_run_ids:
-            return
-        return self._original_create_run(client_self, *args, **kwargs)
 
     def _today(self) -> str:
         from datetime import date
@@ -399,7 +404,7 @@ class LangSmithCircuitBreaker:
                     "re-enabling LangSmith tracing after daily circuit break."
                 )
                 try:
-                    os.environ["LANGCHAIN_TRACING_V2"] = "true"
+                    os.environ["LANGSMITH_TRACING_V2"] = "true"
                 except Exception:
                     pass
                 try:
@@ -419,7 +424,7 @@ class LangSmithCircuitBreaker:
         if not isinstance(error, LangSmithRateLimitError):
             return
 
-        run_id = _current_run_id.get() or "_global"
+        run_id = self._active_run_id or _current_run_id.get() or "_global"
         with _langsmith_cb_lock:
             self._rollover_if_new_day()
             if self._daily_open:
@@ -461,7 +466,7 @@ class LangSmithCircuitBreaker:
             "Will auto-recover tomorrow. Main execution continues."
         )
         try:
-            os.environ["LANGCHAIN_TRACING_V2"] = "false"
+            os.environ["LANGSMITH_TRACING_V2"] = "false"
         except Exception:
             pass
         try:
@@ -498,12 +503,18 @@ class LangSmithCircuitBreaker:
             logger.debug(f"[LangSmithCircuitBreaker] notify failed: {exc}")
 
     def reset_run(self, run_id: str) -> None:
+        if self._active_run_id == run_id:
+            self._active_run_id = None
         self._open_run_ids.discard(run_id)
         self._429_counts.pop(run_id, None)
         self._notified_run_ids.discard(run_id)
 
 
 _langsmith_breaker = LangSmithCircuitBreaker()
+
+
+def set_langsmith_active_run(run_id: str) -> None:
+    _langsmith_breaker.set_active_run(run_id)
 
 
 def reset_langsmith_run(run_id: str) -> None:
@@ -517,10 +528,10 @@ def setup_langsmith(*, api_key: str | None = None, project: str = "agentportcore
     AgentPortCore 作为平台级产品，应该支持但不强依赖。
     """
     try:
-        os.environ.setdefault("LANGCHAIN_TRACING_V2", "true")
+        os.environ["LANGSMITH_TRACING_V2"] = "true"
         if api_key:
-            os.environ["LANGCHAIN_API_KEY"] = api_key
-        os.environ["LANGCHAIN_PROJECT"] = project
+            os.environ["LANGSMITH_API_KEY"] = api_key
+        os.environ["LANGSMITH_PROJECT"] = project
 
         try:
             from langsmith.run_trees import get_cached_client

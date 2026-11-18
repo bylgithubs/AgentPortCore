@@ -55,6 +55,7 @@ async def execute_run(run_id: str) -> None:
         RunTraceContext,
         _current_run_id,
         reset_langsmith_run,
+        set_langsmith_active_run,
     )
 
     async with RunTraceContext(
@@ -63,6 +64,7 @@ async def execute_run(run_id: str) -> None:
         attributes={"run_type": str(run.run_type)},
     ):
         _run_id_token = _current_run_id.set(run_id)
+        set_langsmith_active_run(run_id)
         try:
             ctx = lease_manager.create_run_context(run_id)
             _run_start = time.time()

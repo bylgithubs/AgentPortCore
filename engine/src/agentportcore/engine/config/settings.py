@@ -230,6 +230,7 @@ class Settings(BaseSettings):
 
     # ── Observability: LangSmith / Langfuse ────────────────────────────
     langsmith_enabled: bool = Field(default=False)
+    langsmith_api_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     langsmith_project: str = Field(default="agentportcore")
     langfuse_enabled: bool = Field(default=False)
     langfuse_public_key: str | None = Field(default=None)

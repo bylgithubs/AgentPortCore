@@ -28,7 +28,10 @@ def init_observability(settings: Settings) -> None:
         try:
             from agentportcore.engine.infrastructure.observability.otel_tracer import setup_langsmith
 
-            setup_langsmith(project=settings.langsmith_project)
+            setup_langsmith(
+                api_key=settings.langsmith_api_key.get_secret_value() if settings.langsmith_api_key else None,
+                project=settings.langsmith_project,
+            )
         except Exception as exc:
             logger.warning(f"LangSmith setup failed: {exc}")
     if settings.langfuse_enabled:
