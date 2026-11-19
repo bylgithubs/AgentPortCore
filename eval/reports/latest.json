@@ -1,0 +1,33 @@
+{
+  "generated_at": 1795124105.689745,
+  "level_scores": {
+    "l1": 1.0,
+    "l2": 0.9,
+    "l3": 1.0
+  },
+  "total_score": 0.96,
+  "overall_pass": true,
+  "counts": {
+    "l1": {
+      "passed": 1929,
+      "failed": 0,
+      "skipped": 0
+    },
+    "l2": {
+      "passed": 473,
+      "failed": 0,
+      "skipped": 0
+    },
+    "l3": {
+      "passed": 58,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "sample_count": {
+    "l1": 1929,
+    "l2": 473,
+    "l3": 58
+  },
+  "failures": []
+}

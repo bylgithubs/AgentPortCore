@@ -1,0 +1,31 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "LogAgent"
+  ],
+  "complexity_level": "L2",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 2,
+  "node_ids": [
+    "step1",
+    "step2"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "分析日志并给出摘要",
+  "sub_agents": [
+    "LogAgent"
+  ],
+  "trace_id": "trace-l2-09",
+  "wave_count": 2,
+  "waves": [
+    [
+      "step1"
+    ],
+    [
+      "step2"
+    ]
+  ]
+}

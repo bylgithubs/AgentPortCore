@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "AgentA",
+    "AgentB",
+    "ChatbotAgent"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "复杂任务分解到两个子代理并行",
+  "sub_agents": [
+    "AgentA",
+    "AgentB"
+  ],
+  "trace_id": "trace-l4-21",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

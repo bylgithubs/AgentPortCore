@@ -1,0 +1,35 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "DebugAgent"
+  ],
+  "complexity_level": "L3",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 3,
+  "node_ids": [
+    "analyze",
+    "implement",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "分析报错并修复集成",
+  "sub_agents": [
+    "DebugAgent"
+  ],
+  "trace_id": "trace-l3-17",
+  "wave_count": 3,
+  "waves": [
+    [
+      "analyze"
+    ],
+    [
+      "implement"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

@@ -48,7 +48,8 @@ PG_CONTAINER := agentportcore-postgres
         backend-kill stop mcp-server-start mcp-tools-list \
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
-        test-unit test-integration clean db-setup db-reset format check verify
+        test-unit test-integration clean db-setup db-reset format check verify \
+        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -223,6 +224,25 @@ test-integration: ## 只跑 integration 标记
 
 test-fusion: ## 只跑融合方案相关测试 (fusion_*)
 	uv run pytest tests/unit/test_fusion_*.py -v --tb=short
+
+# ── 评测集体系 (eval/) ─────────────────────────────────────────────────
+eval-l1: ## L1 确定性评测（轨迹差分/测试存在性/协议契约），PR 必过关卡，<=60s
+	uv run python -m eval.runner --level l1
+
+eval-l2: ## L2 LLM-Judge 评测（默认无 LLM gateway 走 L1 规则兜底；EVAL_USE_LLM=1 启用真实 Judge）
+	uv run python -m eval.runner --level l2
+
+eval-l3: ## L3 人工评审评测（Golden 预置分 + 故障注入确定性判定）
+	uv run python -m eval.runner --level l3
+
+eval-all: ## 三层全量评测，输出聚合报告（默认模式零外部依赖全绿）
+	uv run python -m eval.runner
+
+eval-check: ## 评测集终态验收校验（数量/维度覆盖/L1复现/L2真实占比/默认全绿）
+	uv run python eval/scripts/verify_dataset.py
+
+eval-increment: ## L2 每周增量样本生成（按 ISO 周确定性新增，幂等可重入）
+	uv run python eval/scripts/increment_l2.py
 
 # ═══════════════════════════════════════════════════════════════════════
 #  八、清理

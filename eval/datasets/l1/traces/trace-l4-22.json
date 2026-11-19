@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "ImplAgent1",
+    "ImplAgent2"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "深度分析 + 双路实现 + 集成",
+  "sub_agents": [
+    "ImplAgent1",
+    "ImplAgent2"
+  ],
+  "trace_id": "trace-l4-22",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

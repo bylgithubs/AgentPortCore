@@ -103,6 +103,7 @@ markers = [
     "unit: Fast unit tests (no external deps)",
     "integration: Architecture/contract integration tests",
     "e2e: End-to-end tests against running server",
+    "eval: Evaluation dataset samples (L1 from-tests source)",
 ]
 filterwarnings = [
     "ignore::ResourceWarning:aiosqlite.*",

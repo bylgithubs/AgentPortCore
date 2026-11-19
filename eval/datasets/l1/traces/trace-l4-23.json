@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "WorkerA",
+    "WorkerB"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "规划后并行执行两个子任务",
+  "sub_agents": [
+    "WorkerA",
+    "WorkerB"
+  ],
+  "trace_id": "trace-l4-23",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

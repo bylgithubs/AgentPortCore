@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "CoderAgent",
+    "TesterAgent"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "大规模并行：规划-分析-双实现-集成",
+  "sub_agents": [
+    "CoderAgent",
+    "TesterAgent"
+  ],
+  "trace_id": "trace-l4-19",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

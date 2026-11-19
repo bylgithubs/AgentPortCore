@@ -1,0 +1,24 @@
+{
+  "agents": [
+    "ChatbotAgent"
+  ],
+  "complexity_level": "L1",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 1,
+  "node_ids": [
+    "main"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "回答一个简单事实问题",
+  "sub_agents": [],
+  "trace_id": "trace-l1-01",
+  "wave_count": 1,
+  "waves": [
+    [
+      "main"
+    ]
+  ]
+}

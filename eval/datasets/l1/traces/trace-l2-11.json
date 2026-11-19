@@ -1,0 +1,31 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "ClassifierAgent"
+  ],
+  "complexity_level": "L2",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 2,
+  "node_ids": [
+    "step1",
+    "step2"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "先分类再生成回复",
+  "sub_agents": [
+    "ClassifierAgent"
+  ],
+  "trace_id": "trace-l2-11",
+  "wave_count": 2,
+  "waves": [
+    [
+      "step1"
+    ],
+    [
+      "step2"
+    ]
+  ]
+}

@@ -1,0 +1,178 @@
+"""评测集终态验收校验脚本。
+
+校验项（对齐实施方案终态验收）：
+  1. 样本数量下限：L1 >= 90、L2 >= 400、L3 >= 58
+  2. rule3 维度覆盖：跨三层全部样本，十大维度每维度 >= 5 条，覆盖率 >= 0.95
+  3. L1 可复现：固定输入下连续两次运行 L1，得分与通过计数方差 = 0
+  4. L1 性能：单次运行 <= 60s
+  5. 默认模式全绿：overall_pass = True 且 total_score >= 0.7
+
+退出码 0 表示全部通过，非 0 表示存在未达标项（CI 门禁用）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, PROJECT_ROOT)
+
+from eval import EVAL_ROOT
+from eval.dimensions import DIMENSION_NAMES, DIMENSION_SLUGS, coverage, dimensions_of_tags
+from eval.loader import LEVELS, count_by_level, load_samples
+
+MIN_COUNTS = {"l1": 90, "l2": 400, "l3": 58}
+MIN_PER_DIMENSION = 5
+MIN_COVERAGE = 0.95
+L1_TIME_BUDGET = 60.0
+MIN_TOTAL_SCORE = 0.7
+MIN_L2_REAL_RATIO = 0.60
+L2_REAL_SOURCES = ("source:production", "source:memory")
+
+
+def _check_counts() -> tuple[bool, dict[str, int]]:
+    counts = count_by_level()
+    ok = True
+    print("[verify] sample counts:")
+    for lvl in LEVELS:
+        n = counts.get(lvl, 0)
+        need = MIN_COUNTS[lvl]
+        status = "OK" if n >= need else "FAIL"
+        if n < need:
+            ok = False
+        print(f"  {lvl.upper()}: {n} (need >= {need}) -> {status}")
+    return ok, counts
+
+
+def _check_coverage() -> tuple[bool, dict[str, int]]:
+    all_samples: list = []
+    for lvl in LEVELS:
+        all_samples.extend(load_samples(level=lvl))
+    counts: dict[str, int] = {}
+    for s in all_samples:
+        for slug in dimensions_of_tags(s.tags):
+            counts[slug] = counts.get(slug, 0) + 1
+    cov = coverage(counts, min_per_dimension=MIN_PER_DIMENSION)
+    per_dim = cov["per_dimension"]
+    meeting = cov["dimensions_meeting_min"]
+    ratio = cov["coverage_ratio"]
+    print(f"[verify] dimension coverage (min >= {MIN_PER_DIMENSION} per dimension):")
+    for slug in DIMENSION_SLUGS:
+        n = per_dim.get(slug, 0)
+        name = DIMENSION_NAMES.get(slug, slug)
+        tag = "OK" if n >= MIN_PER_DIMENSION else "LOW"
+        print(f"  {slug:22s} ({name}): {n:5d} -> {tag}")
+    print(f"  meeting_min: {meeting}/{len(DIMENSION_SLUGS)}  coverage_ratio={ratio:.4f} (need >= {MIN_COVERAGE})")
+    ok = ratio >= MIN_COVERAGE
+    if not ok:
+        print(f"  FAIL: coverage {ratio:.4f} < {MIN_COVERAGE}")
+    return ok, counts
+
+
+def _check_l2_real_ratio() -> tuple[bool, float]:
+    samples = load_samples(level="l2")
+    total = len(samples)
+    real = 0
+    for s in samples:
+        if any(t in L2_REAL_SOURCES for t in s.tags):
+            real += 1
+    ratio = round(real / total, 4) if total else 0.0
+    print(
+        f"[verify] L2 real-sample ratio (production+memory): {real}/{total} = {ratio:.4f} (need >= {MIN_L2_REAL_RATIO})"
+    )
+    ok = ratio >= MIN_L2_REAL_RATIO
+    if not ok:
+        print(f"  FAIL: L2 real ratio {ratio:.4f} < {MIN_L2_REAL_RATIO}")
+    return ok, ratio
+
+
+def _run_l1_once(report_path: str) -> dict:
+    from eval.runner import main as runner_main
+
+    runner_main(["--level", "l1", "--report", report_path])
+    with open(report_path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _check_reproducibility() -> tuple[bool, float]:
+    print("[verify] L1 reproducibility: running twice with fixed input...")
+    t0 = time.time()
+    with tempfile.TemporaryDirectory() as tmp:
+        r1 = _run_l1_once(os.path.join(tmp, "r1.json"))
+        r2 = _run_l1_once(os.path.join(tmp, "r2.json"))
+    elapsed = time.time() - t0
+    s1 = r1.get("level_scores", {}).get("l1", 0.0)
+    s2 = r2.get("level_scores", {}).get("l1", 0.0)
+    c1 = r1.get("counts", {}).get("l1", {})
+    c2 = r2.get("counts", {}).get("l1", {})
+    score_same = s1 == s2
+    counts_same = c1 == c2
+    variance_ok = score_same and counts_same
+    print(f"  run1: score={s1:.4f} counts={c1}")
+    print(f"  run2: score={s2:.4f} counts={c2}")
+    print(f"  score identical: {score_same}  counts identical: {counts_same}  elapsed={elapsed:.2f}s")
+    if elapsed > L1_TIME_BUDGET:
+        print(f"  FAIL: L1 run time {elapsed:.2f}s > {L1_TIME_BUDGET}s budget")
+    time_ok = elapsed <= L1_TIME_BUDGET
+    ok = variance_ok and time_ok
+    if not variance_ok:
+        print("  FAIL: L1 is not deterministic (variance != 0)")
+    return ok, elapsed
+
+
+def _check_default_green() -> tuple[bool, float]:
+    print("[verify] default-mode full run (no LLM gateway)...")
+    with tempfile.TemporaryDirectory() as tmp:
+        report_path = os.path.join(tmp, "full.json")
+        from eval.runner import main as runner_main
+
+        runner_main(["--report", report_path])
+        with open(report_path, encoding="utf-8") as f:
+            report = json.load(f)
+    total = report.get("total_score", 0.0)
+    overall = bool(report.get("overall_pass", False))
+    print(f"  total_score={total:.4f} overall_pass={overall} (need score >= {MIN_TOTAL_SCORE} and pass)")
+    ok = overall and total >= MIN_TOTAL_SCORE
+    if not ok:
+        print("  FAIL: default mode is not green")
+    return ok, total
+
+
+def main() -> int:
+    results: list[tuple[str, bool]] = []
+    ok, _ = _check_counts()
+    results.append(("counts", ok))
+    ok, _ = _check_coverage()
+    results.append(("coverage", ok))
+    ok, _ = _check_l2_real_ratio()
+    results.append(("l2_real_ratio", ok))
+    ok, _ = _check_reproducibility()
+    results.append(("reproducibility+perf", ok))
+    ok, _ = _check_default_green()
+    results.append(("default_green", ok))
+
+    print()
+    print("=" * 60)
+    print("  Eval Dataset Verification Summary")
+    print("=" * 60)
+    all_ok = True
+    for name, passed in results:
+        flag = "PASS" if passed else "FAIL"
+        print(f"  [{flag}] {name}")
+        if not passed:
+            all_ok = False
+    print("=" * 60)
+    report = os.path.join(EVAL_ROOT, "reports", "verify.json")
+    os.makedirs(os.path.dirname(report), exist_ok=True)
+    with open(report, "w", encoding="utf-8") as f:
+        json.dump({"all_passed": all_ok, "checks": dict(results)}, f, ensure_ascii=False, indent=2)
+    print(f"[verify] report saved -> {report}")
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

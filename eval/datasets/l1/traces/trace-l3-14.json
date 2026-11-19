@@ -1,0 +1,35 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "PipelineAgent"
+  ],
+  "complexity_level": "L3",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 3,
+  "node_ids": [
+    "analyze",
+    "implement",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "多步骤数据管道：分析-实现-集成",
+  "sub_agents": [
+    "PipelineAgent"
+  ],
+  "trace_id": "trace-l3-14",
+  "wave_count": 3,
+  "waves": [
+    [
+      "analyze"
+    ],
+    [
+      "implement"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

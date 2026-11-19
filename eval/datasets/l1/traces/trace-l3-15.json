@@ -1,0 +1,35 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "CoderAgent"
+  ],
+  "complexity_level": "L3",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 3,
+  "node_ids": [
+    "analyze",
+    "implement",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "生成代码并由主代理集成",
+  "sub_agents": [
+    "CoderAgent"
+  ],
+  "trace_id": "trace-l3-15",
+  "wave_count": 3,
+  "waves": [
+    [
+      "analyze"
+    ],
+    [
+      "implement"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

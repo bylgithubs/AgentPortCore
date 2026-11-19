@@ -1,0 +1,10 @@
+{
+  "all_passed": true,
+  "checks": {
+    "counts": true,
+    "coverage": true,
+    "l2_real_ratio": true,
+    "reproducibility+perf": true,
+    "default_green": true
+  }
+}

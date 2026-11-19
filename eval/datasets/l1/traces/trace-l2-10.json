@@ -1,0 +1,31 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "ToolAgent"
+  ],
+  "complexity_level": "L2",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 2,
+  "node_ids": [
+    "step1",
+    "step2"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "调用工具后格式化结果",
+  "sub_agents": [
+    "ToolAgent"
+  ],
+  "trace_id": "trace-l2-10",
+  "wave_count": 2,
+  "waves": [
+    [
+      "step1"
+    ],
+    [
+      "step2"
+    ]
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "agents": [
+    "BuilderAgent",
+    "ChatbotAgent"
+  ],
+  "complexity_level": "L3",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 3,
+  "node_ids": [
+    "analyze",
+    "implement",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "设计-实现-验证三阶段",
+  "sub_agents": [
+    "BuilderAgent"
+  ],
+  "trace_id": "trace-l3-18",
+  "wave_count": 3,
+  "waves": [
+    [
+      "analyze"
+    ],
+    [
+      "implement"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

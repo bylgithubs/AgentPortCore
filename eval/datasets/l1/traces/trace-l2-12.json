@@ -1,0 +1,31 @@
+{
+  "agents": [
+    "ChatbotAgent",
+    "TranslatorAgent"
+  ],
+  "complexity_level": "L2",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 2,
+  "node_ids": [
+    "step1",
+    "step2"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "翻译并校对",
+  "sub_agents": [
+    "TranslatorAgent"
+  ],
+  "trace_id": "trace-l2-12",
+  "wave_count": 2,
+  "waves": [
+    [
+      "step1"
+    ],
+    [
+      "step2"
+    ]
+  ]
+}

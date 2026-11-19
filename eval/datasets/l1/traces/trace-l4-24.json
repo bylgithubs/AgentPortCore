@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "AnalystAgent",
+    "ChatbotAgent",
+    "ExecutorAgent"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": false,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "全流程多 Agent 协作闭环",
+  "sub_agents": [
+    "AnalystAgent",
+    "ExecutorAgent"
+  ],
+  "trace_id": "trace-l4-24",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}

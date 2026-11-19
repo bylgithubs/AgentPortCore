@@ -1,0 +1,100 @@
+name: Eval Gate
+
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+  schedule:
+    # 每天 UTC 02:00 跑 L2（兜底模式，零外部依赖）
+    - cron: "0 2 * * *"
+    # 每周日 UTC 20:00 跑增量 + 全量三层聚合
+    - cron: "0 20 * * 0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval-l1-gate:
+    name: L1 Deterministic Gate (PR blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run L1 deterministic eval
+        run: uv run python -m eval.runner --level l1
+      - name: Verify dataset health (counts / coverage / reproducibility)
+        run: uv run python eval/scripts/verify_dataset.py
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-l1-report
+          path: eval/reports/
+
+  eval-l2-nightly:
+    name: L2 Nightly (default mode)
+    if: github.event_name == 'schedule' && github.event.schedule == '0 2 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Run L2 eval (default mode, no LLM gateway)
+        run: uv run python -m eval.runner --level l2
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-l2-nightly-report
+          path: eval/reports/
+
+  eval-full:
+    name: Full 3-Layer Eval Aggregate (manual / weekly)
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule == '0 20 * * 0')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: Generate weekly L2 increment (idempotent, >=50 new/week)
+        run: uv run python eval/scripts/increment_l2.py
+      - name: Commit weekly increment if any
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add eval/datasets/l2/
+          if git diff --cached --quiet; then
+            echo "No new samples this week (idempotent rerun), skip commit"
+          else
+            git commit -m "eval: weekly L2 increment (auto)"
+            git push
+          fi
+      - name: Run full eval (default mode, no LLM gateway)
+        run: uv run python -m eval.runner
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-full-report
+          path: eval/reports/

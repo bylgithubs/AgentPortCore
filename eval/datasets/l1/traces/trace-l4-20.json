@@ -1,0 +1,43 @@
+{
+  "agents": [
+    "BackendAgent",
+    "ChatbotAgent",
+    "FrontendAgent"
+  ],
+  "complexity_level": "L4",
+  "metadata": {
+    "need_verify": true,
+    "source": "build_plan_from_query"
+  },
+  "node_count": 5,
+  "node_ids": [
+    "plan",
+    "analyze",
+    "implement_a",
+    "implement_b",
+    "integrate"
+  ],
+  "primary_agent": "ChatbotAgent",
+  "query": "双代理并行实现不同模块",
+  "sub_agents": [
+    "FrontendAgent",
+    "BackendAgent"
+  ],
+  "trace_id": "trace-l4-20",
+  "wave_count": 4,
+  "waves": [
+    [
+      "plan"
+    ],
+    [
+      "analyze"
+    ],
+    [
+      "implement_a",
+      "implement_b"
+    ],
+    [
+      "integrate"
+    ]
+  ]
+}
