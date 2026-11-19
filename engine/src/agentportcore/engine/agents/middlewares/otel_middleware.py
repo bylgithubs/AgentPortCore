@@ -16,10 +16,7 @@ from __future__ import annotations
 
 import time
 
-try:
-    from langchain.agents.middleware.types import AgentMiddleware
-except ImportError:
-    from agentportcore.engine.agents.middlewares.base_chain import BaseMiddleware as AgentMiddleware
+from langchain.agents.middleware.types import AgentMiddleware
 
 
 def _get_tracer():
