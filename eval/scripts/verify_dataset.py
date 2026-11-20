@@ -22,6 +22,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
+from eval.agreement import KAPPA_THRESHOLD, l3_reviewer_agreement
 from eval.dimensions import DIMENSION_NAMES, DIMENSION_SLUGS, coverage, dimensions_of_tags
 from eval.loader import LEVELS, count_by_level, load_samples
 
@@ -142,6 +143,24 @@ def _check_default_green() -> tuple[bool, float]:
     return ok, total
 
 
+def _check_l3_agreement() -> tuple[bool, dict[str, object]]:
+    samples = [s for s in load_samples(level="l3") if "suite:golden" in (s.tags or [])]
+    info = l3_reviewer_agreement(samples)
+    print("[verify] L3 reviewer agreement (Cohen's kappa):")
+    if not info.get("available"):
+        print(f"  SKIP: {info.get('reason')}")
+        return False, info
+    kp = info.get("kappa_passed")
+    kq = info.get("kappa_quality_bucket")
+    print(f"  golden samples with reviewer pairs: {info.get('sample_count')}")
+    print(f"  kappa(passed)        = {kp}  (need >= {KAPPA_THRESHOLD})")
+    print(f"  kappa(quality bucket)= {kq}")
+    ok = bool(info.get("pass_kappa_passed"))
+    if not ok:
+        print(f"  FAIL: kappa(passed) {kp} < {KAPPA_THRESHOLD}")
+    return ok, info
+
+
 def main() -> int:
     results: list[tuple[str, bool]] = []
     ok, _ = _check_counts()
@@ -154,6 +173,8 @@ def main() -> int:
     results.append(("reproducibility+perf", ok))
     ok, _ = _check_default_green()
     results.append(("default_green", ok))
+    ok, _ = _check_l3_agreement()
+    results.append(("l3_agreement", ok))
 
     print()
     print("=" * 60)

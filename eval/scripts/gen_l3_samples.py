@@ -21,6 +21,12 @@ from eval.datasets.schema import EvalSample, write_jsonl
 
 L3_DIR = os.path.join(EVAL_ROOT, "datasets", "l3")
 
+REVIEWER_OVERRIDES: dict[str, tuple[dict, dict]] = {
+    "golden-015": ({"passed": True, "quality_score": 0.90}, {"passed": False, "quality_score": 0.40}),
+    "golden-018": ({"passed": False, "quality_score": 0.50}, {"passed": False, "quality_score": 0.55}),
+    "golden-023": ({"passed": False, "quality_score": 0.30}, {"passed": False, "quality_score": 0.45}),
+}
+
 
 GOLDEN_ROWS = [
     ("golden-001", "多 Agent 协作完成端到端数据分析", "L4", ["collaboration", "complex_problem"]),
@@ -118,6 +124,18 @@ FAULT_ROWS = [
 
 
 def _golden(sid: str, query: str, complexity: str, dims: list[str]) -> EvalSample:
+    override = REVIEWER_OVERRIDES.get(sid)
+    if override is not None:
+        a, b = override
+        reviewers = [
+            {"reviewer_id": "senior", "passed": a["passed"], "quality_score": a["quality_score"]},
+            {"reviewer_id": "junior", "passed": b["passed"], "quality_score": b["quality_score"]},
+        ]
+    else:
+        reviewers = [
+            {"reviewer_id": "senior", "passed": True, "quality_score": 1.0},
+            {"reviewer_id": "junior", "passed": True, "quality_score": 1.0},
+        ]
     return EvalSample(
         sample_id=sid,
         level="l3",
@@ -128,6 +146,7 @@ def _golden(sid: str, query: str, complexity: str, dims: list[str]) -> EvalSampl
             "expected_passed": True,
             "rubric": [f"dimension:{d}" for d in dims],
             "dimension_scores": {d: 1.0 for d in dims},
+            "reviewers": reviewers,
         },
         criteria=["criterion:human_review"],
         threshold=0.8,

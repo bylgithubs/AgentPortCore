@@ -36,7 +36,7 @@ def _infer_tags(relpath: str, funcname: str) -> list[str]:
         tags.append("dimension:scale")
     elif "l3" in lower or "dynamic" in lower or "replanner" in lower:
         tags.append("complexity:L3")
-        tags.append("dimension:dynamic")
+        tags.append("dimension:dynamic_replan")
     elif "simple" in lower or "l1" in lower:
         tags.append("complexity:L1")
     else:
@@ -44,11 +44,11 @@ def _infer_tags(relpath: str, funcname: str) -> list[str]:
     if "security" in lower or "safety" in lower:
         tags.append("dimension:security")
     if "protocol" in lower or "mcp" in lower or "a2a" in lower:
-        tags.append("dimension:protocol")
+        tags.append("dimension:official_stack")
     if "memory" in lower:
-        tags.append("dimension:memory")
+        tags.append("dimension:collaboration")
     if "fault" in lower or "failover" in lower or "chaos" in lower or "circuit" in lower:
-        tags.append("dimension:resilience")
+        tags.append("dimension:production_readiness")
     return tags
 
 

@@ -90,6 +90,9 @@ jobs:
             git commit -m "eval: weekly L2 increment (auto)"
             git push
           fi
+      - name: Monitor L2 dataset distribution drift (alert only, non-blocking)
+        run: uv run python eval/scripts/drift_monitor.py
+        continue-on-error: true
       - name: Run full eval (default mode, no LLM gateway)
         run: uv run python -m eval.runner
       - name: Upload eval report

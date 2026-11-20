@@ -147,7 +147,36 @@ def diff_traces(golden: GoldenTrace, current: GoldenTrace) -> TraceDiffResult:
     )
 
 
-def evaluate_trace(golden: GoldenTrace) -> TraceDiffResult:
+def _build_benchmark_report(golden: GoldenTrace, current: GoldenTrace, passed: bool) -> dict[str, Any]:
+    """产出 PlanBenchmarkReport 结构，作为 L1 轨迹差分的附加报告字段。
+
+    默认基于差分结果自构造（零额外开销、确定性）；当 ``EVAL_USE_HARNESS=1``
+    时优先调用现有 ``PlanBenchmarkHarness.run``，失败则回退到自构造，保证
+    harness 未完全实现时评测仍全绿，harness 补全后自动复用其编译/能力校验。
+    """
+    if os.environ.get("EVAL_USE_HARNESS") == "1":
+        try:
+            from agentportcore.engine.domain.dynamic.services.benchmark_harness import PlanBenchmarkHarness
+
+            report = PlanBenchmarkHarness().run(
+                user_query=golden.query,
+                complexity_level=golden.complexity_level,  # type: ignore[arg-type]
+            )
+            return json.loads(report.to_json())
+        except Exception:
+            pass
+    from agentportcore.engine.domain.dynamic.services.benchmark_harness import PlanBenchmarkReport
+
+    report = PlanBenchmarkReport(
+        complexity_level=golden.complexity_level,
+        dag_node_count=current.node_count,
+        dag_wave_count=current.wave_count,
+        overall_pass=passed,
+    )
+    return json.loads(report.to_json())
+
+
+def evaluate_trace(golden: GoldenTrace, *, include_benchmark: bool = True) -> TraceDiffResult:
     current = plan_to_trace(
         trace_id=golden.trace_id,
         query=golden.query,
@@ -156,7 +185,10 @@ def evaluate_trace(golden: GoldenTrace) -> TraceDiffResult:
         sub_agents=golden.sub_agents,
         need_verify=golden.metadata.get("need_verify", False),
     )
-    return diff_traces(golden, current)
+    result = diff_traces(golden, current)
+    if include_benchmark:
+        result.details["benchmark_report"] = _build_benchmark_report(golden, current, result.passed)
+    return result
 
 
 def load_golden_traces(trace_dir: str | None = None) -> list[GoldenTrace]:

@@ -98,6 +98,7 @@ def score_l1_traces(samples: list[EvalSample]) -> list[SampleResult]:
             results.append(SampleResult(s.sample_id, LEVEL_L1, 0.0, False, "failed", {"reason": "trace not found"}))
             continue
         diff = evaluate_trace(trace)
+        bench = diff.details.get("benchmark_report") or {}
         results.append(
             SampleResult(
                 s.sample_id,
@@ -109,6 +110,11 @@ def score_l1_traces(samples: list[EvalSample]) -> list[SampleResult]:
                     "node_coverage": diff.node_coverage,
                     "wave_count_diff": diff.wave_count_diff,
                     "node_count_diff": diff.node_count_diff,
+                    "benchmark": {
+                        "dag_node_count": bench.get("dag_node_count"),
+                        "dag_wave_count": bench.get("dag_wave_count"),
+                        "overall_pass": bench.get("overall_pass"),
+                    },
                 },
             )
         )
@@ -186,11 +192,11 @@ def _fallback_l2_result(query: str) -> str:
 
 
 def run_l2(datasets_dir: str | None = None, use_llm: bool | None = None) -> list[SampleResult]:
-    from agentportcore.engine.domain.dynamic.services.evaluation_framework import ThreeLayerEvalEngine
+    from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
 
     t0 = time.time()
     samples = load_samples(level=LEVEL_L2, datasets_dir=datasets_dir)
-    engine = ThreeLayerEvalEngine()
+    engine = eval_engine
     llm_enabled = use_llm if use_llm is not None else (os.environ.get("EVAL_USE_LLM") == "1")
     results: list[SampleResult] = []
     for s in samples:
@@ -250,9 +256,9 @@ def run_l3(datasets_dir: str | None = None) -> list[SampleResult]:
     t0 = time.time()
     samples = load_samples(level=LEVEL_L3, datasets_dir=datasets_dir)
     results: list[SampleResult] = []
-    from agentportcore.engine.domain.dynamic.services.evaluation_framework import ThreeLayerEvalEngine
+    from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
 
-    engine = ThreeLayerEvalEngine()
+    engine = eval_engine
     fault_samples: list[EvalSample] = []
     for s in samples:
         if _has_tag(s, "suite:fault_injection"):

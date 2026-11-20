@@ -5,6 +5,7 @@
     "coverage": true,
     "l2_real_ratio": true,
     "reproducibility+perf": true,
-    "default_green": true
+    "default_green": true,
+    "l3_agreement": true
   }
 }

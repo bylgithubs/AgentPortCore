@@ -76,7 +76,7 @@ def _build(protocol: str, contracts: list[tuple[str, str, str, list[str], int]])
                 level="l1",
                 tags=[
                     "complexity:L2",
-                    "dimension:protocol",
+                    "dimension:official_stack",
                     "source:protocol_contract",
                     f"protocol:{protocol}",
                 ],

@@ -22,18 +22,18 @@ from eval.diff_engine import GOLDEN_TRACE_DIR, plan_to_trace, save_golden_trace
 CHATBOT = "ChatbotAgent"
 
 QUERY_MATRIX = [
-    ("L1", "回答一个简单事实问题", CHATBOT, [], False, ["dimension:executable", "dimension:simplicity"]),
-    ("L1", "翻译一段短文本", CHATBOT, [], False, ["dimension:executable"]),
-    ("L1", "总结一句话", CHATBOT, [], True, ["dimension:executable", "dimension:verify"]),
-    ("L1", "查询当前状态", CHATBOT, [], False, ["dimension:executable"]),
+    ("L1", "回答一个简单事实问题", CHATBOT, [], False, ["dimension:complex_problem", "dimension:simplicity"]),
+    ("L1", "翻译一段短文本", CHATBOT, [], False, ["dimension:complex_problem"]),
+    ("L1", "总结一句话", CHATBOT, [], True, ["dimension:complex_problem", "dimension:complex_problem"]),
+    ("L1", "查询当前状态", CHATBOT, [], False, ["dimension:complex_problem"]),
     ("L1", "生成一个问候语", CHATBOT, [], False, ["dimension:simplicity"]),
-    ("L1", "提取关键词", CHATBOT, [], True, ["dimension:executable", "dimension:verify"]),
+    ("L1", "提取关键词", CHATBOT, [], True, ["dimension:complex_problem", "dimension:complex_problem"]),
     ("L2", "先检索再回答的两步任务", CHATBOT, ["SearchAgent"], False, ["dimension:collaboration"]),
     ("L2", "数据清洗后写入存储", CHATBOT, ["DataAgent"], False, ["dimension:collaboration"]),
-    ("L2", "分析日志并给出摘要", CHATBOT, ["LogAgent"], True, ["dimension:collaboration", "dimension:verify"]),
+    ("L2", "分析日志并给出摘要", CHATBOT, ["LogAgent"], True, ["dimension:collaboration", "dimension:complex_problem"]),
     ("L2", "调用工具后格式化结果", CHATBOT, ["ToolAgent"], False, ["dimension:collaboration"]),
     ("L2", "先分类再生成回复", CHATBOT, ["ClassifierAgent"], False, ["dimension:collaboration"]),
-    ("L2", "翻译并校对", CHATBOT, ["TranslatorAgent"], True, ["dimension:collaboration", "dimension:verify"]),
+    ("L2", "翻译并校对", CHATBOT, ["TranslatorAgent"], True, ["dimension:collaboration", "dimension:complex_problem"]),
     (
         "L3",
         "拆解复杂需求并实现集成",
@@ -43,7 +43,14 @@ QUERY_MATRIX = [
         ["dimension:complex_problem", "dimension:collaboration"],
     ),
     ("L3", "多步骤数据管道：分析-实现-集成", CHATBOT, ["PipelineAgent"], False, ["dimension:complex_problem"]),
-    ("L3", "生成代码并由主代理集成", CHATBOT, ["CoderAgent"], True, ["dimension:complex_problem", "dimension:verify"]),
+    (
+        "L3",
+        "生成代码并由主代理集成",
+        CHATBOT,
+        ["CoderAgent"],
+        True,
+        ["dimension:complex_problem", "dimension:complex_problem"],
+    ),
     (
         "L3",
         "调研-方案-落地的完整流程",
@@ -52,7 +59,14 @@ QUERY_MATRIX = [
         False,
         ["dimension:complex_problem", "dimension:collaboration"],
     ),
-    ("L3", "分析报错并修复集成", CHATBOT, ["DebugAgent"], True, ["dimension:complex_problem", "dimension:verify"]),
+    (
+        "L3",
+        "分析报错并修复集成",
+        CHATBOT,
+        ["DebugAgent"],
+        True,
+        ["dimension:complex_problem", "dimension:complex_problem"],
+    ),
     ("L3", "设计-实现-验证三阶段", CHATBOT, ["BuilderAgent"], False, ["dimension:complex_problem"]),
     (
         "L4",
@@ -68,7 +82,7 @@ QUERY_MATRIX = [
         CHATBOT,
         ["FrontendAgent", "BackendAgent"],
         True,
-        ["dimension:scale", "dimension:verify"],
+        ["dimension:scale", "dimension:complex_problem"],
     ),
     (
         "L4",
@@ -76,7 +90,7 @@ QUERY_MATRIX = [
         CHATBOT,
         ["AgentA", "AgentB"],
         False,
-        ["dimension:scale", "dimension:dynamic"],
+        ["dimension:scale", "dimension:dynamic_replan"],
     ),
     (
         "L4",
@@ -86,14 +100,21 @@ QUERY_MATRIX = [
         False,
         ["dimension:complex_problem", "dimension:scale"],
     ),
-    ("L4", "规划后并行执行两个子任务", CHATBOT, ["WorkerA", "WorkerB"], True, ["dimension:scale", "dimension:verify"]),
+    (
+        "L4",
+        "规划后并行执行两个子任务",
+        CHATBOT,
+        ["WorkerA", "WorkerB"],
+        True,
+        ["dimension:scale", "dimension:complex_problem"],
+    ),
     (
         "L4",
         "全流程多 Agent 协作闭环",
         CHATBOT,
         ["AnalystAgent", "ExecutorAgent"],
         False,
-        ["dimension:scale", "dimension:collaboration", "dimension:dynamic"],
+        ["dimension:scale", "dimension:collaboration", "dimension:dynamic_replan"],
     ),
 ]
 
@@ -117,7 +138,7 @@ def main() -> int:
         sample = EvalSample(
             sample_id=trace_id,
             level="l1",
-            tags=[f"complexity:{complexity}", "source:trace", "suite:regression", *tags],
+            tags=list(dict.fromkeys([f"complexity:{complexity}", "source:trace", "suite:regression", *tags])),
             query=query,
             expected={"trace_id": trace_id, "complexity_level": complexity},
             criteria=["criterion:trace_diff"],
