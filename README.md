@@ -200,6 +200,13 @@ AgentPortCore/
 ├── apps/                       # Layer 4 产品消费层（可选，最外）
 │   ├── product_a/              #   HTTP 远程消费引擎 API
 │   └── product_b/              #   Layer 2 Facade 进程内直调槽位
+├── eval/                       # 评测集体系（L1/L2/L3 三层 + 项目评估指标 + CI 门禁）
+│   ├── datasets/               #   l1/ l2/ l3/ 数据集（JSONL 样本 + 黄金轨迹）
+│   ├── runner.py               #   调度三层评测 + 聚合得分 + 产出报告
+│   ├── diff_engine.py          #   L1 黄金轨迹差分（纯确定性）
+│   ├── dimensions.py           #   项目评估指标（唯一事实来源）/ 权重 / 归一化
+│   ├── scripts/                #   数据生成 / 增量 / 校验 / 漂移监控
+│   └── reports/                #   latest.json / verify.json / distribution_*.json
 ├── mcp_ecosystem/              # 外置多模态 MCP Server（独立进程）
 │   └── tools/                  #   ocr / vision / image_gen / system
 ├── frontend/                   # pnpm workspace（admin-console / product-a / product-b）
@@ -209,7 +216,7 @@ AgentPortCore/
 ├── pyproject.toml              # uv workspace (contracts / shared / engine / apps / mcp_ecosystem)
 ├── Makefile                    # 本地开发 & 运维命令
 ├── .pre-commit-config.yaml     # 含 architecture-boundary-check + pytest
-└── .github/workflows/ci.yml    # 含 architecture-boundary-check 必过关卡
+└── .github/workflows/          # ci.yml（架构铁律必过） + eval.yml（评测门禁）
 ```
 
 ## UnifiedOrchestrator — L1-L4 复杂度路由编排
@@ -654,6 +661,203 @@ AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框
 | Use Case | `application/use_cases/skill_market.py` — 技能检索 + 能力匹配 + 执行编排 |
 | 持久化 | PostgreSQL `skill_repository_adapter.py` |
 | 配置开关 | `SKILL_MARKET_ENABLED=true`（默认） |
+
+## 评测集体系 (eval/)
+
+AgentPortCore 采用 **三层评测集体系**，与领域内评估引擎 `evaluation_framework.EvaluationLevel` 对齐，全部样本共用统一 JSONL Schema，由 `eval/runner.py` 调度打分并聚合产出报告。核心目标：**默认模式（零外部依赖、零 LLM）下全绿可复现**，作为 PR 合并与周度发布的质量门禁。
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 评测集体系 (eval/)                                                            │
+│                                                                              │
+│  三层结构（聚合权重 L1×0.3 + L2×0.4 + L3×0.3，对齐 eval_engine 默认权重）    │
+│  ┌─ L1 确定性评测集 ──────────────────────────────────────────────────────┐  │
+│  │  零 LLM · 零外部依赖 · 固定输入可复现（方差=0） · 单次 ≤ 60s           │  │
+│  │  ① 黄金轨迹差分  ② 测试存在性  ③ 协议契约自洽                          │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+│  ┌─ L2 LLM-Judge 评测集 ─────────────────────────────────────────────────┐  │
+│  │  委托 eval_engine.evaluate_run；无 LLM gateway 时走 L1 规则兜底 SKIP  │  │
+│  │  生产回放 + 对抗扩增 + 记忆语料；真实样本占比 ≥ 60%                     │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+│  ┌─ L3 人工评审评测集 ───────────────────────────────────────────────────┐  │
+│  │  Golden 预置期望分（双人交叉评审 κ ≥ 0.7） + 故障注入确定性判定        │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+│                                                                              │
+│  项目评估指标（十大维度，权重驱动）：complex_problem / dynamic_replan / ... │
+│  终态验收：数量下限 · 维度覆盖 ≥ 0.95 · L1 复现 · 默认全绿 · L2 真实占比    │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 三层评测集
+
+| 层级 | 名称 | 判定方式 | 聚合权重 | 外部依赖 | 启用开关 |
+|------|------|---------|---------|---------|---------|
+| **L1** | 确定性评测集 | 黄金轨迹差分 / 测试存在性 / 协议契约 | 0.3 | 无 | 默认全量 |
+| **L2** | LLM-Judge 评测集 | 委托 eval_engine（无 gateway 走 L1 规则兜底） | 0.4 | 可选 LLM gateway | `EVAL_USE_LLM=1` 启用真实 Judge |
+| **L3** | 人工评审评测集 | Golden 预置期望分 + 故障注入确定性判定 | 0.3 | 无 | 默认全量 |
+
+当前样本规模（`eval/reports/latest.json`）：**L1 1929 / L2 578 / L3 58**，`total_score=0.957`，`overall_pass=true`。
+
+### 统一样本 Schema
+
+所有样本共用 `eval/datasets/schema.py` 的 `EvalSample`，JSONL 一行一样本，保证加载器 / 运行器 / 差分引擎无差别处理：
+
+```python
+@dataclass
+class EvalSample:
+    sample_id: str          # 唯一标识
+    level: str              # l1 / l2 / l3
+    tags: list[str]         # 来源(source:*) / 套件(suite:*) / 复杂度(complexity:L*) / 维度(dimension:*)
+    query: str = ""         # 用户输入 / 测试定位
+    input_payload: dict     # 运行入参
+    expected: dict          # 期望输出 / trace_id / test_path / fault_type / reviewers ...
+    criteria: list[str]     # 验收准则标签
+    threshold: float = 0.7  # 通过阈值
+    metadata: dict          # 元数据（created_at / source 等）
+```
+
+标签约定：
+- `source:*` — 来源：`trace` / `from_tests` / `protocol_contract` / `production` / `memory` / `adversarial` / `golden` / `fault_injection`
+- `suite:*` — 套件：`regression` / `llm_judge` / `golden` / `fault_injection`
+- `complexity:L1`~`L4` — 复杂度等级（映射 `ComplexityLevel`）
+- `dimension:<slug>` — 项目评估维度（见下）
+
+### 数据集目录
+
+```
+eval/
+├── datasets/
+│   ├── l1/                          # 确定性评测集（1929 样本）
+│   │   ├── traces/                  #   24 个黄金轨迹 JSON（build_plan_from_query 产物）
+│   │   ├── from_traces/traces.jsonl #   24   轨迹差分样本（source:trace）
+│   │   ├── from_tests/tests.jsonl   #   1869 测试存在性样本（source:from_tests）
+│   │   └── protocol/                #   36   协议契约样本（mcp/a2a/ag_ui 各 12）
+│   ├── l2/                          # LLM-Judge 评测集（578 样本）
+│   │   ├── production/production.jsonl          # 238 生产回放
+│   │   ├── memory/memory.jsonl                  # 120 记忆语料
+│   │   └── adversarial/                         # 220 对抗样本（115 原始 + 105 扩增）
+│   └── l3/                          # 人工评审评测集（58 样本）
+│       ├── golden/golden.jsonl                 # 30 Golden 场景（含双人评审）
+│       └── fault_injection/faults.jsonl        # 28 故障注入
+├── reports/                       # 评测报告（latest.json / verify.json / distribution_*.json）
+├── scripts/                       # 数据生成 / 校验 / 漂移监控
+├── schema.py loader.py            # 统一样本与加载器（递归扫描 *.jsonl）
+├── dimensions.py                  # 项目评估指标（唯一事实来源）/ 权重 / 归一化
+├── runner.py                      # 调度三层评测 + 聚合得分 + 产出报告
+├── diff_engine.py                 # L1 黄金轨迹差分（纯确定性）
+├── fault_injector.py              # L3 故障注入判定
+└── agreement.py                   # L3 标注者间一致性（Cohen's κ）
+```
+
+### 项目评估指标（十大维度）
+
+`eval/dimensions.py` 是项目评估指标的**唯一事实来源（single source of truth）**，独立定义十大维度及其权重，不依赖任何外部规则文件。样本 `dimension:<slug>` 标签、runner 维度覆盖统计、报告加权聚合全部基于本模块，避免口径不一致。
+
+| slug | 名称 | 权重 |
+|------|------|------|
+| `complex_problem` | 复杂问题处理能力 | 0.24 |
+| `dynamic_replan` | 动态适应性与重规划能力 | 0.16 |
+| `collaboration` | Agent 协同与冲突消解能力 | 0.12 |
+| `security` | 安全性 | 0.12 |
+| `scale` | 支持项目规模 | 0.10 |
+| `token_cost` | Token 消耗成本 | 0.08 |
+| `extensibility` | 可扩展性 | 0.06 |
+| `production_readiness` | 生产就绪度 | 0.05 |
+| `simplicity` | 架构简洁性 | 0.04 |
+| `official_stack` | 官方技术栈利用 | 0.03 |
+
+兼容历史别名 slug（`executable`/`verify`/`context_handling` → `complex_problem` 等），旧样本仍可被统计识别。维度覆盖要求：跨三层全部样本，每维度 ≥ 5 条，覆盖率 ≥ 0.95。
+
+### L1 黄金轨迹差分引擎
+
+`eval/diff_engine.py` 将 `build_plan_from_query` 产出的确定性 `DagPlan` 序列化为黄金轨迹（`eval/datasets/l1/traces/*.json`，24 条覆盖 L1-L4），评测时对同一 query 重新生成计划并做结构化差分：
+
+| 差分指标 | 说明 | 评分占比 | 通过条件 |
+|---------|------|---------|---------|
+| `node_coverage` | 新轨迹节点对黄金节点的覆盖率 | 0.50 | ≥ 0.9 |
+| `wave_count_diff` | 波次数偏差 | 0.25 | = 0 |
+| `node_count_diff` | 节点数偏差 | 0.25 | = 0 |
+
+纯确定性计算，零 LLM 调用，固定输入下结果完全可复现。可选 `EVAL_USE_HARNESS=1` 对接 `PlanBenchmarkHarness`，失败回退自构造 `PlanBenchmarkReport`。
+
+L1 另外两类样本：
+- **测试存在性**（`source:from_tests`）：`TestPresenceChecker` 用 AST 预扫描 `tests/` 与 `engine/tests/`，校验 `test_path::test_func` 存在，阈值 1.0。
+- **协议契约**（`source:protocol_contract`）：校验 `expected.required_response_fields` 非空且 `expected_status` 存在，阈值 1.0。
+
+### L2 LLM-Judge 评测
+
+`run_l2` 委托 `eval_engine.evaluate_run`，按样本 `complexity:*` 标签传入复杂度。两种模式：
+- **默认模式**（无 LLM gateway）：走 `engine._l1_rule_based` 规则兜底，`judge_mode=skipped_no_gateway`，保证 CI 零外部依赖全绿。
+- **真实 Judge**（`EVAL_USE_LLM=1`）：调用真实 LLM Judge，聚合 `engine.get_aggregate_score`。
+
+L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%，防止纯对抗合成样本稀释真实性。
+
+### L3 人工评审与故障注入
+
+- **Golden 场景**（`suite:golden`）：样本 `expected.reviewers` 携带两位标注者独立评分，`eval_engine.submit_l3_human_review` 提交人工评审；`expected_score` 作为预置期望分。
+- **故障注入**（`suite:fault_injection`）：`fault_injector.py` 校验 `fault_type` 受支持且 `expected_recovery` 命中该故障类型的标准恢复关键词，即视为场景定义有效。支持 8 类故障：`timeout` / `crash` / `network_partition` / `infinite_loop` / `malformed_output` / `state_loss` / `rate_limit` / `dependency_failure`。真正的运行时故障注入（挂起/断网）属 e2e 范畴，不在评测集层执行。
+- **标注者一致性**（`agreement.py`）：对 Golden 样本计算 Cohen's κ（passed 二元标签 + 质量分桶 good/fair/poor），要求 κ ≥ 0.7。
+
+### 数据生成与增量
+
+`eval/scripts/` 提供数据生成与维护工具，全部幂等可重入：
+
+| 脚本 | 职责 |
+|------|------|
+| `gen_golden_traces.py` | 由 `build_plan_from_query` 生成 L1 黄金轨迹 |
+| `convert_tests_to_eval.py` | 扫描测试用例生成 L1 测试存在性样本 |
+| `gen_protocol_contracts.py` | 生成 L1 协议契约样本（MCP/A2A/AG-UI） |
+| `extract_production_samples.py` | 从生产日志抽取 L2 生产回放样本 |
+| `extract_memory_corpus.py` | 抽取 L2 记忆语料样本 |
+| `gen_l2_samples.py` / `adversarial_augment.py` | 生成 L2 对抗样本并扩增 |
+| `gen_l3_samples.py` | 生成 L3 Golden 与故障注入样本 |
+| `increment_l2.py` | **L2 每周增量**：按 ISO 周确定性新增（≥ 50/周），幂等 |
+| `drift_monitor.py` | 监控 L2 数据集分布漂移（仅告警，非阻塞） |
+| `verify_dataset.py` | 终态验收校验（CI 门禁） |
+
+周度增量通过 GitHub Actions 自动提交回仓库（`eval: weekly L2 increment (auto)`），保证评测集持续生长。
+
+### 终态验收校验
+
+`make eval-check`（`eval/scripts/verify_dataset.py`）执行终态验收，退出码 0 为全部通过：
+
+| # | 校验项 | 阈值 |
+|---|--------|------|
+| 1 | 样本数量下限 | L1 ≥ 90 · L2 ≥ 400 · L3 ≥ 58 |
+| 2 | 项目评估维度覆盖 | 十大维度每维度 ≥ 5 条，覆盖率 ≥ 0.95 |
+| 3 | L1 可复现 | 固定输入连续两次运行，得分与通过计数方差 = 0 |
+| 4 | L1 性能 | 单次运行 ≤ 60s |
+| 5 | 默认模式全绿 | `overall_pass=True` 且 `total_score ≥ 0.7` |
+| 6 | L2 真实占比 | production + memory 占比 ≥ 0.60 |
+| 7 | L3 标注一致性 | Golden 样本 Cohen's κ(passed) ≥ 0.7 |
+
+报告写入 `eval/reports/verify.json`。
+
+### CI 门禁
+
+`.github/workflows/eval.yml` 调度三层评测：
+
+| Job | 触发时机 | 内容 | 阻塞性 |
+|-----|---------|------|--------|
+| `eval-l1-gate` | PR（main/develop）+ 手动 | 跑 L1 + 数据集健康校验 | **PR 必过** |
+| `eval-l2-nightly` | 每天 UTC 02:00 | 跑 L2（默认模式） | 非阻塞 |
+| `eval-full` | 每周日 UTC 20:00 + 手动 | L2 周增量生成 → 漂移监控 → 三层全量聚合 | 报告归档 |
+
+`concurrency` 按 ref 分组并取消进行中的运行，避免重复评测。
+
+### Makefile 命令
+
+```bash
+make eval-l1          # L1 确定性评测（PR 必过关卡，<=60s）
+make eval-l2          # L2 LLM-Judge（默认兜底；EVAL_USE_LLM=1 启用真实 Judge）
+make eval-l3          # L3 人工评审（Golden 预置分 + 故障注入判定）
+make eval-all         # 三层全量评测，输出聚合报告（默认零外部依赖全绿）
+make eval-check       # 终态验收校验（数量/覆盖/复现/全绿/真实占比/一致性）
+make eval-increment   # L2 每周增量样本生成（幂等可重入）
+
+EVAL_USE_LLM=1 make eval-l2          # 启用真实 LLM Judge
+EVAL_USE_HARNESS=1 make eval-l1       # 对接 PlanBenchmarkHarness
+```
 
 ## 快速启动
 

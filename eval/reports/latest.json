@@ -1,11 +1,11 @@
 {
-  "generated_at": 1795144794.889487,
+  "generated_at": 1795172636.0109298,
   "level_scores": {
     "l1": 1.0,
-    "l2": 0.8924,
-    "l3": 1.0
+    "l2": 0.0,
+    "l3": 0.0
   },
-  "total_score": 0.957,
+  "total_score": 1.0,
   "overall_pass": true,
   "counts": {
     "l1": {
@@ -14,20 +14,20 @@
       "skipped": 0
     },
     "l2": {
-      "passed": 578,
+      "passed": 0,
       "failed": 0,
       "skipped": 0
     },
     "l3": {
-      "passed": 58,
+      "passed": 0,
       "failed": 0,
       "skipped": 0
     }
   },
   "sample_count": {
     "l1": 1929,
-    "l2": 578,
-    "l3": 58
+    "l2": 0,
+    "l3": 0
   },
   "failures": []
 }

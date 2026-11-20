@@ -3,7 +3,7 @@
 两类，规模对齐实施文档终态验收（L3 ≥ 58）：
   - golden：黄金场景 30 条，预置期望分与评审维度（expected_score=1.0 /
     expected_passed=true），作为人工评审的校准基线；CI 中取预置分判定，
-    真实人工评审在 PR 中覆盖。维度标签覆盖 rule3 十大维度。
+    真实人工评审在 PR 中覆盖。维度标签覆盖项目十大评估维度。
   - fault_injection：故障注入场景 28 条，覆盖全部受支持故障类型，
     expected_recovery 命中该类型标准恢复关键词，由 fault_injector 确定性判定。
 """

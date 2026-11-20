@@ -5,7 +5,7 @@
   - adversarial：对抗扩增（歧义 / 长上下文 / 边界 / 多约束 / 注入），100 条
   - memory：记忆语料（多轮上下文 / 用户偏好 / 跨会话一致性），100 条
 
-维度标签统一使用 ``eval.dimensions`` 的 rule3 官方 slug，保证十大维度
+维度标签统一使用 ``eval.dimensions`` 的项目官方 slug，保证十大维度
 每维度至少 5 条样本。每条样本的 ``expected.final_output`` 满足 L1 兜底
 规则（长度 ≥50、含答案关键词、无拒绝词），无 LLM gateway 时 runner 确定性
 降级也全绿；开启 ``EVAL_USE_LLM=1`` 后由 LLM-Judge 真实评分。
@@ -467,7 +467,7 @@ def _assert_coverage(samples: list[EvalSample]) -> None:
     print(f"[gen_l2] dimension counts: {dict(counter)}")
     if missing:
         raise SystemExit(f"[gen_l2] FAIL dimensions below 5 samples: {missing}")
-    print("[gen_l2] OK all 10 rule3 dimensions have >= 5 samples")
+    print("[gen_l2] OK all 10 project dimensions have >= 5 samples")
 
 
 def main() -> int:

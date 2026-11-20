@@ -1,8 +1,23 @@
-"""rule3 十大评估维度的统一常量与标签工具。
+"""项目评估指标（Project Evaluation Metrics）——评测集体系的唯一事实来源。
 
-维度定义与权重严格对齐 ``.trae/rules/rule3.md``，评测集样本的
-``dimension:<slug>`` 标签、runner 维度覆盖统计、报告聚合全部基于本模块，
-避免各处自由命名导致口径不一致。
+本模块是 AgentPortCore 项目评估指标的权威定义（single source of truth），
+独立于任何外部规则文件。评测集样本的 ``dimension:<slug>`` 标签、runner
+维度覆盖统计、报告加权聚合全部基于本模块，避免各处自由命名导致口径不一致。
+
+十大评估维度及权重（权重和为 1.0）：
+
+  | slug                  | 名称                        | 权重  |
+  |-----------------------|-----------------------------|------:|
+  | complex_problem       | 复杂问题处理能力            | 0.24 |
+  | dynamic_replan        | 动态适应性与重规划能力      | 0.16 |
+  | collaboration         | Agent 协同与冲突消解能力    | 0.12 |
+  | security              | 安全性                      | 0.12 |
+  | scale                 | 支持项目规模                | 0.10 |
+  | token_cost            | Token 消耗成本              | 0.08 |
+  | extensibility         | 可扩展性                    | 0.06 |
+  | production_readiness  | 生产就绪度                  | 0.05 |
+  | simplicity            | 架构简洁性                  | 0.04 |
+  | official_stack        | 官方技术栈利用              | 0.03 |
 """
 
 from __future__ import annotations
@@ -17,7 +32,7 @@ class Dimension:
     weight: float
 
 
-RULE3_DIMENSIONS: list[Dimension] = [
+PROJECT_DIMENSIONS: list[Dimension] = [
     Dimension("complex_problem", "复杂问题处理能力", 0.24),
     Dimension("dynamic_replan", "动态适应性与重规划能力", 0.16),
     Dimension("collaboration", "Agent 协同与冲突消解能力", 0.12),
@@ -30,11 +45,11 @@ RULE3_DIMENSIONS: list[Dimension] = [
     Dimension("official_stack", "官方技术栈利用", 0.03),
 ]
 
-DIMENSION_SLUGS: tuple[str, ...] = tuple(d.slug for d in RULE3_DIMENSIONS)
-DIMENSION_WEIGHTS: dict[str, float] = {d.slug: d.weight for d in RULE3_DIMENSIONS}
-DIMENSION_NAMES: dict[str, str] = {d.slug: d.name for d in RULE3_DIMENSIONS}
+DIMENSION_SLUGS: tuple[str, ...] = tuple(d.slug for d in PROJECT_DIMENSIONS)
+DIMENSION_WEIGHTS: dict[str, float] = {d.slug: d.weight for d in PROJECT_DIMENSIONS}
+DIMENSION_NAMES: dict[str, str] = {d.slug: d.name for d in PROJECT_DIMENSIONS}
 
-# 历史/别名 slug → 官方 slug。生成脚本已逐步切到官方 slug，这里做归一化兜底，
+# 历史/别名 slug → 项目官方 slug。生成脚本已逐步切到官方 slug，这里做归一化兜底，
 # 保证旧样本文件的维度标签仍能被统计识别。
 _SLUG_ALIASES: dict[str, str] = {
     "executable": "complex_problem",
@@ -48,7 +63,7 @@ _SLUG_ALIASES: dict[str, str] = {
 
 
 def normalize_dimension(slug: str) -> str | None:
-    """把任意维度标签归一化为官方 slug；无法识别返回 None。"""
+    """把任意维度标签归一化为项目官方 slug；无法识别返回 None。"""
     if not slug:
         return None
     slug = slug.strip().lower()
@@ -61,12 +76,12 @@ def dimension_tag(slug: str) -> str:
     """生成 ``dimension:<slug>`` 形式的标签（自动归一化）。"""
     norm = normalize_dimension(slug)
     if norm is None:
-        raise ValueError(f"unknown rule3 dimension: {slug!r}")
+        raise ValueError(f"unknown project dimension: {slug!r}")
     return f"dimension:{norm}"
 
 
 def dimensions_of_tags(tags: list[str]) -> list[str]:
-    """从样本 tags 中提取去重、归一化后的官方维度 slug 列表。"""
+    """从样本 tags 中提取去重、归一化后的项目官方维度 slug 列表。"""
     out: list[str] = []
     seen: set[str] = set()
     for tag in tags or []:
@@ -104,7 +119,7 @@ __all__ = [
     "DIMENSION_NAMES",
     "DIMENSION_SLUGS",
     "DIMENSION_WEIGHTS",
-    "RULE3_DIMENSIONS",
+    "PROJECT_DIMENSIONS",
     "Dimension",
     "coverage",
     "dimension_tag",
