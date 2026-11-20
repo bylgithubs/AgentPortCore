@@ -220,7 +220,7 @@ _SUBAGENT_DEFAULT_BLACKLIST = frozenset(
 
 
 class ToolFilterMiddleware(AgentMiddleware):
-    """AAP 模式 SubAgent 工具黑名单过滤中间件.
+    """SubAgent 工具黑名单过滤中间件.
 
     与 GovernanceMiddleware 的 disabled_tools 互补: GovernanceMiddleware 做 HITL 治理，
     ToolFilterMiddleware 做 **SubAgent 硬过滤** — 在工具列表注入阶段就剔除敏感工具，

@@ -18,7 +18,7 @@
 |-------------|---------|-----------|
 | `20261030-多Agent动态编排与自主规划融合升级方案.md` | Phase 1 复杂度 LLM 增强 + Phase 2 节点级智能分配 + Phase 3 Replanner 语义增强 + Phase 4 能力图谱 + Phase 5 Plan 历史学习 | **深化** PlanMemory 质量感知排序（0.4 节）+ Conditional LLM 化（0.5 节）+ **新增** Phase 6-11 |
 | `multi-agent-orchestration-upgrade-plan.md` | MetaRouter → DagPlan 通道打通 Phase 0-1 + 骨架兼容性过滤 | 不重复 |
-| `fused-optimal-agent-architecture.md` | 骨架-实例-调度协作全链路 + ExecutionMode 融合 DAG + AAP SubagentRunService 隔离 | 不重复 |
+| `fused-optimal-agent-architecture.md` | 骨架-实例-调度协作全链路 + ExecutionMode 融合 DAG + 子 Agent 运行服务隔离 | 不重复 |
 | `agent-instance-selection-integration.md` | 前端实例下拉框 + 后端 Instance 层接入 Run 链路 | 不重复 |
 | `scheme2-three-layer-hexagon-dynamic-core-domain.md` | 三层六边形 + 动态核心域 Port 组 + 9 条硬边界协议 | 不重复 |
 

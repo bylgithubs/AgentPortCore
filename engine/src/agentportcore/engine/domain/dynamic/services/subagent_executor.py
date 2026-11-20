@@ -7,7 +7,7 @@
   swarm_v20 的 BaseAgent.handoff_to() → langgraph_swarm.create_handoff_tool()
   内部直接返回 Command(goto=target, graph=Command.PARENT),
   LangGraph 自动停止当前 subgraph、路由 parent graph 的 target node,
-  不再需要 SubagentExecutor 的 child_thread_id / 独立 Sandbox / 7 项 AAP 设计.
+  不再需要 SubagentExecutor 的 child_thread_id / 独立 Sandbox / 7 项隔离设计.
 
   本模块保留用于:
   1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑, settings.swarm_v20_mode=off)
@@ -56,16 +56,16 @@ class _ActiveRun:
 
 
 class SubagentExecutor:
-    """融合 AAP SubagentRunService → DAG node 在 ISOLATED 模式下的 run_handler.
+    """DAG node 在 ISOLATED 模式下的 run_handler — 子 Agent 运行服务.
 
     ⚠️ DEPRECATED (2026-11-03, Phase 5):
       SubagentExecutor 已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代.
       swarm_v20 BaseAgent.handoff_to() → Command(goto=target, graph=Command.PARENT)
-      不再需要 child_thread_id / 独立 Sandbox / 7 项 AAP 隔离设计.
+      不再需要 child_thread_id / 独立 Sandbox / 7 项隔离设计.
 
       保留用于: DagPlan 手动执行 (swarm_v20_mode=off), FederationPlanDispatcherV2 (Phase 26).
 
-    完整 6 项 AAP 生产设计:
+    完整生产级隔离设计:
     1. 确定性 child_thread_id = SHA256(parent_thread + node_id + tool_call_id)[:24] → 幂等
     2. 独立 Sandbox + 独立 Conversation → 上下文隔离
     3. 工具裁剪（blocked_tools / tool_policy inherit/blocklist/allowlist）

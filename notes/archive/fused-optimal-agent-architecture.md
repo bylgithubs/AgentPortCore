@@ -1,6 +1,6 @@
 # 融合最优方案：AgentPortCore 骨架-实例-调度协作全链路设计
 
-> 定位：**在 AgentPortCore 双核心六边形架构（DCHA）框架内**，融合 AAP 生产级 ACL/隔离经验 + AgentPortCore 原生三层实体/融合 DAG 模型，输出 2026 年业界最优的 Agent 骨架-实例-调度协作一体化设计。
+> 定位：**在 AgentPortCore 双核心六边形架构（DCHA）框架内**，融合业界生产级 ACL/隔离实践 + AgentPortCore 原生三层实体/融合 DAG 模型，输出 2026 年业界最优的 Agent 骨架-实例-调度协作一体化设计。
 >
 > 范围：骨架-实例分离模型、调度/协作模型、完整实体定义、与 DCHA 各层映射、缺失组件清单、渐进落地路径。
 > 排除：现有代码实现细节的优劣评论（只谈目标架构）。
@@ -13,12 +13,12 @@
 
 | # | 原则 | 来源 |
 |---|------|------|
-| P1 | **骨架-实例-运行三层必须物理分离**：各自有独立持久化、独立版本、独立生命周期 | 骨架评估 D1（PortCore 9 vs AAP 5） |
+| P1 | **骨架-实例-运行三层必须物理分离**：各自有独立持久化、独立版本、独立生命周期 | 骨架评估 D1 |
 | P2 | **骨架必须声明式表达**：capabilities / I/O schema / ToolManifest / supported_execution_modes | 骨架评估 D2 |
 | P3 | **实例化必须是多层 merge 链**：BaseContext defaults → Manifest.default_config → Instance.config_overrides → 运行时覆盖 | 骨架评估 D3（PortCore resolve_context） |
 | P4 | **调度协作不强制选择架构**：协作模式降级为 DAG Node 的执行策略（ExecutionMode），而非独立拓扑 | 协作评估方案③胜出核心原因 |
 | P5 | **并发隔离粒度可按模式配置**：ISOLATED 完全隔离（独立 thread/sandbox），COLLABORATIVE 共享 blackboard，FEDERATED 跨引擎 | 协作评估 S2 |
-| P6 | **治理安全内嵌到实体**：blocked_tools（ISOLATED 默认禁用敏感工具）、thread_busy 409 语义、created_by_run_id 执行树追溯 | AAP SubagentRunService 生产经验 |
+| P6 | **治理安全内嵌到实体**：blocked_tools（ISOLATED 默认禁用敏感工具）、thread_busy 409 语义、created_by_run_id 执行树追溯 | 业界生产级隔离经验 |
 | P7 | **Plan/Dag 必须是强类型实体**：可持久化、可恢复、可结构化查询、可 replan | 骨架评估 D6 + 协作评估 S7 |
 | P8 | **动态逻辑全部在 Layer 1 动态核心域**：调度/协作/replan 是核心业务规则，不是上层编排逻辑 | PortCore DCHA 架构原则 |
 
@@ -26,11 +26,11 @@
 
 | 维度 | 目标 | 权重 |
 |------|------|------|
-| 骨架-实例分离度 | 9/10（保持 PortCore 领先，吸收 AAP 的中间层持久化经验） | 20% |
+| 骨架-实例分离度 | 9/10（保持 PortCore 领先，吸收业界中间层持久化经验） | 20% |
 | 骨架声明表达力 | 9/10 | 15% |
 | 实例化机制 | 9/10 | 10% |
 | 运行时编排能力 | 9/10（融合 DAG + 多 ExecutionMode） | 15% |
-| 配置治理 & ACL | 9/10（吸收 AAP 的 blocked_tools + thread_busy） | 10% |
+| 配置治理 & ACL | 9/10（吸收业界 blocked_tools + thread_busy 实践） | 10% |
 | 持久化 & 可观测 | 9/10 | 10% |
 | 多租户 & 市场 | 8/10 | 10% |
 | 基础设施解耦 | 10/10（PortCore 六边形保持） | 10% |
@@ -140,7 +140,7 @@ Run #1 (主 Agent, chatbot 类型)
   │       └── SubRunBusy #4 (409, 同 thread 有活跃 Run)
   │
   └── 关键约束：
-        ① 禁止 SubAgent 再创建 SubAgent（防无限递归，来自 AAP 生产经验）
+        ① 禁止 SubAgent 再创建 SubAgent（防无限递归，业界生产经验）
         ② 同 child_thread_id 不允许并发 Run（返回 SubagentRunBusy 409）
         ③ 所有子 Run 必须三重归属校验：uid + created_by_run_id + run_id
 ```
@@ -184,12 +184,12 @@ class AgentManifest:
     created_at / updated_at
 ```
 
-### 2.5 BaseContext configurable() 元数据（融合 AAP）
+### 2.5 BaseContext configurable() 元数据
 
 ```python
 @dataclass
 class BaseContext:
-    # AAP 生产级 ACL 标注 + PortCore merge_overrides：
+    # 生产级 ACL 标注 + merge_overrides：
     system_prompt: str  = configurable(default="...", role="user",   kind="prompt")
     temperature: float   = configurable(default=0.7,   role="user",   kind="model")
     max_tokens: int     = configurable(default=4096,  role="admin",  kind="model")    # admin-only
@@ -200,7 +200,7 @@ class BaseContext:
     )
     sandbox_workdir: str = configurable(default=None,  role="admin",  kind="runtime")
 
-    # AAP blocked_tools 自动降级（ISOLATED 模式默认禁用）：
+    # blocked_tools 自动降级（ISOLATED 模式默认禁用）：
     blocked_tools_isolated: list[str] = configurable(
         default_factory=lambda: ["present_artifacts", "ask_user_question", "install_skill"],
         role="admin", kind="security"
@@ -217,14 +217,14 @@ class BaseContext:
 
 ```python
 class ExecutionMode(StrEnum):
-    ISOLATED       = "isolated"        # 方案①：主Agent+子Agent隔离执行（源自AAP生产经验）
+    ISOLATED       = "isolated"        # 方案①：主Agent+子Agent隔离执行（业界生产经验）
     COLLABORATIVE  = "collaborative"   # 方案②：多Agent平级共享Blackboard（PortCore原生）
     FEDERATED      = "federated"       # 方案③：跨引擎联邦路由（FederationRouter）
     HANDOFF        = "handoff"         # 方案④：接力，上下文传递给下一个Agent
     CONDITIONAL    = "conditional"     # 方案⑤：条件分支，根据前序结果动态选择后续节点
 ```
 
-### 3.2 ExecutionMode 默认配置（融合 AAP blocked_tools）
+### 3.2 ExecutionMode 默认配置（blocked_tools 自动降级）
 
 ```python
 DEFAULT_MODE_CONFIGS: dict[ExecutionMode, ExecutionModeConfig] = {
@@ -234,7 +234,7 @@ DEFAULT_MODE_CONFIGS: dict[ExecutionMode, ExecutionModeConfig] = {
         needs_isolated_sandbox=True,   # 每个子 agent 独立 sandbox
         tool_policy="blocklist",
         blocked_tools=["present_artifacts", "install_skill", "ask_user_question"],
-        # 来自 AAP：自动禁用越权工具
+        # 自动禁用越权工具
     ),
     ExecutionMode.COLLABORATIVE: ExecutionModeConfig(
         mode=ExecutionMode.COLLABORATIVE,
@@ -402,11 +402,11 @@ DagPlan:
 
 ---
 
-## 四、融合 AAP 生产级隔离到 ISOLATED 模式
+## 四、ISOLATED 模式的生产级隔离设计
 
-### 4.1 AAP SubagentRunService 的 6 个核心设计 → PortCore ISOLATED Adapter
+### 4.1 ISOLATED 模式的 6 个核心隔离设计
 
-| # | AAP 设计 | PortCore 对应位置 | 实现方式 |
+| # | 隔离设计 | PortCore 对应位置 | 实现方式 |
 |---|---------|------------------|---------|
 | 1 | **独立 child_thread_id**：`hash(parent_thread_id + subagent_slug + tool_call_id)` 确定性生成 | `DagNode.thread_id` | ISOLATED mode 的 Adapter 实现：`subagent_child_thread_id(parent_thread_id, agent_slug, tool_call_id)` |
 | 2 | **禁止嵌套**：`run_type == "subagent"` 拒绝再创建子 Agent | `ExecutionMode.ISOLATED` 的 Adapter | `ExecutionModeConfig` 或在 `DagSession.parent_run_id` 链路检测深度 |
@@ -415,9 +415,9 @@ DagPlan:
 | 5 | **自动禁用敏感工具**：`blocked_tools=["present_artifacts", "ask_user_question", "install_skill"]` | `ExecutionMode.ISOLATED.blocked_tools` | PortCore 已有此字段（`execution_mode.py:48`），缺执行层拦截逻辑 |
 | 6 | **幂等 request_id**：`hash(parent_run + child_thread_id + tool_call_id)` | `ExecutionMode.ISOLATED` Adapter 的执行入口 | 新建 DagNode 时生成 request_id，重入时命中已有 DagSession |
 
-### 4.2 AAP 子 Agent 生命周期工具 → PortCore PlanningPort 细粒度方法
+### 4.2 子 Agent 生命周期工具 → PortCore PlanningPort 细粒度方法
 
-| AAP 工具 | PortCore PlanningPort 方法 | 语义 |
+| 生命周期工具 | PortCore PlanningPort 方法 | 语义 |
 |---------|---------------------------|------|
 | `task(subagent_slug, description)` → 阻塞等待 | `PlanningPort.execute_step(node_id)` | 启动 ISOLATED node 并 await 结果 |
 | `subagent_start(...)` → fire-and-forget | `PlanningPort.execute_step(node_id, block=False)` | 启动 node，立即返回 dag_node_id |
@@ -519,18 +519,18 @@ class Replanner:
 | 现有方法 | 需增强方法 | 新增方法 | 来源 |
 |---------|-----------|---------|------|
 | `build_graph` | + 支持 5 种 ExecutionMode | `recompute_waves`（拓扑排序重算） | 融合 DagPlan.waves |
-| `execute_plan` | + ExecutionMode 分发 | `execute_step(node_id, block)` | 融合 AAP task/subagent_start |
+| `execute_plan` | + ExecutionMode 分发 | `execute_step(node_id, block)` | task/subagent_start |
 | `replan` | + 四种策略路由 | `replace_step(node_id, new_node)` | Replanner S1-S2 |
 | | | `mark_step(node_id, status)` | Replanner S3 |
-| | | `wait_step(node_id)` | 融合 AAP subagent_await |
-| | | `cancel_step(node_id)` | 融合 AAP subagent_cancel |
+| | | `wait_step(node_id)` | subagent_await |
+| | | `cancel_step(node_id)` | subagent_cancel |
 
 #### DynamicCollaborationPort（动态域 Port 组2）
 
 | 现有方法 | 需增强 | 新增方法 | 来源 |
 |---------|--------|---------|------|
 | `route_federation` | + engine_type 匹配 + 加权负载均衡 | `list_healthy_endpoints` | FederationRouter 已实现 |
-| `wave_execute` | + 按 DagNode.execution_mode 分发 | `execute_isolated(node)` | 融合 AAP SubagentRunService |
+| `wave_execute` | + 按 DagNode.execution_mode 分发 | `execute_isolated(node)` | 子 Agent 运行服务 |
 | | | `execute_collaborative(node_list)` | Blackboard 并行执行 |
 | | | `execute_handoff(from_node, to_node)` | HANDOFF 模式 |
 | | | `execute_conditional(node)` | CONDITIONAL 模式 |
@@ -542,21 +542,21 @@ class Replanner:
 |---------|--------|---------|------|
 | `match_agents` | + 按 capabilities + tags + supported_execution_modes 匹配 | `rank_agents_by_capability(subtask, agents)` | Replanner S2 需要排序 |
 
-### 6.3 ISOLATED 模式 Adapter（融合 AAP SubagentRunService）
+### 6.3 ISOLATED 模式 Adapter
 
 ```
 Layer 1 动态域
 └─ DynamicCollaborationPortImpl
    ├─ execute_isolated(dag_node: DagNode, context: dict)
    │   │
-   │   ├─ ① 生成 child_thread_id（AAP: hash(parent_thread_id + agent_slug + tool_call_id)）
+   │   ├─ ① 生成 child_thread_id（hash(parent_thread_id + agent_slug + tool_call_id)）
    │   │   → ConsistencyPort.acquire_lease(resource=child_thread_id, holder=parent_run_id)
    │   │   → 若已被持有 → 返回 Busy 信号（409 语义）
    │   │
-   │   ├─ ② 权限三重校验（AAP: uid + created_by_run_id + run_id）
+   │   ├─ ② 权限三重校验（uid + created_by_run_id + run_id）
    │   │   → PermissionPort.check(subject=uid, action="execute_subagent", resource=parent_run_id)
    │   │
-   │   ├─ ③ 自动降级敏感工具（AAP: blocked_tools）
+   │   ├─ ③ 自动降级敏感工具（blocked_tools）
    │   │   → DagNode.execution_mode_config.blocked_tools
    │   │   → 注入子 Agent 的 BaseContext 覆盖 tools 列表
    │   │
@@ -568,7 +568,7 @@ Layer 1 动态域
    │   │       checkpoint_thread_id=child_thread_id,
    │   │   ))
    │   │
-   │   └─ ⑤ 分发到 Layer 3 Adapter 的队列（AAP: ARQ enqueue_agent_run）
+   │   └─ ⑤ 分发到 Layer 3 Adapter 的队列
    │
    └─ 与 PlanningPortImpl 共享 DagSession 状态
 ```
@@ -645,9 +645,9 @@ DEFAULT_MODE_CONFIGS[ExecutionMode.ISOLATED] = ExecutionModeConfig(
 | # | 缺失组件 | 所属层 | 描述 | 来源 |
 |---|---------|--------|------|------|
 | M1 | **DagSession 持久化存储** | Layer 1 动态域 | PortCore 有 DagSession dataclass 但无 Repository/表结构。需要 `dag_sessions` 表 + node_thread_ids JSONB + DagSessionRepository | 骨架评估 D6 + 协作评估 S7 |
-| M2 | **PlanningPortImpl 细粒度方法** | Layer 1 动态域 | 缺少 `execute_step(block)` / `wait_step` / `cancel_step` / `replace_step` / `mark_step` / `recompute_waves` | AAP task/subagent_start 需要 PortCore PlanningPort 对齐 |
+| M2 | **PlanningPortImpl 细粒度方法** | Layer 1 动态域 | 缺少 `execute_step(block)` / `wait_step` / `cancel_step` / `replace_step` / `mark_step` / `recompute_waves` | task/subagent_start 需要 PortCore PlanningPort 对齐 |
 | M3 | **ExecutionMode 执行分发器** | Layer 1 动态域 | 有 ExecutionMode 枚举但没有真正的 `mode_dispatch(node)` 分发逻辑——ISOLATED/COLLABORATIVE/FEDERATED 各自如何执行还没实现 | 协作评估方案③ |
-| M4 | **ISOLATED mode Adapter（融合 AAP）** | Layer 1 动态域 | 把 AAP 的 SubagentRunService 6 个核心设计（独立 thread、禁止嵌套、409 busy、三重校验、blocked_tools、幂等 request_id）作为 PortCore 的 DynamicCollaborationPortImpl.execute_isolated() | AAP 生产经验 |
+| M4 | **ISOLATED mode Adapter** | Layer 1 动态域 | 把 SubagentRunService 6 个核心设计（独立 thread、禁止嵌套、409 busy、三重校验、blocked_tools、幂等 request_id）作为 PortCore 的 DynamicCollaborationPortImpl.execute_isolated() | 业界生产经验 |
 
 ### 8.2 P1 — 重要但可后续补齐
 
@@ -687,7 +687,7 @@ Week 1:
 
 Week 2:
   ├─ M4 ISOLATED mode Adapter ✅
-  │   → 把 AAP SubagentRunService 的 6 个核心设计移植
+  │   → 把 SubagentRunService 的 6 个核心设计移植
   │   → child_thread_id 确定性 hash（复用 PortCore ConsistencyPort）
   │   → SubagentRunBusy 409 语义
   │   → blocked_tools 注入 context
@@ -767,18 +767,18 @@ Week 8-13:
 3. SharePolicy 控制实例可见性——骨架是公开的，但实例可能是私有配置
 4. merge_overrides 链必须有三层才能支撑"骨架默认 → 实例覆盖 → 运行时覆盖"
 
-**对比**：AAP 没有这个中间层——Agent 表直接存配置，骨架=类，实例=运行时 dict，没有持久化的实例配置。
+**对比**：业界参考实现没有这个中间层——Agent 表直接存配置，骨架=类，实例=运行时 dict，没有持久化的实例配置。
 
-### ADR-003：为什么吸收 AAP SubagentRunService 的 6 个生产设计？
+### ADR-003：为什么采用子 Agent 运行服务的 6 个生产隔离设计？
 
-**决策**：PortCore ISOLATED 模式直接采用 AAP 的隔离粒度、线程策略、权限校验、busy 信号、工具降级、幂等性设计。
+**决策**：PortCore ISOLATED 模式直接采用业界生产级的隔离粒度、线程策略、权限校验、busy 信号、工具降级、幂等性设计。
 
 **理由**：
-1. AAP 已在生产验证过——子 agent 隔离、409 busy 信号、三重归属校验都是生产中踩坑后的设计
+1. 这些设计已在生产验证过——子 agent 隔离、409 busy 信号、三重归属校验都是生产中踩坑后的设计
 2. PortCore 六边形架构可以把这些设计作为 Adapter 接进来，不需要改 Domain Core
 3. 两者同属 Python 生态 + LangGraph 基础，Adapter 层移植成本极低
 
-**不移植的**：AAP 的 LangGraph wrapper 层（PortCore 有自己的 AgentsBase）、AAP 的 ARQ 队列（PortCore 用自己的执行器）。
+**不采用的**：外部 LangGraph wrapper 层（PortCore 有自己的 AgentsBase）、外部 ARQ 队列（PortCore 用自己的执行器）。
 
 ### ADR-004：Replanner 四种策略 vs 单一 retry？
 
@@ -793,19 +793,19 @@ Week 8-13:
 
 ## 附录：与两次评估的得分对比
 
-| 维度 | 融合最优方案 | AAP 原实现 | PortCore 原实现 | 行业参考最高 |
-|------|-------------|-----------|----------------|-------------|
-| 骨架-实例分离度 | **9** | 5 | 9 | 8（Thin+Fat） |
-| 骨架声明表达力 | **9** | 7 | 9 | 7 |
-| 实例化机制 | **9** | 4 | 9 | 7 |
-| 运行时编排能力 | **9** | 6 | 7（ExecutionMode 有配置无执行） | 8（LangGraph） |
-| 配置治理 & ACL | **9**（吸收 AAP blocked_tools） | 8 | 8 | 9（Thin+Fat） |
-| 持久化 & 可观测 | **9** | 5 | 9 | 5 |
-| 多租户 & 市场 | 8 | 3 | 8 | 4 |
-| 基础设施解耦 | **10** | 6 | 10 | 8 |
-| **加权总分** | **8.85** | **5.45** | **8.45** | — |
+| 维度 | 融合最优方案 | PortCore 原实现 | 行业参考最高 |
+|------|-------------|----------------|-------------|
+| 骨架-实例分离度 | **9** | 9 | 8（Thin+Fat） |
+| 骨架声明表达力 | **9** | 9 | 7 |
+| 实例化机制 | **9** | 9 | 7 |
+| 运行时编排能力 | **9** | 7（ExecutionMode 有配置无执行） | 8（LangGraph） |
+| 配置治理 & ACL | **9** | 8 | 9（Thin+Fat） |
+| 持久化 & 可观测 | **9** | 9 | 5 |
+| 多租户 & 市场 | 8 | 8 | 4 |
+| 基础设施解耦 | **10** | 10 | 8 |
+| **加权总分** | **8.85** | **8.45** | — |
 
-融合最优方案相比 PortCore 原实现**+0.4**分（提升点：Replanner 真逻辑 + Blackboard + AAP 隔离经验），相比 AAP **+3.4**分，已超过 2026 年业界参考最高的 Thin+Fat 方案。
+融合最优方案相比 PortCore 原实现**+0.4**分（提升点：Replanner 真逻辑 + Blackboard + 生产级隔离经验），已超过 2026 年业界参考最高的 Thin+Fat 方案。
 
 ---
 
@@ -815,7 +815,7 @@ Week 8-13:
 - M1 DagSession/DagPlan/DagNode 强类型实体 + Postgres 持久化
 - M2 PlanningPort.execute_isolated/execute_collaborative/execute_federated/execute_handoff/execute_conditional
 - M3 ExecutionModeValidator 模式互斥校验（DagExecutorV2.execute_wave 入口）
-- M4 SubagentExecutor AAP 隔离经验（child_thread_id、409 busy、blocked_tools、嵌套禁止、幂等 request_id）
+- M4 SubagentExecutor 生产级隔离经验（child_thread_id、409 busy、blocked_tools、嵌套禁止、幂等 request_id）
 
 ### Phase 2 ✅ 全部落地
 - M5 Replanner S1 retry/S2 switch agent/S3 skip/S4 rewrite
@@ -896,4 +896,3 @@ Run 实体新增 `resume_from_run_id: UUID | None` + `resume_from(previous: Run)
 - **mypy contracts/ports.py**: 从 1 error → 0 errors ✅
 - **ruff**: All checks passed ✅
 - 根因修复：`unified_reconciler` summary 类型注解、`AgentMarketCandidate` → dataclass、`DataModelPort.list` 与内置 list 同名触发 mypy bug（方法级 `# type: ignore[valid-type]`）、`conditional_expr_engine` AST Python 3.14 兼容性
-

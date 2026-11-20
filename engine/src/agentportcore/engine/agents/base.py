@@ -357,7 +357,7 @@ async def prepare_runtime_context(
     is_subagent: bool = False,
     agent_slug: str | None = None,
 ) -> dict[str, Any]:
-    """运行时资源归一化入口 — 融合 AAP prepare_agent_runtime_context 模式 + 强类型 Context.
+    """运行时资源归一化入口 — 融合运行时上下文归一化模式 + 强类型 Context.
 
     接受 dict 或 BaseContext 实例:
       - dict: 直接使用, 按 hardcoded 默认值兜底
@@ -456,7 +456,7 @@ async def prepare_runtime_context(
 
 
 class BaseAgent:
-    """Agent 骨架基类 — 融合 AAP BaseAgent + AgentPortCore AgentManifest 值对象.
+    """Agent 骨架基类 — 融合 BaseAgent 骨架 + AgentManifest 值对象.
 
     DDD 架构: 骨架(Subclass本身, 运行时不可变) → 实例(参数化灌料) → 运行(Run 记录).
     子类必须实现 _build_graph(context, 归一化后). 提供以下基类能力:
@@ -672,7 +672,7 @@ class BaseAgent:
     ) -> list[Any]:
         """集中构建 middleware 链 — 子类可 override 以追加骨架专属中间件.
 
-        AAP 模式: SubAgent 自动裁剪 middleware 链(无 steer、无 subagent、无 memory).
+        SubAgent 模式: 自动裁剪 middleware 链(无 steer、无 subagent、无 memory).
         AgentPortCore 默认:
           - MetricsMiddleware (Token 用量 + 耗时统计)
           - ContextWindowMiddleware (上下文裁剪 + LLM 摘要)

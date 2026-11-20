@@ -7,7 +7,7 @@ QueuePolicy = Literal["enqueue", "reject", "steer"]
 
 @runtime_checkable
 class QueuePort(Protocol):
-    """融合 AAP 三种排队策略的统一排队端口."""
+    """统一排队端口, 支持 enqueue / reject / steer 三种排队策略."""
 
     async def enqueue(
         self,

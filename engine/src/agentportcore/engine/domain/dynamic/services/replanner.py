@@ -78,7 +78,7 @@ def _best_desc(node) -> str:
     return getattr(node, "description", "")
 
 class Replanner:
-    """融合 AAP SubagentRunService + PortCore 原生 DAG 的真逻辑 Replanner.
+    """融合子 Agent 运行服务 + 原生 DAG 的真逻辑 Replanner.
 
     四种策略 (融合方案第五章):
       S1 Retry Same Agent   — Agent 临时性故障，同 agent_slug 换 thread_id 重试

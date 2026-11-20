@@ -265,7 +265,7 @@ class AgentManifest:
 class AgentConfigInstance:
     """骨架(BaseAgent/AgentManifest) 和 运行时(AgentRun) 的中间层.
 
-    一个骨架可以派生多个实例 — 类似 AAP 的 Agent 表设计:
+    一个骨架可以派生多个实例:
       AgentManifest("深度研究编排器")
         → AgentConfigInstance("用户A的研究员")  → AgentRun #1
         → AgentConfigInstance("用户B的团队研究员") → AgentRun #2

@@ -10,7 +10,7 @@ class ExecutionMode(StrEnum):
 
     五种模式将三种多Agent协作方案统一为 DAG node 的可插拔执行策略：
 
-    - ISOLATED:       主Agent+子Agent隔离执行（方案①, 源自AAP）
+    - ISOLATED:       主Agent+子Agent隔离执行（方案①）
     - COLLABORATIVE:  多Agent平级共享Blackboard（方案②, PortCore原生）
     - FEDERATED:      跨引擎联邦路由（方案④, PortCore FederationRouter）
     - HANDOFF:        Handoff接力，上下文传递给下一个Agent（方案⑥）

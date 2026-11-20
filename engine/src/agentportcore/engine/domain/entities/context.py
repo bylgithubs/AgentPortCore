@@ -31,7 +31,7 @@ def _json_safe(val: Any) -> Any:
 
 
 def configurable(default: Any = None, *, default_factory: Any = None, **meta: Any) -> Any:
-    """声明式可配置字段 — 融合 AAP metadata + PortCore 值对象风格.
+    """声明式可配置字段 — metadata + 值对象风格.
 
     在 BaseContext 子类中使用::
 
@@ -67,7 +67,7 @@ class BaseContext:
     3. metadata 中 role → 支持按 ACL 过滤（admin-only 对普通用户隐藏）
     4. merge_overrides() → 实例层 config_json 合并覆盖骨架默认值
     5. filter_by_role() → 按角色过滤敏感字段
-    6. configurable_items() → UI 驱动配置表单（来自 AAP 核心设计）
+    6. configurable_items() → UI 驱动配置表单
     7. to_dict() / from_dict() → 序列化（给 GraphRegistry.compute_key + prepare_runtime_context）
     """
 
