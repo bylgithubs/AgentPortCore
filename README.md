@@ -1,21 +1,72 @@
 # AgentPortCore
 
 > 分布式多 Agent 编排平台 — **契约优先的双核心六边形架构（CFDCHA），短名 DCHA**。
-> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，**UnifiedOrchestrator**（LangGraph 1.2+ StateGraph）驱动 L1-L4 复杂度路由编排，**Swarm V20** 提供 PG 配置驱动的动态路由，**Workflow-Led 主骨架**（trigger→plan→security_gate→approval→execute→closure）统一确定性外壳与内核 DagPlan。
-> 运行时配套 **认知记忆分层架构**（core / semantic / episodic / procedural / session / working 六层）和 **输入输出结构化契约**（RunInputPayload + ContentBlock），PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
+> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，**UnifiedOrchestrator**（LangGraph 1.2+ StateGraph）驱动 L1-L4 复杂度路由编排，**Swarm V20** 提供 PostgreSQL（PG）配置驱动的动态路由，**Workflow-Led 主骨架**（trigger→plan→security_gate→approval→execute→closure）统一确定性外壳与内核 DagPlan。
+> 运行时配套 **认知记忆分层架构**（core / semantic / episodic / procedural / session / working 六层）和 **输入输出结构化契约**（RunInputPayload + ContentBlock），PostgreSQL 单库承担持久化 + Compare-And-Swap（CAS）Lease + LISTEN/NOTIFY。
 
 ### 架构命名
 
 | 层级 | 名称 | 场景 |
 |------|------|------|
 | **短名** | 双核心六边形架构 / Dual-Core Hexagonal Architecture (DCHA) | 日常讨论、代码注释 |
-| **别名** | 双核心端口-适配器架构 / Dual-Core Ports and Adapters Architecture | 等价说法，DDD 社区语境 |
+| **别名** | 双核心端口-适配器架构 / Dual-Core Ports and Adapters Architecture | 等价说法，领域驱动设计（DDD）社区语境 |
 | **全名** | 契约优先的双核心六边形架构 / Contract-First Dual-Core Hexagonal Architecture (CFDCHA) | 正式文档、架构治理文件 |
 
 > "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）：
 > - 几何视角 → Hexagonal Architecture（六边形架构）
 > - 实现视角 → Ports and Adapters Architecture（端口-适配器架构）
 > 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
+
+### 术语与缩写
+
+本文档英文名词统一遵循「先展示英文全称，再使用缩写」：各缩写的英文全称首次出现于下表（架构命名 DCHA / CFDCHA 见上一节），正文随后使用缩写。
+
+| 缩写 | 英文全称 | 中文说明 |
+|------|---------|---------|
+| A2A | Agent-to-Agent | Agent 间协作协议 |
+| AAIF | Agent AI Foundation | Agent AI 基金会（协议治理框架） |
+| ACL | Access Control List | 访问控制列表 |
+| ADR | Architecture Decision Record | 架构决策记录 |
+| AG-UI | Agent-User Interaction | Agent 与用户交互协议 |
+| API | Application Programming Interface | 应用程序编程接口 |
+| AST | Abstract Syntax Tree | 抽象语法树 |
+| BFF | Backend For Frontend | 服务于前端的后端 |
+| CAS | Compare-And-Swap | 比较并交换（并发原语） |
+| CI/CD | Continuous Integration / Continuous Delivery | 持续集成 / 持续交付 |
+| CLI | Command Line Interface | 命令行界面 |
+| CRUD | Create, Read, Update, Delete | 增删改查 |
+| DAG | Directed Acyclic Graph | 有向无环图 |
+| DDD | Domain-Driven Design | 领域驱动设计 |
+| DI | Dependency Injection | 依赖注入 |
+| DTO | Data Transfer Object | 数据传输对象 |
+| e2e | End-to-End | 端到端 |
+| HITL | Human-In-The-Loop | 人在回路 |
+| HTTP | HyperText Transfer Protocol | 超文本传输协议 |
+| ISO | International Organization for Standardization | 国际标准化组织 |
+| JSON | JavaScript Object Notation | 轻量级数据交换格式 |
+| JWT | JSON Web Token | 基于 JSON 的访问令牌 |
+| K8s | Kubernetes | 容器编排系统 |
+| KB | Knowledge Base | 知识库 |
+| LB | Load Balancer | 负载均衡器 |
+| LLM | Large Language Model | 大语言模型 |
+| MCP | Model Context Protocol | 模型上下文协议 |
+| MIME | Multipurpose Internet Mail Extensions | 多用途互联网邮件扩展（用于标识内容类型） |
+| OCC | Optimistic Concurrency Control | 乐观并发控制 |
+| OCR | Optical Character Recognition | 光学字符识别 |
+| ORM | Object-Relational Mapping | 对象关系映射 |
+| OTel | OpenTelemetry | 可观测性标准（Trace / Metrics / Logs） |
+| P2P | Peer-to-Peer | 点对点 |
+| PG | PostgreSQL | 关系型数据库 |
+| PII | Personally Identifiable Information | 个人身份信息 |
+| PR | Pull Request | 合并请求 |
+| RAG | Retrieval-Augmented Generation | 检索增强生成 |
+| REST | Representational State Transfer | 表述性状态转移（一种 API 架构风格） |
+| SDK | Software Development Kit | 软件开发工具包 |
+| SLA | Service Level Agreement | 服务等级协议 |
+| SSE | Server-Sent Events | 服务器推送事件 |
+| TTL | Time To Live | 生存时间 |
+| URL | Uniform Resource Locator | 统一资源定位符 |
+| UTC | Coordinated Universal Time | 协调世界时 |
 
 ### Layer 编号约定（数字越小越基础，Layer 0 = 地基）
 
