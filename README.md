@@ -68,6 +68,26 @@
 | URL | Uniform Resource Locator | 统一资源定位符 |
 | UTC | Coordinated Universal Time | 协调世界时 |
 
+
+## 十条架构铁律（DCHA 边界静态检查）
+
+| # | 规则 | 说明 |
+|---|------|------|
+| 1 | adapter_no_domain_services | `server/` `agents/` `adapters/` `interfaces/` `protocol/` 禁止 import domain.*.services |
+| 2 | application_no_domain_services | `application/` 禁止 import domain.*.services |
+| 3 | adapter_no_dynamic_service_reexport | Adapter 层只能从 `domain.dynamic` 顶层 import Port 协议 / 工厂 / DTO，不能 import Service |
+| 4 | application_no_dynamic_service_reexport | Application 层只能 import Port 协议和 DynamicPortBundle，不能 import DagPlanBuilder 等 Service |
+| 5 | adapter_no_stable_service_reexport | Adapter 层只能从 `domain.stable` 顶层 import CoreFacadePort 相关符号，不能 import GovernanceEngine 等 Service |
+| 6 | application_no_stable_service_reexport | Application 层只能 import Port 协议和 CoreFacade，不能 import GovernanceEngine 等 Service |
+| 7 | stable_no_dynamic | 稳定域绝对不能 import 动态域 |
+| 8 | dynamic_no_stable_internal | 动态域只能通过 CoreFacadePort Port 协议访问稳定域，禁止 import stable.services |
+| 9 | core_no_domain_services_top | Core 内部所有代码不能 import `domain.services` 老路径（必须分流到 stable/dynamic） |
+| 10 | core_no_contracts_infra | Core 不能 import contracts.llm / storage / auth / knowledge（contracts.observability 是 shared 横切，允许） |
+
+**集成位置**：CI/CD GitHub Actions（必过关卡）+ pre-commit hook（本地提交拦截）
+**豁免**：`startup/` 目录（Service 注册 bootstrap）、`deps.py`（DI 工厂）、`contracts.observability`（shared 横切）、TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止
+
+
 ### Layer 编号约定（数字越小越基础，Layer 0 = 地基）
 
 | Layer | 名称 | 物理目录 | 变化速率 | 铁律约束 |
@@ -147,24 +167,6 @@
 │  变化最慢，被所有层依赖。先定义 Protocol，再实现 Adapter。                      │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
-
-## 十条架构铁律（DCHA 边界静态检查）
-
-| # | 规则 | 说明 |
-|---|------|------|
-| 1 | adapter_no_domain_services | `server/` `agents/` `adapters/` `interfaces/` `protocol/` 禁止 import domain.*.services |
-| 2 | application_no_domain_services | `application/` 禁止 import domain.*.services |
-| 3 | adapter_no_dynamic_service_reexport | Adapter 层只能从 `domain.dynamic` 顶层 import Port 协议 / 工厂 / DTO，不能 import Service |
-| 4 | application_no_dynamic_service_reexport | Application 层只能 import Port 协议和 DynamicPortBundle，不能 import DagPlanBuilder 等 Service |
-| 5 | adapter_no_stable_service_reexport | Adapter 层只能从 `domain.stable` 顶层 import CoreFacadePort 相关符号，不能 import GovernanceEngine 等 Service |
-| 6 | application_no_stable_service_reexport | Application 层只能 import Port 协议和 CoreFacade，不能 import GovernanceEngine 等 Service |
-| 7 | stable_no_dynamic | 稳定域绝对不能 import 动态域 |
-| 8 | dynamic_no_stable_internal | 动态域只能通过 CoreFacadePort Port 协议访问稳定域，禁止 import stable.services |
-| 9 | core_no_domain_services_top | Core 内部所有代码不能 import `domain.services` 老路径（必须分流到 stable/dynamic） |
-| 10 | core_no_contracts_infra | Core 不能 import contracts.llm / storage / auth / knowledge（contracts.observability 是 shared 横切，允许） |
-
-**集成位置**：CI/CD GitHub Actions（必过关卡）+ pre-commit hook（本地提交拦截）
-**豁免**：`startup/` 目录（Service 注册 bootstrap）、`deps.py`（DI 工厂）、`contracts.observability`（shared 横切）、TYPE_CHECKING 块内 Port 协议 import 允许；services 实现即使在 TYPE_CHECKING 也禁止
 
 ## 目录结构
 
