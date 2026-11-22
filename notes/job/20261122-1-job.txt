@@ -1,0 +1,96 @@
+简历 · 项目经历
+
+项目一（主推）｜AgentPortCore — 分布式多 Agent 编排平台
+
+项目定位
+面向企业级 Agent 落地的分布式多智能体编排平台，解决单 Agent 能力天花板低、多 Agent 协作不可控、生产环境缺治理三大痛点。我作为核心研发与架构设计者，主导领域内核、编排运行时、认知记忆与开放协议生态的设计落地，平台以三层评测体系作为合并门禁，已达生产就绪。
+
+我的角色：核心研发 / 架构设计
+
+原理 · 技术 · 成果
+
+1. 契约优先的双核心六边形架构，六边形（端口-适配器） —— 运用领域驱动设计（DDD），以「变化速率」切分领域
+   技术：采用 Ports & Adapters 拆为稳定域 / 动态域双核心，L0–L4 五层单调依赖：L0 领域契约 → L1 领域核心 → L2 端口适配器 → L3 应用服务 → L4 外部适配，采用Port通信；配套静态架构检查器 + CI / pre-commit 双拦截。
+   成果：沉淀 10 条架构铁律，杜绝反向依赖与跨层泄漏，易变编排不污染稳定契约，支撑长期演进而不腐化。
+
+2. 复杂度自适应编排 —— 任务与编排强度匹配
+   技术：基于 LangGraph StateGraph 构建统一编排引擎，L1–L4 四级复杂度路由，按序为：单 Agent 直跑 → 串行子任务 → 并行 fan-out → 深度递归嵌套子图，借助 Command / Send 动态分发。
+   成果：覆盖从简单对话到深度自主编排的全谱场景，在灵活性与推理成本 / 延迟间取得平衡。
+
+3. Workflow-Led + DagPlan 双层编排 —— 确定性与灵活性兼得
+   技术：外层确定性Workflow主链路+固定Workflow模板+嵌套DagPlan。外层为确定性主链路，触发（trigger）→ 规划（plan）→ 安全闸门（security_gate）→ 审批（approval）→ 执行（execute）→ 闭环（closure）→ 结束（end），SLA 守护（sla_monitor）后台守护，
+   规划（plan） 节点，L1-L4复杂度路由分级->PlanMemory缓存->Workflow模板/LLM生成DagPlan ；节点失败触发带振荡检测的重规划，asyncio 实现 Wave 级并行执行。
+   成果：兼顾企业流程强约束与 Agent 自主决策，长任务不悬空、失败可自愈而不死循环。
+
+4. 六层认知记忆 —— 让 Agent 越用越聪明且可控
+   技术：六层记忆按序为——核心记忆、语义记忆、情景记忆、程序记忆、会话记忆、工作记忆；用 ParadeDB / pgvector 做向量检索，按 Agent 角色差异化 token 预算，配套蒸馏、去重、质量衰减与投毒检测。
+   成果：Agent 跨任务持续积累可复用经验，从机制上防范记忆污染与安全风险。
+
+5. 双轨编排引擎 + 配置驱动热路由 —— 路由决策与代码解耦
+   技术：采用 UnifiedOrchestrator 为主、Swarm 为辅 的双轨机制，经 canary 分流并存，支持 on / canary / shadow / off 四档灰度；路由规则下沉到 PostgreSQL 配置表，实现配置热更新，完整原理/流程，API更新PG配置表 → PG发送通知 → 经pg_redis中继器->redis监听->redis配置缓存失效，下次配置从PG加载，redis配置缓存设置30sTTL兜底。
+   成果：新引擎在不中断线上服务的前提下安全切换与验证，支持秒级回滚。
+
+6. AAIF 合规的开放协议生态
+   技术：落地 MCP / A2A / AG-UI 三层开放协议与技能市场，遵循 Linux Foundation AAIF 治理框架，内建 JSON Schema 校验、权限审计、租户隔离与速率限制。
+   成果：平台可无缝对接外部工具、Agent 与前端，能力扩展与安全治理同步到位。
+
+7. 生产级基础设施与可观测
+   技术：Control Plane（FastAPI）+ Data Plane（Worker）进程分离，以 PostgreSQL CAS Lease 承担持久化与分布式租约；接入 OpenTelemetry 全链路追踪 + Prometheus 指标，配套租户级与全局熔断、断点恢复。
+   成果：长任务可靠执行、失联自动收敛，具备生产环境所需的可观测性与韧性。
+
+8. 三层评测体系 —— 把质量做成合并门禁
+   技术：L1 确定性黄金轨迹差分（零 LLM、零方差）、L2 LLM-Judge 生产回放 + 对抗扩增、L3 人工双人交叉评审 + 8 类故障注入，定义十大评估维度作为唯一事实来源，接入 pytest + CI 强制门禁。
+   成果：累计 2565 条评测样本，聚合得分 0.957，作为 PR 合并与周度发布强制门禁，让 Agent 质量可度量、可回归、可持续提升。
+
+9. RAG + 多模态 —— 知识精准召回与原生多模态能力
+   技术：RAG检索链路基于ParadeDB/pgvector，文件管道，知识库，知识图谱；多模态：内置工具集，OCR/视觉分析/表格抽取/图像生成/语音转写。
+   成果：Agent 原生具备「知识库精准召回 + 图文音视频多模态理解与生成」能力，结构统一、可经独立 MCP 服务横向扩展，覆盖文档解析、视觉理解、内容生成等场景。
+
+10. 多租户 + 全链路安全 —— 数据隔离可控、运行全程合规
+    技术：多租户——四级可见性（私有 private → 部门 department → 租户 tenant → 公开 public），agent_config 实例级 ACL 过滤 + 租户级默认实例；数据层 PostgreSQL RLS 行级安全 + 租户独立 schema 物理隔离；Redis 租户级 + 全局熔断；租户配额限流。全链路安全——触发（trigger）节点四层安全门禁（用户 user → 项目 project → 会话 conversation → 运行 run）逐级准入；安全闸门（security_gate）节点风险分级 LOW/MEDIUM/HIGH/CRITICAL；审批（approval）节点 LOW/MEDIUM 自动通过、HIGH+ 阻塞 HITL 人工审批；闭环（closure）节点 PII 脱敏 + 审计日志 + 合规校验；重规划经 ScopeGuard 三道校验，同节点失败 ≥3 次振荡检测升级人工；记忆层投毒检测。
+    成果：多租户下数据与能力隔离、资源公平均可控，Agent 全链路「准入校验 → 风险分级 → 人工兜底 → 合规闭环」，应用层与数据库层双重防护，满足企业生产级安全合规要求。
+
+技术栈
+Python 3.13 / FastAPI / LangGraph / LangChain / ParadeDB(pgvector) / SQLAlchemy async / Alembic / Redis / OpenTelemetry / Prometheus / Vue 3 / uv & pnpm monorepo / pytest · ruff · basedpyright
+
+项目二（次选）｜AAP — 可私有部署的多租户知识智能体平台
+
+项目定位
+面向需自主掌控数据、模型与权限的团队，打造集知识库检索、知识图谱、多智能体编排、技能扩展、沙盒工具与细粒度权限于一体的知识智能体平台，Docker Compose 一键私有部署。我作为项目负责人与核心后端开发，设计后端分层架构与 Agent 运行链路，打通「知识进入 → Agent 执行 → 团队治理」全链路。
+
+我的角色：项目负责人 / 核心后端开发
+
+原理 · 技术 · 成果
+
+1. 分层架构 —— 业务与基础设施解耦
+   技术：后端拆为薄 FastAPI 适配层 + 业务/基础设施主体，按 agents / workspace / services / repositories / knowledge 等明确边界，用例收敛于服务层、持久化收敛于仓储层，并以架构不变量约束演进。
+   成果：结构清晰、职责单一，支撑平台从单模块到多能力持续扩展而不陷入「大泥球」。
+
+2. 可靠的 Agent 运行链路 —— 以数据库为事实状态
+   技术：两阶段提交——请求先写入 PostgreSQL 再投递 ARQ 任务队列；worker 通过 attempt lease + heartbeat 续租取得唯一执行权，失联任务幂等收敛；运行事件走 Redis Stream，终态回写 PG，前端经 SSE 实时消费。
+   成果：长任务不丢失、不重复执行，支持取消、恢复与断线补偿，运行状态全程可追溯。
+
+3. 多智能体编排与扩展生态
+   技术：基于 LangGraph 实现主 Agent 规划拆解 + 多个 SubAgent 异步并行执行；技能采用渐进式披露按需加载，原生兼容 MCP 协议；每个任务在隔离沙盒文件系统中运行。
+   成果：复杂任务可分治加速，能力可通过技能市场与 MCP 工具无限扩展，产物（Markdown / 表格 / HTML / 代码）可在线预览下载。
+
+4. 知识库与知识图谱双轮驱动
+   技术：用 MinerU / PaddleX / RapidOCR 做多格式文档深度解析，经分块后走 Embedding + Rerank 向量检索；同时从文档抽取实体关系写入 Milvus + Neo4j 构建知识图谱参与检索，支持 Dify / Notion 外部知识库桥接。
+   成果：检索精度优于纯向量方案，内置 RAG 效果评估与多路召回测试工作台，让知识质量可量化优化。
+
+5. 多租户治理与模型凭据集中管理
+   技术：按租户 / 用户 / 部门 / 共享范围做细粒度权限控制；集中管理多供应商模型凭据（OpenAI / Anthropic / DeepSeek / Qwen / Ollama / vLLM）并对成员脱敏；提供 Dashboard 监控请求量、Token 消耗与长任务排队。
+   成果：团队级数据与权限隔离可控，模型成本可观测，满足企业私有化与合规要求。
+
+6. 轻量模式 —— 降低部署门槛
+   技术：设计 LITE_MODE 可裁剪运行模式，在不导入知识解析重运行时、不建 knowledge schema 的前提下保留核心智能体与协作能力；通过 Docker Compose 一键私有部署。
+   成果：资源占用与部署门槛显著降低，适配从个人到团队的不同规模场景。
+
+技术栈
+FastAPI / LangGraph / ARQ / PostgreSQL / Redis / MinIO / Milvus / Neo4j / MinerU · PaddleX · RapidOCR / Vue 3 · Vite · Ant Design · G6 / Docker Compose
+
+专业技能（按目标岗位提炼，供「技能栏」参考）
+求职目标，按优先级降序
+Agent 工程师：基于 LangGraph 的多智能体编排、复杂度自适应路由、自主规划与重规划、Agent 协作与冲突消解、子 Agent 并行、认知记忆架构、工具调用与人机协同审批
+AI/Agent 平台工程师：多租户与权限治理、MCP / A2A / AG-UI 协议、控制面/数据面分离、配置热路由与灰度发布、技能市场、平台 API 设计、评测体系与 CI 质量门禁
+AI/Agent 基础设施工程师：六边形架构与契约先行、架构不变量自动化校验、PostgreSQL 分布式租约与任务可靠执行、OpenTelemetry/Prometheus 全链路可观测、熔断与断点恢复、pgvector 向量检索、asyncio/ARQ 异步调度
