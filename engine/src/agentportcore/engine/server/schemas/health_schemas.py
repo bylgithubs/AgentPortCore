@@ -44,5 +44,8 @@ class AdminStatsResponse(BaseModel):
     total_users: int = 0
     total_projects: int = 0
     total_kbs: int = 0
+    total_threads: int = 0
+    plans_created: int = 0
+    total_instances: int = 0
     graph_stats: GraphStatsResponse
     uptime_seconds: float = 0.0

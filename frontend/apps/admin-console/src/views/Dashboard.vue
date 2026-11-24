@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { engineApi, portApi, type PlatformConfig } from '@agentportcore/shared-lib'
+import { engineApi, type PlatformConfig } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
 
 const { t } = useAppI18n()
@@ -23,45 +23,22 @@ const loading = ref(false)
 async function loadStats() {
   loading.value = true
   try {
-    const [portData, engineData, cfg] = await Promise.all([
-      Promise.resolve().then(() => (portApi as any).getSystemStatus?.()).catch(() => null),
-      Promise.resolve().then(() => (engineApi as any).listAgents?.()).catch(() => []),
+    const [statsData, engineData, cfg] = await Promise.all([
+      engineApi.getAdminStats().catch(() => null),
+      engineApi.listAgents().catch(() => []),
       engineApi.getConfig().catch(() => null),
     ])
     platformConfig.value = cfg
-    if (portData) {
-      const p = portData as any
-      stats.value.total_threads = p.total_threads ?? 0
-      stats.value.total_runs = p.total_runs ?? 0
-      stats.value.running_runs = p.running_runs ?? p.active_runs ?? 0
-      stats.value.total_instances = p.total_instances ?? 0
-      stats.value.plans_created = p.plans_created ?? 0
+    if (statsData) {
+      stats.value.total_threads = statsData.total_threads ?? 0
+      stats.value.total_runs = statsData.total_runs ?? 0
+      stats.value.running_runs = statsData.active_runs ?? 0
+      stats.value.total_instances = statsData.total_instances ?? 0
+      stats.value.plans_created = statsData.plans_created ?? 0
+      stats.value.total_knowledge_bases = statsData.total_kbs ?? 0
     }
-    if (engineData) {
-      const list = Array.isArray(engineData) ? engineData : (engineData as any)?.agents ?? []
-      stats.value.total_agents = list.length
-    }
-    if (!portData && (!engineData || (Array.isArray(engineData) ? engineData.length === 0 : !engineData?.agents?.length))) {
-      stats.value = {
-        total_threads: 12,
-        total_runs: 87,
-        running_runs: 3,
-        total_instances: 5,
-        total_knowledge_bases: 2,
-        total_agents: 6,
-        total_skills: 9,
-        plans_created: 24,
-      }
-      if (!platformConfig.value) {
-        platformConfig.value = {
-          swarm_v20_mode: 'on',
-          router_strategy: 'least_busy',
-          checkpoint_enabled: true,
-          checkpoint_store: 'pg',
-          distributed_backend: 'redis',
-        } as any
-      }
-    }
+    const list = Array.isArray(engineData) ? engineData : (engineData as any)?.agents ?? []
+    stats.value.total_agents = list.length
   } catch { /* ignore partial failures */ }
   loading.value = false
 }
@@ -81,20 +58,17 @@ const routerStrategy = computed(() => platformConfig.value?.router_strategy ?? '
 const recentActivities = ref<any[]>([])
 async function loadRecent() {
   try {
-    const res = await Promise.resolve().then(() => (portApi as any).getRecentActivities?.(10)).catch(() => null)
-    recentActivities.value = res && res.length ? res : [
-      { type: 'run_created', summary: 'Run #87 已创建：research_task_001', created_at: new Date(Date.now() - 120000).toISOString() },
-      { type: 'plan_patched', summary: '计划重规划：节点 n3 切换至 ReviewAgent', created_at: new Date(Date.now() - 300000).toISOString() },
-      { type: 'agent_spawned', summary: 'Agent ResearchAgent 实例已启动', created_at: new Date(Date.now() - 600000).toISOString() },
-      { type: 'checkpoint_saved', summary: '检查点已保存至 iteration #5', created_at: new Date(Date.now() - 900000).toISOString() },
-      { type: 'run_completed', summary: 'Run #86 已完成：data_pipeline_002', created_at: new Date(Date.now() - 1800000).toISOString() },
-    ]
+    const res = await engineApi.listAllRuns({ limit: 10 }).catch(() => null)
+    const runs = res?.runs ?? []
+    recentActivities.value = runs.map((r: any) => ({
+      type: `run_${r.status ?? 'unknown'}`,
+      summary: [r.agent_slug, r.status, r.thread_id ? `thread ${r.thread_id.slice(-8)}` : '']
+        .filter(Boolean)
+        .join(' · '),
+      created_at: r.created_at,
+    }))
   } catch {
-    recentActivities.value = [
-      { type: 'run_created', summary: 'Run #87 已创建：research_task_001', created_at: new Date(Date.now() - 120000).toISOString() },
-      { type: 'plan_patched', summary: '计划重规划：节点 n3 切换至 ReviewAgent', created_at: new Date(Date.now() - 300000).toISOString() },
-      { type: 'agent_spawned', summary: 'Agent ResearchAgent 实例已启动', created_at: new Date(Date.now() - 600000).toISOString() },
-    ]
+    recentActivities.value = []
   }
 }
 

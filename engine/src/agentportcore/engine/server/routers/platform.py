@@ -49,7 +49,11 @@ async def security_health_check() -> SecurityHealthResponse:
 async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
 
     from agentportcore.engine.agents.base import graph_registry
-    from agentportcore.engine.infrastructure.postgres.models import AgentRun
+    from agentportcore.engine.infrastructure.postgres.models import (
+        AgentConfigInstance,
+        AgentRun,
+        KnowledgeBase,
+    )
 
     sched_stats = scheduler.stats()
     graph_reg_stats = graph_registry.stats
@@ -59,6 +63,9 @@ async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
     total_users = 0
     total_projects = 0
     total_kbs = 0
+    total_threads = 0
+    plans_created = 0
+    total_instances = 0
 
     try:
         async with db_manager.session() as db:
@@ -72,6 +79,20 @@ async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
                 .where(AgentRun.project_id.isnot(None))
             )
             total_projects = r3.scalar() or 0
+            r_threads = await db.execute(
+                select(func.count(func.distinct(AgentRun.conversation_thread_id))).select_from(AgentRun)
+            )
+            total_threads = r_threads.scalar() or 0
+            r_kbs = await db.execute(
+                select(func.count()).select_from(KnowledgeBase).where(KnowledgeBase.is_deleted.is_(False))
+            )
+            total_kbs = r_kbs.scalar() or 0
+            r_instances = await db.execute(select(func.count()).select_from(AgentConfigInstance))
+            total_instances = r_instances.scalar() or 0
+            r_reg = await db.execute(text("SELECT to_regclass('plans')"))
+            if r_reg.scalar() is not None:
+                r_plans = await db.execute(text("SELECT COUNT(*) FROM plans"))
+                plans_created = r_plans.scalar() or 0
     except Exception as exc:
         logger.warning(f"admin stats db query failed: {exc}")
 
@@ -81,6 +102,9 @@ async def admin_stats(_=Depends(require_min_role("ops"))) -> AdminStatsResponse:
         total_users=total_users,
         total_projects=total_projects,
         total_kbs=total_kbs,
+        total_threads=total_threads,
+        plans_created=plans_created,
+        total_instances=total_instances,
         graph_stats=GraphStatsResponse(
             total_cached=graph_reg_stats.get("total", 0),
             hits=graph_reg_stats.get("hits", 0),

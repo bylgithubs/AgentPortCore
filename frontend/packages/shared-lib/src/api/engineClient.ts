@@ -24,10 +24,24 @@ export interface PlatformConfig {
   dynamic_agent_registration: boolean
 }
 
+export interface AdminStats {
+  total_runs: number
+  active_runs: number
+  total_users: number
+  total_projects: number
+  total_kbs: number
+  total_threads: number
+  plans_created: number
+  total_instances: number
+  uptime_seconds: number
+}
+
 export const engineApi = {
   health: () => engineClient.get<EngineHealth>('/health').then(r => r.data),
 
   getConfig: () => engineClient.get<PlatformConfig>('/v1/config').then(r => r.data),
+
+  getAdminStats: () => engineClient.get<AdminStats>('/v1/admin/stats').then(r => r.data),
 
   createRun: (req: RunRequest) =>
     engineClient.post<RunResponse>('/v1/runs', req).then(r => r.data),
