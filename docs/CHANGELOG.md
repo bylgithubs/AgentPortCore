@@ -15,7 +15,7 @@
   - `GET /v1/supervisor/checkpoints/{run_id}` 在无快照时返回 `200` + `available=false`（原为 404）；`CheckpointDeltaResponse` schema 新增 `available` 字段，前端 `supervisor.ts` 类型同步。
   - 前端 `CheckpointReplayPanel` 过滤 `available===false` 条目并移除误用的 mock 数据；`FederationCircuitDashboard` 修复单对象响应当数组遍历的静默异常，统一包装数组并过滤空态。
 - **列表展示规范**:
-  - Run 监控：移除硬编码 mock，改为真实分页拉取 `/v1/runs`（新增 `thread_id` 过滤参数、返回 `total`、对齐 `RunSummary` 字段补 `id`/`attempt_count`，后端按 `created_at DESC`）；前端接入 `el-pagination`，默认按时间降序展示全部记录并分页。
+  - Run 监控：移除硬编码 mock，改为真实分页拉取 `/v1/runs`（新增 `thread_id` 过滤参数、返回 `total`、对齐 `RunSummary` 字段补 `id`/`attempt_count`，后端按 `created_at DESC`）；前端接入 `el-pagination`，默认按时间降序展示全部记录并分页；表格新增 `Thread ID` 列，点击单元格可一键填入查询框并按该线程精准过滤。
   - Plan 监控：已具备分页且后端 `plan_repository` 按 `updated_at DESC`，符合规范，无需改动。
   - 知识库 / 多模态资源列表：前端按 `created_at` 降序兜底排序，保证按时间降序展示全部记录。
   - Agents 注册表（静态、无时间维度）与 Agent 实例目录（有界、无 `created_at`）按业务特性展示全部记录，不强行分页。

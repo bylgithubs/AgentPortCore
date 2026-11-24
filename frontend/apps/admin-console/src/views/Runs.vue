@@ -161,6 +161,11 @@ function onSizeChange() {
   page.value = 1
 }
 
+function filterByThread(tid: string) {
+  threadId.value = tid
+  onQuery()
+}
+
 watch([page, pageSize, queryTick], () => {
   loadRuns()
 })
@@ -313,6 +318,13 @@ onMounted(() => {
 
       <el-table :data="runs" v-loading="loading" style="width: 100%">
         <el-table-column prop="id" label="Run ID" width="220" show-overflow-tooltip />
+        <el-table-column prop="thread_id" label="Thread ID" width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="thread-id-cell" :title="row.thread_id" @click="filterByThread(row.thread_id)">
+              {{ row.thread_id }}
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column prop="agent_slug" label="Agent" width="150" />
         <el-table-column :label="$t('common.status')" width="180">
           <template #default="{ row }">
@@ -497,6 +509,12 @@ onMounted(() => {
   box-sizing: border-box;
 }
 .toolbar { display: flex; gap: 12px; align-items: center; }
+.thread-id-cell {
+  color: #409eff;
+  cursor: pointer;
+  user-select: all;
+}
+.thread-id-cell:hover { text-decoration: underline; }
 .events-ns-filter {
   display: flex;
   align-items: center;
