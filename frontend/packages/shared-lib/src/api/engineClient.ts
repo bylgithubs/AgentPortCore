@@ -50,6 +50,25 @@ export const engineApi = {
       .post(`/v1/runs/${id}/cancel`, null, { params: { reason } })
       .then(r => r.data),
 
+  resumeRun: (id: string, opts?: { checkpointThreadId?: string; uid?: string }) =>
+    engineClient
+      .post<{ resumed: boolean; from_checkpoint: boolean; checkpoint_id: string | null }>(
+        `/v1/runs/${id}/resume`,
+        {
+          uid: opts?.uid ?? 'default-user',
+          checkpoint_thread_id: opts?.checkpointThreadId ?? null,
+        }
+      )
+      .then(r => r.data),
+
+  mergeBlackboardMemory: (runId: string, agentId?: string) =>
+    engineClient
+      .post<{ run_id: string; merged_entries: number }>(
+        `/v1/blackboard/${runId}/merge-memory`,
+        agentId ? { agent_id: agentId } : {}
+      )
+      .then(r => r.data),
+
   listRunEvents: (id: string, limit = 100) =>
     engineClient
       .get<{ events: RunEventItem[]; total_events: number }>(`/v1/runs/${id}/events/replay`, { params: { limit } })

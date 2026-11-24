@@ -8,6 +8,13 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### ✨ 控制台写操作能力补全（admin-console）
+
+- **Plans 计划详情**: 补齐步骤管理操作 — 新增步骤 / 编辑步骤 / 删除步骤 / 上移下移重排 / 在指定步骤后插入；并支持计划状态变更（pending / executing / paused / completed / failed / interrupted）。后端 `portApi.insertPlanStep / replacePlanStep / deletePlanStep / reorderPlanSteps / setPlanState` 接口已就绪，此前视图仅只读展示。
+- **Runs 运行列表**: 新增「恢复」操作按钮，调用 `POST /v1/runs/{id}/resume`，仅对 `failed` / `interrupted` 状态可用（从最近 checkpoint 重新入队执行）。
+- **TieredBlackboardPanel 三层黑板**: 新增「合并到持久记忆」按钮，调用 `POST /v1/blackboard/{run_id}/merge-memory` 将黑板数据合并写入持久记忆。
+- **shared-lib** `engineApi` 补充 `resumeRun` / `mergeBlackboardMemory` 封装，前端类型检查零错误。
+
 ### ✨ 新增 (Phase 7: UnifiedOrchestrator 统一编排 + OTel 全链路 — 2026-11-04)
 
 - **UnifiedOrchestrator 统一编排架构**（`engine/orchestrator/unified_orchestrator.py`）:

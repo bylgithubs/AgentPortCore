@@ -7,6 +7,9 @@
           <div class="header-actions">
             <el-input v-model="runId" placeholder="Run ID" style="width: 240px" />
             <el-button :icon="Refresh" :loading="loading" @click="load">Load Blackboard</el-button>
+            <el-button type="warning" :loading="merging" :disabled="!runId" @click="handleMergeMemory">
+              合并到持久记忆
+            </el-button>
           </div>
         </div>
       </template>
@@ -80,10 +83,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { engineClient } from "@agentportcore/shared-lib"
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { engineClient, engineApi } from "@agentportcore/shared-lib"
 
 const runId = ref('')
 const loading = ref(false)
+const merging = ref(false)
 const activeTab = ref('wave_private')
 const changedSince = ref<number | null>(null)
 const data = ref<any>(null)
@@ -153,6 +158,28 @@ async function load() {
     data.value = buildMock()
   } finally {
     loading.value = false
+  }
+}
+
+async function handleMergeMemory() {
+  if (!runId.value.trim()) {
+    ElMessage.warning('请先输入 Run ID')
+    return
+  }
+  await ElMessageBox.confirm(
+    `将 Run ${runId.value.slice(0, 16)}… 的黑板数据合并写入持久记忆，确认继续？`,
+    '合并到持久记忆',
+    { type: 'warning' }
+  )
+  merging.value = true
+  try {
+    const res = await engineApi.mergeBlackboardMemory(runId.value)
+    ElMessage.success(`已合并 ${res?.merged_entries ?? 0} 条黑板数据到持久记忆`)
+    load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '合并失败')
+  } finally {
+    merging.value = false
   }
 }
 

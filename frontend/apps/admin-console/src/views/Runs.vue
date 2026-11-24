@@ -164,6 +164,25 @@ async function handleCancel(run: RunSummary) {
   }
 }
 
+async function handleResume(run: RunSummary) {
+  await ElMessageBox.confirm(
+    `确认恢复运行 ${run.id.slice(0, 16)}…？将从最近的 checkpoint 重新入队执行。`,
+    '恢复运行',
+    { type: 'warning' }
+  )
+  try {
+    const res = await engineApi.resumeRun(run.id)
+    if (res?.resumed) {
+      ElMessage.success(res.from_checkpoint ? '已从 checkpoint 恢复运行' : '已重新入队运行')
+    } else {
+      ElMessage.warning('当前状态不可恢复（仅 failed / interrupted 可恢复）')
+    }
+    loadRuns()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '恢复运行失败')
+  }
+}
+
 async function inspectEvents(runId: string) {
   inspectRunId.value = runId
   eventsLoading.value = true
@@ -293,13 +312,18 @@ onMounted(() => {
           <template #default="{ row }">{{ row.attempt_count ?? 0 }}</template>
         </el-table-column>
         <el-table-column prop="created_at" :label="$t('common.createTime')" width="220" />
-        <el-table-column :label="$t('common.operation')" width="200">
+        <el-table-column :label="$t('common.operation')" width="300">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
               {{ $t('common.event') }}
             </el-button>
             <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
             <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
+            <el-button
+              size="small" link type="success"
+              :disabled="!['failed', 'interrupted'].includes(row.status)"
+              @click="handleResume(row)"
+            >恢复</el-button>
             <el-button
               size="small" link type="success"
               :disabled="row.status !== 'completed' && row.status !== 'failed'"
