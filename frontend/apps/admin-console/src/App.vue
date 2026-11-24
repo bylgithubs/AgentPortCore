@@ -15,7 +15,7 @@ const isPublic = computed(() => route.meta.public === true)
 function handleLogout() {
   authStore.logout()
   ElMessage.success('已退出登录')
-  router.replace('/login')
+  router.replace('/admin/login')
 }
 </script>
 

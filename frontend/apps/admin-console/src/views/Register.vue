@@ -184,7 +184,7 @@ async function handleRegister() {
 
         <div class="auth-footer">
           <span>已有账号？</span>
-          <router-link to="/login" class="auth-link">返回登录</router-link>
+          <router-link to="/admin/login" class="auth-link">返回登录</router-link>
         </div>
       </el-form>
     </el-card>

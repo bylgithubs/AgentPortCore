@@ -88,7 +88,7 @@ async function handleReset() {
     if (form.tenant_id) payload.tenant_id = form.tenant_id
     await authApi.resetPassword(payload)
     ElMessage.success('密码重置成功，请重新登录')
-    router.replace('/login')
+    router.replace('/admin/login')
   } catch {
   } finally {
     loading.value = false
@@ -171,7 +171,7 @@ async function handleReset() {
 
         <div class="auth-footer">
           <span>想起密码了？</span>
-          <router-link to="/login" class="auth-link">返回登录</router-link>
+          <router-link to="/admin/login" class="auth-link">返回登录</router-link>
         </div>
       </el-form>
     </el-card>

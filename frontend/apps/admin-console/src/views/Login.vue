@@ -158,9 +158,9 @@ async function handleLogin() {
 
         <div class="auth-footer">
           <span>还没有账号？</span>
-          <router-link to="/register" class="auth-link">立即注册</router-link>
+          <router-link to="/admin/register" class="auth-link">立即注册</router-link>
           <span class="auth-divider">|</span>
-          <router-link to="/forgot-password" class="auth-link">忘记密码</router-link>
+          <router-link to="/admin/forgot-password" class="auth-link">忘记密码</router-link>
         </div>
       </el-form>
     </el-card>

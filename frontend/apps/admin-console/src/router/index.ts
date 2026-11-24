@@ -29,9 +29,9 @@ const ForgotPassword = () => import('../views/ForgotPassword.vue')
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/login', name: 'Login', component: Login, meta: { title: '登录', public: true } },
-    { path: '/register', name: 'Register', component: Register, meta: { title: '注册', public: true } },
-    { path: '/forgot-password', name: 'ForgotPassword', component: ForgotPassword, meta: { title: '忘记密码', public: true } },
+    { path: '/admin/login', name: 'Login', component: Login, meta: { title: '登录', public: true } },
+    { path: '/admin/register', name: 'Register', component: Register, meta: { title: '注册', public: true } },
+    { path: '/admin/forgot-password', name: 'ForgotPassword', component: ForgotPassword, meta: { title: '忘记密码', public: true } },
     { path: '/admin', redirect: '/admin/dashboard' },
     { path: '/admin/dashboard', name: 'Dashboard', component: Dashboard, meta: { title: 'admin.engineStatus' } },
     { path: '/admin/runs', name: 'Runs', component: Runs, meta: { title: 'admin.runMonitor' } },
@@ -62,7 +62,7 @@ router.beforeEach((to) => {
   const token = getAccessToken()
   const isPublic = to.meta.public === true
   if (!isPublic && !token) {
-    return { path: '/login', query: { redirect: to.fullPath } }
+    return { path: '/admin/login', query: { redirect: to.fullPath } }
   }
   if (isPublic && token) {
     return { path: '/admin' }

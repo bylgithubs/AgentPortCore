@@ -3,6 +3,8 @@ import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 
 const TOKEN_KEY = 'apc_access_token'
 
+const LOGIN_PATH = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/login`
+
 type ErrorHandler = (message: string, error: AxiosError) => void
 
 let errorHandler: ErrorHandler | null = null
@@ -62,8 +64,8 @@ engineClient.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem('apc_user')
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith(LOGIN_PATH)) {
+        window.location.href = LOGIN_PATH
       }
     }
 
@@ -83,8 +85,8 @@ productClient.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem('apc_user')
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith(LOGIN_PATH)) {
+        window.location.href = LOGIN_PATH
       }
     }
 
