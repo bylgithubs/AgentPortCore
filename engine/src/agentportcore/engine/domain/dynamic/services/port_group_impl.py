@@ -735,13 +735,13 @@ class PlanningPortImpl(PlanningPort):
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        if self._pg_repo is not None:
+        if self._pg_repo is not None and self._pg_repo.is_available():
             return self._pg_repo.list_plans(status=status, complexity=complexity, limit=limit, offset=offset)
         all_rows: list[dict[str, Any]] = []
         for plan_id in sorted(self._plan_store.keys()):
-            entity = self._plan_store.get(plan_id)
-            if entity is None:
+            if self._plan_store.get(plan_id) is None:
                 continue
+            entity = self._load_plan(plan_id)
             if status is not None and entity.status != status:
                 continue
             bare = entity.to_bare_dict()
@@ -1592,7 +1592,13 @@ class DynamicPortBundle:
         deep_agents_orchestrator: Any = None,
     ) -> None:
         self._federation_router = federation_router or FederationRouter()
-        self.planning = planning or PlanningPortImpl()
+        if planning is None:
+            from agentportcore.engine.config.settings import get_settings
+
+            _bundle_settings = get_settings()
+            _postgres_url = getattr(_bundle_settings, "database_url", None) or None
+            planning = PlanningPortImpl(postgres_url=_postgres_url)
+        self.planning = planning
         self.collaboration = collaboration or CollaborationPortImpl(
             federation_router=self._federation_router,
             deep_agents_orchestrator=deep_agents_orchestrator,

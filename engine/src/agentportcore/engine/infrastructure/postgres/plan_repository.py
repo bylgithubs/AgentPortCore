@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import uuid
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -49,10 +50,25 @@ _STEPS_DELETE = "DELETE FROM plan_steps WHERE plan_id = %s"
 
 class PlanPostgresRepository:
     def __init__(self, dsn: str, tenant_id: str = "default") -> None:
-        self._dsn = dsn
+        self._dsn = self._normalize_dsn(dsn)
         self._tenant_id = tenant_id
         self._lock = threading.Lock()
         self._conn: Connection | None = None
+
+    @staticmethod
+    def _normalize_dsn(dsn: str) -> str:
+        if "://" in dsn:
+            scheme, rest = dsn.split("://", 1)
+            if "+" in scheme:
+                scheme = scheme.split("+", 1)[0]
+            dsn = f"{scheme}://{rest}"
+        return dsn
+
+    @staticmethod
+    def _to_iso(value: Any) -> Any:
+        if isinstance(value, datetime):
+            return value.isoformat()
+        return value
 
     def _get_conn(self) -> Connection | None:
         if self._conn is None or self._conn.closed:
@@ -65,6 +81,22 @@ class PlanPostgresRepository:
                 logger.debug(f"PlanPostgresRepository: connect failed ({exc})")
                 self._conn = None
         return self._conn
+
+    def is_available(self) -> bool:
+        with self._lock:
+            conn = self._get_conn()
+            if conn is None:
+                return False
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT to_regclass('plans') AS plans_reg, to_regclass('plan_steps') AS steps_reg"
+                )
+                row = cur.fetchone()
+                return row is not None and row["plans_reg"] is not None and row["steps_reg"] is not None
+            except Exception as exc:
+                logger.debug(f"PlanPostgresRepository.is_available failed: {exc}")
+                return False
 
     def upsert_plan(self, plan_id: str, bare_dict: dict[str, Any]) -> bool:
         with self._lock:
@@ -136,7 +168,7 @@ class PlanPostgresRepository:
                 logger.debug(f"PlanPostgresRepository.delete_plan failed: {exc}")
                 return False
 
-    def query_by_status(self, status: str, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def query_by_status(self, status: str, limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
         return self.list_plans(status=status, limit=limit, offset=offset)
 
     def list_plans(
@@ -145,11 +177,11 @@ class PlanPostgresRepository:
         complexity: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], int]:
         with self._lock:
             conn = self._get_conn()
             if conn is None:
-                return []
+                return [], 0
             try:
                 cur = conn.cursor()
                 conditions = ["p.tenant_id = %s"]
@@ -161,6 +193,9 @@ class PlanPostgresRepository:
                     conditions.append("p.complexity_level = %s")
                     params.append(complexity)
                 where = " AND ".join(conditions)
+                cur.execute(f"SELECT COUNT(*) AS cnt FROM plans p WHERE {where}", params)
+                count_row = cur.fetchone()
+                total = int(count_row["cnt"]) if count_row is not None else 0
                 cur.execute(
                     f"""
                     SELECT p.plan_id, p.status, p.complexity_level, p.plan_type,
@@ -175,10 +210,16 @@ class PlanPostgresRepository:
                     """,
                     [*params, limit, offset],
                 )
-                return [dict(row) for row in cur.fetchall()]
+                rows = []
+                for row in cur.fetchall():
+                    item = dict(row)
+                    item["created_at"] = self._to_iso(item.get("created_at"))
+                    item["updated_at"] = self._to_iso(item.get("updated_at"))
+                    rows.append(item)
+                return rows, total
             except Exception as exc:
                 logger.debug(f"PlanPostgresRepository.list_plans failed: {exc}")
-                return []
+                return [], 0
 
     def get_plan_detail(self, plan_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -199,6 +240,8 @@ class PlanPostgresRepository:
                 if plan_row is None:
                     return None
                 plan = dict(plan_row)
+                plan["created_at"] = self._to_iso(plan.get("created_at"))
+                plan["updated_at"] = self._to_iso(plan.get("updated_at"))
 
                 cur.execute(
                     """
@@ -209,7 +252,12 @@ class PlanPostgresRepository:
                     """,
                     (plan_id, self._tenant_id),
                 )
-                steps = [dict(row) for row in cur.fetchall()]
+                steps = []
+                for row in cur.fetchall():
+                    step = dict(row)
+                    step["created_at"] = self._to_iso(step.get("created_at"))
+                    step["updated_at"] = self._to_iso(step.get("updated_at"))
+                    steps.append(step)
                 plan["steps"] = steps
                 return plan
             except Exception as exc:
