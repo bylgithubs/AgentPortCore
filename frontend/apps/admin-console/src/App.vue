@@ -66,34 +66,34 @@ function handleLogout() {
           <el-icon><Tickets /></el-icon><span>{{ $t('admin.tieredBlackboard') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/batch-replan">
-          <el-icon><Operation /></el-icon><span>{{ $t('admin.batchReplanResult') }}</span>
+          <el-icon><Operation /></el-icon><span>{{ $t('admin.batchReplan') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/federation-circuit">
-          <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuitDashboard') }}</span>
+          <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuit') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/swarm-monitor">
-          <el-icon><Cpu /></el-icon><span>Swarm V20 监控</span>
+          <el-icon><Cpu /></el-icon><span>{{ $t('admin.swarmMonitor') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/workflow-designer">
-          <el-icon><Share /></el-icon><span>Workflow 设计器</span>
+          <el-icon><Share /></el-icon><span>{{ $t('admin.workflowDesigner') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/causal-graph">
-          <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraphCanvas') }}</span>
+          <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraph') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/checkpoints">
-          <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpointReplayPanel') }}</span>
+          <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpoints') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/v3-console">
-          <el-icon><Monitor /></el-icon><span>V3 控制台</span>
+          <el-icon><Monitor /></el-icon><span>{{ $t('admin.phase31Console') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/plan-diff">
-          <el-icon><Document /></el-icon><span>Plan Diff</span>
+          <el-icon><Document /></el-icon><span>{{ $t('admin.planDiff') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/wave-gantt">
-          <el-icon><DataLine /></el-icon><span>Wave Gantt</span>
+          <el-icon><DataLine /></el-icon><span>{{ $t('admin.waveGantt') }}</span>
         </el-menu-item>
         <el-menu-item index="/admin/reflection-insights">
-          <el-icon><ChatDotRound /></el-icon><span>反思洞察</span>
+          <el-icon><ChatDotRound /></el-icon><span>{{ $t('admin.reflectionInsights') }}</span>
         </el-menu-item>
       </el-menu>
     </el-aside>
