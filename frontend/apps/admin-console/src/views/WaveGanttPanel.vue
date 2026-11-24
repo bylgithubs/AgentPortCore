@@ -125,7 +125,7 @@ onMounted(() => { if (runId.value) load() })
 </script>
 
 <style lang="scss" scoped>
-.wave-gantt-panel { padding: 16px; }
+.wave-gantt-panel { padding: 16px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .header-actions { display: flex; gap: 8px; }
 .loading { text-align: center; padding: 60px; color: #909399; }

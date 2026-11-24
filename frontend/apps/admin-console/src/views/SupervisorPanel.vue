@@ -198,7 +198,7 @@ onBeforeUnmount(() => stop());
 </script>
 
 <style scoped>
-.supervisor-panel { padding: 16px; }
+.supervisor-panel { padding: 16px; height: 100%; overflow: auto; }
 .config-card :deep(.el-form-item) { margin-bottom: 14px; }
 .actions { margin-top: 16px; display: flex; gap: 8px; }
 

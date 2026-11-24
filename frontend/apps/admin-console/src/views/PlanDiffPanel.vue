@@ -92,7 +92,7 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.plan-diff-panel { padding: 16px; }
+.plan-diff-panel { padding: 16px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .header-actions { display: flex; gap: 8px; }
 .loading { text-align: center; padding: 60px; color: #909399; }

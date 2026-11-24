@@ -12,7 +12,7 @@ from __future__ import annotations
 import time as _time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 router = APIRouter(prefix="/v3", tags=["frontend-v3"])
 
@@ -27,7 +27,7 @@ async def get_dag_canvas(run_id: str) -> dict[str, Any]:
     """
     canvas = await _assemble_dag_canvas(run_id)
     if canvas is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or has no DAG")
+        return {"run_id": run_id, "nodes": [], "edges": [], "waves": [], "note": "no DAG data for this run yet"}
     return canvas
 
 
@@ -39,7 +39,7 @@ async def get_supervisor_timeline(run_id: str) -> dict[str, Any]:
     """
     timeline = await _assemble_supervisor_timeline(run_id)
     if timeline is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or has no timeline")
+        return {"run_id": run_id, "iterations": [], "note": "no supervisor timeline for this run yet"}
     return timeline
 
 
@@ -51,7 +51,7 @@ async def get_plan_diff(run_id: str) -> dict[str, Any]:
     """
     diff = await _assemble_plan_diff(run_id)
     if diff is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or has no plan diff")
+        return {"run_id": run_id, "patch_history": [], "total_patches": 0, "note": "no plan diff for this run yet"}
     return diff
 
 
@@ -60,7 +60,7 @@ async def get_wave_gantt(run_id: str) -> dict[str, Any]:
     """Phase 31: WaveGantt —— Wave 执行甘特图 + 关键路径高亮."""
     gantt = await _assemble_wave_gantt(run_id)
     if gantt is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or has no wave gantt")
+        return {"run_id": run_id, "waves": [], "note": "no wave gantt for this run yet"}
     return gantt
 
 

@@ -175,7 +175,7 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
-.blackboard-page { padding: 24px; }
+.blackboard-page { padding: 24px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .header-actions { display: flex; gap: 8px; }
 .no-data { text-align: center; padding: 40px; color: #909399; }

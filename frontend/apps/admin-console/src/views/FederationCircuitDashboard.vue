@@ -285,7 +285,7 @@ window.addEventListener('agentportcore:loop-complete', () => load())
 </script>
 
 <style lang="scss" scoped>
-.federation-dashboard { padding: 24px; }
+.federation-dashboard { padding: 24px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .stats-row { margin-bottom: 16px; }
 .stat-card {

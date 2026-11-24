@@ -373,7 +373,7 @@ window.addEventListener('agentportcore:loop-complete', () => {
 </script>
 
 <style lang="scss" scoped>
-.causal-graph-page { padding: 24px; }
+.causal-graph-page { padding: 24px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .loading-state { text-align: center; padding: 60px; color: #909399; }

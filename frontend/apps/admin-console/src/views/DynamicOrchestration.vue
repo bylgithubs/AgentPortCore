@@ -358,7 +358,7 @@ onUnmounted(() => {
 </template>
 
 <style lang="scss" scoped>
-.dynamic-page { padding: 24px; }
+.dynamic-page { padding: 24px; height: 100%; overflow: auto; }
 .stat-card {
   .stat-label { font-size: 14px; color: #666; margin-bottom: 8px; }
   .stat-value { font-size: 28px; font-weight: 600; margin-bottom: 12px; }

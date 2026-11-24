@@ -141,7 +141,7 @@ async function runBatchReplan() {
 </script>
 
 <style lang="scss" scoped>
-.batch-replan-page { padding: 24px; }
+.batch-replan-page { padding: 24px; height: 100%; overflow: auto; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .header-actions { display: flex; gap: 8px; }
 .config-form { margin-bottom: 0; }

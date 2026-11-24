@@ -355,6 +355,8 @@ export default {
 <style scoped>
 .swarm-monitor {
   padding: 16px;
+  height: 100%;
+  overflow: auto;
 }
 .header-row, .main-row {
   margin-bottom: 16px;

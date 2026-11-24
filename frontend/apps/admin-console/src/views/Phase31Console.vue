@@ -87,7 +87,7 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.phase31-console { padding: 16px; }
+.phase31-console { padding: 16px; height: 100%; overflow: auto; }
 .run-selector { margin-bottom: 12px; }
 .selector-row { display: flex; align-items: center; gap: 12px; }
 .main-tabs :deep(.el-tabs__content) { padding: 0; }
