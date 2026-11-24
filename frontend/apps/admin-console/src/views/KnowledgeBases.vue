@@ -291,7 +291,10 @@ async function loadCanWrite() {
 async function loadKBs() {
   loading.value = true
   try {
-    kbs.value = await knowledgeApi.listKBs()
+    const data = await knowledgeApi.listKBs()
+    kbs.value = (Array.isArray(data) ? data : [])
+      .slice()
+      .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
   } catch {
     const now = new Date().toISOString()
     kbs.value = [

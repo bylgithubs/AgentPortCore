@@ -32,7 +32,10 @@ const foldersOptions = [
 async function loadObjects() {
   loading.value = true
   try {
-    objects.value = await multimodalApi.listObjects(folderFilter.value || undefined)
+    const data = await multimodalApi.listObjects(folderFilter.value || undefined)
+    objects.value = (Array.isArray(data) ? data : [])
+      .slice()
+      .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     folders.value = [...new Set(objects.value.map((o) => o.folder || 'general'))]
   } catch (e: any) {
     objects.value = [

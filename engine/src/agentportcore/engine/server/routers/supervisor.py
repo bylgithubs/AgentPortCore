@@ -79,6 +79,7 @@ class CheckpointDeltaResponse(BaseModel):
     supervisor_decision: str | None = None
     elapsed_ms_at_snapshot: float = 0.0
     created_at: float = 0.0
+    available: bool = True
 
 
 class FederationCircuitStateResponse(BaseModel):
@@ -373,19 +374,25 @@ async def get_latest_checkpoint(run_id: str) -> CheckpointDeltaResponse:
     store = PostgresDeltaCheckpointStore.instance()
     latest_iter = store.latest_checkpoint_iteration(run_id)
 
-    if latest_iter < 0:
-        raise HTTPException(status_code=404, detail=f"No checkpoint for run {run_id}")
+    snapshot = None
+    if latest_iter >= 0:
+        snapshot = await store.replay_to(run_id, latest_iter)
 
-    snapshot = await store.replay_to(run_id, latest_iter)
     if snapshot is None:
-        raise HTTPException(status_code=404, detail=f"Checkpoint replay failed for run {run_id}")
+        return CheckpointDeltaResponse(
+            run_id=run_id,
+            iteration=0,
+            available=False,
+            supervisor_decision=None,
+        )
 
     return CheckpointDeltaResponse(
         run_id=run_id,
         iteration=snapshot.iteration,
         supervisor_decision=snapshot.supervisor_decision,
-        elapsed_ms_at_snapshot=0.0,
+        elapsed_ms_at_snapshot=getattr(snapshot, "elapsed_ms_at_snapshot", 0.0),
         created_at=snapshot.restored_at,
+        available=True,
     )
 
 # ── Phase 11: SSE Streaming Endpoints (event_bus 真实订阅) ────────────────

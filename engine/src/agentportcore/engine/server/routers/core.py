@@ -218,27 +218,42 @@ async def rename_thread(thread_id: str, body: dict):
 
 
 @router.get("/runs")
-async def list_runs(uid: str | None = None, status: str | None = None, limit: int = 50, offset: int = 0):
+async def list_runs(
+    uid: str | None = None,
+    status: str | None = None,
+    thread_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+):
     from agentportcore.engine.infrastructure.postgres.models import AgentRun
+    from sqlalchemy import func
 
     try:
         async with db_manager.session() as session:
-            stmt = select(AgentRun)
+            base = select(AgentRun)
             if uid:
-                stmt = stmt.where(AgentRun.uid == uid)
+                base = base.where(AgentRun.uid == uid)
             if status:
-                stmt = stmt.where(AgentRun.status == status)
-            stmt = stmt.order_by(AgentRun.created_at.desc()).offset(offset).limit(limit)
+                base = base.where(AgentRun.status == status)
+            if thread_id:
+                base = base.where(AgentRun.conversation_thread_id == thread_id)
+
+            count_stmt = select(func.count()).select_from(base.subquery())
+            total = (await session.execute(count_stmt)).scalar() or 0
+
+            stmt = base.order_by(AgentRun.created_at.desc()).offset(offset).limit(limit)
             result = await session.execute(stmt)
             rows = result.scalars().all()
             items = [
                 {
+                    "id": str(r.id),
                     "run_id": r.id,
                     "uid": r.uid,
                     "thread_id": r.conversation_thread_id,
                     "agent_slug": r.agent_slug,
                     "status": r.status,
                     "run_type": r.run_type,
+                    "attempt_count": len(r.execution_history or []),
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                     "started_at": r.started_at.isoformat() if r.started_at else None,
                     "finished_at": r.finished_at.isoformat() if r.finished_at else None,
@@ -251,10 +266,10 @@ async def list_runs(uid: str | None = None, status: str | None = None, limit: in
                 }
                 for r in rows
             ]
-            return JSONResponse(content={"runs": items, "count": len(items)})
+            return JSONResponse(content={"runs": items, "total": total, "count": len(items)})
     except Exception as e:
         logger.warning(f"list_runs fallback: {e}")
-        return JSONResponse(content={"runs": [], "count": 0})
+        return JSONResponse(content={"runs": [], "total": 0, "count": 0})
 
 
 @router.get("/stats/trend")

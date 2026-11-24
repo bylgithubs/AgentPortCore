@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { engineApi, portApi } from '@agentportcore/shared-lib'
 import { RunBadge, useAppI18n } from '@agentportcore/engine-ui-kit'
@@ -83,6 +83,9 @@ function eventSummary(ev: RunEventItem): string {
 const threadId = ref('')
 const loading = ref(false)
 const runs = ref<RunSummary[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
 const { t } = useAppI18n()
 const eventsModal = ref<RunEventItem[]>([])
 const eventsNamespaceFilter = ref<string>('all')
@@ -129,30 +132,38 @@ const dagPlanEvents = computed(() =>
   eventsModal.value.filter((e: any) => e.event_type === 'dag_plan')
 )
 
+const queryTick = ref(0)
+
 async function loadRuns() {
   loading.value = true
   try {
-    if (threadId.value) {
-      const resp = await engineApi.listRuns(threadId.value, 100)
-      runs.value = (resp as any).runs ?? resp
-    } else {
-      runs.value = [
-        { id: 'run_demo_001', thread_id: 'demo-thread', agent_slug: 'ResearchAgent', status: 'running', attempt_count: 1, created_at: new Date(Date.now() - 600000).toISOString(), plan_id: 'plan_demo_001', updated_at: new Date(Date.now() - 120000).toISOString() },
-        { id: 'run_demo_002', thread_id: 'demo-thread', agent_slug: 'CodeGenAgent', status: 'completed', attempt_count: 1, created_at: new Date(Date.now() - 3600000).toISOString(), plan_id: 'plan_demo_002', updated_at: new Date(Date.now() - 3000000).toISOString() },
-        { id: 'run_demo_003', thread_id: 'demo-thread', agent_slug: 'DataPipelineAgent', status: 'failed', attempt_count: 3, created_at: new Date(Date.now() - 7200000).toISOString(), plan_id: 'plan_demo_003', updated_at: new Date(Date.now() - 7000000).toISOString() },
-      ] as any
-    }
+    const resp = await engineApi.listAllRuns({
+      thread_id: threadId.value || undefined,
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value,
+    })
+    runs.value = (resp.runs ?? []) as RunSummary[]
+    total.value = resp.total ?? runs.value.length
   } catch (e: any) {
-    const demo = [
-      { id: 'run_demo_001', thread_id: threadId.value || 'demo-thread', agent_slug: 'ResearchAgent', status: 'running', attempt_count: 1, created_at: new Date(Date.now() - 600000).toISOString(), plan_id: 'plan_demo_001', updated_at: new Date(Date.now() - 120000).toISOString() },
-      { id: 'run_demo_002', thread_id: threadId.value || 'demo-thread', agent_slug: 'CodeGenAgent', status: 'completed', attempt_count: 1, created_at: new Date(Date.now() - 3600000).toISOString(), plan_id: 'plan_demo_002', updated_at: new Date(Date.now() - 3000000).toISOString() },
-      { id: 'run_demo_003', thread_id: threadId.value || 'demo-thread', agent_slug: 'DataPipelineAgent', status: 'failed', attempt_count: 3, created_at: new Date(Date.now() - 7200000).toISOString(), plan_id: 'plan_demo_003', updated_at: new Date(Date.now() - 7000000).toISOString() },
-    ]
-    runs.value = demo as any
+    runs.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
 }
+
+function onQuery() {
+  page.value = 1
+  queryTick.value++
+}
+
+function onSizeChange() {
+  page.value = 1
+}
+
+watch([page, pageSize, queryTick], () => {
+  loadRuns()
+})
 
 async function handleCancel(run: RunSummary) {
   await ElMessageBox.confirm(`${t('run.confirmCancelRun', { id: run.id })}`, t('run.confirmTitle'), { type: 'warning' })
@@ -286,7 +297,7 @@ async function submitFeedback() {
 onMounted(() => {
   const params = new URLSearchParams(window.location.search)
   threadId.value = params.get('thread') || ''
-  if (threadId.value) loadRuns()
+  loadRuns()
 })
 </script>
 
@@ -296,7 +307,7 @@ onMounted(() => {
       <template #header>
         <div class="toolbar">
           <el-input v-model="threadId" placeholder="thread_id" style="width: 320px" clearable />
-          <el-button type="primary" @click="loadRuns" :loading="loading">{{ $t('common.query') }}</el-button>
+          <el-button type="primary" @click="onQuery" :loading="loading">{{ $t('common.query') }}</el-button>
         </div>
       </template>
 
@@ -338,6 +349,18 @@ onMounted(() => {
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && runs.length === 0" :description="$t('run.noRunRecords')" />
+
+      <div v-if="total > 0" style="margin-top: 16px; display: flex; justify-content: flex-end;">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+          @size-change="onSizeChange"
+        />
+      </div>
     </el-card>
 
     <el-dialog v-model="showEventsDialog" :title="`${$t('run.runEvents')} — ${inspectRunId.slice(0, 16)}…`" width="1000px">

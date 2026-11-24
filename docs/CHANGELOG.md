@@ -8,6 +8,18 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🐛 修复：Checkpoint 回放接口 404 + 列表展示规范
+
+- **Checkpoint 回放 404 修复**:
+  - 补建 Alembic 迁移 `v39_checkpoint_deltas_table.py`，创建 Phase17 `PostgresDeltaCheckpointStore` 依赖但缺失的 `agentportcore.checkpoint_deltas` 表（含联合主键索引），已执行 `alembic upgrade head` 生效。
+  - `GET /v1/supervisor/checkpoints/{run_id}` 在无快照时返回 `200` + `available=false`（原为 404）；`CheckpointDeltaResponse` schema 新增 `available` 字段，前端 `supervisor.ts` 类型同步。
+  - 前端 `CheckpointReplayPanel` 过滤 `available===false` 条目并移除误用的 mock 数据；`FederationCircuitDashboard` 修复单对象响应当数组遍历的静默异常，统一包装数组并过滤空态。
+- **列表展示规范**:
+  - Run 监控：移除硬编码 mock，改为真实分页拉取 `/v1/runs`（新增 `thread_id` 过滤参数、返回 `total`、对齐 `RunSummary` 字段补 `id`/`attempt_count`，后端按 `created_at DESC`）；前端接入 `el-pagination`，默认按时间降序展示全部记录并分页。
+  - Plan 监控：已具备分页且后端 `plan_repository` 按 `updated_at DESC`，符合规范，无需改动。
+  - 知识库 / 多模态资源列表：前端按 `created_at` 降序兜底排序，保证按时间降序展示全部记录。
+  - Agents 注册表（静态、无时间维度）与 Agent 实例目录（有界、无 `created_at`）按业务特性展示全部记录，不强行分页。
+
 ### ✨ 控制台写操作能力补全（admin-console）
 
 - **Plans 计划详情**: 补齐步骤管理操作 — 新增步骤 / 编辑步骤 / 删除步骤 / 上移下移重排 / 在指定步骤后插入；并支持计划状态变更（pending / executing / paused / completed / failed / interrupted）。后端 `portApi.insertPlanStep / replacePlanStep / deletePlanStep / reorderPlanSteps / setPlanState` 接口已就绪，此前视图仅只读展示。

@@ -37,6 +37,7 @@ export interface CheckpointDeltaResponse {
   created_at?: number;
   circuit_breaker_event?: Record<string, unknown>;
   execution_mode_snapshot?: Record<string, unknown>;
+  available?: boolean;
 }
 
 export interface CheckpointSaveRequest {

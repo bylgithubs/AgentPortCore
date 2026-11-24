@@ -40,9 +40,9 @@ export const engineApi = {
       .get<{ runs: RunSummary[] }>(`/v1/threads/${threadId}/runs`)
       .then(r => r.data),
 
-  listAllRuns: (uid?: string, limit = 50) =>
+  listAllRuns: (opts?: { uid?: string; thread_id?: string; status?: string; limit?: number; offset?: number }) =>
     engineClient
-      .get<{ runs: RunSummary[]; count: number }>('/v1/runs', { params: { uid, limit } })
+      .get<{ runs: RunSummary[]; total: number; count: number }>('/v1/runs', { params: opts })
       .then(r => r.data),
 
   cancelRun: (id: string, reason?: string) =>

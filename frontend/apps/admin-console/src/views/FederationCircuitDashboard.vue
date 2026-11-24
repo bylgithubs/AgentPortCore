@@ -237,9 +237,11 @@ async function openDetail(row: FederationCircuitStateResponse) {
     const runs = await engineClient.get<any[]>('/v1/supervisor/runs?limit=10').catch(() => ({ data: [] }))
     for (const run of (runs.data || [])) {
       try {
-        const snapshots = (await engineClient.get<any[]>(`/v1/supervisor/checkpoints/${run.run_id}`)).data
+        const raw = (await engineClient.get<any>(`/v1/supervisor/checkpoints/${run.run_id}`)).data
+        const snapshots: any[] = Array.isArray(raw) ? raw : [raw]
         const hits: any[] = []
         for (const snap of snapshots) {
+          if (!snap || snap.available === false) continue
           const cb = snap.circuit_breaker_event
           if (cb && typeof cb === 'object') {
             for (const [agentKey, v] of Object.entries(cb)) {
