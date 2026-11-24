@@ -46,41 +46,38 @@ AgentPortCore—分布式多Agent编排平台，作为面向企业级Agent落地
 技术栈
 Python3.13,FastAPI,LangGraph,LangChain,ParadeDB(pgvector),Alembic,Redis,OpenTelemetry,Prometheus,Vue3,uv
 
-项目二（次选）｜AAP—可私有部署的多租户知识智能体平台
+项目二（次选）｜AI Agent Platform(AAP)—多租户知识智能体平台
 
-项目定位
-面向需自主掌控数据、模型与权限的团队，打造集知识库检索、知识图谱、多智能体编排、技能扩展、沙盒工具与细粒度权限于一体的知识智能体平台，DockerCompose一键私有部署。我作为项目负责人与核心后端开发，设计后端分层架构与Agent运行链路，打通「知识进入→Agent执行→团队治理」全链路。
+AIAgentPlatform(AAP)多租户知识智能体平台,借鉴业内主流项目经验，侧重业务功能，主要业务：rag/知识库/知识图谱，文件管道，多智能体编排（主Agent+子Agent）,沙箱；
+核心流程：API请求接入->生成AgentRun->FIFO队列(PG)->ARQ队列(redis)->woker执行->终态收敛(end)
 
-我的角色：项目负责人/核心后端开发
+项目介绍
+AIAgentPlatform(AAP)多租户知识智能体平台,借鉴业内主流项目经验，侧重业务功能，面向需自主掌控数据、模型与权限的团队，把知识库检索、知识图谱、LangGraph多智能体编排、MCP/Skills、沙盒工具与权限管理放进同一个工作区，解决知识进入系统、Agent执行任务与团队治理割裂的问题。
 
-原理·技术·成果
+工作描述
+作为项目负责人与核心后端开发，设计后端分层架构与Agent运行链路，打通「知识进入→Agent执行→团队治理」全链路；覆盖智能体运行时、知识库与图谱、扩展生态、多租户权限与可观测治理，以Docker Compose一键私有部署交付，版本v0.7.2（Beta）。
 
-1.分层架构——业务与基础设施解耦
-技术：后端拆为薄FastAPI适配层+业务/基础设施主体，按agents/workspace/services/repositories/knowledge等明确边界，用例收敛于服务层、持久化收敛于仓储层，并以架构不变量约束演进。
-成果：结构清晰、职责单一，支撑平台从单模块到多能力持续扩展而不陷入「大泥球」。
+成果
+1.后端分层架构：后端分为薄HTTP适配层（server）与业务/基础设施主体（package/aap），按agents/workspace/services/repositories/storage/knowledge/models/config明确边界，用例流程收敛于services、持久化查询收敛于repositories，路由只处理请求模型与认证上下文；配套架构不变量约束演进，支撑平台从单模块到多能力持续扩展而不陷入「大泥球」。
 
-2.可靠的Agent运行链路——以数据库为事实状态
-技术：两阶段提交——请求先写入PostgreSQL再投递ARQ任务队列；worker通过attemptlease+heartbeat续租取得唯一执行权，失联任务幂等收敛；运行事件走RedisStream，终态回写PG，前端经SSE实时消费。
-成果：长任务不丢失、不重复执行，支持取消、恢复与断线补偿，运行状态全程可追溯。
+2.可靠的Agent运行链路：采用「PostgreSQL事实状态优先」的两阶段提交，请求在同一事务落库后才投递ARQ；worker以进程identity与job-attempt token取得AgentRun lease，heartbeat独立事务续租，失联Run幂等收敛为worker_lease_expired；同一用户/智能体/线程请求走FIFO队列串行派发，运行事件写Redis Stream、终态回写PG，前端经Request SSE与Run SSE实时消费并支持断线恢复与终态补偿；长任务不丢失、不重复执行，支持取消与从LangGraph checkpoint恢复。
 
-3.多智能体编排与扩展生态
-技术：基于LangGraph实现主Agent规划拆解+多个SubAgent异步并行执行；技能采用渐进式披露按需加载，原生兼容MCP协议；每个任务在隔离沙盒文件系统中运行。
-成果：复杂任务可分治加速，能力可通过技能市场与MCP工具无限扩展，产物（Markdown/表格/HTML/代码）可在线预览下载。
+3.多智能体编排与扩展生态：基于LangGraph，主Agent负责规划拆解，多个SubAgent异步并行执行深度调研、数据分析或内容生成，执行完毕自动归拢汇总；Agent能力经中间件组合（Skills、MCP、SubAgent、摘要、审批、模型兼容、用量统计、动态工具等），技能采用渐进式披露按需动态加载，原生兼容MCP协议，支持skills.sh与魔搭社区在线安装；复杂任务可分治加速，能力可无限扩展。
 
-4.知识库与知识图谱双轮驱动
-技术：用MinerU/PaddleX/RapidOCR做多格式文档深度解析，经分块后走Embedding+Rerank向量检索；同时从文档抽取实体关系写入Milvus+Neo4j构建知识图谱参与检索，支持Dify/Notion外部知识库桥接。
-成果：检索精度优于纯向量方案，内置RAG效果评估与多路召回测试工作台，让知识质量可量化优化。
+4.知识库与可追溯RAG：多格式文档（PDF/Word/PPT/Excel/Markdown）经MinerU/PaddleX/RapidOCR/DeepSeekOCR等深度解析，采用RAGFlow-like分块策略，走Embedding向量初筛+混合检索+Rerank重排；提供检索测试工作台实时对比多路召回调优，内置RAG效果评估（自动生成单跳/多跳QA，输出召回率与答案相关性），并桥接Dify/Notion外部知识库；让回答可溯源到原文件与切片段落，知识质量可量化优化。
 
-5.多租户治理与模型凭据集中管理
-技术：按租户/用户/部门/共享范围做细粒度权限控制；集中管理多供应商模型凭据（OpenAI/Anthropic/DeepSeek/Qwen/Ollama/vLLM）并对成员脱敏；提供Dashboard监控请求量、Token消耗与长任务排队。
-成果：团队级数据与权限隔离可控，模型成本可观测，满足企业私有化与合规要求。
+5.知识图谱与知识导图：从Milvus知识库文档块中经LLM抽取实体与关系，写入Milvus+Neo4j构建知识图谱并参与检索；前端支持关键词搜实体、点击节点查看属性、高亮探索关联子图，并结合文件元数据自动生成多层级知识导图，帮助纵览业务领域全景。
 
-6.轻量模式——降低部署门槛
-技术：设计LITE_MODE可裁剪运行模式，在不导入知识解析重运行时、不建knowledgeschema的前提下保留核心智能体与协作能力；通过DockerCompose一键私有部署。
-成果：资源占用与部署门槛显著降低，适配从个人到团队的不同规模场景。
+6.沙盒工作区与文件产物：每个任务在sandbox-provisioner提供的隔离沙盒文件系统中运行，Agent可把成果沉淀为Markdown/表格/HTML/代码等产物并在线预览、编辑、下载；以Project（projects/<uuid>）为持久化根，Workdir路径经no-follow校验，宿主路径与runtime虚拟路径（/home/gem/...）严格隔离，保障文件与数据安全。
+
+7.多租户治理与模型凭据管理：按用户/部门/共享范围对知识库、Agent、Skills、工具做细粒度权限控制；集中管理多供应商模型（OpenAI/Anthropic/DeepSeek/Qwen/Ollama/vLLM）凭据，密钥对成员脱敏并经Redis缓存向API与worker提供一致视图；API Key由服务端主密钥+客户端幂等ID确定性派生，仅存hash、撤销留tombstone；Dashboard监控请求量、Token消耗、检索频次与长任务排队，满足企业私有化与合规要求。
+
+8.可观测与质量评估：接入Langfuse集中观测服务层与AgentRun上下文；除内置RAG评估外，支持用Langfuse Dataset评估完整智能体任务；测试按unit/integration/e2e分层覆盖真实风险，生产部署通过/api/system/ready就绪探针联合校验API、PostgreSQL/Redis与兼容worker健康。
+
+9.轻量模式与schema治理：设计LITE_MODE可裁剪运行模式，不导入知识解析重运行时、不建knowledge schema，保留认证/智能体/聊天/非知识类Skills/MCP能力，降低部署门槛与资源占用；数据库Schema仅由storage-migrator在advisory lock内修改并记录business/knowledge域版本，API与worker只校验不建表，版本不兼容拒绝启动，保障升级安全；整体以Docker Compose一键私有部署。
 
 技术栈
-FastAPI/LangGraph/ARQ/PostgreSQL/Redis/MinIO/Milvus/Neo4j/MinerU·PaddleX·RapidOCR/Vue3·Vite·AntDesign·G6/DockerCompose
+FastAPI,LangGraph,ARQ,PostgreSQL,Redis,MinIO,Milvus,Neo4j,MinerU/PaddleX/RapidOCR,Langfuse,Vue3/Vite/AntDesign/G6,Docker Compose
 
 专业技能（按目标岗位提炼，供「技能栏」参考）
 求职目标，按优先级降序
