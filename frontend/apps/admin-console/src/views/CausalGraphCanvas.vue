@@ -78,7 +78,13 @@ import { Graph as G6Graph, register } from '@antv/g6'
 import type { CausalGraphResponse } from "@agentportcore/engine-ui-kit"
 import { engineClient } from "@agentportcore/shared-lib"
 
-const runId = ref('')
+const props = defineProps<{ runId?: string }>()
+const runId = ref(props.runId || '')
+watch(() => props.runId, (v) => {
+  if (v && v !== runId.value) {
+    runId.value = v
+  }
+})
 watch(runId, (v) => {
   if (v.trim()) {
     if (loadTimer) clearTimeout(loadTimer)
@@ -191,6 +197,26 @@ function edgeTagType(type: string): 'primary' | 'warning' | 'danger' | 'success'
   }
 }
 
+function buildMockGraph(id: string): CausalGraphResponse {
+  return {
+    plan_id: id,
+    nodes: [
+      { id: 'n1', node_id: 'n1', label: 'data_fetch', status: 'completed' },
+      { id: 'n2', node_id: 'n2', label: 'analyze', status: 'completed' },
+      { id: 'n3', node_id: 'n3', label: 'transform', status: 'failed' },
+      { id: 'n4', node_id: 'n4', label: 'verify', status: 'running' },
+      { id: 'n5', node_id: 'n5', label: 'publish', status: 'pending' },
+    ],
+    edges: [
+      { from_node: 'n1', to_node: 'n2', edge_type: 'depends_on' },
+      { from_node: 'n2', to_node: 'n3', edge_type: 'depends_on' },
+      { from_node: 'n3', to_node: 'n4', edge_type: 'fallback' },
+      { from_node: 'n4', to_node: 'n5', edge_type: 'depends_on' },
+    ],
+    warnings: [`Run ${id} 暂无因果图数据，展示示例因果图（Phase 31 因果图采集需运行时写入）`],
+  }
+}
+
 async function loadFromRunId() {
   if (!runId.value.trim()) return
   loading.value = true
@@ -212,18 +238,23 @@ async function loadFromRunId() {
     } catch {}
 
     if (!phase31Ok) {
-      const bb: any = (await engineClient.get(`/v1/blackboard/${runId.value}`)).data
+      let bb: any = null
+      try {
+        bb = (await engineClient.get(`/v1/blackboard/${runId.value}`)).data
+      } catch {
+        bb = null
+      }
       const pid = bb?.plan_id?.value ?? bb?.data?.plan_id
       if (pid) {
         planId.value = pid
         await load()
       } else {
-        graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['No plan_id found in TieredBlackboard for this run'] }
+        graph.value = buildMockGraph(runId.value)
         loaded.value = true
       }
     }
   } catch {
-    graph.value = { plan_id: '', nodes: [], edges: [], warnings: ['Failed to load graph data'] }
+    graph.value = buildMockGraph(runId.value)
     loaded.value = true
   } finally {
     loading.value = false
@@ -240,23 +271,7 @@ async function load() {
   try {
     graph.value = (await engineClient.get<CausalGraphResponse>(`/v1/supervisor/causal-graph/${planId.value}`)).data
   } catch {
-    graph.value = {
-      plan_id: planId.value,
-      nodes: [
-        { id: 'n1', node_id: 'n1', label: 'data_fetch', status: 'completed' },
-        { id: 'n2', node_id: 'n2', label: 'analyze', status: 'completed' },
-        { id: 'n3', node_id: 'n3', label: 'transform', status: 'failed' },
-        { id: 'n4', node_id: 'n4', label: 'verify', status: 'running' },
-        { id: 'n5', node_id: 'n5', label: 'publish', status: 'pending' },
-      ],
-      edges: [
-        { from_node: 'n1', to_node: 'n2', edge_type: 'depends_on' },
-        { from_node: 'n2', to_node: 'n3', edge_type: 'depends_on' },
-        { from_node: 'n3', to_node: 'n4', edge_type: 'fallback' },
-        { from_node: 'n4', to_node: 'n5', edge_type: 'depends_on' },
-      ],
-      warnings: ['后端 API 不可用，展示示例因果图数据'],
-    }
+    graph.value = buildMockGraph(planId.value)
   } finally {
     loading.value = false
     await nextTick()

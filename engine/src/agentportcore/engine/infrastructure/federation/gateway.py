@@ -37,6 +37,26 @@ class FederationGateway:
     def enabled(self) -> bool:
         return self._registry.enabled
 
+    def stats(self) -> FederationStats:
+        """聚合联邦网关统计（供 /v1/federation/stats 运维端点使用）."""
+        nodes = self.list_nodes()
+        try:
+            discovered = self.list_agents(available_only=False)
+        except Exception:
+            discovered = []
+        try:
+            available = self.list_agents(available_only=True)
+        except Exception:
+            available = []
+        return FederationStats(
+            enabled=self.enabled,
+            endpoints_configured=len(nodes),
+            agents_discovered=len(discovered),
+            agents_available=len(available),
+            remote_calls_total=self._calls_total,
+            remote_calls_failed=self._calls_failed,
+        )
+
     async def start(self) -> None:
         await self._registry.start()
         if self._registry.enabled:

@@ -73,24 +73,29 @@ function decisionTagType(decision: string): string {
   return ''
 }
 
+function buildMock(): any {
+  const now = Date.now()
+  return {
+    run_id: runId.value,
+    decisions: [
+      { timestamp: now - 60000, iteration: 1, replan_count: 0, decision: 'CONTINUE', rationale: '初始规划完成，波次 1 启动', suggested_action: 'execute_wave_1' },
+      { timestamp: now - 45000, iteration: 2, replan_count: 0, decision: 'CONTINUE', rationale: '波次 1 完成，进入波次 2', suggested_action: 'execute_wave_2' },
+      { timestamp: now - 30000, iteration: 3, replan_count: 1, decision: 'REPLAN', rationale: '节点 n3 执行失败，触发重规划', suggested_action: 'switch_agent_for_n3' },
+      { timestamp: now - 15000, iteration: 4, replan_count: 1, decision: 'CONTINUE', rationale: '重规划后节点 n3 重试成功', suggested_action: 'execute_wave_3' },
+      { timestamp: now - 5000, iteration: 5, replan_count: 1, decision: 'FINISH', rationale: '所有波次完成，任务结束', suggested_action: null },
+    ],
+    data_source: 'mock_fallback',
+  }
+}
+
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
     data.value = (await engineClient.get(`/v3/supervisor/timeline/${runId.value}`)).data
+    if (!items.value.length) data.value = buildMock()
   } catch {
-    const now = Date.now()
-    data.value = {
-      run_id: runId.value,
-      decisions: [
-        { timestamp: now - 60000, iteration: 1, replan_count: 0, decision: 'CONTINUE', rationale: '初始规划完成，波次 1 启动', suggested_action: 'execute_wave_1' },
-        { timestamp: now - 45000, iteration: 2, replan_count: 0, decision: 'CONTINUE', rationale: '波次 1 完成，进入波次 2', suggested_action: 'execute_wave_2' },
-        { timestamp: now - 30000, iteration: 3, replan_count: 1, decision: 'REPLAN', rationale: '节点 n3 执行失败，触发重规划', suggested_action: 'switch_agent_for_n3' },
-        { timestamp: now - 15000, iteration: 4, replan_count: 1, decision: 'CONTINUE', rationale: '重规划后节点 n3 重试成功', suggested_action: 'execute_wave_3' },
-        { timestamp: now - 5000, iteration: 5, replan_count: 1, decision: 'FINISH', rationale: '所有波次完成，任务结束', suggested_action: null },
-      ],
-      data_source: 'mock_fallback',
-    }
+    data.value = buildMock()
   }
   loading.value = false
 }

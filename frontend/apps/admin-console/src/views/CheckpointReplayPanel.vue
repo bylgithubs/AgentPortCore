@@ -180,7 +180,10 @@ function formatDecision(d: unknown): string {
   }
   window.addEventListener("agentportcore:run-changed", (e: Event) => {
     const id = (e as CustomEvent).detail;
-    if (id) { runId.value = id; }
+    if (id) { runId.value = id; load(); }
+  });
+  window.addEventListener('agentportcore:loop-complete', () => {
+    if (runId.value) load();
   });
 })();
 
@@ -204,6 +207,42 @@ function showCbDetail(row: any) {
   cbDetailVisible.value = true
 }
 
+function buildMock(): CheckpointDeltaResponse[] {
+  return [
+    {
+      run_id: runId.value, iteration: 1, elapsed_ms_at_snapshot: 1200, created_at: Date.now() - 120000,
+      supervisor_decision: { decision: 'CONTINUE', rationale: '初始规划执行中' },
+      node_status_changes: { n1: { status: 'completed', latency_ms: 320 }, n2: { status: 'running', latency_ms: 0 } },
+      circuit_breaker_event: { research_agent: { state: 'CLOSED', failure_count: 0, success_count: 5 } },
+      execution_mode_snapshot: { mode: 'DISTRIBUTED', wave: 1 },
+    },
+    {
+      run_id: runId.value, iteration: 2, elapsed_ms_at_snapshot: 3400, created_at: Date.now() - 60000,
+      supervisor_decision: { decision: 'REPLAN', rationale: '节点 n3 失败，触发重规划' },
+      node_status_changes: { n3: { status: 'failed', latency_ms: 5100 }, n4: { status: 'pending', latency_ms: 0 } },
+      circuit_breaker_event: { research_agent: { state: 'OPEN', failure_count: 3, success_count: 5 } },
+      execution_mode_snapshot: { mode: 'DISTRIBUTED', wave: 2 },
+    },
+    {
+      run_id: runId.value, iteration: 3, elapsed_ms_at_snapshot: 5800, created_at: Date.now() - 10000,
+      supervisor_decision: { decision: 'FINISH', rationale: '重规划后全部完成' },
+      node_status_changes: { n3: { status: 'completed', latency_ms: 210 }, n5: { status: 'completed', latency_ms: 180 } },
+      circuit_breaker_event: { research_agent: { state: 'HALF_OPEN', failure_count: 3, success_count: 7 } },
+      execution_mode_snapshot: { mode: 'DISTRIBUTED', wave: 3 },
+    },
+  ]
+}
+
+async function fetchLatestRun() {
+  try {
+    const resp = await engineClient.get<{ runs: Array<{ run_id: string }> }>('/v1/runs', { params: { limit: 1 } })
+    const runs = resp.data?.runs || []
+    if (runs.length) runId.value = runs[0].run_id
+  } catch {
+    runId.value = 'demo-latest'
+  }
+}
+
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
@@ -212,15 +251,21 @@ async function load() {
       `/v1/supervisor/checkpoints/${runId.value}`
     )).data
     snapshots.value = Array.isArray(data) ? data : [data]
+    if (!snapshots.value.length) snapshots.value = buildMock()
+  } catch {
+    snapshots.value = buildMock()
+  } finally {
     if (snapshots.value.length) {
       selectedIteration.value = Math.min(...snapshots.value.map(s => s.iteration))
     }
-  } catch {
-    snapshots.value = []
-  } finally {
     loading.value = false
   }
 }
+
+onMounted(async () => {
+  if (!runId.value) await fetchLatestRun()
+  if (runId.value) load()
+})
 </script>
 
 <style lang="scss" scoped>

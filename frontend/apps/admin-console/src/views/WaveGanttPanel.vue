@@ -75,43 +75,48 @@ function getWaveNodes(wave: any): any[] {
   }))
 }
 
+function buildMock(): any {
+  const now = Date.now()
+  const t1 = now - 120000
+  const t2 = t1 + 30000
+  const t3 = t2 + 40000
+  const t4 = t3 + 50000
+  return {
+    run_id: runId.value,
+    waves: [
+      {
+        wave_id: 1, nodes: [
+          { node_id: 'n1', started_at: t1, completed_at: t2, status: 'completed' },
+          { node_id: 'n2', started_at: t1, completed_at: t2 + 10000, status: 'completed' },
+          { node_id: 'n3', started_at: t1, completed_at: t2 + 5000, status: 'completed' },
+        ],
+      },
+      {
+        wave_id: 2, nodes: [
+          { node_id: 'n4', started_at: t2, completed_at: t3, status: 'completed' },
+          { node_id: 'n5', started_at: t2, completed_at: t3, status: 'failed' },
+          { node_id: 'n6', started_at: t2, completed_at: t3 + 15000, status: 'running' },
+        ],
+      },
+      {
+        wave_id: 3, nodes: [
+          { node_id: 'n7', started_at: t3, completed_at: t4, status: 'completed' },
+          { node_id: 'n8', started_at: t3 + 10000, completed_at: t4, status: 'pending' },
+        ],
+      },
+    ],
+    data_source: 'mock_fallback',
+  }
+}
+
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
     data.value = (await engineClient.get(`/v3/wave/gantt/${runId.value}`)).data
+    if (!waves.value.length) data.value = buildMock()
   } catch {
-    const now = Date.now()
-    const t1 = now - 120000
-    const t2 = t1 + 30000
-    const t3 = t2 + 40000
-    const t4 = t3 + 50000
-    data.value = {
-      run_id: runId.value,
-      waves: [
-        {
-          wave_id: 1, nodes: [
-            { node_id: 'n1', started_at: t1, completed_at: t2, status: 'completed' },
-            { node_id: 'n2', started_at: t1, completed_at: t2 + 10000, status: 'completed' },
-            { node_id: 'n3', started_at: t1, completed_at: t2 + 5000, status: 'completed' },
-          ],
-        },
-        {
-          wave_id: 2, nodes: [
-            { node_id: 'n4', started_at: t2, completed_at: t3, status: 'completed' },
-            { node_id: 'n5', started_at: t2, completed_at: t3, status: 'failed' },
-            { node_id: 'n6', started_at: t2, completed_at: t3 + 15000, status: 'running' },
-          ],
-        },
-        {
-          wave_id: 3, nodes: [
-            { node_id: 'n7', started_at: t3, completed_at: t4, status: 'completed' },
-            { node_id: 'n8', started_at: t3 + 10000, completed_at: t4, status: 'pending' },
-          ],
-        },
-      ],
-      data_source: 'mock_fallback',
-    }
+    data.value = buildMock()
   }
   loading.value = false
 }

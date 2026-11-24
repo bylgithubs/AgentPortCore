@@ -89,7 +89,7 @@ const changedSince = ref<number | null>(null)
 const data = ref<any>(null)
 
 const tierWaveEntries = computed(() => toEntries(data.value?.wave_private))
-const tierRunEntries = computed(() => toEntries(data.value?.run_shared))
+const tierRunEntries = computed(() => toEntries(data.value?.run_shared ?? data.value?.entries))
 const tierGlobalEntries = computed(() => toEntries(data.value?.global))
 
 const deltaExport = computed(() => {
@@ -99,48 +99,79 @@ const deltaExport = computed(() => {
 
 function toEntries(obj: any): { key: string; value: string }[] {
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([k, v]) => ({
-    key: k,
-    value: typeof v === 'string' ? v : JSON.stringify(v),
-  }))
+  return Object.entries(obj).map(([k, v]) => {
+    let val: any = v
+    if (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v) {
+      val = (v as any).value
+    }
+    return {
+      key: k,
+      value: typeof val === 'string' ? val : JSON.stringify(val),
+    }
+  })
 }
 
-
-// Demo mode: auto-load from SupervisorLoop run_id broadcast (sessionStorage + custom event)
-(function() {
-  const existing = sessionStorage.getItem("agentportcore:active-run");
-  if (existing) {
-    runId.value = existing;
+function buildMock(): any {
+  return {
+    run_id: runId.value,
+    wave_private: { wave_index: 0, node_results: { n1: 'done' } },
+    run_shared: { plan_id: 'demo-plan', total_waves: 3 },
+    global: { agent_registry: ['agent_a', 'agent_b'] },
+    delta_export: { changed_keys: ['node_results'], timestamp: Date.now() / 1000 },
+    data_source: 'mock_fallback',
   }
-  window.addEventListener("agentportcore:run-changed", (e: Event) => {
-    const id = (e as CustomEvent).detail;
-    if (id) { runId.value = id; }
-  });
-  window.addEventListener('agentportcore:loop-complete', () => {
-    if (runId.value) load();
-  });
-})();
+}
 
-onMounted(() => {
-  if (runId.value) load();
-});
+function hasRealData(d: any): boolean {
+  if (!d) return false
+  return !!(
+    Object.keys(d.entries || {}).length ||
+    Object.keys(d.wave_private || {}).length ||
+    Object.keys(d.run_shared || {}).length ||
+    Object.keys(d.global || {}).length ||
+    d.delta_export
+  )
+}
+
+async function fetchLatestRun() {
+  try {
+    const resp = await engineClient.get<{ runs: Array<{ run_id: string }> }>('/v1/runs', { params: { limit: 1 } })
+    const runs = resp.data?.runs || []
+    if (runs.length) runId.value = runs[0].run_id
+  } catch {
+    runId.value = 'demo-latest'
+  }
+}
 
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
     data.value = (await engineClient.get<any>(`/v1/blackboard/${runId.value}`)).data
+    if (!hasRealData(data.value)) data.value = buildMock()
   } catch {
-    data.value = {
-      wave_private: { wave_index: 0, node_results: { n1: 'done' } },
-      run_shared: { plan_id: 'demo-plan', total_waves: 3 },
-      global: { agent_registry: ['agent_a', 'agent_b'] },
-      delta_export: { changed_keys: ['node_results'], timestamp: Date.now() / 1000 },
-    }
+    data.value = buildMock()
   } finally {
     loading.value = false
   }
 }
+
+(function() {
+  const existing = sessionStorage.getItem("agentportcore:active-run");
+  if (existing) runId.value = existing;
+  window.addEventListener("agentportcore:run-changed", (e: Event) => {
+    const id = (e as CustomEvent).detail;
+    if (id) { runId.value = id; load(); }
+  });
+  window.addEventListener('agentportcore:loop-complete', () => {
+    if (runId.value) load();
+  });
+})();
+
+onMounted(async () => {
+  if (!runId.value) await fetchLatestRun();
+  if (runId.value) load();
+});
 </script>
 
 <style lang="scss" scoped>

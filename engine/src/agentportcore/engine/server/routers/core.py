@@ -704,9 +704,9 @@ async def rollback_thread(thread_id: str, body: dict):
 async def graph_stats() -> GraphStatsResponse:
     from agentportcore.engine.agents.base import graph_registry
 
-    stats = graph_registry.stats()
+    stats = graph_registry.stats
     return GraphStatsResponse(
-        total_cached=stats.get("total", 0),
+        total_cached=stats.get("entries", 0),
         hits=stats.get("hits", 0),
         misses=stats.get("misses", 0),
         hit_rate=stats.get("hit_rate", 0.0),

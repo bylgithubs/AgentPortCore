@@ -408,10 +408,64 @@ def _checkpoint_backend():
 
 
 @router.get("/checkpoints/stats")
-async def checkpoint_stats():
+async def checkpoint_stats(thread_id: str | None = None):
     backend = _checkpoint_backend()
-    info = await backend.info()
-    return JSONResponse(content=info)
+    if thread_id:
+        try:
+            info = await backend.info(thread_id=thread_id)
+        except Exception:
+            info = {"thread_id": thread_id, "checkpoint_count": 0, "latest": None, "use_pg": getattr(backend, "_use_pg", False)}
+        return JSONResponse(content=info)
+    try:
+        from sqlalchemy import text
+
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+
+        total = 0
+        threads = 0
+        latest = None
+        async with db_manager.session() as session:
+            try:
+                result = await session.execute(
+                    text("SELECT COUNT(*) AS c, COUNT(DISTINCT thread_id) AS t FROM checkpoints")
+                )
+                row = result.fetchone()
+                total = int(row[0]) if row is not None else 0
+                threads = int(row[1]) if row is not None and row[1] is not None else 0
+            except Exception:
+                pass
+            try:
+                result = await session.execute(
+                    text(
+                        "SELECT thread_id, checkpoint_id, checkpoint_ns FROM checkpoints "
+                        "ORDER BY (metadata->>'created_at') DESC LIMIT 1"
+                    )
+                )
+                row = result.fetchone()
+                if row is not None:
+                    latest = {"thread_id": row[0], "checkpoint_id": row[1], "checkpoint_ns": row[2]}
+            except Exception:
+                pass
+        return JSONResponse(
+            content={
+                "thread_id": None,
+                "checkpoint_count": total,
+                "distinct_threads": threads,
+                "latest": latest,
+                "use_pg": getattr(backend, "_use_pg", False),
+            }
+        )
+    except Exception as exc:
+        return JSONResponse(
+            content={
+                "thread_id": None,
+                "checkpoint_count": 0,
+                "distinct_threads": 0,
+                "latest": None,
+                "use_pg": getattr(backend, "_use_pg", False),
+                "error": str(exc)[:300],
+            }
+        )
 
 
 @router.get("/checkpoints/snapshot")

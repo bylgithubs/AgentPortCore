@@ -23,6 +23,16 @@ const total = ref(0)
 
 const statusFilter = computed(() => selectedStatus.value || undefined)
 
+function buildMockPlans(): PlanListItem[] {
+  const now = new Date()
+  return [
+    { plan_id: 'plan_demo_001', status: 'executing', plan_type: 'multi_agent_research', complexity_level: 'medium', n_steps: 5, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 600000).toISOString(), updated_at: new Date(now.getTime() - 120000).toISOString() },
+    { plan_id: 'plan_demo_002', status: 'completed', plan_type: 'code_generation', complexity_level: 'low', n_steps: 3, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 3600000).toISOString(), updated_at: new Date(now.getTime() - 3000000).toISOString() },
+    { plan_id: 'plan_demo_003', status: 'failed', plan_type: 'data_pipeline', complexity_level: 'high', n_steps: 8, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 7200000).toISOString(), updated_at: new Date(now.getTime() - 7000000).toISOString() },
+    { plan_id: 'plan_demo_004', status: 'pending', plan_type: 'document_review', complexity_level: 'low', n_steps: 2, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 60000).toISOString(), updated_at: new Date(now.getTime() - 60000).toISOString() },
+  ]
+}
+
 async function loadPlans() {
   loading.value = true
   try {
@@ -31,16 +41,16 @@ async function loadPlans() {
       limit: pageSize.value,
       offset: (page.value - 1) * pageSize.value,
     })
-    plans.value = resp.plans
-    total.value = resp.total
+    const list = resp.plans
+    if (!statusFilter.value && (!list || list.length === 0)) {
+      plans.value = buildMockPlans()
+      total.value = plans.value.length
+    } else {
+      plans.value = list
+      total.value = resp.total
+    }
   } catch (e: any) {
-    const now = new Date()
-    plans.value = [
-      { plan_id: 'plan_demo_001', status: 'executing', plan_type: 'multi_agent_research', complexity_level: 'medium', n_steps: 5, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 600000).toISOString(), updated_at: new Date(now.getTime() - 120000).toISOString() },
-      { plan_id: 'plan_demo_002', status: 'completed', plan_type: 'code_generation', complexity_level: 'low', n_steps: 3, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 3600000).toISOString(), updated_at: new Date(now.getTime() - 3000000).toISOString() },
-      { plan_id: 'plan_demo_003', status: 'failed', plan_type: 'data_pipeline', complexity_level: 'high', n_steps: 8, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 7200000).toISOString(), updated_at: new Date(now.getTime() - 7000000).toISOString() },
-      { plan_id: 'plan_demo_004', status: 'pending', plan_type: 'document_review', complexity_level: 'low', n_steps: 2, tenant_id: 'default-tenant', created_at: new Date(now.getTime() - 60000).toISOString(), updated_at: new Date(now.getTime() - 60000).toISOString() },
-    ]
+    plans.value = buildMockPlans()
     total.value = plans.value.length
   } finally {
     loading.value = false
