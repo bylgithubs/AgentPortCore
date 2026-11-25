@@ -421,7 +421,6 @@ export default {
     metrics: 'Prometheus Metrics',
     dynamicOrchestration: '动态编排',
     opsView: '运维视图',
-    supervisorPanel: 'Supervisor Loop 控制台',
     federationCircuit: 'Agent 粒度熔断面板',
     causalGraph: '因果图可视化',
     checkpoints: '增量 Checkpoint 回放',

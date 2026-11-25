@@ -80,8 +80,8 @@ engine/src/agentportcore/engine/application/dag_executor.py
     ├── execute_wave(session, wave_nodes) → dict[node_id, result]
     └── run_dag(session, dag_plan) → DagResult
 
-# 新 UnifiedOrchestrator（LangGraph StateGraph + Command/Send 并行）
-engine/src/agentportcore/engine/orchestrator/unified_orchestrator.py
+# 当前内核执行（Workflow-Led 骨架 + DagPlan 动态内核，Wave 级并行 + replan）
+engine/src/agentportcore/engine/application/use_cases/dag_exec.py  # execute_dag_with_replan
 ```
 
 ### 失败处理

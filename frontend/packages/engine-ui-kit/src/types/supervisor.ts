@@ -1,9 +1,6 @@
-// Auto-generated from OpenAPI spec — DO NOT EDIT MANUALLY
-// Source: agentportcore.engine.server.main::app.openapi()
-// Run: cd frontend && python3 scripts/gen_supervisor_types.py
-
 // =========================================
-// Phase 11-17 Supervisor API Types
+// Supervisor API Types (/v1/supervisor/*, /v3/supervisor/*)
+// Manually maintained — legacy generator script gen_supervisor_types.py removed
 // =========================================
 
 export interface BatchReplanRequest {
@@ -86,26 +83,6 @@ export interface RouteDecisionResponse {
   instance_candidates?: Record<string, unknown>;
 }
 
-export interface SupervisorLoopRequest {
-  query: string;
-  complexity_level?: string;
-  conversation_history?: Record<string, unknown>[];
-  available_agents?: string[];
-  baseline_plan_id?: Record<string, unknown>;
-  max_iterations?: Record<string, unknown>;
-  max_replans_per_run?: Record<string, unknown>;
-}
-
-export interface SupervisorLoopResponse {
-  run_id: string;
-  iteration: number;
-  supervisor_decision: Record<string, unknown>;
-  supervisor_rationale?: string;
-  replan_count: number;
-  elapsed_ms: number;
-  final_plan_nodes?: number;
-}
-
 export interface WaveProgressResponse {
   run_id: string;
   total_nodes?: number;
@@ -121,13 +98,3 @@ export interface WaveProgressResponse {
   running_nodes?: string[];
   pending_nodes?: string[];
 }
-
-// SSE Event types (from /v1/supervisor/loop/stream)
-export interface SupervisorStreamEvent {
-  run_id: string;
-  event: 'supervisor_iteration' | 'supervisor_decision' | 'supervisor_wave_complete' | 'supervisor_final_plan' | 'supervisor_error';
-  data: Record<string, unknown>;
-  timestamp: number;
-}
-
-export type SupervisorEventCallback = (event: SupervisorStreamEvent) => void;

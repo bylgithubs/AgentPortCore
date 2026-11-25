@@ -322,22 +322,6 @@ class TestPreflightE2E:
         assert result["valid"] is False
 
 
-class TestStreamingE2E:
-    @pytest.mark.asyncio
-    async def test_stream_function_exists(self):
-        from agentportcore.engine.orchestrator import stream_unified_orchestrator
-
-        assert callable(stream_unified_orchestrator)
-
-    @pytest.mark.asyncio
-    async def test_stream_is_async_generator(self):
-        import inspect
-
-        from agentportcore.engine.orchestrator import stream_unified_orchestrator
-
-        assert inspect.isasyncgenfunction(stream_unified_orchestrator)
-
-
 class TestAlertCategoryExpansion:
     def test_new_alert_categories_exist(self):
         from agentportcore.engine.infrastructure.observability.alert_service import (

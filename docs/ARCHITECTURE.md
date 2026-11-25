@@ -159,13 +159,12 @@ engine/src/agentportcore/engine/
 │   ├── entities/             #   DagPlan / DagSession / Run / ContentBlock
 │   ├── services/             #   DagPlanBuilder / FederationRouter(增强v2) / ComplexityEstimator / ...
 │   └── value_objects/
-├── orchestrator/             # ★ Layer 3 编排运行时 — UnifiedOrchestrator (LangGraph StateGraph)
-│   ├── unified_orchestrator.py   #   L1-L4 复杂度路由 + 10 节点 StateGraph
-│   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定
-│   ├── security_gate.py          #   四层安全闸门
-│   ├── collaboration_node.py     #   协作共识节点
-│   ├── plan_review_node.py       #   计划评审节点
-│   └── state.py / multiagent_state.py / canary.py / clarify.py / ...
+├── orchestrator/             # Layer 3 编排运行时 — 仅保留被主路径复用的子模块（旧 unified_orchestrator 已下线）
+│   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定（主路径复用）
+│   ├── security_gate.py          #   四层安全闸门（主路径复用）
+│   ├── clarify.py                #   澄清对话（主路径复用）
+│   ├── conflict_negotiation.py   #   资源冲突协商（主路径复用）
+│   └── time_travel.py            #   时间旅行回溯
 ├── planning/                 # ★ Layer 3 规划管道 — 25+ 模块
 │   ├── execution_service.py  llm_gateway.py  models.py
 │   ├── preflight.py  validator.py  quality_gate.py
@@ -567,18 +566,18 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 | `plan` | PLAN | 调用 Planner 生成内核 DagPlan |
 | `security_gate` | SECURITY_GATE | 风险分级（LOW/MEDIUM/HIGH/CRITICAL），仅判风险不 interrupt |
 | `approval` | APPROVAL | 人工审批闭环（LOW 自动通过 / MEDIUM 通知 / HIGH+ 阻塞） |
-| `execute` | EXECUTE | 委托 UnifiedOrchestrator 执行内核 DagPlan |
+| `execute` | EXECUTE | 委托 `execute_dag_with_replan` 执行内核 DagPlan |
 | `sla_monitor` | SLA | 后台守护节点，监控成本与延迟 |
 | `closure` | CLOSURE | 合规闭环（审计 / 脱敏 / 资源释放 / 合规校验） |
 
 节点处理器分布：
 - `security_gate_node` / `approval_node` / `closure_node` → `domain/dynamic/services/workflow_nodes.py`
-- `plan_node` → `orchestrator/unified_orchestrator.py`
+- `plan` 节点 → `application/use_cases/flow_run.py`（调用 `dag_plan.py::build_plan_tiered`）
 - `trigger` / `execute` 调度 → `application/use_cases/flow_run.py`
 
 #### 内核：动态 DagPlan
 
-内核 DagPlan 由 UnifiedOrchestrator 的 `plan` 节点 LLM 生成，包含 `TaskSpec`（任务规格）和 `TaskPlan`（DAG 拓扑），执行时由 `execute_waves` 按 Wave 级并行调度。
+内核 DagPlan 由 `plan` 节点通过 `build_plan_tiered` 三级阶梯（PlanMemory 复用 → 固定 DAG 模板 → LLM 规划）生成，包含 `TaskSpec`（任务规格）和 `TaskPlan`（DAG 拓扑），执行时由 `execute_dag_with_replan` 按 Wave 级并行调度，失败时驱动 replan。
 
 #### 领域模型
 

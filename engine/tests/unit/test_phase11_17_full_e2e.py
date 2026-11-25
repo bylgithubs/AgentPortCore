@@ -34,35 +34,6 @@ class TestPhase11_17SettingsGrayScale:
             assert getattr(s, attr) is False, attr
 
 
-class TestRunExecutorPhase11Integration:
-    def test_reflect_cycle_in_unified_orchestrator(self):
-        target = _SRC_ROOT / "agentportcore/engine/orchestrator/unified_orchestrator.py"
-        with open(target) as f:
-            content = f.read()
-        assert "validate_node" in content
-        assert "evaluation_score" in content
-        assert "max_iterations" in content
-        assert "needs_reflection" in content
-
-
-class TestSupervisorStreamEndpoint:
-    def test_stream_endpoint_in_openapi(self):
-        from fastapi.testclient import TestClient
-        from agentportcore.engine.server.main import app
-        with TestClient(app) as client:
-            paths = client.get("/openapi.json").json().get("paths", {})
-            assert "/v1/supervisor/loop/stream" in paths
-            assert "get" in paths["/v1/supervisor/loop/stream"]
-
-    def test_stream_endpoint_responds(self):
-        from fastapi.testclient import TestClient
-        from agentportcore.engine.server.main import app
-        with TestClient(app) as client:
-            with client.stream("GET", "/v1/supervisor/loop/stream?run_id=test-stream-001") as resp:
-                assert resp.status_code == 200
-                assert resp.status_code < 501
-
-
 class TestLLMFactoryForAllPhases:
     @pytest.mark.asyncio
     async def test_factory_chain(self):

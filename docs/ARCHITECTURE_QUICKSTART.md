@@ -164,7 +164,7 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 - 骨架节点：trigger / plan / security_gate / approval / execute / sla_monitor(守护) / closure
 - 领域模型：`FlowDefinition` / `FlowNode` / `FlowEdge` / `FlowNodeType`（`domain/entities/flow.py`）
 - 骨架构建：`MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）
-- 节点处理器：security_gate/approval/closure 在 `workflow_nodes.py`；plan 在 `unified_orchestrator.py`
+- 节点处理器：security_gate/approval/closure 在 `workflow_nodes.py`；plan 在 `application/use_cases/flow_run.py`（调用 `dag_plan.py::build_plan_tiered`）；execute 委托 `dag_exec.py::execute_dag_with_replan`
 - 运行时动态重分类：`DynamicExecutionModeClassifier`（`domain/dynamic/services/dynamic_execution_mode.py`）
 
 ## 认知记忆六层架构

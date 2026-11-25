@@ -8,6 +8,12 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🗑️ 下线：unified_orchestrator 旧编排路径与 supervisor loop 实验端点
+
+- **后端**：删除 9 个旧源文件（`unified_orchestrator.py` / `state.py` / `canary.py` / `collaboration_node.py` / `plan_review_node.py` / `loop_engineering.py` / `extension_registry.py` / `extensions.py` / `extension_point.py`）；下线 5 个旧端点（`/orchestrator/run`、`/orchestrator/run/stream` 及 `/supervisor/loop*` 系列），`orchestrator` router 仅保留 `/orchestrator/assess`；删除 8 个旧配置字段（`unified_orchestrator_mode` / `unified_orchestrator_canary_percent` / `unified_orchestrator_complexity_llm_enabled` / `deep_agent_max_depth` / `orchestrator_reflect_score_threshold` / `enhanced_orchestrator_mode` / `enhanced_orchestrator_canary_percent` / `enhanced_orchestrator_error_rollback_threshold`）。
+- **前端**：移除 `SupervisorPanel` 视图与 `/admin/supervisor` 路由、`SupervisorStream` 组件、`useSupervisorSSE` composable 及旧 SSE 类型（`SupervisorLoopRequest` / `SupervisorLoopResponse` / `SupervisorStreamEvent` / `SupervisorEventCallback`）；`engine-ui-kit` 与 `admin-console` 类型检查零错误。
+- **边界**：`orchestrator/` 目录仅保留被主路径复用的子模块（`complexity_evaluator` / `security_gate` / `clarify` / `conflict_negotiation` / `time_travel`）；主执行路径 `run_executor/execute_run` 零回归，全量单元测试 901 passed（仅 2 个预存环境配置失败，与本次无关）。
+
 ### 🐛 修复：Checkpoint 回放接口 404 + 列表展示规范
 
 - **Checkpoint 回放 404 修复**:

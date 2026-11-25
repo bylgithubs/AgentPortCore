@@ -10,7 +10,6 @@ const Plans = () => import('../views/Plans.vue')
 const KnowledgeBases = () => import('../views/KnowledgeBases.vue')
 const MultimodalResources = () => import('../views/MultimodalResources.vue')
 const DynamicOrchestration = () => import('../views/DynamicOrchestration.vue')
-const SupervisorPanel = () => import('../views/SupervisorPanel.vue')
 const FederationCircuitDashboard = () => import('../views/FederationCircuitDashboard.vue')
 const CausalGraphCanvas = () => import('../views/CausalGraphCanvas.vue')
 const CheckpointReplayPanel = () => import('../views/CheckpointReplayPanel.vue')
@@ -42,7 +41,6 @@ const router = createRouter({
     { path: '/admin/multimodal', name: 'MultimodalResources', component: MultimodalResources, meta: { title: 'admin.multimodalResource' } },
     { path: '/admin/metrics', name: 'Metrics', component: Metrics, meta: { title: 'admin.metrics' } },
     { path: '/admin/dynamic', name: 'DynamicOrchestration', component: DynamicOrchestration, meta: { title: 'admin.dynamicOrchestration' } },
-    { path: '/admin/supervisor', name: 'Supervisor', component: SupervisorPanel, meta: { title: 'admin.supervisorPanel' } },
     { path: '/admin/federation-circuit', name: 'FederationCircuit', component: FederationCircuitDashboard, meta: { title: 'admin.federationCircuit' } },
     { path: '/admin/causal-graph', name: 'CausalGraph', component: CausalGraphCanvas, meta: { title: 'admin.causalGraph' } },
     { path: '/admin/checkpoints', name: 'Checkpoints', component: CheckpointReplayPanel, meta: { title: 'admin.checkpoints' } },

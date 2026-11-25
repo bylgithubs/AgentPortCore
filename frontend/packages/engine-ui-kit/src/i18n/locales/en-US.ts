@@ -421,7 +421,6 @@ export default {
     metrics: 'Prometheus Metrics',
     dynamicOrchestration: 'Dynamic Orchestration',
     opsView: 'Ops View',
-    supervisorPanel: 'Supervisor Loop Console',
     federationCircuit: 'Agent Circuit Breaker',
     causalGraph: 'CausalGraph Visualizer',
     checkpoints: 'Delta Checkpoint Replay',

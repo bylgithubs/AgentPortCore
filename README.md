@@ -202,13 +202,12 @@ AgentPortCore/
 │       │   ├── engine_orchestrator.py
 │       │   ├── deps.py         #   DI 工厂（唯一允许 domain.service 访问入口）
 │       │   └── use_cases/      #   run_executor / agent_stream / dag_plan / flow_run / memory_service / ...
-│       ├── orchestrator/       # ⭐ Layer 3 编排运行时 — UnifiedOrchestrator (LangGraph StateGraph)
-│       │   ├── unified_orchestrator.py   #   L1-L4 复杂度路由 + 8 节点 StateGraph
-│       │   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定
-│       │   ├── security_gate.py          #   四层安全闸门
-│       │   ├── collaboration_node.py     #   协作共识节点
-│       │   ├── plan_review_node.py       #   计划评审节点
-│       │   └── state.py / multiagent_state.py / canary.py / clarify.py / ...
+│       ├── orchestrator/       # Layer 3 编排运行时 — 仅保留被主路径复用的子模块（旧 unified_orchestrator 已下线）
+│       │   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定（主路径复用）
+│       │   ├── security_gate.py          #   四层安全闸门（主路径复用）
+│       │   ├── clarify.py                #   澄清对话（主路径复用）
+│       │   ├── conflict_negotiation.py   #   资源冲突协商（主路径复用）
+│       │   └── time_travel.py            #   时间旅行回溯
 │       ├── planning/           # ⭐ Layer 3 规划管道 — 25+ 模块
 │       │   ├── execution_service.py  llm_gateway.py  models.py
 │       │   ├── preflight.py  validator.py  quality_gate.py
@@ -272,47 +271,18 @@ AgentPortCore/
 └── .github/workflows/          # ci.yml（架构铁律必过） + eval.yml（评测门禁）
 ```
 
-## UnifiedOrchestrator — L1-L4 复杂度路由编排
+## 编排引擎 — Workflow-Led 融合编排
 
-`engine/orchestrator/unified_orchestrator.py` 是 AgentPortCore 的**默认编排引擎**，基于 LangGraph `StateGraph` 构建，单一入口 `build_unified_orchestrator()`。
+AgentPortCore 的默认编排引擎为 **Workflow-Led 融合编排**（完整说明见下节「多 Agent 自主规划与 固定 DAG Workflow 整合架构」）：
+
+- **主执行入口**：`application/use_cases/run_executor.py::execute_run(run_id)`
+- **外层固定骨架**：`domain/dynamic/services/main_workflow.py`（`MainWorkflowBuilder` 构建 `FlowDefinition`，链路 `trigger → plan → security_gate → approval → execute → closure`，`sla_monitor` 为后台守护节点）
+- **内核动态 DagPlan**：`application/use_cases/dag_exec.py::execute_dag_with_replan`（PlanCompiler 编译期预检 ScopeGuard / FederationRouter / 资源冲突检测与协商；PlanMemory 缓存与固定 DAG 模板；Swarm V20 动态兜底）
+- **`orchestrator/` 目录**：仅保留被主路径复用的子模块（`complexity_evaluator` / `security_gate` / `clarify` / `conflict_negotiation` / `time_travel`）；旧 `unified_orchestrator` 实验路径及其独立 `/orchestrator/run`、`/supervisor/loop*` 端点已整体下线，仅保留 `/orchestrator/assess` 复杂度评估端点。
 
 ### 复杂度路由（L1-L4）
 
-`ComplexityEvaluator.evaluate()` 输出 `ComplexityAssessment`（level / subtask_count / needs_parallel / needs_reflection / needs_deep_search / target_agents / reasoning），据此路由到 4 条执行路径：
-
-| 层级 | 场景 | 执行路径 | LangGraph 原语 |
-|------|------|---------|----------------|
-| **L1** | 简单对话 | `direct_run_node` → 单 Agent 直接执行 | `create_react_agent` |
-| **L2** | 串行子任务 | `plan_node`（模板计划）→ `execute_waves` | `Command(goto=...)` |
-| **L3** | 并行 fan-out | `plan_node`（LLM 结构化计划）→ `execute_waves` 并行 | `Send()` 动态 fan-out + reducer 合并 |
-| **L4** | 深度编排 | `deep_dispatch_node` → 构建子 UnifiedOrchestrator 实例嵌套 | 递归 StateGraph |
-
-### StateGraph 节点
-
-```
-START → analyze ──┬── L1 ──→ direct_run ──────────────────────→ END
-                  ├── L2/L3 → plan → plan_review → security_gate
-                  │                                    │
-                  │                          ┌─────────┴─────────┐
-                  │                          ↓                   ↓
-                  │                    execute_waves        collaboration_consensus
-                  │                          │                   │
-                  │                    _execute_single_task      │
-                  │                          │                   │
-                  └── L4 ──→ deep_dispatch ─┴───────────────────→ END
-```
-
-核心节点：`analyze`（复杂度判定 + 澄清）、`direct_run`、`plan`、`plan_review`、`security_gate`（四层安全闸门）、`execute_waves`（Wave 级并行）、`_execute_single_task`、`validate`、`collaboration_consensus`、`deep_dispatch`。
-
-### 关键机制
-
-| 机制 | 实现 |
-|------|------|
-| 并行状态合并 | `Annotated[dict, _merge_dict]` + `Annotated[list, _list_extend]` reducer 处理多节点并发写冲突 |
-| Checkpoint | `AsyncPostgresSaver` 自动初始化（psycopg AsyncConnection 直构造） |
-| OTel 全链路 | `_tracer_span` contextmanager 包裹所有核心节点，自动注入 thread_id / complexity_level |
-| 熔断器 | Redis 租户级 + 全局 circuit breaker（失败记录 / 成功复位） |
-| 循环工程 | `plan_review` + `quality_gate` 驱动 replan 循环 |
+`ComplexityEvaluator.evaluate()`（`orchestrator/complexity_evaluator.py`）输出 `ComplexityAssessment`，在内核规划阶段驱动三级阶梯（PlanMemory 复用 → 固定 DAG 模板 → LLM 规划）；SLA 超时后降级为 L1 简化模板，复用已完成节点结果并标记 `degraded`。
 
 ## 多 Agent 自主规划与 固定 DAG Workflow 整合架构
 
