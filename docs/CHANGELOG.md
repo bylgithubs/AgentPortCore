@@ -8,6 +8,13 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🗑️ 下线：死契约 / 僵尸根包 / 桩执行内核清理（唯一编排架构收口）
+
+- **死契约删除**：移除 `contracts/.../orchestration.py` 中无实现、无调用的 `OrchestrationPort` 协议及其 `__init__` 导出。
+- **僵尸根包删除**：整体删除根目录 `orchestrator/` 断链包（`__init__.py` / `builder.py` / `entities.py` / `federation_router.py` / `replanner.py`，导入即 `ModuleNotFoundError`、全仓库无调用方），同步从 `pyproject.toml` pyright include 与 `README.md` 目录树中移除引用。
+- **桩执行内核删除（PlanningPort 收口）**：从 `contracts` 与 `engine` 两处 `PlanningPort` 协议移除 `build_graph` / `execute_plan` 方法；删除 `port_group_impl.py` 中 6 个桩函数（`build_graph` / `execute_plan` / `_build_wave_parallel_state_graph` / `_to_langgraph_initial_state` / `_merge_dict_reducer` / `_merge_list_reducer`）及关联 `_builder` / `_compiled_graphs` 字段与孤立导入；`MockPlanningPort` 同步清理。规划与执行主路径唯一收口到双态编排 `build_plan_tiered` + `execute_dag_with_replan`，`PlanningPort` 仅保留计划生命周期细粒度管理能力（节点 CRUD / 状态 / replan / 重算 waves），不影响现有 HTTP 计划管理 API。
+- **配套更新**：修正 `replanner.py` S4 策略过时注释；`docs/ARCHITECTURE_QUICKSTART.md` 示例与速查表同步；`tests/contracts/test_core_port_protocol.py`、`tests/integration/test_core_portcore_e2e.py` 适配，删除断言桩特有行为的 `TestLangGraphWaveParallel` 类，测试覆盖度不下降（56 passed）。
+
 ### 🗑️ 下线：unified_orchestrator 旧编排路径与 supervisor loop 实验端点
 
 - **后端**：删除 9 个旧源文件（`unified_orchestrator.py` / `state.py` / `canary.py` / `collaboration_node.py` / `plan_review_node.py` / `loop_engineering.py` / `extension_registry.py` / `extensions.py` / `extension_point.py`）；下线 5 个旧端点（`/orchestrator/run`、`/orchestrator/run/stream` 及 `/supervisor/loop*` 系列），`orchestrator` router 仅保留 `/orchestrator/assess`；删除 8 个旧配置字段（`unified_orchestrator_mode` / `unified_orchestrator_canary_percent` / `unified_orchestrator_complexity_llm_enabled` / `deep_agent_max_depth` / `orchestrator_reflect_score_threshold` / `enhanced_orchestrator_mode` / `enhanced_orchestrator_canary_percent` / `enhanced_orchestrator_error_rollback_threshold`）。

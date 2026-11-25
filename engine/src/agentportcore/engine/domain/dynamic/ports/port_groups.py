@@ -26,16 +26,14 @@ PlanState = Literal["pending", "executing", "paused", "completed", "failed", "in
 
 @runtime_checkable
 class PlanningPort(Protocol):
-    """动态规划Port组 — 基于LangGraph的状态图执行、自动重规划。
+    """动态规划Port组 — DAG 计划生命周期管理、自动重规划。
 
     对齐 DCHA 细粒度 Port 覆盖：
-    - PlanGeneratorPort.build_graph
     - PlanModifierPort.insert_step / delete_step / reorder_steps / replace_step
     - PlanStatePort.get_plan_state / set_plan_state
+    规划与执行统一由双态编排主路径 build_plan_tiered / execute_dag_with_replan 收口。
     """
 
-    async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any: ...
-    async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]: ...
     async def replan(self, session_id: str, failed_node_id: str, reason: str) -> Any: ...
 
     def get_plan_state(self, plan_id: str) -> PlanState: ...

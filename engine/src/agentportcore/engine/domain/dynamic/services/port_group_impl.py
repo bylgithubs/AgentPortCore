@@ -1,12 +1,10 @@
 """动态核心域 4 组 Port 默认绑定实现 — DCHA 动态域的运行时引擎层。
 
-动态域的高频变化集中在此文件和 LangGraph 状态图，
+动态域的高频变化集中在此文件，
 稳定域 Port 通过 CoreFacade 访问，禁止直连稳定域内部 Service。
 
-LangGraph 1.2 StateGraph Wave 级并行：
-  DagPlan.waves = [['node_0'], ['node_1','node_2','node_3'], ['verify']]
-  LangGraph 边构建：wave[i-1] 所有节点 → wave[i] 所有节点
-  Annotated[dict, reducer] 处理并行写冲突
+规划与执行统一由双态编排主路径 build_plan_tiered / execute_dag_with_replan 收口；
+本文件仅提供计划生命周期细粒度管理（节点 CRUD、状态、replan、联邦路由等）。
 """
 
 from __future__ import annotations
@@ -14,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Annotated, Any, TypedDict
+from typing import Any
 
 from agentportcore.engine.domain.dynamic.ports.port_groups import (
     CollaborationPort,
@@ -30,154 +28,6 @@ from agentportcore.engine.domain.dynamic.services.federation_router import Feder
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
 from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
 from loguru import logger
-
-
-def _merge_dict_reducer(a: dict | None, b: dict | None) -> dict:
-    return {**(a or {}), **(b or {})}
-
-
-def _merge_list_reducer(a: list | None, b: list | None) -> list:
-    return (a or []) + (b or [])
-
-
-def _build_wave_parallel_state_graph(dag_plan: Any, checkpointer: Any = None):
-    from langgraph.graph import END, StateGraph
-
-    class PlanState(TypedDict, total=False):
-        dag_nodes: list[dict[str, Any]]
-        step_results: Annotated[dict[str, Any], _merge_dict_reducer]
-        execution_trace: Annotated[list[dict[str, Any]], _merge_list_reducer]
-        current_wave: int
-
-    builder = StateGraph(PlanState)
-
-    node_by_id: dict[str, Any] = {}
-    if hasattr(dag_plan, "nodes"):
-        for n in dag_plan.nodes:
-            node_by_id[getattr(n, "node_id", f"n_{id(n)}")] = n
-
-    waves: list[list[str]] = getattr(dag_plan, "waves", [])
-    if not waves and node_by_id:
-        waves = [list(node_by_id.keys())]
-
-    MAX_RETRIES = 2
-
-    def _executor_factory(node_id: str):
-        async def _executor(state: PlanState) -> dict[str, Any]:
-            wave = state.get("current_wave", 0)
-            start = time.time()
-            results = state.get("step_results", {})
-            trace_entries: list[dict[str, Any]] = []
-
-            attempts = 0
-            last_error: str | None = None
-            while attempts <= MAX_RETRIES:
-                attempts += 1
-                try:
-                    trace_entries.append(
-                        {
-                            "node_id": node_id,
-                            "wave": wave,
-                            "attempt": attempts,
-                            "timestamp": start,
-                            "event": "start",
-                        }
-                    )
-                    results[node_id] = {
-                        "status": "completed",
-                        "node_id": node_id,
-                        "wave": wave,
-                        "attempts": attempts,
-                    }
-                    trace_entries.append(
-                        {
-                            "node_id": node_id,
-                            "wave": wave,
-                            "attempt": attempts,
-                            "duration_ms": round((time.time() - start) * 1000, 2),
-                            "event": "complete",
-                        }
-                    )
-                    last_error = None
-                    break
-                except Exception as exc:
-                    last_error = str(exc)
-                    trace_entries.append(
-                        {
-                            "node_id": node_id,
-                            "wave": wave,
-                            "attempt": attempts,
-                            "error": last_error,
-                            "event": "retry" if attempts <= MAX_RETRIES else "failed",
-                        }
-                    )
-                    if attempts > MAX_RETRIES:
-                        results[node_id] = {
-                            "status": "failed",
-                            "node_id": node_id,
-                            "wave": wave,
-                            "error": last_error,
-                            "attempts": attempts,
-                        }
-
-            return {"step_results": results, "execution_trace": trace_entries}
-
-        return _executor
-
-    if waves:
-        all_node_ids = {nid for wave in waves for nid in wave}
-        for nid in all_node_ids:
-            builder.add_node(nid, _executor_factory(nid))
-
-        first_wave = waves[0]
-        if first_wave:
-            builder.set_entry_point(first_wave[0])
-
-        node_by_id = {}
-        if hasattr(dag_plan, "nodes"):
-            for n in dag_plan.nodes:
-                node_by_id[getattr(n, "node_id", str(n))] = n
-
-        for wave_idx in range(len(waves)):
-            wave = waves[wave_idx]
-
-            if wave_idx + 1 < len(waves):
-                next_wave = waves[wave_idx + 1]
-                for to_nid in next_wave:
-                    target_node = node_by_id.get(to_nid)
-                    depends_on: list[str] = []
-                    if target_node is not None:
-                        depends_on = list(getattr(target_node, "depends_on", []) or [])
-
-                    prev_wave_set = set(wave)
-                    if depends_on:
-                        for dep in depends_on:
-                            if dep in prev_wave_set:
-                                builder.add_edge(dep, to_nid)
-                    else:
-                        for from_nid in wave:
-                            builder.add_edge(from_nid, to_nid)
-
-        last_wave = waves[-1]
-        if last_wave:
-            for nid in last_wave:
-                builder.add_edge(nid, END)
-
-    return builder.compile(checkpointer=checkpointer)
-
-
-def _to_langgraph_initial_state(dag_plan: Any) -> dict[str, Any]:
-    nodes = []
-    if hasattr(dag_plan, "nodes"):
-        for n in dag_plan.nodes:
-            nodes.append(
-                {
-                    "node_id": getattr(n, "node_id", "unknown"),
-                    "agent_slug": getattr(n, "agent_slug", "?"),
-                    "depends_on": getattr(n, "depends_on", []),
-                }
-            )
-    return {"dag_nodes": nodes, "step_results": {}, "execution_trace": [], "current_wave": 0}
 
 
 def _get_cb_metrics():
@@ -299,7 +149,6 @@ class LangGraphSaverKV:
 class PlanningPortImpl(PlanningPort):
     def __init__(
         self,
-        plan_builder: Any | None = None,
         replanner: Replanner | None = None,
         checkpointer: Any = None,
         complexity_estimator: ComplexityEvaluator | None = None,
@@ -308,10 +157,8 @@ class PlanningPortImpl(PlanningPort):
         redis_url: str | None = None,
         postgres_url: str | None = None,
     ) -> None:
-        self._builder = plan_builder  # DagPlanBuilder removed 2026-11-05
         self._replanner = replanner or Replanner()
         self._estimator = complexity_estimator or ComplexityEvaluator()
-        self._compiled_graphs: dict[str, tuple[Any, Any]] = {}
         self._plan_store = _wrap_kv_backend(plan_store_backend)
         self._state_store = _wrap_kv_backend(state_store_backend)
         self._traces: dict[str, dict[str, Any]] = {}
@@ -391,45 +238,6 @@ class PlanningPortImpl(PlanningPort):
         except Exception:
             pass
 
-    async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any:
-        from agentportcore.engine.domain.dynamic import BuildPlanInput, ComplexityLevel
-        from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
-
-        assessment = await self._estimator.evaluate(intent)
-        level_raw = getattr(assessment, "level", None)
-        level_str = str(level_raw) if level_raw else "L2"
-        level = ComplexityLevel(level_str) if level_str in ("L1", "L2", "L3", "L4") else ComplexityLevel.L2_MODERATE
-
-        if self._builder is not None:
-            dag_plan = self._builder.build(
-                BuildPlanInput(
-                    query=intent,
-                    primary_agent=(available_agents[0]["slug"] if available_agents else "primary"),
-                    complexity_level=level,
-                )
-            )
-        else:
-            agents = [a["slug"] for a in available_agents] if available_agents else ["primary"]
-            nodes = [
-                DagNode(
-                    node_id=f"n{i}",
-                    agent_slug=slug,
-                    description=f"Step {i+1}: {slug}",
-                    depends_on=[f"n{i-1}"] if i > 0 else [],
-                )
-                for i, slug in enumerate(agents)
-            ]
-            waves = [[n.node_id] for n in nodes]
-            dag_plan = DagPlan(
-                nodes=nodes,
-                waves=waves,
-                complexity_level=str(level.value),
-                estimated_total_waves=len(waves),
-            )
-
-        compiled = _build_wave_parallel_state_graph(dag_plan, checkpointer=self._checkpointer)
-        self._compiled_graphs[intent] = (dag_plan, compiled)
-        return dag_plan
 
     # ── PlanEntity ↔ DagPlan / step_results 同步 ──────────────────
 
@@ -518,84 +326,6 @@ class PlanningPortImpl(PlanningPort):
         self.set_plan_state(plan_id, entity.status.value)
         return entity
 
-    async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]:
-        from agentportcore.engine.domain.entities.dag import DagSession
-
-        thread_id = context.get("session_id", f"thread_{abs(hash(str(plan))) % 10**8}")
-        config = {"configurable": {"thread_id": thread_id}}
-
-        if isinstance(plan, str) and plan in self._compiled_graphs:
-            dag_plan, compiled = self._compiled_graphs[plan]
-        else:
-            dag_plan = plan
-            compiled = _build_wave_parallel_state_graph(dag_plan, checkpointer=self._checkpointer)
-
-        initial = _to_langgraph_initial_state(dag_plan)
-        start_all = time.time()
-        result = await compiled.ainvoke(initial, config)
-        total_ms = round((time.time() - start_all) * 1000, 2)
-
-        waves_info = getattr(dag_plan, "waves", [])
-        trace = result.get("execution_trace", [])
-        step_results = result.get("step_results", {})
-        failed_nodes = [nid for nid, v in step_results.items() if isinstance(v, dict) and v.get("status") == "failed"]
-
-        try:
-            self._sync_from_execution(thread_id, dag_plan, step_results, failed_nodes)
-        except Exception as _exc:
-            logger.debug(f"plan-entity sync skipped (initial): {_exc}")
-
-        replan_info: dict[str, Any] | None = None
-        if failed_nodes and hasattr(dag_plan, "nodes"):
-            dag_session = DagSession(dag_thread_id=thread_id, dag_plan=dag_plan)
-            primary_failed = failed_nodes[0]
-            new_plan = await self._replanner.replan_on_failure(
-                dag_session, primary_failed, "node_failed_after_max_retries"
-            )
-            replan_info = {
-                "triggered": True,
-                "failed_node": primary_failed,
-                "new_plan_generated": new_plan is not None,
-            }
-            if new_plan is not None:
-                dag_plan = new_plan
-                compiled = _build_wave_parallel_state_graph(new_plan, checkpointer=self._checkpointer)
-                initial = _to_langgraph_initial_state(new_plan)
-                result = await compiled.ainvoke(initial, config)
-                total_ms = round((time.time() - start_all) * 1000, 2)
-                waves_info = getattr(new_plan, "waves", [])
-                trace = result.get("execution_trace", [])
-                step_results = result.get("step_results", {})
-                failed_nodes = [
-                    nid for nid, v in step_results.items() if isinstance(v, dict) and v.get("status") == "failed"
-                ]
-
-                try:
-                    self._sync_from_execution(thread_id, dag_plan, step_results, failed_nodes)
-                except Exception as _exc:
-                    logger.debug(f"plan-entity sync skipped (replan): {_exc}")
-
-        exec_trace = {
-            "total_duration_ms": total_ms,
-            "wave_count": len(waves_info),
-            "node_count": len(step_results),
-            "failed_node_count": len(failed_nodes),
-            "failed_nodes": failed_nodes,
-            "trace_entries": trace,
-            "checkpoint_thread_id": thread_id,
-            "replanned": replan_info,
-        }
-
-        self._traces[thread_id] = exec_trace
-
-        return {
-            "plan_type": "langgraph_wave_parallel",
-            "waves_count": len(waves_info),
-            "waves": waves_info,
-            "execution_trace": exec_trace,
-            "state": result,
-            "context": context,
-        }
 
     async def replan(self, session_id: str, failed_node_id: str, reason: str) -> Any:
         return self._replanner.replan(session_id, failed_node_id, reason)
@@ -709,7 +439,6 @@ class PlanningPortImpl(PlanningPort):
         self._plan_store.delete(plan_id)
         self._state_store.delete(plan_id)
         self._traces.pop(plan_id, None)
-        self._compiled_graphs.pop(plan_id, None)
         self._plan_locks.pop(plan_id, None)
         if self._pg_repo is not None:
             try:

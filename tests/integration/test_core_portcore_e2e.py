@@ -1,6 +1,6 @@
 """双核心六边形架构 (DCHA) Layer 1 领域核心端到端集成测试
 
-链路: Permission RBAC → DagPlanBuilder(复杂度驱动) → LangGraph Wave + checkpoint
+链路: Permission RBAC → PlanningPort 计划生命周期管理
       → Intervention(eval_engine + HumanReviewQueue) → DataModel CRUD
 """
 
@@ -73,43 +73,6 @@ class TestDataModelCRUD:
         assert len(remaining) == 2
 
 
-class TestLangGraphWaveParallel:
-    @pytest.mark.asyncio
-    async def test_complexity_driven_waves(self, bundle: DynamicPortBundle):
-        await bundle.planning.build_graph("你好", [{"slug": "r"}])
-        moderate = await bundle.planning.build_graph("整理信息", [{"slug": "r"}, {"slug": "a"}])
-        complex_plan = await bundle.planning.build_graph(
-            "多步骤研究报告", [{"slug": "r"}, {"slug": "a"}, {"slug": "b"}, {"slug": "c"}]
-        )
-
-        assert len(moderate.waves) >= 1
-        assert len(complex_plan.waves) >= len(moderate.waves)
-        assert len(complex_plan.nodes) >= len(moderate.nodes)
-
-    @pytest.mark.asyncio
-    async def test_execute_produces_trace_and_checkpoint(self, bundle: DynamicPortBundle):
-        plan = await bundle.planning.build_graph("集成测试执行", [{"slug": "exec"}])
-        result = await bundle.planning.execute_plan(plan, {"session_id": "it_thread_001"})
-
-        trace = result["execution_trace"]
-        assert trace["checkpoint_thread_id"] == "it_thread_001"
-        assert trace["node_count"] >= 1
-        assert trace["failed_node_count"] == 0
-        assert len(trace["trace_entries"]) >= trace["node_count"]
-        assert trace["total_duration_ms"] > 0
-        assert result["waves_count"] >= 1
-
-    @pytest.mark.asyncio
-    async def test_wave_parallel_result_structure(self, bundle: DynamicPortBundle):
-        plan = await bundle.planning.build_graph("并行测试", [{"slug": "p1"}, {"slug": "p2"}])
-        result = await bundle.planning.execute_plan(plan, {"session_id": "parallel_t1"})
-
-        assert "plan_type" in result
-        assert result["plan_type"] == "langgraph_wave_parallel"
-        assert isinstance(result["waves"], list)
-        assert "step_results" in result["state"]
-
-
 class TestInterventionEvaluationChain:
     @pytest.mark.asyncio
     async def test_l1_rule_match_returns_pass(self, bundle: DynamicPortBundle):
@@ -155,13 +118,12 @@ class TestFullHexagonPipeline:
         facade.permission.set_role("sre", "admin")
         assert facade.permission.check("sre", "execute", "all") is True
 
-        plan = await bundle.planning.build_graph("六边形端到端测试", [{"slug": "r"}, {"slug": "a"}, {"slug": "b"}])
-        exec_result = await bundle.planning.execute_plan(plan, {"session_id": "hexagon_e2e_001"})
-        assert exec_result["execution_trace"]["node_count"] >= 1
-        assert exec_result["execution_trace"]["failed_node_count"] == 0
+        plans, total = bundle.planning.list_plans(limit=10)
+        assert isinstance(plans, list)
+        assert isinstance(total, int)
 
         eval_r = await bundle.intervention.evaluate(
-            {"query": "hexagon_e2e", "result": str(exec_result["execution_trace"])[:500]}, level="l2"
+            {"query": "hexagon_e2e", "result": f"plans_total={total}"}, level="l2"
         )
         assert 0 <= eval_r["score"] <= 1
 
@@ -169,13 +131,13 @@ class TestFullHexagonPipeline:
             "hexagon_results",
             "e2e_001",
             {
-                "waves_count": exec_result["waves_count"],
+                "plans_total": total,
                 "eval_score": eval_r["score"],
-                "status": exec_result["execution_trace"]["failed_node_count"],
+                "status": "ok",
             },
         )
         stored = await facade.data_model.get("hexagon_results", "e2e_001")
-        assert stored["waves_count"] == exec_result["waves_count"]
+        assert stored["plans_total"] == total
         assert stored["eval_score"] == eval_r["score"]
 
 

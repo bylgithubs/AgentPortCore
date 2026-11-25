@@ -112,7 +112,6 @@ include = [
     "contracts/src",
     "shared/src",
     "engine/src",
-    "orchestrator/src",
     "mcp_ecosystem/src",
     "apps/product_a/src",
     "deploy",

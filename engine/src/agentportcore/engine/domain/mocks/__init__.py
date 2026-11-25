@@ -148,21 +148,8 @@ class MockEngineServicePort(EngineServicePort):
 
 
 class MockPlanningPort(PlanningPort):
-    def __init__(self, plan_response: Any = None) -> None:
-        self._plan_response = plan_response
-        self.graphs: list[str] = []
-        self.executed: list[Any] = []
+    def __init__(self) -> None:
         self.replans: list[tuple[str, str, str]] = []
-
-    async def build_graph(self, intent: str, available_agents: list[dict[str, Any]]) -> Any:
-        self.graphs.append(intent)
-        if self._plan_response is not None:
-            return self._plan_response
-        return {"type": "mock_plan", "intent": intent, "agents": available_agents}
-
-    async def execute_plan(self, plan: Any, context: dict[str, Any]) -> dict[str, Any]:
-        self.executed.append(plan)
-        return {"plan_type": "mock_execution", "plan": plan, "context": context, "status": "completed"}
 
     async def replan(self, session_id: str, failed_node_id: str, reason: str) -> Any:
         self.replans.append((session_id, failed_node_id, reason))

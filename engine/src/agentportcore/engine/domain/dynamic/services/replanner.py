@@ -90,7 +90,7 @@ class Replanner:
       S1 → PlanningPort.replace_step(node_id, new_node)
       S2 → SemanticPort.match_agents + PlanningPort.replace_step
       S3 → PlanningPort.mark_step(node_id, "skipped") + recompute_waves
-      S4 → PlanningPort.build_graph(intent, available_agents) + replace_subgraph
+      S4 → dag_plan_builder.build 局部重构子图 + 重算 waves
     """
 
     def __init__(

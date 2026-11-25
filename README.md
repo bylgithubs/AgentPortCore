@@ -246,7 +246,6 @@ AgentPortCore/
 │       ├── config/             #   pydantic-settings 配置
 │       ├── sdk/                #   Python SDK Client
 │       └── architecture_boundary_checker.py  # 架构铁律静态检查器
-├── orchestrator/               # ⚠️ DEPRECATED — 废弃 shim，re-export 自 engine.application.orchestrator
 ├── apps/                       # Layer 4 产品消费层（可选，最外）
 │   └── product_a/              #   HTTP 远程消费引擎 API
 ├── eval/                       # 评测集体系（L1/L2/L3 三层 + 项目评估指标 + CI 门禁）

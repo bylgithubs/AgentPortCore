@@ -151,9 +151,9 @@ async def test_stable_port_runtime_behavior() -> None:
 @pytest.mark.asyncio
 async def test_dynamic_port_runtime_behavior() -> None:
     bundle = get_dynamic_bundle()
-    plan = await bundle.planning.build_graph("plan a meeting", [{"slug": "cal_agent"}])
-    assert plan is not None
-    assert hasattr(plan, "nodes")
+    plans, total = bundle.planning.list_plans(limit=5)
+    assert isinstance(plans, list)
+    assert isinstance(total, int)
 
     intent = await bundle.semantic.classify_intent("plan my schedule")
     assert intent == "planning"

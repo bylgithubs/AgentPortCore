@@ -72,12 +72,25 @@ from agentportcore.engine.domain.stable.services.governance import GovernanceEng
 # ✅ 正确：通过 DynamicPortBundle 访问
 from agentportcore.engine.domain.dynamic import get_dynamic_bundle
 
-async def plan_and_execute(intent: str, agents: list):
+async def plan_and_execute(user_query: str, run_id: str, run_handler):
+    # 规划与执行统一走双态编排主路径（application 层），不再走 bundle.planning
+    from agentportcore.engine.application.use_cases.dag_plan import build_plan_tiered
+    from agentportcore.engine.application.use_cases.dag_exec import execute_dag_with_replan
+
+    tiered = await build_plan_tiered(
+        user_query=user_query, complexity_level="L3",
+        plan_type="full_orchestration", primary_agent="researcher_agent",
+    )
+    results = await execute_dag_with_replan(
+        run_id=run_id, plan=tiered["plan"], run_handler=run_handler,
+    )
+    # 计划生命周期细粒度管理（节点 CRUD / 状态 / 重算 waves）仍走 DynamicPortBundle
     bundle = get_dynamic_bundle()
-    plan = await bundle.planning.build_graph(intent, agents)
-    result = await bundle.collaboration.wave_execute(plan, {})
+    bundle.planning.recompute_waves(plan_id="...")
+    return results
 
 # ❌ 错误：直接 import DagPlanBuilder / FederationRouter 等 Service
+# ❌ 错误：bundle.planning.build_graph / execute_plan（已废弃，主路径已收口到双态编排）
 ```
 
 ### 3. 我要在 Core 内部实现一个新 Service
@@ -115,7 +128,7 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 
 | Port | 职责 | 底层实现 |
 |------|------|---------|
-| PlanningPort | DAG 规划 + LangGraph Wave 并行 | DagPlanBuilder + StateGraph |
+| PlanningPort | 计划生命周期细粒度管理（节点 CRUD / 状态 / replan / 重算 waves） | PlanEntity 存储 + Replanner + checkpoint |
 | DynamicCollaborationPort | 联邦路由 + 加权共识 | FederationRouter + BoundedCollaborationOrchestrator |
 | SemanticPort | Intent 分类 + 复杂度评估 | ComplexityEstimator + SemanticRouter |
 | InterventionPort | L1/L2/L3 三层评估 + 人工评审 | eval_engine + HumanReviewQueue |
