@@ -763,6 +763,14 @@ async def _execute_swarm_v20_fused(
         except Exception:
             pass
 
+    if final_output and final_output.strip():
+        try:
+            await event_bus.publish(
+                run_id, "assistant_message", {"content": final_output, "role": "assistant"}
+            )
+        except Exception:
+            pass
+
     dag_results: dict[str, Any] = {"swarm_v20": {"final_output": final_output}}
     logger.info(
         f"[swarm_v20_fused] run={run_id} delegated to SwarmV20Agent, output_len={len(final_output)}"
@@ -1131,6 +1139,28 @@ async def _execute_dag_plan(
             qg_max_iterations = max(1, min(qg_max_iterations, 5))
 
             for qg_iter in range(qg_max_iterations):
+                if plan_source == "swarm_v20":
+                    qg_passed = bool((final_output or "").strip())
+                    qg_reasons = [] if qg_passed else ["swarm_v20 produced empty output"]
+                    if qg_passed:
+                        logger.info(
+                            f"[quality_gate] run={run_id} swarm_v20 path: "
+                            f"DAG structure gate skipped (output_len={len(final_output or '')})"
+                        )
+                        break
+                    quality_degraded = True
+                    qg_violations = [f"[quality_gate] {r}" for r in qg_reasons]
+                    logger.warning(
+                        f"[quality_gate] run={run_id} swarm_v20 produced empty output, degraded"
+                    )
+                    try:
+                        await event_bus.publish(
+                            run_id, "quality_gate_not_passed",
+                            {"reasons": qg_reasons, "degraded": True},
+                        )
+                    except Exception:
+                        pass
+                    break
                 qg_state = {
                     "run_id": run_id,
                     "final_answer": final_output or "",

@@ -577,7 +577,7 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 
 #### 内核：动态 DagPlan
 
-内核 DagPlan 由 `plan` 节点通过 `build_plan_tiered` 三级阶梯（PlanMemory 复用 → 固定 DAG 模板 → LLM 规划）生成，包含 `TaskSpec`（任务规格）和 `TaskPlan`（DAG 拓扑），执行时由 `execute_dag_with_replan` 按 Wave 级并行调度，失败时驱动 replan。
+内核 DagPlan 由 `plan` 节点通过 `build_plan_tiered` 阶梯生成：tier1 PlanMemory 质量加权复用（独立前置，命中即返回）→ tier2 固定 DAG 模板与 tier3 Swarm V20 **同级二选一、模板优先**（`_fixed_template_applicable` 判定模板是否对当前 complexity/sub_agents 生成非退化协作骨架，不适用且 Swarm 可用时走 Swarm 动态编排，`source="swarm_v20"`，此时 `plan=None` 由执行层按 source 分流）→ tier4 仅在 Swarm 不可用时强制模板保底。计划包含 `TaskSpec`（任务规格）和 `TaskPlan`（DAG 拓扑），执行时由 `execute_dag_with_replan` 按 Wave 级并行调度，失败时驱动 replan。
 
 #### 领域模型
 
