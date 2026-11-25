@@ -281,7 +281,7 @@ class LoopDetectorMiddleware(AgentMiddleware):
     └─────────────────────────────────────┴────────────────────────────────────────────┘
 
     与 LangGraph recursion_limit 的关系:
-    - recursion_limit 是 LangGraph 外层兜底（50 轮）
+    - recursion_limit 是 LangGraph 外层兜底（DAG 节点 25 轮 / 直连流式 50 轮）
     - LoopDetector 在**工具调用层面**提前干预（3-10 次就停）
     - 两者互补，LoopDetector 能大幅减少 token 浪费和用户等待
 

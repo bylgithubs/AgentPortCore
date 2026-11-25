@@ -1138,7 +1138,32 @@ async def _execute_dag_plan(
                 qg_max_iterations = 3
             qg_max_iterations = max(1, min(qg_max_iterations, 5))
 
+            _node_recursion_exceeded = False
+            for _nr_val in (dag_results or {}).values():
+                _nr_meta = getattr(_nr_val, "metadata", None)
+                if isinstance(_nr_meta, dict) and _nr_meta.get("recursion_exceeded"):
+                    _node_recursion_exceeded = True
+                    break
+
             for qg_iter in range(qg_max_iterations):
+                if _node_recursion_exceeded:
+                    quality_degraded = True
+                    qg_violations = [
+                        "[quality_gate] node reached recursion limit, output truncated; skipping repair retries"
+                    ]
+                    logger.warning(
+                        f"[quality_gate] run={run_id} node recursion exceeded, "
+                        f"skipping repair retries (degraded)"
+                    )
+                    try:
+                        await event_bus.publish(
+                            run_id,
+                            "quality_gate_not_passed",
+                            {"reasons": ["node recursion limit exceeded"], "degraded": True},
+                        )
+                    except Exception:
+                        pass
+                    break
                 if plan_source == "swarm_v20":
                     qg_passed = bool((final_output or "").strip())
                     qg_reasons = [] if qg_passed else ["swarm_v20 produced empty output"]

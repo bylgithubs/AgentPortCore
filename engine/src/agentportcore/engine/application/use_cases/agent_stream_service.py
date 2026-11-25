@@ -341,7 +341,7 @@ class AgentStreamService:
                 "uid": uid,
                 "run_id": run_id,
             },
-            "recursion_limit": 50,
+            "recursion_limit": 25,
         }
         if checkpointer is not None:
             dag_config["checkpointer"] = checkpointer
@@ -380,6 +380,7 @@ class AgentStreamService:
             )
 
         full_content = ""
+        _recursion_exceeded = False
         _pending_batch = ""
         import time as _time
         _last_flush = _time.monotonic()
@@ -414,6 +415,19 @@ class AgentStreamService:
                     {**data, "output": coerce_to_llm_text(data.get("output", ""))[:500]},
                     thread_id=thread_id,
                 )
+            elif event_type == "recursion_exceeded":
+                _recursion_exceeded = True
+                await _flush_batch()
+                await event_bus.publish(
+                    run_id,
+                    "dag_node_recursion_exceeded",
+                    {
+                        "node_id": node.node_id,
+                        "recursion_limit": (data or {}).get("recursion_limit"),
+                        "partial_len": len((data or {}).get("partial_content", "")),
+                    },
+                    thread_id=thread_id,
+                )
             elif event_type == "chat_model_end":
                 await _flush_batch()
                 full_content = data["content"]
@@ -438,6 +452,11 @@ class AgentStreamService:
         except Exception as cp_exc:
             logger.debug(f"dag_node {node.node_id} checkpoint save failed: {cp_exc}")
 
+        if _recursion_exceeded:
+            return task_ok(
+                text=full_content,
+                metadata={"recursion_exceeded": True, "truncated": True},
+            )
         return task_ok(text=full_content)
 
     @staticmethod
@@ -520,7 +539,25 @@ class AgentStreamService:
                         yield "chat_model_end", {"message": full_content, "content": full_content}, thread_id
 
         except Exception as exc:
-            logger.error("[_iter ERROR] exception: {}", repr(exc), exc_info=True)
+            from langgraph.errors import GraphRecursionError
+
+            if isinstance(exc, GraphRecursionError):
+                yield (
+                    "recursion_exceeded",
+                    {
+                        "error": str(exc),
+                        "partial_content": full_content,
+                        "recursion_limit": config.get("recursion_limit"),
+                    },
+                    thread_id,
+                )
+                logger.warning(
+                    f"[_iter] graph recursion limit reached "
+                    f"(limit={config.get('recursion_limit')}), "
+                    f"returning partial content len={len(full_content)}"
+                )
+            else:
+                logger.error("[_iter ERROR] exception: {}", repr(exc), exc_info=True)
 
         logger.debug(
             f"[_iter SUMMARY] events={_ev_count}, stream_chunks={_stream_count}, "
