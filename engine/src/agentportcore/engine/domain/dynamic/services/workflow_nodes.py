@@ -196,9 +196,10 @@ async def approval_node(
 class ComplianceResult:
     status: Literal["compliant", "non_compliant"]
     violations: list[str] = field(default_factory=list)
+    degraded: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {"status": self.status, "violations": self.violations}
+        return {"status": self.status, "violations": self.violations, "degraded": self.degraded}
 
 
 async def closure_node(
@@ -207,6 +208,7 @@ async def closure_node(
     run_status: str = "completed",
     final_output: str | None = None,
     compliance_violations: list[str] | None = None,
+    degraded: bool = False,
 ) -> ComplianceResult:
     """合规闭环节点 — 审计/资源释放/合规校验."""
     sanitized_output = final_output or ""
@@ -232,6 +234,7 @@ async def closure_node(
     except Exception as exc:
         logger.debug(f"[closure] audit log failed: {exc}")
 
+    run_degraded = bool(degraded)
     try:
         from agentportcore.engine.domain.dynamic.services.sla_monitor import (
             get_sla_monitor,
@@ -240,6 +243,7 @@ async def closure_node(
 
         monitor = get_sla_monitor(run_id)
         if monitor is not None:
+            run_degraded = run_degraded or bool(getattr(monitor, "degraded", False))
             await monitor.stop()
             unregister_sla_monitor(run_id)
     except Exception as exc:
@@ -256,6 +260,9 @@ async def closure_node(
     except Exception:
         pass
 
+    if run_degraded:
+        violations.append("SLA timeout exceeded (degraded output)")
+
     status: Literal["compliant", "non_compliant"] = (
         "non_compliant" if violations else "compliant"
     )
@@ -264,4 +271,4 @@ async def closure_node(
     else:
         logger.info(f"[closure] run={run_id} compliant")
 
-    return ComplianceResult(status=status, violations=violations)
+    return ComplianceResult(status=status, violations=violations, degraded=run_degraded)

@@ -235,7 +235,8 @@ async def execute_run(run_id: str) -> None:
             metrics.observe("agentportcore_run_duration_seconds", _duration)
 
             has_output = bool(final_output and final_output.strip())
-            is_user_cancel = ctx.is_cancelled() and not ctx.lease_lost
+            sla_degraded = bool(isinstance(dag_run_result, dict) and dag_run_result.get("degraded"))
+            is_user_cancel = ctx.is_cancelled() and not ctx.lease_lost and not sla_degraded
 
             if is_user_cancel:
                 await lease_manager.mark_run_terminal(run_id, "cancelled")
@@ -256,8 +257,14 @@ async def execute_run(run_id: str) -> None:
                     "completed",
                     output_preview=final_output[:500],
                 )
-                await event_bus.publish(run_id, "run_completed", {"output_preview": final_output[:500]})
+                await event_bus.publish(
+                    run_id,
+                    "run_completed",
+                    {"output_preview": final_output[:500], "degraded": sla_degraded},
+                )
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "completed"})
+                if sla_degraded:
+                    metrics.incr("agentportcore_sla_degrade_triggered", labels={"agent": run.agent_slug})
                 conv_thread = str(run.conversation_thread_id) if run.conversation_thread_id else ""
                 if conv_thread and final_output:
                     await persist_assistant_message(conv_thread, run.uid, final_output)
@@ -479,6 +486,85 @@ async def _stream_summarize_results(
     return full_content
 
 
+async def _produce_degraded_output(
+    *,
+    run,
+    run_id: str,
+    user_query: str,
+    dag_results: dict[str, Any] | None,
+    primary_agent: str,
+    agent_context: dict,
+) -> str:
+    """SLA degrade 兜底产出: 复用已完成节点部分结果, 否则切 L1 简化模板单节点快速执行.
+
+    任何异常都吞掉并返回降级提示文本, 确保用户拿到非空结果而非空失败.
+    """
+    try:
+        from agentportcore.engine.domain.entities.task_result import (
+            TaskStatus,
+            task_result_to_text,
+            task_status_of,
+        )
+
+        parts: list[str] = []
+        for nid, out in (dag_results or {}).items():
+            if out and task_status_of(out) == TaskStatus.SUCCESS:
+                text = task_result_to_text(out)
+                if text and text.strip():
+                    parts.append(text)
+        if parts:
+            merged = "\n\n".join(parts)
+            try:
+                await event_bus.publish(run_id, "assistant_message", {"content": merged, "role": "assistant"})
+            except Exception:
+                pass
+            return merged
+    except Exception as exc:
+        logger.debug(f"[degrade] partial results merge failed: {exc}")
+
+    try:
+        from agentportcore.engine.application.use_cases.agent_stream import run_dag_node
+        from agentportcore.engine.application.use_cases.dag_plan import build_plan_from_query
+        from agentportcore.engine.domain.entities.task_result import task_result_to_text
+
+        l1_plan = build_plan_from_query(
+            complexity_level="L1",
+            plan_type="plan_execute",
+            primary_agent=primary_agent,
+        )
+        if l1_plan.nodes:
+            l1_node = l1_plan.nodes[0]
+            thread_id = (
+                f"{run.conversation_thread_id}:degrade:l1"
+                if run.conversation_thread_id
+                else f"{run_id}:degrade:l1"
+            )
+            result = await run_dag_node(
+                run_id=run_id,
+                node=l1_node,
+                agent_context={**agent_context, "complexity_level": "L1", "user_query": user_query},
+                inputs={},
+                thread_id=thread_id,
+                uid=str(getattr(run, "uid", "system")),
+            )
+            text = task_result_to_text(result)
+            if text and text.strip():
+                try:
+                    await event_bus.publish(run_id, "assistant_message", {"content": text, "role": "assistant"})
+                except Exception:
+                    pass
+                return text
+    except Exception as exc:
+        logger.debug(f"[degrade] L1 fallback execution failed: {exc}")
+
+    fallback = f"[降级输出] 由于 SLA 超时, 本次仅产出部分结果. 原始问题: {user_query[:200]}"
+    try:
+        await event_bus.publish(run_id, "assistant_message", {"content": fallback, "role": "assistant"})
+    except Exception:
+        pass
+    return fallback
+
+
 async def _execute_group_chat_plan(
     *,
     run,
@@ -645,6 +731,47 @@ async def _execute_dag_plan(
     dag_results: dict[str, Any] | None = None
     user_query = plan_data.get("user_query", "") or (run.input_payload or {}).get("message", "")
     try:
+        # 规划前预处理: 模糊需求澄清 (ambiguous 自主补全) + 复杂度感知模型路由
+        try:
+            from agentportcore.engine.orchestrator.clarify import QueryClarityDetector
+            from agentportcore.engine.planning.model_router import ModelRouter
+
+            _clarity = await QueryClarityDetector().detect_async(user_query)
+            agent_context["query_clarity"] = {
+                "level": _clarity.level,
+                "score": _clarity.score,
+                "clarified_query": _clarity.clarified_query,
+            }
+            if _clarity.level == "ambiguous" and _clarity.clarified_query:
+                user_query = _clarity.clarified_query
+                plan_data["user_query"] = user_query
+                agent_context["user_query"] = user_query
+                logger.info(f"[clarify] query auto-completed (score={_clarity.score:.2f})")
+            elif _clarity.level == "too_vague":
+                logger.warning(
+                    f"[clarify] query too vague (score={_clarity.score:.2f}), "
+                    f"suggested={_clarity.suggested_questions}"
+                )
+            try:
+                await event_bus.publish(
+                    run_id,
+                    "query_clarity",
+                    {
+                        "level": _clarity.level,
+                        "score": _clarity.score,
+                        "suggested_questions": _clarity.suggested_questions,
+                        "clarified_query": _clarity.clarified_query,
+                    },
+                )
+            except Exception:
+                pass
+
+            _route_cfg = await ModelRouter().route(complexity_level)
+            agent_context["model_route"] = _route_cfg
+            plan_data["model_route"] = _route_cfg
+        except Exception as _pre_exc:
+            logger.debug(f"[pre-plan] clarify/model_router skipped: {_pre_exc}")
+
         try:
             tiered_result = await build_plan_tiered(
                 user_query=user_query,
@@ -668,6 +795,9 @@ async def _execute_dag_plan(
             raise
         dag_plan = tiered_result["plan"]
         plan_source = tiered_result.get("source", "fixed_template")
+        plan_data["plan_source"] = plan_source
+        plan_data["matched_plan_id"] = tiered_result.get("matched_plan_id")
+        plan_data["similarity"] = tiered_result.get("similarity")
 
         dag_span.set_attribute("node_count", len(dag_plan.nodes))
         dag_span.set_attribute("wave_count", len(dag_plan.waves))
@@ -704,7 +834,7 @@ async def _execute_dag_plan(
 
         if ctx.is_cancelled():
             dag_span.set_attribute("cancelled_before_exec", True)
-            return ""
+            return "", None
 
         # Phase 2 (Workflow-Led): 外壳节点 security_gate + approval
         from agentportcore.engine.domain.dynamic.services.workflow_nodes import (
@@ -871,19 +1001,82 @@ async def _execute_dag_plan(
         except Exception as _hook_exc:
             logger.debug(f"[post-hooks] skipped: {_hook_exc}")
 
-        # Phase 2 (Workflow-Led): 合规闭环节点
+        # 交付前质量门控 (六维: completeness/relevance/format/safety/no_hallucination/token_budget)
+        qg_violations: list[str] = []
         try:
+            from agentportcore.engine.planning.quality_gate import quality_gate_check
+
+            qg_plan = {
+                "tasks": [
+                    {"task_id": n.node_id, "depends_on": list(getattr(n, "depends_on", []) or [])}
+                    for n in dag_plan.nodes
+                ],
+                "synthesis_task_id": None,
+            }
+            qg_state = {
+                "run_id": run_id,
+                "final_answer": final_output or "",
+                "iteration": 0,
+                "resource_conflicts": [],
+            }
+            qg_passed, qg_reasons = quality_gate_check(
+                state=qg_state,
+                plan=qg_plan,
+                task_results=dag_results or {},
+            )
+            if not qg_passed:
+                qg_violations = [f"[quality_gate] {r}" for r in qg_reasons]
+                logger.warning(f"[quality_gate] run={run_id} not passed: {qg_reasons}")
+                try:
+                    await event_bus.publish(
+                        run_id, "quality_gate_not_passed", {"reasons": qg_reasons}
+                    )
+                except Exception:
+                    pass
+        except Exception as _qg_exc:
+            logger.debug(f"[quality_gate] check skipped: {_qg_exc}")
+
+        # Phase 2 (Workflow-Led): 合规闭环节点
+        sla_degraded = False
+        try:
+            from agentportcore.engine.domain.dynamic.services.sla_monitor import (
+                get_sla_monitor,
+            )
             from agentportcore.engine.domain.dynamic.services.workflow_nodes import (
                 closure_node,
             )
 
+            _sla_mon = get_sla_monitor(run_id)
+            sla_degraded = bool(_sla_mon and getattr(_sla_mon, "degraded", False))
             was_cancelled = ctx.is_cancelled()
-            run_status_for_closure = "sla_timeout" if was_cancelled else "completed"
+
+            if sla_degraded:
+                # SLA degrade: 复用已完成节点部分结果产出降级输出, 标记 completed + degraded (非失败终态)
+                run_status_for_closure = "completed"
+                closure_violations = list(qg_violations)
+                if not (final_output and final_output.strip()):
+                    final_output = await _produce_degraded_output(
+                        run=run,
+                        run_id=run_id,
+                        user_query=user_query,
+                        dag_results=dag_results,
+                        primary_agent=primary_agent,
+                        agent_context=agent_context,
+                    )
+            elif was_cancelled:
+                run_status_for_closure = "sla_timeout"
+                closure_violations = list(qg_violations)
+                closure_violations.append("SLA timeout exceeded")
+            else:
+                run_status_for_closure = "completed"
+                closure_violations = list(qg_violations)
+
             compliance = await closure_node(
                 run_id=run_id,
                 run_status=run_status_for_closure,
                 final_output=final_output,
-                compliance_violations=["SLA timeout exceeded"] if was_cancelled else None,
+                compliance_violations=closure_violations or None,
+                degraded=sla_degraded,
             )
             await event_bus.publish(
                 run_id,
@@ -901,6 +1094,8 @@ async def _execute_dag_plan(
             user_query=user_query,
             success=True,
         )
+        if dag_run_result is not None and sla_degraded:
+            dag_run_result["degraded"] = True
         return final_output, dag_run_result
     except Exception as exc:
         dag_span.record_exception(exc)
@@ -1031,12 +1226,18 @@ async def _record_dag_outcome_post_hooks(
                 completed = sum(1 for n in dag_plan.nodes if n.node_id in dag_results) if dag_results else 0
                 success_rate = completed / len(dag_plan.nodes) if dag_plan.nodes else 0.0
                 latency = float(dag_span.attributes.get("total_latency_ms", 0) or 0)
-                await plan_mem.store(
-                    query=user_query[:2000],
-                    dag_plan=dag_plan,
-                    success=success_rate >= 0.5,
-                    latency_ms=latency,
-                )
+                matched_plan_id = plan_data.get("matched_plan_id")
+                if matched_plan_id:
+                    ok = plan_mem.apply_feedback(str(matched_plan_id), success_rate)
+                    if not ok:
+                        logger.debug("[plan_memory] apply_feedback skipped (retriever unavailable)")
+                else:
+                    await plan_mem.store(
+                        query=user_query[:2000],
+                        dag_plan=dag_plan,
+                        success=success_rate >= 0.5,
+                        latency_ms=latency,
+                    )
         except Exception as _pm_exc:
             logger.warning(f"[plan_memory] store failed: {_pm_exc}")
             try:

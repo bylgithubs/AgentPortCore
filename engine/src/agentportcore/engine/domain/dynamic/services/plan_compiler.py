@@ -78,6 +78,9 @@ class PlanOptimizationReport:
     node_cost_breakdown: dict[str, float] = field(default_factory=dict)
     node_latency_breakdown: dict[str, float] = field(default_factory=dict)
 
+    federation_routes: dict[str, str] = field(default_factory=dict)
+    resource_conflicts: list[dict[str, Any]] = field(default_factory=list)
+
     warnings: list[str] = field(default_factory=list)
 
 
@@ -540,6 +543,138 @@ class PlanCompiler:
         self.cost_estimator = CostEstimator()
         self.latency_estimator = LatencyEstimator()
 
+    async def _preflight_checks(
+        self,
+        dag_plan: Any,
+        validation: PlanValidationReport,
+        optimization: PlanOptimizationReport,
+        *,
+        query: str = "",
+    ) -> Any:
+        """编译期预检 (实施方案 3.4): 执行前完成作用域隔离 / 联邦路由 / 资源冲突协商.
+
+        全部 try/except 包裹, 任一能力异常不阻断编译 (仅记录 warnings).
+        资源冲突协商成功且拓扑安全时, 返回重排后的 DagPlan.
+        """
+        plan = dag_plan
+
+        # 3.4.1 ScopeGuard 作用域硬隔离: outer/kernel 节点类型限制 + 跨 scope 引用拦截
+        try:
+            from agentportcore.engine.domain.dynamic.services.scope_guard import ScopeGuard
+
+            scope_result = ScopeGuard().validate_plan(plan)
+            if not scope_result.passed:
+                validation.security_errors.extend(scope_result.violations)
+                for v in scope_result.violations:
+                    optimization.warnings.append(f"scope_guard: {v}")
+        except Exception as exc:
+            logger.debug("PlanCompiler ScopeGuard preflight skipped: %s", exc)
+            optimization.warnings.append(f"scope_guard_skipped: {exc}")
+
+        # 3.4.2 FederationRouter 跨引擎联邦路由: 编译期确定候选路由 (标记, 不修改 plan)
+        try:
+            from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
+
+            router = FederationRouter()
+            registered = router.register_from_config()
+            if registered > 0:
+                routes: dict[str, str] = {}
+                for node in getattr(plan, "nodes", []) or []:
+                    nid = getattr(node, "node_id", "")
+                    slug = getattr(node, "agent_slug", "")
+                    ep = router.route_node(nid, slug)
+                    if ep is not None:
+                        routes[nid] = getattr(ep, "engine_id", "") or str(getattr(ep, "url", ""))
+                if routes:
+                    optimization.federation_routes = routes
+                    optimization.warnings.append(
+                        f"federation: {len(routes)} nodes routed to external engines"
+                    )
+        except Exception as exc:
+            logger.debug("PlanCompiler Federation preflight skipped: %s", exc)
+            optimization.warnings.append(f"federation_skipped: {exc}")
+
+        # 3.4.3 资源冲突检测与协商: 检出冲突 → LLM 协商重排 → 协商失败降级串行标记
+        try:
+            from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
+
+            conflicts = detect_resource_conflicts(self._dag_plan_to_dict(plan))
+            if conflicts:
+                optimization.resource_conflicts = conflicts
+                optimization.warnings.append(
+                    f"resource_conflicts: detected {len(conflicts)} conflicts, attempting negotiation"
+                )
+                try:
+                    from agentportcore.engine.orchestrator.conflict_negotiation import (
+                        negotiate_conflicts,
+                    )
+
+                    modified_dict, negotiated = await negotiate_conflicts(
+                        self._dag_plan_to_dict(plan), conflicts, query=query,
+                    )
+                    if negotiated:
+                        candidate = self._apply_conflict_resolution(plan, modified_dict)
+                        if not self.topology_validator.validate(candidate):
+                            plan = candidate
+                            optimization.warnings.append(
+                                f"resource_conflicts: negotiation resolved {len(conflicts)} conflicts via reordering"
+                            )
+                        else:
+                            optimization.warnings.append(
+                                "resource_conflicts: negotiation introduced invalid topology, keeping original plan"
+                            )
+                    else:
+                        optimization.warnings.append(
+                            "resource_conflicts: negotiation failed, conflicts remain for runtime serialization"
+                        )
+                except Exception as exc:
+                    optimization.warnings.append(f"conflict_negotiation_failed: {exc}")
+        except Exception as exc:
+            logger.debug("PlanCompiler resource conflict preflight skipped: %s", exc)
+            optimization.warnings.append(f"resource_conflict_skipped: {exc}")
+
+        return plan
+
+    @staticmethod
+    def _dag_plan_to_dict(dag_plan: Any) -> dict[str, Any]:
+        """DagPlan → resource_conflicts 期望的 dict 结构."""
+        tasks = []
+        for node in getattr(dag_plan, "nodes", []) or []:
+            tasks.append({
+                "task_id": getattr(node, "node_id", ""),
+                "depends_on": list(getattr(node, "depends_on", []) or []),
+                "description": getattr(node, "description", "") or "",
+                "agent_slug": getattr(node, "agent_slug", "") or "",
+            })
+        return {"tasks": tasks}
+
+    @staticmethod
+    def _apply_conflict_resolution(dag_plan: Any, modified_dict: dict[str, Any]) -> Any:
+        """把协商后的 depends_on 写回 DagPlan (克隆后修改, 不 mutate 输入)."""
+        new_plan = _clone_plan(dag_plan)
+        task_map = {
+            t.get("task_id"): t
+            for t in modified_dict.get("tasks", [])
+            if isinstance(t, dict) and t.get("task_id")
+        }
+        for node in getattr(new_plan, "nodes", []) or []:
+            nid = getattr(node, "node_id", "")
+            if nid in task_map:
+                new_deps = task_map[nid].get("depends_on")
+                if isinstance(new_deps, list):
+                    try:
+                        node.depends_on = list(new_deps)
+                    except Exception:
+                        pass
+        if hasattr(new_plan, "nodes"):
+            try:
+                from agentportcore.engine.application.use_cases.dag_plan import topological_sort
+
+                new_plan.waves = topological_sort(list(new_plan.nodes))
+            except Exception:
+                pass
+        return new_plan
+
     async def compile(
         self,
         dag_plan: Any,
@@ -564,9 +699,14 @@ class PlanCompiler:
         compiled_plan = dag_plan
         optimization = PlanOptimizationReport()
 
+        # 编译期预检 (前置到执行前): ScopeGuard 隔离 / Federation 路由 / 资源冲突协商
+        compiled_plan = await self._preflight_checks(
+            compiled_plan, validation, optimization, query=query,
+        )
+
         if self.optimization_enabled:
             try:
-                compiled_plan, before, after = self.wave_balancer.balance(dag_plan)
+                compiled_plan, before, after = self.wave_balancer.balance(compiled_plan)
                 optimization.wave_balance_before = before
                 optimization.wave_balance_after = after
                 optimization.wave_balance_improved = after > before

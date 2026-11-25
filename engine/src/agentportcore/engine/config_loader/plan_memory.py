@@ -192,7 +192,7 @@ class PlanMemoryRetriever:
                NULL::TEXT[] AS recommended_middleware,
                NULL::INTEGER AS recommended_budget
         FROM final_ranks f
-        ORDER BY f.rrf_score DESC;
+        ORDER BY final_score DESC, f.rrf_score DESC;
         """
 
         try:

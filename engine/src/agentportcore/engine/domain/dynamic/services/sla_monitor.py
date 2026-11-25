@@ -37,6 +37,7 @@ class SlaMonitor:
         self._task: asyncio.Task | None = None
         self._expired = False
         self._stopped = False
+        self._degraded = False
         self._deadline: float | None = None
 
     @property
@@ -46,6 +47,10 @@ class SlaMonitor:
     @property
     def stopped(self) -> bool:
         return self._stopped
+
+    @property
+    def degraded(self) -> bool:
+        return self._degraded
 
     async def start(self) -> None:
         self._deadline = self._config.resolved_deadline()
@@ -119,10 +124,13 @@ class SlaMonitor:
             except Exception as exc:
                 logger.debug(f"[SlaMonitor] interrupt failed: {exc}")
         else:
+            # degrade 语义: 中断动态编排 (停止未完成节点), 但不把 run 标记为失败终态;
+            # 主路径将切换简化模板 / 复用已完成节点产出降级结果, closure 标记 degraded.
+            self._degraded = True
             try:
-                await self._interrupt_run()
+                await self._request_degrade()
             except Exception as exc:
-                logger.debug(f"[SlaMonitor] degrade interrupt failed: {exc}")
+                logger.debug(f"[SlaMonitor] degrade request failed: {exc}")
 
     async def _interrupt_run(self) -> None:
         try:
@@ -136,6 +144,19 @@ class SlaMonitor:
                 "failed",
             ):
                 await run_repository.update_status(self._run_id, "sla_timeout")
+        except Exception:
+            pass
+
+    async def _request_degrade(self) -> None:
+        """degrade 模式: 请求中断动态编排, 但不把 run 标记为失败终态.
+
+        仅设置 cancel_requested, 让执行循环停止调度未完成节点;
+        run 状态保持 running, 由主路径产出降级结果后标记 completed/degraded.
+        """
+        try:
+            from agentportcore.engine.application.deps import run_repository
+
+            await run_repository.cancel_run(self._run_id)
         except Exception:
             pass
 

@@ -243,7 +243,9 @@ async def build_plan_tiered(
             node.scope = "kernel"
 
     if strict_compile:
-        compile_errors, compile_warnings = await _compile_plan(plan, user_query, complexity_level)
+        compile_errors, compile_warnings, optimized_plan = await _compile_plan(
+            plan, user_query, complexity_level
+        )
         if compile_errors:
             logger.warning(f"[tiered-plan] compile errors in strict mode: {compile_errors}")
             from agentportcore.engine.domain.dynamic.services.plan_compiler import (
@@ -253,6 +255,8 @@ async def build_plan_tiered(
             raise PlanCompilationError(
                 f"Plan compilation failed in strict mode: {compile_errors}"
             )
+        if optimized_plan is not None:
+            plan = optimized_plan
 
     return PlanNodeOutput(
         plan=plan,
@@ -344,19 +348,19 @@ async def _compile_plan(
     plan: DagPlan,
     query: str,
     complexity_level: str,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], DagPlan | None]:
     try:
         from agentportcore.engine.domain.dynamic.services.plan_compiler import PlanCompiler
     except Exception:
-        return [], ["PlanCompiler unavailable"]
+        return [], ["PlanCompiler unavailable"], None
 
     try:
         compiler = PlanCompiler(strict_mode=True)
         compiled = await compiler.compile(plan, query=query, complexity_level=complexity_level)
         report = compiled.validation_report
-        return list(report.errors), list(report.warnings)
+        return list(report.errors), list(report.warnings), compiled.optimized_plan
     except Exception as exc:
-        return [f"compilation exception: {exc}"], []
+        return [f"compilation exception: {exc}"], [], None
 
 
 def _dag_plan_from_json(plan_json: Any) -> DagPlan | None:
