@@ -12,6 +12,8 @@ from agentportcore.engine.orchestrator.security_gate import _detect_high_risk_ta
 from agentportcore.engine.planning.resource_conflicts import detect_resource_conflicts
 from agentportcore.engine.planning.quality_gate import quality_gate_check
 from agentportcore.engine.planning.preflight import preflight_dag_validate
+from agentportcore.engine.application.use_cases.dag_plan import topological_sort
+from agentportcore.engine.domain.entities.dag import DagNode
 
 
 class TestPlanMemoryPerformance:
@@ -142,3 +144,80 @@ class TestPipelinePerformance:
         avg = sum(latencies) / len(latencies)
         assert avg < 5000.0, f"avg build_sends for 20 tasks {avg:.3f}ms > 5000ms"
         assert isinstance(sends, list)
+
+
+SCALE_SIZES = (100, 300, 500)
+
+
+def _build_layered_dag(n: int) -> tuple[list[DagNode], list[dict]]:
+    """构造宽度≈√n 的分层 DAG — 模拟真实编排的并行 wave + 串行依赖."""
+    width = max(1, int(n ** 0.5))
+    nodes: list[DagNode] = []
+    tasks: list[dict] = []
+    for i in range(n):
+        deps: list[str] = []
+        if i >= width:
+            deps.append(f"n{i - width}")
+        if i > 0 and i % width == 0:
+            deps.append(f"n{i - 1}")
+        nodes.append(
+            DagNode(node_id=f"n{i}", agent_slug="bench_agent", description=f"task {i}", depends_on=deps)
+        )
+        tasks.append({"task_id": f"n{i}", "agent_slug": "bench_agent", "description": f"task {i}", "depends_on": deps})
+    return nodes, tasks
+
+
+class TestDagScaleBenchmark:
+    """双态编排规模衰减基准 — 度量 wave 调度与编译期校验随节点数的增长曲线.
+
+    为 D5「支持项目规模」提供可复现实证：100/300/500 节点下拓扑分层延迟、
+    wave 数与最大并行宽度。纯确定性，零 LLM、零外部依赖。
+    """
+
+    @pytest.mark.parametrize("n", SCALE_SIZES)
+    def test_topological_sort_scale(self, n):
+        nodes, _ = _build_layered_dag(n)
+        iters = 20 if n < 500 else 8
+        latencies = []
+        waves = None
+        for _ in range(iters):
+            start = time.perf_counter()
+            waves = topological_sort(nodes)
+            latencies.append((time.perf_counter() - start) * 1000)
+        avg = sum(latencies) / len(latencies)
+        scheduled = sum(len(w) for w in waves)
+        assert scheduled == n, f"scheduled {scheduled} != {n}"
+        assert avg < 1000.0, f"topological_sort {n} nodes avg {avg:.2f}ms > 1000ms"
+        print(
+            f"[scale] nodes={n:>4} waves={len(waves):>3} max_wave={max(len(w) for w in waves):>3} "
+            f"sort_avg_ms={avg:.3f} per_node_us={avg / n * 1000:.2f}"
+        )
+
+    def test_topological_sort_near_linear_scaling(self):
+        """100→500 节点延迟增长应接近线性（<10x），排除二次方衰减."""
+        timings = {}
+        for n in SCALE_SIZES:
+            nodes, _ = _build_layered_dag(n)
+            iters = 30 if n < 500 else 10
+            start = time.perf_counter()
+            for _ in range(iters):
+                topological_sort(nodes)
+            timings[n] = (time.perf_counter() - start) / iters * 1000
+        ratio = timings[500] / timings[100]
+        print(
+            f"[scale-decay] t(100)={timings[100]:.3f}ms t(300)={timings[300]:.3f}ms "
+            f"t(500)={timings[500]:.3f}ms ratio_500_100={ratio:.2f}x"
+        )
+        assert ratio < 10.0, f"scaling ratio {ratio:.2f}x is super-quadratic (>10x)"
+
+    @pytest.mark.parametrize("n", SCALE_SIZES)
+    def test_preflight_validate_scale(self, n):
+        _, tasks = _build_layered_dag(n)
+        plan = {"tasks": tasks, "synthesis_task_id": tasks[-1]["task_id"]}
+        iters = 10
+        start = time.perf_counter()
+        for _ in range(iters):
+            result = preflight_dag_validate(plan)
+        elapsed = (time.perf_counter() - start) / iters * 1000
+        assert elapsed < 1000.0, f"preflight {n} nodes {elapsed:.2f}ms > 1000ms"
+        print(f"[scale] nodes={n:>4} preflight_avg_ms={elapsed:.3f} valid={result.get('valid')}")

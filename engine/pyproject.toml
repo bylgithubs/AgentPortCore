@@ -113,3 +113,20 @@ filterwarnings = [
 markers = [
     "asyncio: mark test as async",
 ]
+
+[tool.coverage.run]
+source = ["agentportcore"]
+omit = [
+    "*/tests/*",
+    "*/alembic/*",
+    "*/domain/mocks/*",
+]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
