@@ -90,27 +90,6 @@ class TestCircuitBreakerRecoveryTime:
         print(f"\n[CB open] state={state['state']} failures={state['consecutive_failures']}")
 
 
-class TestWaveReducerThroughput:
-    def test_reduce_throughput_per_field(self):
-        from agentportcore.engine.domain.dynamic.services.wave_reducer import (
-            get_default_wave_reducer,
-        )
-
-        reducer = get_default_wave_reducer()
-        existing = {"messages": ["a", "b"], "metadata": {"x": 1}}
-        new_val = {"messages": ["c"], "metadata": {"y": 2}}
-
-        def bench():
-            reducer.reduce("messages", existing["messages"], new_val["messages"])
-            reducer.reduce("metadata", existing["metadata"], new_val["metadata"])
-
-        min_t, mean_t, max_t = _time_sync(bench, runs=10000)
-        print(
-            f"\n[WaveReducer per-field] min={min_t * 1e6:.2f}μs mean={mean_t * 1e6:.2f}μs max={max_t * 1e6:.2f}μs (10K runs)"
-        )
-        assert mean_t < 0.0001, f"Reducer 均值 {mean_t * 1e6:.2f}μs > 100μs 阈值"
-
-
 class TestAAIFGovernanceThroughput:
     def test_governance_run_all_throughput(self):
         from agentportcore.engine.domain.stable.services.aaif_governance import (

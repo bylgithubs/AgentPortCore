@@ -14,7 +14,6 @@ const error = ref<string | null>(null)
 
 const phaseMeta: Record<string, { label: string; icon: string }> = {
   phase5: { label: 'Phase 5 · PlanMemory 质量感知', icon: '🧠' },
-  phase6: { label: 'Phase 6 · LLM 原生规划器', icon: '🧭' },
   phase7: { label: 'Phase 7 · 条件分支 LLM 化', icon: '🔀' },
   phase8: { label: 'Phase 8 · 运行时动态加节点', icon: '⚡' },
   phase9: { label: 'Phase 9 · 执行过程元认知', icon: '🔍' },
@@ -34,8 +33,10 @@ async function loadSwitches() {
   try {
     const resp = await fetch('/v1/dynamic/phase-switches')
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-    const data: Record<string, boolean> = await resp.json()
-    switches.value = Object.entries(data).map(([k, v]) => {
+    const data = await resp.json()
+    const rawMap: Record<string, boolean> =
+      data && typeof data.phases === 'object' ? data.phases : (data as Record<string, boolean>)
+    switches.value = Object.entries(rawMap).map(([k, v]) => {
       const phase = k.split('_')[0]
       const key = k.replace(`${phase}_`, '')
       return {

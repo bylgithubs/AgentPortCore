@@ -46,16 +46,11 @@ async def init_runtime(settings: Settings, *, is_worker: bool) -> None:
         from agentportcore.engine.config.settings_priority import validate_settings_combo
         combo = {
             "enable_pregel_execution": getattr(settings, "enable_pregel_execution", False),
-            "enable_a2a_standard": getattr(settings, "enable_a2a_standard", False),
             "enable_reflection_database": getattr(settings, "enable_reflection_database", False),
-            "enable_otel_full_chain": getattr(settings, "enable_otel_full_chain", False),
             "enable_cognitive_reflection": getattr(settings, "enable_cognitive_reflection", False),
-            "enable_patch_unification": getattr(settings, "enable_patch_unification", False),
-            "enable_v3_console": getattr(settings, "enable_v3_console", False),
             "enable_supervisor_loop": getattr(settings, "enable_supervisor_loop", False),
             "enable_batch_replanner": getattr(settings, "enable_batch_replanner", False),
             "enable_causal_graph": getattr(settings, "enable_causal_graph", False),
-            "enable_federation_plan_dispatch": getattr(settings, "enable_federation_plan_dispatch", False),
         }
         warnings = validate_settings_combo(**combo)
         if warnings:
