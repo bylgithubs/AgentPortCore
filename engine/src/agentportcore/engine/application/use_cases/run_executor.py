@@ -387,12 +387,14 @@ async def _stream_summarize_results(
     node_results: dict[str, Any],
     ctx: Any,
     max_sources_for_prompt: int = 6,
+    repair_hints: list[str] | None = None,
+    current_answer: str | None = None,
 ) -> str:
     """用 LLM 流式汇总多节点结果.
 
     通过 event_bus 推送 loading (chunk) 和 assistant_message (final) 事件.
     前端收到 assistant_message 后做全量替换, 实现打字效果.
-    如果只有一个有效结果, 跳过汇总直接透传.
+    如果只有一个有效结果, 跳过汇总直接透传 (repair_hints 模式除外, 需走 LLM 针对性修复).
     """
     from agentportcore.engine.domain.entities.task_result import (
         TaskStatus,
@@ -411,7 +413,7 @@ async def _stream_summarize_results(
         await event_bus.publish(run_id, "assistant_message", {"content": all_out, "role": "assistant"})
         return all_out
 
-    if len(valid_items) == 1:
+    if len(valid_items) == 1 and not repair_hints:
         only_id, only_out = valid_items[0]
         await event_bus.publish(run_id, "assistant_message", {"content": only_out, "role": "assistant"})
         return only_out
@@ -422,16 +424,35 @@ async def _stream_summarize_results(
         sources_text_parts.append(f"--- 来源 {nid} ---\n{snippet}")
     sources_text = "\n\n".join(sources_text_parts)
 
-    system_prompt = (
-        "你是一个多智能体结果汇总器. 你的任务是把多个子智能体对同一用户问题的独立回答, "
-        "整合成一份高质量、去重、结构清晰的最终回答. 规则:\n"
-        "1. 抓住重点, 合并重复内容, 消除矛盾.\n"
-        "2. 如果多个来源存在共识, 合并为一条; 如果存在分歧, 标注不同观点.\n"
-        "3. 不要提及 \"来源 X\" 或 \"子智能体 Y\" 等内部实现细节.\n"
-        "4. 直接输出给用户的最终回答, 开头不要写 \"根据多来源分析\" 之类的引导语.\n"
-        "5. 保持原回答中的具体数据、列表、表格等结构信息.\n"
-    )
-    user_prompt = f"用户原始问题: {user_query}\n\n以下是多个子智能体的独立回答:\n\n{sources_text}\n\n请整合为一份最终回答."
+    if repair_hints:
+        hints_text = "\n".join(f"- {h}" for h in repair_hints)
+        system_prompt = (
+            "你是一个回答修复器. 质量门禁检测到当前最终回答存在问题, 你需要基于原始工具结果 "
+            "针对性地修复, 产出一份通过门禁的高质量最终回答. 规则:\n"
+            "1. 严格依据下方原始工具结果修正, 禁止编造工具结果中不存在的数字或事实.\n"
+            "2. 逐条修复列出的问题 (相关性/格式/安全性/幻觉/token 预算等).\n"
+            "3. 不要提及 \"质量门禁\" 或 \"修复\" 等内部实现细节.\n"
+            "4. 直接输出给用户的最终回答, 不要写引导语.\n"
+            "5. 保持原回答中正确的数据、列表、表格等结构信息.\n"
+        )
+        user_prompt = (
+            f"用户原始问题: {user_query}\n\n"
+            f"原始工具结果:\n{sources_text}\n\n"
+            f"当前回答:\n{current_answer or ''}\n\n"
+            f"质量门禁检测到的问题:\n{hints_text}\n\n"
+            f"请基于原始工具结果修复上述问题, 输出一份合格的最终回答."
+        )
+    else:
+        system_prompt = (
+            "你是一个多智能体结果汇总器. 你的任务是把多个子智能体对同一用户问题的独立回答, "
+            "整合成一份高质量、去重、结构清晰的最终回答. 规则:\n"
+            "1. 抓住重点, 合并重复内容, 消除矛盾.\n"
+            "2. 如果多个来源存在共识, 合并为一条; 如果存在分歧, 标注不同观点.\n"
+            "3. 不要提及 \"来源 X\" 或 \"子智能体 Y\" 等内部实现细节.\n"
+            "4. 直接输出给用户的最终回答, 开头不要写 \"根据多来源分析\" 之类的引导语.\n"
+            "5. 保持原回答中的具体数据、列表、表格等结构信息.\n"
+        )
+        user_prompt = f"用户原始问题: {user_query}\n\n以下是多个子智能体的独立回答:\n\n{sources_text}\n\n请整合为一份最终回答."
 
     try:
         from agentportcore.engine.planning.llm_gateway import llm_gateway
@@ -769,10 +790,22 @@ async def _execute_dag_plan(
             _route_cfg = await ModelRouter().route(complexity_level)
             agent_context["model_route"] = _route_cfg
             plan_data["model_route"] = _route_cfg
+            if _route_cfg.get("model"):
+                agent_context.setdefault("model", _route_cfg["model"])
+                agent_context.setdefault(
+                    "temperature",
+                    _route_cfg.get("temperature", 0.1),
+                )
         except Exception as _pre_exc:
             logger.debug(f"[pre-plan] clarify/model_router skipped: {_pre_exc}")
 
         try:
+            _sla_sec = plan_data.get("sla_timeout_seconds")
+            _sla_timeout_ms = (
+                float(_sla_sec) * 1000
+                if isinstance(_sla_sec, (int, float)) and _sla_sec > 0
+                else None
+            )
             tiered_result = await build_plan_tiered(
                 user_query=user_query,
                 complexity_level=complexity_level,
@@ -782,8 +815,8 @@ async def _execute_dag_plan(
                 need_verify=need_verify,
                 plan_memory_match_enabled=plan_data.get("plan_memory_match_enabled", True),
                 fixed_template_enabled=plan_data.get("fixed_template_enabled", True),
-                llm_planning_enabled=plan_data.get("llm_planning_enabled", True),
                 strict_compile=plan_data.get("strict_compile", True),
+                sla_timeout_ms=_sla_timeout_ms,
             )
         except Exception as compile_exc:
             logger.error(f"[Plan] strict compilation failed, escalating: {compile_exc}")
@@ -1002,9 +1035,15 @@ async def _execute_dag_plan(
             logger.debug(f"[post-hooks] skipped: {_hook_exc}")
 
         # 交付前质量门控 (六维: completeness/relevance/format/safety/no_hallucination/token_budget)
+        # 不通过时带着 qg_reasons 重新 synthesis 针对性修复, 最多 qg_max_iterations 次;
+        # 达上限则标记 quality_degraded, 返回原始工具结果拼接 (而非坏答案).
         qg_violations: list[str] = []
+        quality_degraded = False
         try:
-            from agentportcore.engine.planning.quality_gate import quality_gate_check
+            from agentportcore.engine.planning.quality_gate import (
+                _load_quality_gate_config,
+                quality_gate_check,
+            )
 
             qg_plan = {
                 "tasks": [
@@ -1013,26 +1052,77 @@ async def _execute_dag_plan(
                 ],
                 "synthesis_task_id": None,
             }
-            qg_state = {
-                "run_id": run_id,
-                "final_answer": final_output or "",
-                "iteration": 0,
-                "resource_conflicts": [],
-            }
-            qg_passed, qg_reasons = quality_gate_check(
-                state=qg_state,
-                plan=qg_plan,
-                task_results=dag_results or {},
-            )
-            if not qg_passed:
+            try:
+                qg_max_iterations = int(
+                    _load_quality_gate_config().get("max_iterations", 5)
+                )
+            except Exception:
+                qg_max_iterations = 3
+            qg_max_iterations = max(1, min(qg_max_iterations, 5))
+
+            for qg_iter in range(qg_max_iterations):
+                qg_state = {
+                    "run_id": run_id,
+                    "final_answer": final_output or "",
+                    "iteration": qg_iter,
+                    "resource_conflicts": [],
+                }
+                qg_passed, qg_reasons = quality_gate_check(
+                    state=qg_state,
+                    plan=qg_plan,
+                    task_results=dag_results or {},
+                )
+                if qg_passed:
+                    break
+                if qg_iter < qg_max_iterations - 1:
+                    logger.warning(
+                        f"[quality_gate] run={run_id} iter={qg_iter} not passed, "
+                        f"repairing: {qg_reasons}"
+                    )
+                    try:
+                        final_output = await _stream_summarize_results(
+                            run_id=run_id,
+                            user_query=user_query,
+                            node_results=dag_results or {},
+                            ctx=ctx,
+                            repair_hints=qg_reasons,
+                            current_answer=final_output,
+                        )
+                    except Exception as _repair_exc:
+                        logger.debug(
+                            f"[quality_gate] repair synthesis failed: {_repair_exc}"
+                        )
+                        break
+                    continue
+                # 达上限: 标记 quality_degraded, 返回原始工具结果拼接 (而非坏答案)
+                quality_degraded = True
                 qg_violations = [f"[quality_gate] {r}" for r in qg_reasons]
-                logger.warning(f"[quality_gate] run={run_id} not passed: {qg_reasons}")
+                logger.warning(
+                    f"[quality_gate] run={run_id} max iterations reached, "
+                    f"quality_degraded: {qg_reasons}"
+                )
                 try:
                     await event_bus.publish(
-                        run_id, "quality_gate_not_passed", {"reasons": qg_reasons}
+                        run_id,
+                        "quality_gate_not_passed",
+                        {"reasons": qg_reasons, "degraded": True},
                     )
                 except Exception:
                     pass
+                try:
+                    _degraded_out = await _produce_degraded_output(
+                        run=run,
+                        run_id=run_id,
+                        user_query=user_query,
+                        dag_results=dag_results,
+                        primary_agent=primary_agent,
+                        agent_context=agent_context,
+                    )
+                    if _degraded_out and _degraded_out.strip():
+                        final_output = _degraded_out
+                except Exception:
+                    pass
+                break
         except Exception as _qg_exc:
             logger.debug(f"[quality_gate] check skipped: {_qg_exc}")
 
@@ -1076,7 +1166,7 @@ async def _execute_dag_plan(
                 run_status=run_status_for_closure,
                 final_output=final_output,
                 compliance_violations=closure_violations or None,
-                degraded=sla_degraded,
+                degraded=sla_degraded or quality_degraded,
             )
             await event_bus.publish(
                 run_id,

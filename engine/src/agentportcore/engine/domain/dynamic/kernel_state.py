@@ -23,7 +23,6 @@ class PlanNodeInput:
     required_capabilities: list[str] = field(default_factory=list)
     plan_memory_match_enabled: bool = True
     fixed_template_enabled: bool = True
-    llm_planning_enabled: bool = True
     llm_model: str | None = None
     strict_compile: bool = False
 
@@ -36,7 +35,6 @@ class PlanNodeInput:
             "required_capabilities": self.required_capabilities,
             "plan_memory_match_enabled": self.plan_memory_match_enabled,
             "fixed_template_enabled": self.fixed_template_enabled,
-            "llm_planning_enabled": self.llm_planning_enabled,
             "llm_model": self.llm_model,
             "strict_compile": self.strict_compile,
         }
@@ -47,12 +45,12 @@ class PlanNodeOutput:
     """PLAN 节点输出 — 内核规划的产物 (外壳仅消费此物)."""
 
     plan: DagPlan
-    source: Literal["plan_memory", "fixed_template", "llm"] = "llm"
+    source: Literal["plan_memory", "fixed_template"] = "fixed_template"
     matched_plan_id: int | None = None
     similarity: float | None = None
     compile_warnings: list[str] = field(default_factory=list)
     compile_errors: list[str] = field(default_factory=list)
-    reasoning: str | None = None
+    estimated_total_latency_ms: float | None = None
 
     @property
     def is_compilable(self) -> bool:
@@ -65,7 +63,7 @@ class PlanNodeOutput:
             "similarity": self.similarity,
             "compile_warnings": self.compile_warnings,
             "compile_errors": self.compile_errors,
-            "reasoning": self.reasoning,
+            "estimated_total_latency_ms": self.estimated_total_latency_ms,
             "node_count": len(self.plan.nodes),
         }
 

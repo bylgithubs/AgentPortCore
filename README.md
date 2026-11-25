@@ -282,7 +282,7 @@ AgentPortCore 的默认编排引擎为 **Workflow-Led 融合编排**（完整说
 
 ### 复杂度路由（L1-L4）
 
-`ComplexityEvaluator.evaluate()`（`orchestrator/complexity_evaluator.py`）输出 `ComplexityAssessment`，在内核规划阶段驱动三级阶梯（PlanMemory 复用 → 固定 DAG 模板 → LLM 规划）；SLA 超时后降级为 L1 简化模板，复用已完成节点结果并标记 `degraded`。
+`ComplexityEvaluator.evaluate()`（`orchestrator/complexity_evaluator.py`）输出 `ComplexityAssessment`，在内核规划阶段驱动两级阶梯（PlanMemory 复用 → 固定 DAG 模板 → 模板保底）；编译期 `LatencyEstimator` 预估耗时超过 SLA 阈值时自动降级到更简 complexity 模板（避坑），运行期 SLA 超时后降级为 L1 简化模板，复用已完成节点结果并标记 `degraded`。
 
 ## 多 Agent 自主规划与 固定 DAG Workflow 整合架构
 
@@ -385,13 +385,12 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 
 ### 内核 DagPlan（动态规划）
 
-内核 DagPlan 由 `build_plan_tiered()`（`application/use_cases/dag_plan.py`）三级阶梯生成：
+内核 DagPlan 由 `build_plan_tiered()`（`application/use_cases/dag_plan.py`）两级阶梯生成：
 
 | 优先级 | 来源 | 启用开关 | source 值 |
 |--------|------|---------|-----------|
 | ① | PlanMemory 匹配 | `plan_memory_match_enabled` | `plan_memory` |
 | ② | 固定 DAG 模板 | `fixed_template_enabled` | `fixed_template` |
-| ③ | LLM 规划 | `llm_planning_enabled` | `llm` |
 | 兜底 | 强制固定模板 | — | `fixed_template`（带 warning） |
 
 固定模板按复杂度生成拓扑（`build_plan_from_query`）：

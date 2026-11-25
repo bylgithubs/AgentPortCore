@@ -166,16 +166,20 @@ async def build_plan_tiered(
     need_verify: bool = False,
     plan_memory_match_enabled: bool = True,
     fixed_template_enabled: bool = True,
-    llm_planning_enabled: bool = True,
     strict_compile: bool = False,
+    sla_timeout_ms: float | None = None,
 ) -> dict[str, Any]:
-    """三级阶梯规划: PlanMemory 匹配 → 固定 DAG 模板 → LLM 规划.
+    """阶梯规划: PlanMemory 匹配 → 固定 DAG 模板 → 模板保底.
 
     返回 dict 包含:
       plan: DagPlan
-      source: "plan_memory" | "fixed_template" | "llm"
+      source: "plan_memory" | "fixed_template"
       matched_plan_id / similarity
       compile_warnings / compile_errors
+      estimated_total_latency_ms: 编译期预估总耗时 (strict_compile 且有报告时)
+
+    sla_timeout_ms: 编译期 SLA 避坑阈值. 若 strict_compile 预估耗时 > 阈值,
+      自动降级到更简 complexity 模板重新编译, 直到满足阈值或降至 L1.
     """
     from agentportcore.engine.domain.dynamic.kernel_state import PlanNodeOutput
 
@@ -184,7 +188,6 @@ async def build_plan_tiered(
     similarity: float | None = None
     compile_warnings: list[str] = []
     compile_errors: list[str] = []
-    reasoning: str | None = None
 
     plan: DagPlan | None = None
 
@@ -214,19 +217,6 @@ async def build_plan_tiered(
         source = "fixed_template"
         logger.info("[tiered-plan] using fixed DAG template")
 
-    if plan is None and llm_planning_enabled:
-        try:
-            plan, reasoning = await _try_llm_planning(
-                user_query=user_query,
-                complexity_level=complexity_level,
-                primary_agent=primary_agent,
-            )
-            if plan is not None:
-                source = "llm"
-                logger.info("[tiered-plan] LLM planning succeeded")
-        except Exception as exc:
-            logger.warning(f"[tiered-plan] LLM planning failed: {exc}")
-
     if plan is None:
         plan = build_plan_from_query(
             complexity_level=complexity_level,
@@ -242,10 +232,14 @@ async def build_plan_tiered(
         if getattr(node, "scope", "kernel") != "kernel":
             node.scope = "kernel"
 
+    estimated_total_latency_ms: float | None = None
     if strict_compile:
-        compile_errors, compile_warnings, optimized_plan = await _compile_plan(
-            plan, user_query, complexity_level
-        )
+        (
+            compile_errors,
+            compile_warnings,
+            optimized_plan,
+            estimated_total_latency_ms,
+        ) = await _compile_plan(plan, user_query, complexity_level)
         if compile_errors:
             logger.warning(f"[tiered-plan] compile errors in strict mode: {compile_errors}")
             from agentportcore.engine.domain.dynamic.services.plan_compiler import (
@@ -258,6 +252,26 @@ async def build_plan_tiered(
         if optimized_plan is not None:
             plan = optimized_plan
 
+        if (
+            sla_timeout_ms is not None
+            and estimated_total_latency_ms is not None
+            and estimated_total_latency_ms > sla_timeout_ms
+        ):
+            degraded = await _try_sla_degrade(
+                user_query=user_query,
+                plan_type=plan_type,
+                primary_agent=primary_agent,
+                sub_agents=sub_agents,
+                need_verify=need_verify,
+                current_complexity=complexity_level,
+                sla_timeout_ms=sla_timeout_ms,
+                original_latency_ms=estimated_total_latency_ms,
+            )
+            if degraded is not None:
+                plan, estimated_total_latency_ms, warn = degraded
+                compile_warnings.append(warn)
+                logger.info(f"[tiered-plan] SLA degrade applied: {warn}")
+
     return PlanNodeOutput(
         plan=plan,
         source=source,  # type: ignore[arg-type]
@@ -265,7 +279,7 @@ async def build_plan_tiered(
         similarity=similarity,
         compile_warnings=compile_warnings,
         compile_errors=compile_errors,
-        reasoning=reasoning,
+        estimated_total_latency_ms=estimated_total_latency_ms,
     ).to_dict() | {"plan": plan}
 
 
@@ -315,52 +329,97 @@ async def _try_plan_memory_match(
     return plan, top.get("id"), final_score
 
 
-async def _try_llm_planning(
-    *,
-    user_query: str,
-    complexity_level: str,
-    primary_agent: str,
-) -> tuple[DagPlan | None, str | None]:
-    try:
-        from agentportcore.engine.domain.dynamic.services.llm_native_planner import (
-            LLMNativePlanner,
-        )
-    except Exception:
-        return None, None
-
-    try:
-        planner = LLMNativePlanner()
-        result = await planner.plan(
-            user_query=user_query,
-            complexity_level=complexity_level,
-            primary_agent=primary_agent,
-        )
-        plan = result.get("plan") if isinstance(result, dict) else None
-        reasoning = result.get("reasoning") if isinstance(result, dict) else None
-        if isinstance(plan, DagPlan):
-            return plan, reasoning
-    except Exception as exc:
-        logger.debug(f"[tiered-plan] llm planning error: {exc}")
-    return None, None
-
-
 async def _compile_plan(
     plan: DagPlan,
     query: str,
     complexity_level: str,
-) -> tuple[list[str], list[str], DagPlan | None]:
+) -> tuple[list[str], list[str], DagPlan | None, float | None]:
     try:
         from agentportcore.engine.domain.dynamic.services.plan_compiler import PlanCompiler
     except Exception:
-        return [], ["PlanCompiler unavailable"], None
+        return [], ["PlanCompiler unavailable"], None, None
 
     try:
         compiler = PlanCompiler(strict_mode=True)
         compiled = await compiler.compile(plan, query=query, complexity_level=complexity_level)
         report = compiled.validation_report
-        return list(report.errors), list(report.warnings), compiled.optimized_plan
+        estimated = float(compiled.optimization_report.estimated_total_latency_ms or 0.0)
+        return list(report.errors), list(report.warnings), compiled.optimized_plan, estimated
     except Exception as exc:
-        return [f"compilation exception: {exc}"], [], None
+        return [f"compilation exception: {exc}"], [], None, None
+
+
+_COMPLEXITY_LADDER = ["L1", "L2", "L3", "L4"]
+
+
+async def _try_sla_degrade(
+    *,
+    user_query: str,
+    plan_type: str,
+    primary_agent: str,
+    sub_agents: list[str] | None,
+    need_verify: bool,
+    current_complexity: str,
+    sla_timeout_ms: float,
+    original_latency_ms: float,
+) -> tuple[DagPlan, float, str] | None:
+    """SLA 预估避坑: 逐级降级到更简 complexity 模板, 取首个满足阈值的计划.
+
+    降级顺序: 从最接近原级别的更简级开始 (如 L4→L3→L2→L1),
+    返回首个预估 latency ≤ 阈值的计划; 若全部仍超阈值, 返回最低级别的最优计划.
+    已是 L1 或不在阶梯内时返回 None (不降级).
+    """
+    if current_complexity not in _COMPLEXITY_LADDER:
+        return None
+    start_idx = _COMPLEXITY_LADDER.index(current_complexity)
+    if start_idx <= 0:
+        return None
+
+    best_plan: DagPlan | None = None
+    best_latency: float = original_latency_ms
+    for lvl in reversed(_COMPLEXITY_LADDER[:start_idx]):
+        try:
+            candidate = build_plan_from_query(
+                complexity_level=lvl,
+                plan_type=plan_type,
+                primary_agent=primary_agent,
+                sub_agents=sub_agents,
+                need_verify=need_verify,
+            )
+        except Exception as exc:
+            logger.debug(f"[tiered-plan] SLA degrade build_plan failed lvl={lvl}: {exc}")
+            continue
+        if candidate is None:
+            continue
+        try:
+            _errors, _warns, optimized, estimated = await _compile_plan(
+                candidate, user_query, lvl
+            )
+        except Exception as exc:
+            logger.debug(f"[tiered-plan] SLA degrade compile failed lvl={lvl}: {exc}")
+            continue
+        if _errors:
+            continue
+        lat = float(estimated or 0.0)
+        if optimized is not None:
+            candidate = optimized
+        if best_plan is None or lat < best_latency:
+            best_plan = candidate
+            best_latency = lat
+        if lat <= sla_timeout_ms:
+            return candidate, lat, (
+                f"SLA预估避坑: complexity {current_complexity}→{lvl}, "
+                f"预估 {original_latency_ms:.0f}ms→{lat:.0f}ms (阈值 {sla_timeout_ms:.0f}ms)"
+            )
+
+    if best_plan is not None:
+        return best_plan, best_latency, (
+            f"SLA预估避坑: 降至最简 complexity 仍超阈值, "
+            f"{current_complexity}→{_COMPLEXITY_LADDER[0]}, "
+            f"预估 {original_latency_ms:.0f}ms→{best_latency:.0f}ms "
+            f"(阈值 {sla_timeout_ms:.0f}ms)"
+        )
+    return None
 
 
 def _dag_plan_from_json(plan_json: Any) -> DagPlan | None:
