@@ -292,10 +292,6 @@ onUnmounted(() => {
           <el-tag :type="switches.phase5_pgvector !== false ? 'success' : 'info'" size="small">{{ switches.phase5_pgvector !== false ? 'ON' : 'OFF' }}</el-tag>
         </div>
         <div class="switch-item">
-          <span>Phase 6 · LLM Native Planner</span>
-          <el-tag :type="switches.enable_llm_native_planner ? 'success' : 'info'" size="small">{{ switches.enable_llm_native_planner ? 'ON' : 'OFF' }}</el-tag>
-        </div>
-        <div class="switch-item">
           <span>Phase 7 · LLM Conditional</span>
           <el-tag :type="switches.enable_llm_conditional ? 'success' : 'info'" size="small">{{ switches.enable_llm_conditional ? 'ON' : 'OFF' }}</el-tag>
         </div>

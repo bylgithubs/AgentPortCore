@@ -2,7 +2,7 @@
 
 覆盖:
 - Phase 5 PlanMemory 开关 gate 行为
-- Phase 6 Native Planner 开关 gate + fallback
+- Phase 6 NativePlanner 已退役（阶段 C 清理：开关与 PlannerAgent 已删除）
 - Phase 7 LLM Conditional 开关 gate
 - Phase 8 DynamicNodeManager + Replanner S5 Expand
 - Phase 9 MetaCognition 开关 gate
@@ -27,10 +27,10 @@ def _reset_settings():
     importlib.reload(settings_mod)
 
 
-class TestPhaseSwitchesDefaultFalse:
-    """Phase 5-10 所有新开关默认 False, 不引入生产行为变化."""
+class TestPhaseSwitchesAllEnabled:
+    """阶段 A 全能力激活后: Phase 5-10 开关默认全 True（双态编排 DualState Orch 全开, 已确认直接全量）."""
 
-    def test_all_phase_switches_default_false(self, monkeypatch):
+    def test_all_phase_switches_default_true(self, monkeypatch):
         import os
         for k in list(os.environ):
             if k.startswith("AGENTPORTCORE_"):
@@ -38,7 +38,6 @@ class TestPhaseSwitchesDefaultFalse:
         from agentportcore.engine.config.settings import Settings
         s = Settings(_env_file=None)
         phase_keys = [
-            "enable_llm_native_planner",
             "enable_llm_conditional",
             "enable_dynamic_node_manager",
             "enable_meta_cognition",
@@ -50,10 +49,7 @@ class TestPhaseSwitchesDefaultFalse:
         for k in phase_keys:
             val = getattr(s, k, None)
             assert val is not None, f"missing switch: {k}"
-            if k == "plan_memory_quality_weight_enabled":
-                assert val is True, f"{k} should default True (quality always useful)"
-            else:
-                assert val is False, f"{k} should default False for backward compat"
+            assert val is True, f"{k} should default True (DualState Orch 全能力激活, 阶段 A 已翻转)"
 
     def test_audit_endpoint_covers_all_phase_switches(self):
         _reset_settings()
@@ -61,7 +57,6 @@ class TestPhaseSwitchesDefaultFalse:
         audit = s.diagnose_switches()
         audit_keys = set(audit.keys()) if isinstance(audit, dict) else {a.get("key") for a in audit}
         required = {
-            "enable_llm_native_planner",
             "enable_llm_conditional",
             "enable_dynamic_node_manager",
             "enable_meta_cognition",

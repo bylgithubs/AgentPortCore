@@ -258,39 +258,15 @@ class Settings(BaseSettings):
     swarm_system_prompt: str = Field(default="", description="Swarm 编排层 system_prompt — 留空则 route_node 不用额外 prompt")
     swarm_default_agent: str = Field(default="chatbot", description="复杂度 simple 时默认路由到此 Agent")
 
-    # ── PlanAndExecute 方案3 (LangGraph PlanAndExecute 官方范式) ────────
-    planner_canary_percent: int = Field(
-        default=0,
-        ge=0,
-        le=100,
-        description="方案3 PlanAndExecute canary 分流百分比 (0=关闭, 1-99=灰度, 100=全量). 基于 thread_id hash 均匀分布.",
-    )
-    planner_max_iterations: int = Field(
-        default=5,
-        ge=1,
-        le=15,
-        description="方案3 PlanAndExecute 最大反思迭代次数 (planner→evaluate→reflect 循环上限).",
-    )
-    planner_reflection_enabled: bool = Field(
-        default=True,
-        description="方案3 分级反思机制开关 (False 时 evaluate 后直接输出不进入 reflect).",
-    )
-    planner_agent_registry_ttl_seconds: int = Field(
-        default=300,
-        ge=60,
-        le=3600,
-        description="方案3 AgentRegistry 内存缓存 TTL 秒数 (超过则从 PG 重新加载).",
-    )
-
     # ── Phase 1-5 Incremental Switches ───────────────────────────
-    enable_llm_complexity: bool = Field(default=False, description="Phase 1: 启用 LLM 复杂度判定补充（默认 False = 纯启发式）")
+    enable_llm_complexity: bool = Field(default=True, description="Phase 1: 启用 LLM 复杂度判定补充（默认 False = 纯启发式）")
     enable_instance_selector: bool = Field(default=True, description="Phase 2 Layer B: 启用实例级最佳候选选择")
-    enable_llm_node_desc: bool = Field(default=False, description="Phase 2: 启用 LLM 节点 task_description 生成")
-    enable_llm_node_assign: bool = Field(default=False, description="Phase 2 Layer C: 启用 LLM 逐节点 Agent 分配")
-    enable_llm_replan: bool = Field(default=False, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
-    enable_runtime_registry: bool = Field(default=False, description="Phase 4: 启用运行时 Agent 能力图谱")
+    enable_llm_node_desc: bool = Field(default=True, description="Phase 2: 启用 LLM 节点 task_description 生成")
+    enable_llm_node_assign: bool = Field(default=True, description="Phase 2 Layer C: 启用 LLM 逐节点 Agent 分配")
+    enable_llm_replan: bool = Field(default=True, description="Phase 3: 启用 Replanner LLM 语义增强 (S2/S4)")
+    enable_runtime_registry: bool = Field(default=True, description="Phase 4: 启用运行时 Agent 能力图谱")
     agent_heartbeat_interval_seconds: int = Field(default=30, ge=5, le=300, description="Phase 4: Agent 心跳上报间隔（秒）")
-    enable_plan_memory: bool = Field(default=False, description="Phase 5: 启用 Plan 历史记忆检索")
+    enable_plan_memory: bool = Field(default=True, description="Phase 5: 启用 Plan 历史记忆检索")
     plan_memory_retrieval_threshold: float = Field(
         default=0.3, ge=0.0, le=1.0,
         description="Phase 5: PlanMemory 向量相似度召回阈值 (min_similarity)，生产调优范围建议 0.25-0.45",
@@ -301,35 +277,32 @@ class Settings(BaseSettings):
     # ── Phase 5 Deep: PlanMemory 质量感知 + Plan Adaptation ───────
     plan_memory_quality_weight_enabled: bool = Field(default=True, description="Phase 5 Deep: PlanMemory 质量因子加权排序")
     plan_memory_min_success_rate: float = Field(default=0.3, ge=0.0, le=1.0, description="Phase 5: PlanMemory 召回时过滤低于此成功率的历史 Plan")
-    plan_memory_adaptation_enabled: bool = Field(default=False, description="Phase 5: Plan Adaptation 历史基线适配（默认 False, 需 enable_plan_memory=True）")
-    plan_memory_plan_adaptation_enabled: bool = Field(default=False, description="Phase 5 Deep: LLM 辅助 Plan Adaptation（默认 False 开关）")
+    plan_memory_adaptation_enabled: bool = Field(default=True, description="Phase 5: Plan Adaptation 历史基线适配（默认 False, 需 enable_plan_memory=True）")
+    plan_memory_plan_adaptation_enabled: bool = Field(default=True, description="Phase 5 Deep: LLM 辅助 Plan Adaptation（默认 False 开关）")
     plan_memory_adaptation_min_similarity: float = Field(default=0.65, ge=0.0, le=1.0, description="Phase 5 Deep: 相似度达此阈值才触发 Plan Adaptation")
     plan_memory_adaptation_max_new_nodes: int = Field(default=3, ge=1, le=10, description="Phase 5 Deep: Adaptation LLM 最多新增节点数")
 
-    # ── Phase 6: LLM Native Planner ────────────────────────────────
-    enable_llm_native_planner: bool = Field(default=False, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除, 此开关无效果. 新架构用 unified_orchestrator.planner_node + AgentFactory")
-
     # ── Phase 7: LLM Conditional ───────────────────────────────────
-    enable_llm_conditional: bool = Field(default=False, description="Phase 7: 启用 LLM 条件分支求值（默认 False 开关）")
+    enable_llm_conditional: bool = Field(default=True, description="Phase 7: 启用 LLM 条件分支求值（默认 False 开关）")
     llm_conditional_confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0, description="Phase 7: LLM 条件求值置信度阈值，低于此值 fallback expression")
     llm_conditional_max_tokens: int = Field(default=512, ge=64, le=2048, description="Phase 7: LLM 条件求值最大输出 token")
 
     # ── Phase 8: Dynamic Node Append ───────────────────────────────
-    replanner_expand_enabled: bool = Field(default=False, description="Phase 8: Replanner S5 Expand 策略开关（默认 False）")
-    enable_dynamic_node_manager: bool = Field(default=False, description="Phase 8: DynamicNodeManager 运行时加节点（默认 False）")
-    enable_dynamic_node_append: bool = Field(default=False, description="Phase 8: 运行时动态追加节点（默认 False 开关）")
+    replanner_expand_enabled: bool = Field(default=True, description="Phase 8: Replanner S5 Expand 策略开关（默认 False）")
+    enable_dynamic_node_manager: bool = Field(default=True, description="Phase 8: DynamicNodeManager 运行时加节点（默认 False）")
+    enable_dynamic_node_append: bool = Field(default=True, description="Phase 8: 运行时动态追加节点（默认 False 开关）")
     s5_expand_max_nodes_per_run: int = Field(default=3, ge=1, le=10, description="Phase 8: S5 Expand 单次最多新增节点")
     s5_expand_max_total_nodes: int = Field(default=10, ge=3, le=30, description="Phase 8: 单次 Run 累计动态新增节点上限")
 
     # ── Phase 9: Meta Cognition ────────────────────────────────────
-    enable_meta_cognition: bool = Field(default=False, description="Phase 9: DAG 执行元认知评估（默认 False 开关）")
-    enable_meta_cognition_llm: bool = Field(default=False, description="Phase 9: 启用 LLM 驱动的元认知评估增强（默认 False，需先 enable_meta_cognition=True）")
+    enable_meta_cognition: bool = Field(default=True, description="Phase 9: DAG 执行元认知评估（默认 False 开关）")
+    enable_meta_cognition_llm: bool = Field(default=True, description="Phase 9: 启用 LLM 驱动的元认知评估增强（默认 False，需先 enable_meta_cognition=True）")
     meta_cognition_interval_waves: int = Field(default=2, ge=1, le=10, description="Phase 9: 每 N wave 评估一次")
     meta_cognition_skip_all_success: bool = Field(default=True, description="Phase 9: 连续成功 wave 自动跳过评估")
     meta_cognition_max_tokens: int = Field(default=1024, ge=128, le=4096, description="Phase 9: Meta-Cognition 输出 token 上限")
 
     # ── Phase 10: Federation Plan Coordination ─────────────────────
-    enable_federated_plan_coordination: bool = Field(default=False, description="Phase 10: 跨引擎 Plan 协作（默认 False 开关）")
+    enable_federated_plan_coordination: bool = Field(default=True, description="Phase 10: 跨引擎 Plan 协作（默认 False 开关）")
     federation_plan_sync_blackboard: bool = Field(default=True, description="Phase 10: 联邦节点结果自动回源引擎 Blackboard 同步")
     federation_circuit_breaker_failure_threshold: int = Field(default=5, ge=1, le=20, description="Phase 10: Federation per-engine 熔断阈值")
 
@@ -357,7 +330,7 @@ class Settings(BaseSettings):
 
     # ── Phase 12: Batch Replanner ───────────────────────────────
     enable_batch_replanner: bool = Field(
-        default=False,
+        default=True,
         description="Phase 12: 启用批量并行 Replanner（默认 False）. Phase 12 独立于已删除的 Phase 11 SupervisorLoop, 由 dag_exec_v2 直接调用",
     )
     batch_replanner_max_parallel_groups: int = Field(
@@ -371,7 +344,7 @@ class Settings(BaseSettings):
 
     # ── Phase 13: Tiered Blackboard ─────────────────────────────
     enable_tiered_blackboard: bool = Field(
-        default=False,
+        default=True,
         description="Phase 13: 启用分层 Blackboard（默认 False, 保持 v1 扁平模式兼容）",
     )
     blackboard_tier1_max_waves: int = Field(
@@ -379,17 +352,17 @@ class Settings(BaseSettings):
         description="Phase 13: Tier 1 wave_private 最多保留的 wave 数（超过自动 merge）",
     )
     blackboard_delta_export_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 13: export_for_isolated_node 支持 Delta 模式",
     )
     blackboard_priority_propagation_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 13: 高价值节点输出自动提升到 Tier 3",
     )
 
     # ── Phase 14: Federation Circuit v2 ─────────────────────────
     federation_circuit_v2_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 14: 启用 Agent 粒度熔断 + 状态快照 + 自动恢复（默认 False, 保持 v1 兼容）",
     )
     federation_circuit_probe_interval_seconds: int = Field(
@@ -407,11 +380,11 @@ class Settings(BaseSettings):
 
     # ── Phase 15: Dynamic ExecutionMode ────────────────────────
     enable_dynamic_execution_mode: bool = Field(
-        default=False,
+        default=True,
         description="Phase 15: 启用运行时 ExecutionMode 自适应（默认 False）",
     )
     enable_dynamic_mode_llm: bool = Field(
-        default=False,
+        default=True,
         description="Phase 15: ExecutionMode 动态切换时启用 LLM 辅助判断（默认 False）",
     )
     dynamic_mode_confidence_threshold: float = Field(
@@ -425,7 +398,7 @@ class Settings(BaseSettings):
 
     # ── Phase 16: Causal Graph ──────────────────────────────────
     enable_causal_graph: bool = Field(
-        default=False,
+        default=True,
         description="Phase 16: 启用 CausalGraph 实体 + LangGraph 循环边支持（默认 False, 保持 DagPlan 兼容）",
     )
     causal_graph_max_loops_per_edge: int = Field(
@@ -433,13 +406,13 @@ class Settings(BaseSettings):
         description="Phase 16: 单条 CONDITIONAL_LOOP 边最多循环次数",
     )
     causal_graph_llm_generation_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 16: LLM Native Planner v2 是否自动生成 causal_edges",
     )
 
     # ── Phase 17: Durable Execution ────────────────────────────
     enable_delta_checkpoint: bool = Field(
-        default=False,
+        default=True,
         description="Phase 17: 启用 DeltaCheckpointStore 增量 Checkpoint (Temporal 风格, 默认 False)",
     )
     checkpoint_mode: Literal["standard", "delta"] = Field(
@@ -457,7 +430,7 @@ class Settings(BaseSettings):
 
     # ── Phase 18: Self-Reflection Loop ──────────────────────────
     enable_reflection_loop: bool = Field(
-        default=False,
+        default=True,
         description="Phase 18: 启用反思循环（默认 False）. 由 unified_orchestrator.reflect_node 驱动, 不再依赖已删除的 enable_supervisor_loop",
     )
     reflection_trigger_threshold: float = Field(
@@ -479,11 +452,11 @@ class Settings(BaseSettings):
 
     # ── Phase 19: Plan Compiler ──────────────────────────────────
     enable_plan_compiler: bool = Field(
-        default=False,
+        default=True,
         description="Phase 19: 启用 DagPlan 编译中间层 (四校验 + 三优化, 默认 False)",
     )
     plan_compiler_strict_mode: bool = Field(
-        default=False,
+        default=True,
         description="Phase 19: strict_mode=True 时校验失败直接 raise PlanCompilationError",
     )
     plan_compiler_optimization_enabled: bool = Field(
@@ -497,7 +470,7 @@ class Settings(BaseSettings):
 
     # ── Phase 20: Agent Manifest V2 ──────────────────────────────
     agent_manifest_v2_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 20: 启用 AgentManifest V2 结构化契约 (CapabilitySpec + PricingTier, 默认 False)",
     )
     agent_manifest_v2_fallback_to_v1: bool = Field(
@@ -505,17 +478,17 @@ class Settings(BaseSettings):
         description="Phase 20: V2 未声明时自动从 V1 capabilities 字段 fallback",
     )
     agent_manifest_v2_capability_enforcement: bool = Field(
-        default=False,
+        default=True,
         description="Phase 20: Replanner 是否强制要求 CapabilitySpec 精确匹配 (否则 fallback 语义相似度)",
     )
 
     # ── Phase 21: Capability-Aware Replanner + Direct Handoff ──
     enable_capability_aware_replanner: bool = Field(
-        default=False,
+        default=True,
         description="Phase 21: Replanner S2 追加结构化能力匹配 + 历史成功率加权 (默认 False)",
     )
     direct_handoff_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 21: 启用 Agent 运行时绕过 Planner 直接路由 (默认 False)",
     )
     direct_handoff_max_depth: int = Field(
@@ -525,7 +498,7 @@ class Settings(BaseSettings):
 
     # ── Phase 22: Plan Tree ──────────────────────────────────────
     enable_plan_tree: bool = Field(
-        default=False,
+        default=True,
         description="Phase 22: 启用 PlanTree 递归子计划嵌套 (统一父子 Plan 执行/持久化/回放, 默认 False)",
     )
     plan_tree_max_depth: int = Field(
@@ -543,7 +516,7 @@ class Settings(BaseSettings):
 
     # ── Phase 23: 生产级加固 ─────────────────────────────────────
     enable_cost_budget_allocator: bool = Field(
-        default=False,
+        default=True,
         description="Phase 23: 启用 Wave 级动态预算分配 (默认 False, TokenGovernor 总量硬限制保留)",
     )
     cost_budget_per_wave_ratio: float = Field(
@@ -555,7 +528,7 @@ class Settings(BaseSettings):
         description="Phase 23: CI/CD 是否自动运行 DagChaosRunner 测试",
     )
     plan_regression_test_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 23: 生产部署前是否自动运行 PlanRegressionTest",
     )
     plan_regression_similarity_threshold: float = Field(
@@ -565,15 +538,15 @@ class Settings(BaseSettings):
 
     # ── Phase 24: 可观测性 + 协议对齐 ────────────────────────────
     enable_plan_diff_api: bool = Field(
-        default=False,
+        default=True,
         description="Phase 24: 暴露 PlanDiff API (PlanRegressionTest 结果查询)",
     )
     enable_timeline_api: bool = Field(
-        default=False,
+        default=True,
         description="Phase 24: 暴露 Timeline API (Wave 时间线 / Supervisor 决策时间线)",
     )
     enable_live_blackboard_inspector: bool = Field(
-        default=False,
+        default=True,
         description="Phase 24: 暴露 TieredBlackboard 实时 Inspector API",
     )
     enable_plan_benchmark_harness: bool = Field(
@@ -585,21 +558,21 @@ class Settings(BaseSettings):
         description="Phase 24: 启用 A2A 标准协议消息输出 (Agent Task Artifact)",
     )
     mcp_auto_register_internal_agents: bool = Field(
-        default=False,
+        default=True,
         description="Phase 24: 将内部 Agent 自动暴露为 MCP Server Tool (默认 False)",
     )
     agui_serialization_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 24: 启用 AG-UI 任务序列化 (LangGraph Studio 互操作)",
     )
 
     # ── Phase 25: LangGraph Pregel 原生执行融合 ────────────────────
     enable_pregel_execution: bool = Field(
-        default=False,
+        default=True,
         description="Phase 25: 启用 LangGraph Pregel 原生 Wave 执行 (替代 DagExecutorV2 Wave 并行)",
     )
     pregel_subgraph_merge_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 25: PlanTree 子计划自动编译为 LangGraph Subgraph 并合并",
     )
     pregel_checkpoint_mode: Literal["langgraph_native", "delta_v2", "off"] = Field(
@@ -619,23 +592,23 @@ class Settings(BaseSettings):
 
     # ── Phase 26: Linux Foundation A2A 1.0 标准深度对齐 ────────────
     enable_a2a_task_api: bool = Field(
-        default=False,
+        default=True,
         description="Phase 26: 暴露 A2A Task API V1 /tasks 端点 (GET/POST/CANCEL/RESUBMIT)",
     )
     enable_federation_plan_dispatcher_v2: bool = Field(
-        default=False,
+        default=True,
         description="Phase 26: FederationPlanDispatcher V2 (A2A 协议驱动的跨引擎 Plan 分发)",
     )
     federation_plan_dispatcher_delegation: bool = Field(
-        default=False,
+        default=True,
         description="Phase 26: FederationPlanDispatcher V2 委托模式 (auto_delegate 策略)",
     )
     a2a_task_push_notifications: bool = Field(
-        default=False,
+        default=True,
         description="Phase 26: A2A Task Push Notifications (WS / SSE / Webhook)",
     )
     a2a_multimodal_artifact_enabled: bool = Field(
-        default=False,
+        default=True,
         description="Phase 26: A2A Multimodal Artifact (binary content + mime_type)",
     )
 
@@ -1196,7 +1169,6 @@ class Settings(BaseSettings):
             "plan_memory_quality_weight_enabled",
             "plan_memory_adaptation_enabled",
             "plan_memory_adaptation_max_new_nodes",
-            "enable_llm_native_planner",
             "enable_llm_conditional",
             "llm_conditional_confidence_threshold",
             "llm_conditional_max_tokens",
@@ -1248,7 +1220,6 @@ class Settings(BaseSettings):
         switch_names = [
             "plan_memory_quality_weight_enabled",
             "plan_memory_adaptation_enabled",
-            "enable_llm_native_planner",
             "enable_llm_conditional",
             "enable_dynamic_node_manager",
             "replanner_expand_enabled",
@@ -1280,7 +1251,6 @@ class Settings(BaseSettings):
     @classmethod
     def list_phase_switches(cls) -> list[str]:
         return [
-            "enable_llm_native_planner",
             "enable_llm_conditional",
             "enable_meta_cognition",
             "enable_federated_plan_coordination",
