@@ -11,7 +11,7 @@ from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
 class PlanDispatchRequest:
     """Phase 10: Federation Plan 下发请求.
 
-    当 unified_orchestrator.build_plan_from_query 生成跨引擎 Plan 时,
+    当 dag_plan.build_plan_from_query 生成跨引擎 Plan 时,
     需要把部分 DagNode dispatch 到远程引擎执行.
     """
 

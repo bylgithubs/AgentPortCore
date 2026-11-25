@@ -309,7 +309,7 @@ class Settings(BaseSettings):
     # ── Phase 11: Supervisor Loop Planner ───────────────────────
     enable_supervisor_loop: bool = Field(
         default=False,
-        description="[DEPRECATED 2026-11-05] Phase 11 SupervisorLoop 已删除. 新架构用 unified_orchestrator.reflect_node + evaluate_node",
+        description="[DEPRECATED 2026-11-05] Phase 11 SupervisorLoop 已删除. 反思由主路径 self_reflection 循环驱动",
     )
     supervisor_max_iterations: int = Field(
         default=8, ge=3, le=20,
@@ -431,7 +431,7 @@ class Settings(BaseSettings):
     # ── Phase 18: Self-Reflection Loop ──────────────────────────
     enable_reflection_loop: bool = Field(
         default=True,
-        description="Phase 18: 启用反思循环（默认 False）. 由 unified_orchestrator.reflect_node 驱动, 不再依赖已删除的 enable_supervisor_loop",
+        description="Phase 18: 启用反思循环（默认 True）. 由主路径 self_reflection 循环驱动, 不再依赖已删除的 enable_supervisor_loop",
     )
     reflection_trigger_threshold: float = Field(
         default=0.5, ge=0.0, le=1.0,

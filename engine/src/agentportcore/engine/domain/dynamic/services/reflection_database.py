@@ -3,7 +3,7 @@
 与已有模块的关系:
   - Phase 5 PlanMemory (plan_memory.py) → 本类 wrap 为第三层 PlanMemoryStore, 追加 pattern 索引
   - Phase 18 SelfReflection (self_reflection.py) → WaveReflection 结果自动写入 WaveExecutionStore
-  - Phase 11/18 unified_orchestrator → Run 级完整经验写入 RunExperienceStore
+  - Phase 11/18 主路径执行 → Run 级完整经验写入 RunExperienceStore
 
 三层存储设计:
   Layer 1: RunExperienceStore — Run 全量经验 (输入/Plan/执行/结果/反思, ~KB/Run)

@@ -25,7 +25,9 @@ class TestPhase11_17SettingsGrayScale:
             setattr(s, attr, False)
             assert getattr(s, attr) is False
 
-    def test_default_safe_disabled(self, monkeypatch):
+    def test_defaults_post_phase_a(self, monkeypatch):
+        """阶段 A (双态编排迁移) 后: 4 个生产目标开关默认 True (全能力激活);
+        supervisor_llm_decision_enabled 保持 False (规则引擎硬编码, 非翻转目标)."""
         import os
         for k in list(os.environ):
             if k.startswith("AGENTPORTCORE_"):
@@ -33,9 +35,9 @@ class TestPhase11_17SettingsGrayScale:
         from agentportcore.engine.config.settings import Settings
         s = Settings(_env_file=None)
         for attr in ["federation_circuit_v2_enabled", "enable_causal_graph",
-                     "enable_delta_checkpoint", "enable_dynamic_execution_mode",
-                     "supervisor_llm_decision_enabled"]:
-            assert getattr(s, attr) is False, attr
+                     "enable_delta_checkpoint", "enable_dynamic_execution_mode"]:
+            assert getattr(s, attr) is True, attr
+        assert getattr(s, "supervisor_llm_decision_enabled") is False
 
 
 class TestLLMFactoryForAllPhases:

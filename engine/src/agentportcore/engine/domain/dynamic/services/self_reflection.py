@@ -1,4 +1,4 @@
-"""Phase 18: Self-Reflection Loop — Supervisor 循环中的自主反思层.
+"""Phase 18: Self-Reflection Loop — 主路径执行中的自主反思层.
 
 双层决策架构:
   Layer A — MetaCognition 规则层 (Phase 9 已有, 保留)
@@ -7,8 +7,8 @@
 
   Layer B — QualitativeReflector LLM 语义反思层 (本文件新增)
     低频、单次 LLM 调用、结构化 JSON 输出 — 对当前 Plan/执行状态做语义级诊断
-    输出 WaveReflection, 信号回流 SupervisorLoop:
-      - reflection_inject_to_adapt=True → unified_orchestrator ADAPT 分支 reflect_node 时注入 REFLECTION_HINT
+    输出 WaveReflection, 信号回流主路径重规划 / 适配:
+      - reflection_inject_to_adapt=True → 主路径 ADAPT 分支重新规划时注入 REFLECTION_HINT
       - reflection_inject_to_replan=True → REPLAN 分支 BatchReplanner 注入 reflection_context
 
 反思信号注入 Blackboard.shared 层, Phase 13 TieredBlackboard 自动可见.
@@ -16,10 +16,10 @@
 与 Phase 9 MetaCognitionService 的关系:
   - 不替换, 叠加 — MetaCognition 是定量层 (规则, fast-path), Reflection 是定性层 (LLM, slow-path)
   - 统一入口: SelfReflectionService.reflect(meta_cog_signal, ...) → WaveReflection
-  - confidence >= reflection_confidence_for_override 时可覆盖 Supervisor 原始决策
+  - confidence >= reflection_confidence_for_override 时可覆盖主路径原始决策
 
 Settings:
-  enable_reflection_loop=False (默认)
+  enable_reflection_loop=True (默认)
   reflection_trigger_threshold=0.5
   reflection_inject_to_adapt=True
   reflection_inject_to_replan=True
@@ -66,7 +66,7 @@ class ReflectionIssue:
 
 @dataclass
 class WaveReflection:
-    """Phase 18: 完整的反思产出 — unified_orchestrator 消费."""
+    """Phase 18: 完整的反思产出 — 主路径执行与 Replanner 消费."""
     wave_index: int
     iteration: int
     source: Literal["meta_cognition", "llm_reflect", "hybrid"] = "hybrid"
@@ -248,7 +248,7 @@ Output format:
 class SelfReflectionService:
     """Phase 18: 反思服务统一入口 — 封装双层 (MetaCognition + QualitativeReflector).
 
-    消费侧: SupervisorLoop 在 supervise_node 中调用 reflect(), 将 WaveReflection 注入决策.
+    产出 WaveReflection, 供主路径重规划 / 适配决策消费（由 enable_reflection_loop 激活）.
     """
 
     def __init__(self) -> None:

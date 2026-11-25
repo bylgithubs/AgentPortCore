@@ -209,5 +209,5 @@ class TestDagExecReplanPath:
         )
 
         metric = incr_calls[-1]
-        assert metric["name"] == "agentportcore_replan_strategy_selected"
+        assert metric["name"] == "agentportcore_replanner_triggered"
         assert metric["labels"]["strategy"] == "noop"

@@ -363,7 +363,7 @@ class RunApplicationService:
 
 | LangGraph 组件 | 用途 |
 |---------------|------|
-| `StateGraph` + `Annotated` + reducer | **UnifiedOrchestrator 核心编排图**（8 节点 + 条件边） |
+| `StateGraph` + `Annotated` + reducer | **双态编排内核图**（外层 Workflow-Led 主骨架 + tier3 Swarm `StateGraph(SwarmState)`，含条件边） |
 | `Command(goto=list[Send])` | execute_waves_node 并行任务调度 |
 | `Send` | 动态派生子任务（支持深度嵌套子编排） |
 | `AsyncPostgresSaver` + psycopg AsyncConnection | Checkpoint 持久化（从 `langgraph.checkpoint.postgres.aio` 导入，直构造） |
@@ -549,7 +549,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 ### 8.1 多 Agent 自主规划与 Workflow 整合架构
 
-重构后采用 **Workflow-Led 主骨架 + DagPlan 内核** 的双层编排模型。外层 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建确定性 `FlowDefinition` 骨架，由 `flow_run` 用例驱动执行；内层 DagPlan 由 LLM 动态生成，在 `execute` 节点委托 UnifiedOrchestrator 运行。
+重构后采用 **双态编排（DualState Orch）**：外层 Workflow-Led 确定性主骨架 + 内层 DagPlan 内核。外层 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建确定性 `FlowDefinition` 骨架，由 `flow_run` 用例驱动执行；内层 DagPlan 由 `build_plan_tiered` 四级阶梯生成，在 `execute` 节点按 source 分流委托 `execute_dag_with_replan`（tier1/2/4 固定模板/PlanMemory）或 `SwarmV20Agent`（tier3 动态自主态）运行。
 
 #### 外层：确定性主骨架
 

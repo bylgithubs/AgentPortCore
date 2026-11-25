@@ -802,7 +802,7 @@ async def _publish_replan_event(
 
     if new_plan is not None:
         metrics.incr(
-            "agentportcore_replan_strategy_selected",
+            "agentportcore_replanner_triggered",
             labels={"strategy": strategy},
         )
         await event_bus.publish(
@@ -820,7 +820,7 @@ async def _publish_replan_event(
         )
     else:
         metrics.incr(
-            "agentportcore_replan_strategy_selected",
+            "agentportcore_replanner_triggered",
             labels={"strategy": "noop"},
         )
 

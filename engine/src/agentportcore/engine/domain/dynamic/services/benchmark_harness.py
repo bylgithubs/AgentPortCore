@@ -5,7 +5,7 @@
   输入: complexity_level (L1/L2/L3/L4) + user_query + 可选 manifest 覆盖
   执行:
     1. 初始化 Settings (开启 Phase 18-24 开关)
-    2. 构造 build_plan_from_query → DagPlan (unified_orchestrator.planner_node)
+    2. 构造 build_plan_from_query → DagPlan (dag_plan.py 规划入口)
     3. Phase 19 PlanCompiler 四校验 + 三优化
     4. Phase 22 PlanTree 从 DagPlan 构建
     5. Phase 23 CostBudgetAllocator Wave 预算
@@ -157,5 +157,3 @@ class PlanBenchmarkHarness:
         except Exception as exc:
             logger.debug("PlanBenchmark dag_plan build failed: %s", exc)
             return None
-
-

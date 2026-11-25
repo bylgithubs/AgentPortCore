@@ -816,6 +816,10 @@ async def _execute_dag_plan(
             from agentportcore.engine.planning.model_router import ModelRouter
 
             _clarity = await QueryClarityDetector().detect_async(user_query)
+            metrics.incr(
+                "agentportcore_clarification_triggered",
+                labels={"level": _clarity.level},
+            )
             agent_context["query_clarity"] = {
                 "level": _clarity.level,
                 "score": _clarity.score,
@@ -829,7 +833,7 @@ async def _execute_dag_plan(
             elif _clarity.level == "too_vague":
                 logger.warning(
                     f"[clarify] query too vague (score={_clarity.score:.2f}), "
-                    f"suggested={_clarity.suggested_questions}"
+                    f"returning clarification questions"
                 )
             try:
                 await event_bus.publish(
@@ -840,10 +844,28 @@ async def _execute_dag_plan(
                         "score": _clarity.score,
                         "suggested_questions": _clarity.suggested_questions,
                         "clarified_query": _clarity.clarified_query,
+                        "clarification_required": _clarity.level == "too_vague",
                     },
                 )
             except Exception:
                 pass
+            if _clarity.level == "too_vague":
+                _clarification_questions = _clarity.suggested_questions or [
+                    "请告诉我你具体需要什么帮助？"
+                ]
+                _clarification_text = (
+                    "为了更准确地帮你，请先澄清以下问题：\n"
+                    + "\n".join(f"- {q}" for q in _clarification_questions)
+                )
+                try:
+                    await event_bus.publish(
+                        run_id,
+                        "assistant_message",
+                        {"content": _clarification_text, "role": "assistant"},
+                    )
+                except Exception:
+                    pass
+                return _clarification_text, None
 
             _route_cfg = await ModelRouter().route(complexity_level)
             agent_context["model_route"] = _route_cfg
@@ -929,6 +951,13 @@ async def _execute_dag_plan(
                 )
         except Exception:
             pass
+
+        for _cw in tiered_result.get("compile_warnings", []) or []:
+            _cw_type = str(_cw).split(":", 1)[0].strip() or "unknown"
+            metrics.incr(
+                "agentportcore_plan_compile_warnings_total",
+                labels={"type": _cw_type[:60]},
+            )
 
         if ctx.is_cancelled():
             dag_span.set_attribute("cancelled_before_exec", True)
@@ -1163,6 +1192,10 @@ async def _execute_dag_plan(
                         )
                     except Exception:
                         pass
+                    metrics.incr(
+                        "agentportcore_quality_gate_not_passed_total",
+                        labels={"reason": "node_recursion_limit"},
+                    )
                     break
                 if plan_source == "swarm_v20":
                     qg_passed = bool((final_output or "").strip())
@@ -1185,6 +1218,11 @@ async def _execute_dag_plan(
                         )
                     except Exception:
                         pass
+                    for _r in qg_reasons:
+                        metrics.incr(
+                            "agentportcore_quality_gate_not_passed_total",
+                            labels={"reason": str(_r)[:80]},
+                        )
                     break
                 qg_state = {
                     "run_id": run_id,
@@ -1234,6 +1272,11 @@ async def _execute_dag_plan(
                     )
                 except Exception:
                     pass
+                for _r in qg_reasons:
+                    metrics.incr(
+                        "agentportcore_quality_gate_not_passed_total",
+                        labels={"reason": str(_r)[:80]},
+                    )
                 try:
                     _degraded_out = await _produce_degraded_output(
                         run=run,
@@ -1444,7 +1487,9 @@ async def _record_dag_outcome_post_hooks(
                 matched_plan_id = plan_data.get("matched_plan_id")
                 if matched_plan_id:
                     ok = await plan_mem.apply_feedback_async(str(matched_plan_id), success_rate)
-                    if not ok:
+                    if ok:
+                        metrics.incr("agentportcore_plan_memory_feedback_applied")
+                    else:
                         logger.debug("[plan_memory] apply_feedback skipped (retriever unavailable)")
                 else:
                     await plan_mem.store(

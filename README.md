@@ -1,25 +1,24 @@
 # AgentPortCore
 
-> 分布式多 Agent 编排平台 — **契约优先的双核心六边形架构（CFDCHA），短名 DCHA**。
-> Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，**UnifiedOrchestrator**（LangGraph 1.2+ StateGraph）驱动 L1-L4 复杂度路由编排，**Swarm V20** 提供 PostgreSQL（PG）配置驱动的动态路由，**Workflow-Led 主骨架**（trigger→plan→security_gate→approval→execute→closure）统一确定性外壳与内核 DagPlan。
-> 运行时配套 **认知记忆分层架构**（core / semantic / episodic / procedural / session / working 六层）和 **输入输出结构化契约**（RunInputPayload + ContentBlock），PostgreSQL 单库承担持久化 + Compare-And-Swap（CAS）Lease + LISTEN/NOTIFY。
+> 分布式多 Agent 编排平台 — **唯一编排架构：双态编排（DualState Orch）**。
+> 「双态」= **静态确定态**（外层固定 Workflow 外壳 + PlanMemory 缓存 + 固定 DAG 模板）+ **动态自主态**（Swarm 多 Agent 自主规划），由 `build_plan_tiered` 四级阶梯规划按需切换、模板优先、Swarm 兜底；外层 Workflow-Led 主骨架（trigger→plan→security_gate→approval→execute→closure）对两种内核路径统一收口。
+> 代码组织采用 **契约优先的双核心六边形结构**（Domain Core 按变化速率拆分为 stable + dynamic），运行时配套 **认知记忆分层架构**（core / semantic / episodic / procedural / session / working 六层）和 **输入输出结构化契约**（RunInputPayload + ContentBlock），PostgreSQL 单库承担持久化 + Compare-And-Swap（CAS）Lease + LISTEN/NOTIFY。
 
 ### 架构命名
 
 | 层级 | 名称 | 场景 |
 |------|------|------|
-| **短名** | 双核心六边形架构 / Dual-Core Hexagonal Architecture (DCHA) | 日常讨论、代码注释 |
-| **别名** | 双核心端口-适配器架构 / Dual-Core Ports and Adapters Architecture | 等价说法，领域驱动设计（DDD）社区语境 |
-| **全名** | 契约优先的双核心六边形架构 / Contract-First Dual-Core Hexagonal Architecture (CFDCHA) | 正式文档、架构治理文件 |
+| **唯一编排架构** | 双态编排 / DualState Orch | 项目唯一编排架构，正式文档、对外表述（见 `notes/20261125-4-唯一编排架构-双态编排.md`） |
+| **代码结构** | 契约优先的双核心六边形架构 / Contract-First Dual-Core Hexagonal Architecture (CFDCHA) | 代码分层组织（stable + dynamic 双核心域 + 端口-适配器），非编排架构名 |
 
 > "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）：
 > - 几何视角 → Hexagonal Architecture（六边形架构）
 > - 实现视角 → Ports and Adapters Architecture（端口-适配器架构）
-> 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
+> 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强；该结构用于代码组织，项目的编排架构统一为「双态编排（DualState Orch）」。
 
 ### 术语与缩写
 
-本文档英文名词统一遵循「先展示英文全称，再使用缩写」：各缩写的英文全称首次出现于下表（架构命名 DCHA / CFDCHA 见上一节），正文随后使用缩写。
+本文档英文名词统一遵循「先展示英文全称，再使用缩写」：各缩写的英文全称首次出现于下表（编排架构「双态编排 / DualState Orch」、代码结构 CFDCHA 见上一节），正文随后使用缩写。
 
 | 缩写 | 英文全称 | 中文说明 |
 |------|---------|---------|
@@ -69,7 +68,7 @@
 | UTC | Coordinated Universal Time | 协调世界时 |
 
 
-## 十条架构铁律（DCHA 边界静态检查）
+## 十条架构铁律（代码边界静态检查）
 
 | # | 规则 | 说明 |
 |---|------|------|
@@ -116,7 +115,7 @@
 │ Layer 3 — 适配器层（外围，技术翻译 + 编排运行时）                              │
 │                                                                              │
 │ 【入站方向】interfaces/cli  server/routers  adapters/cli_adapter  agents/    │
-│ 【编排运行时】orchestrator/（UnifiedOrchestrator L1-L4） planning/（规划管道）│
+│ 【编排运行时】orchestrator/（双态编排） planning/（四级阶梯）                 │
 │ 【出站方向】infrastructure/postgres  event_bus  llm_gateway  knowledge  ...  │
 │ 【协议暴露】protocol/（MCP / A2A / AG-UI）                                    │
 │                                                                              │
@@ -214,7 +213,7 @@ AgentPortCore/
 │       │   ├── plan_memory_service.py  plan_learning.py  task_decomposition.py  bounded_collaboration.py
 │       │   └── ...
 │       ├── agents/             # Layer 3 适配器层 — Agent 实现 + LangGraph middleware
-│       │   ├── swarm_v20/      #   Swarm V20 配置驱动动态路由（默认启用）
+│       │   ├── swarm_v20/      #   双态编排 tier3 动态自主态执行组件（PG 配置驱动路由）
 │       │   ├── memory/         #   ⭐ 认知记忆分层架构 (orchestrator / semantic / episodic / procedural / core / session / working + distiller / dedup / quality / critic / poisoning_guard / audit / tools)
 │       │   ├── tools/          #   Agent 工具集
 │       │   ├── workspaces/     #   Agent 工作空间
@@ -271,9 +270,9 @@ AgentPortCore/
 └── .github/workflows/          # ci.yml（架构铁律必过） + eval.yml（评测门禁）
 ```
 
-## 编排引擎 — Workflow-Led 融合编排
+## 编排引擎 — 双态编排（DualState Orch）
 
-AgentPortCore 的默认编排引擎为 **Workflow-Led 融合编排**（完整说明见下节「多 Agent 自主规划与 固定 DAG Workflow 整合架构」）：
+AgentPortCore 的默认编排引擎为 **双态编排（DualState Orch）**（完整说明见下节「双态编排：静态确定态 + 动态自主态」）：
 
 - **主执行入口**：`application/use_cases/run_executor.py::execute_run(run_id)`
 - **外层固定骨架**：`domain/dynamic/services/main_workflow.py`（`MainWorkflowBuilder` 构建 `FlowDefinition`，链路 `trigger → plan → security_gate → approval → execute → closure`，`sla_monitor` 为后台守护节点）
@@ -282,15 +281,15 @@ AgentPortCore 的默认编排引擎为 **Workflow-Led 融合编排**（完整说
 
 ### 复杂度路由（L1-L4）
 
-`ComplexityEvaluator.evaluate()`（`orchestrator/complexity_evaluator.py`）输出 `ComplexityAssessment`，在内核规划阶段驱动两级阶梯（PlanMemory 复用 → 固定 DAG 模板 → 模板保底）；编译期 `LatencyEstimator` 预估耗时超过 SLA 阈值时自动降级到更简 complexity 模板（避坑），运行期 SLA 超时后降级为 L1 简化模板，复用已完成节点结果并标记 `degraded`。
+`ComplexityEvaluator.evaluate()`（`orchestrator/complexity_evaluator.py`）输出 `ComplexityAssessment`，在内核规划阶段驱动 `build_plan_tiered` 四级阶梯（tier1 PlanMemory 质量加权匹配 → tier2 固定 DAG 模板 / tier3 Swarm 同级二选一、模板优先 → tier4 强制模板保底）；编译期 `LatencyEstimator` 预估耗时超过 SLA 阈值时自动降级到更简 complexity 模板（避坑），运行期 SLA 超时后降级为 L1 简化模板，复用已完成节点结果并标记 `degraded`。
 
-## 多 Agent 自主规划与 固定 DAG Workflow 整合架构
+## 双态编排：静态确定态 + 动态自主态
 
-重构后采用 **Workflow-Led 固定骨架 + DagPlan 动态内核** 的双层编排：外层是确定性的固定工作流骨架（`FlowDefinition`），内层是 LLM 生成的动态 DagPlan，由 `FlowRunUseCase` 驱动骨架执行，在 `execute` 节点委托 `execute_dag_with_replan` 运行内核 DagPlan。
+双态编排采用 **Workflow-Led 固定骨架 + 内核规划决策层** 的结构：外层是确定性的固定工作流骨架（`FlowDefinition`，静态确定态外壳），内核由 `build_plan_tiered` 四级阶梯决策——tier1 PlanMemory 缓存 / tier2 固定 DAG 模板命中时走零 Agent 调用的确定性路径（静态确定态），tier3 由 Swarm 多 Agent 自主规划兜底（动态自主态）。由 `FlowRunUseCase` 驱动骨架执行，在 `execute` 节点按 `source` 分流：`plan_memory` / `fixed_template` 委托 `execute_dag_with_replan`，`swarm_v20` 委托 `SwarmV20Agent`。
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ 多 Agent 自主规划 + 固定 DAG Workflow 整合架构                                │
+│ 双态编排（DualState Orch）：静态确定态 + 动态自主态                           │
 │                                                                              │
 │  外层：固定骨架 (Workflow-Led)                                               │
 │  ┌────────────────────────────────────────────────────────────────────────┐  │
@@ -318,17 +317,17 @@ AgentPortCore 的默认编排引擎为 **Workflow-Led 融合编排**（完整说
 │  │  │  输出 complexity_level → 作为后续规划与检索的过滤条件            │   │  │
 │  │  └──────────────────────────────────────────────────────────────────┘   │  │
 │  │                                                                        │  │
-│  │  ┌─ plan: 三级阶梯规划 (complexity 驱动) ───────────────────────────┐   │  │
+│  │  ┌─ plan: 四级阶梯规划 (build_plan_tiered 驱动) ────────────────────┐   │  │
 │  │  │                                                                  │   │  │
-│  │  │  ① PlanMemory 检索 (complexity 过滤同等级历史计划)               │   │  │
-│  │  │     ├─ 命中 → 复用 plan_json (plan_memory_hit=True)              │   │  │
+│  │  │  ① tier1 PlanMemory 质量加权匹配 (命中即返回)                    │   │  │
+│  │  │     ├─ 命中 → 复用 plan_json (source=plan_memory, 零 Agent)      │   │  │
 │  │  │     └─ 未命中 ↓                                                  │   │  │
-│  │  │  ② 固定模板 (按 L1-L4 生成预设拓扑)                               │   │  │
+│  │  │  ② tier2 固定模板 / ③ tier3 Swarm 同级二选一, 模板优先            │   │  │
 │  │  │     ├─ L1: [main] 单节点                                         │   │  │
 │  │  │     ├─ L2: step1 → step2                                         │   │  │
 │  │  │     ├─ L3: analyze → implement → integrate                      │   │  │
 │  │  │     └─ L4: plan → analyze → impl_a ∥ impl_b → integrate         │   │  │
-│  │  │  ③ LLM 规划 (L3+ 优先)                                           │   │  │
+│  │  │  ④ tier4 保底 (仅 Swarm 不可用时强制模板)                        │   │  │
 │  │  └──────────────────────────────────────────────────────────────────┘   │  │
 │  │                                                                        │  │
 │  │  执行 (Wave 级并行):                                                    │  │
@@ -385,13 +384,14 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 
 ### 内核 DagPlan（动态规划）
 
-内核 DagPlan 由 `build_plan_tiered()`（`application/use_cases/dag_plan.py`）两级阶梯生成：
+内核 DagPlan 由 `build_plan_tiered()`（`application/use_cases/dag_plan.py`）四级阶梯生成：
 
 | 优先级 | 来源 | 启用开关 | source 值 |
 |--------|------|---------|-----------|
-| ① | PlanMemory 匹配 | `plan_memory_match_enabled` | `plan_memory` |
-| ② | 固定 DAG 模板 | `fixed_template_enabled` | `fixed_template` |
-| 兜底 | 强制固定模板 | — | `fixed_template`（带 warning） |
+| tier1 | PlanMemory 质量加权匹配 | `plan_memory_match_enabled` | `plan_memory` |
+| tier2 | 固定 DAG 模板（先考虑） | `fixed_template_enabled` | `fixed_template` |
+| tier3 | Swarm 多 Agent 自主规划（与 tier2 同级二选一，模板优先） | `swarm_v20_mode` | `swarm_v20` |
+| tier4 | 强制固定模板（仅 Swarm 不可用时保底） | — | `fixed_template`（带 warning） |
 
 固定模板按复杂度生成拓扑（`build_plan_from_query`）：
 - **L1**：`[main]` 单节点直跑
@@ -577,9 +577,9 @@ Run 实体输出字段：
 - `execution_history: list[dict]` — 执行历史（含 attempt_no / latency / status）
 - `manifest: dict` — 运行清单（含 content_blocks 等结构化输出）
 
-## Swarm V20 — PG 驱动的动态路由体系
+## Swarm V20 — 双态编排的动态自主态执行组件
 
-SwarmV20Agent 是 AgentPortCore 的**默认推荐编排引擎**（与 UnifiedOrchestrator 并存，通过 canary 分流），核心设计是"配置即路由"：路由决策完全由 PostgreSQL 中的配置表驱动。
+SwarmV20Agent 是**双态编排的动态自主态执行组件**（tier3：当 tier2 固定模板不适用时，由 `build_plan_tiered` dispatch 委托执行），不再作为独立编排架构存在；外层 Workflow-Led 外壳（security_gate / approval / quality_gate / closure）对其统一收口。核心设计是"配置即路由"：路由决策完全由 PostgreSQL 中的配置表驱动。
 
 ### 启用方式
 
@@ -969,7 +969,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 |--------|---------|---------|------|
 | **auth** | `/v1/auth` | 登录 / 注册 / 验证码 / JWT 刷新 | 用户认证（argon2 + JWT） |
 | **core** | `/v1/agents` `/v1/runs` `/v1/threads` | 注册表、Run CRUD、Thread、消息 | Agent 注册 → 调度执行 → 会话消息全链路 |
-| **orchestrator** | `/v1/orchestrator` | `POST /run` · `GET /info` · `POST /assess-complexity` | UnifiedOrchestrator L1-L4 编排入口（SSE 流） |
+| **orchestrator** | `/v1/orchestrator` | `POST /run` · `GET /info` · `POST /assess-complexity` | 双态编排 L1-L4 入口（SSE 流） |
 | **agent_config** | `/v1/agent-configs` | CRUD + `list-visible` (ACL) + `resolve-context` + `set-default` | Agent 配置实例级管理，ShareScope 四种可见性 |
 | **tools** | `/v1/tools` `/v1/toolboxes` `/v1/graph` | 工具注册、Toolbox 版本管理、知识图谱 | 工具与图谱 |
 | **knowledge** | `/v1/kbs` `/v1/search` | KB CRUD、文件上传、chunk 操作、向量搜索、图谱 | ParadeDB + pgvector 持久化 |

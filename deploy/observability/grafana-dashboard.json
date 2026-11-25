@@ -278,7 +278,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(agentportcore_replan_strategy_selected[1h])) by (strategy)",
+          "expr": "sum(rate(agentportcore_replanner_triggered[1h])) by (strategy)",
           "legendFormat": "{{strategy}}"
         }
       ],

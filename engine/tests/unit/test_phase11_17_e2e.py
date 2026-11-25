@@ -14,8 +14,8 @@ def client():
 class TestSupervisorRouterIntegration:
     """Phase 11: Supervisor Router 端点可达性验证.
 
-    注意: settings 开关全部默认 False, 所以业务层会返回 404 disabled.
-    这验证路由本身注册成功即可.
+    注意: 阶段 A 后多数 settings 开关默认 True, 业务层返回码不固定;
+    本测试仅验证路由本身注册成功, 不断言具体业务返回.
     """
 
     def test_openapi_has_supervisor_paths(self, client):

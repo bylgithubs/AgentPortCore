@@ -9,7 +9,7 @@
   Phase 23 DagChaosRunner + CostBudgetAllocator + PlanRegressionTest
   Phase 24 ProtocolAligner + BenchmarkHarness
 
-注意: 所有测试默认 enable_* 开关=False (生产零行为变化约定), 测试时显式开启.
+注意: 阶段 A (双态编排迁移) 后生产目标 enable_* 开关默认 True (全能力激活); 需禁用某能力的测试应显式置 False.
 """
 from __future__ import annotations
 
@@ -228,22 +228,27 @@ def test_phase18_24_settings_switches_present():
         assert hasattr(s, name), f"Settings missing: {name}"
 
 
-def test_phase18_24_settings_default_false():
-    """Phase 18-24 所有高级开关默认 False —— 生产零行为变化约束."""
+def test_phase18_24_settings_defaults_post_phase_a():
+    """阶段 A (双态编排迁移) 后默认值约束: 8 个生产目标开关默认 True (全能力激活), 2 个研发/CI 开关保持 False."""
     from agentportcore.engine.config.settings import get_settings
     s = get_settings()
-    bool_switches = [
+    production_on = [
         "enable_reflection_loop",
         "enable_plan_compiler",
         "enable_manifest_v2_validation",
         "enable_capability_aware_replanner",
         "enable_direct_handoff",
         "enable_plan_tree",
-        "enable_dag_chaos",
         "enable_cost_budget_allocator",
         "enable_plan_regression_test",
+    ]
+    for name in production_on:
+        val = getattr(s, name)
+        assert val is True, f"{name} default should be True (Phase A flip), got {val}"
+    dev_off = [
+        "enable_dag_chaos",
         "enable_benchmark_harness",
     ]
-    for name in bool_switches:
+    for name in dev_off:
         val = getattr(s, name)
-        assert val is False, f"{name} default should be False, got {val}"
+        assert val is False, f"{name} default should be False (dev/CI only), got {val}"

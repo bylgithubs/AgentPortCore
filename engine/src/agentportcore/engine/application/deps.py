@@ -387,7 +387,7 @@ def reset_deps() -> None:
 
 def get_dag_plan_builder():
     """[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilder 已删除, 返回 None.
-    新架构使用 build_plan_from_query (dag_plan.py) 或 unified_orchestrator.planner_node."""
+    新架构使用 build_plan_tiered / build_plan_from_query (dag_plan.py)."""
     return None
 
 
