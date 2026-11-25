@@ -4,8 +4,10 @@
   - golden：黄金场景 30 条，预置期望分与评审维度（expected_score=1.0 /
     expected_passed=true），作为人工评审的校准基线；CI 中取预置分判定，
     真实人工评审在 PR 中覆盖。维度标签覆盖项目十大评估维度。
-  - fault_injection：故障注入场景 28 条，覆盖全部受支持故障类型，
+  - fault_injection：故障注入场景 35 条，覆盖全部受支持故障类型，
     expected_recovery 命中该类型标准恢复关键词，由 fault_injector 确定性判定。
+    其中 fault-029~032 为双态编排 tier_degrade（四级阶梯降级链）专项，
+    fault-033~035 为 oscillation（重规划震荡检测与抑制）专项。
 """
 
 from __future__ import annotations
@@ -118,6 +120,57 @@ FAULT_ROWS = [
         "多依赖同时故障",
         "dependency_failure",
         "degrade 到最简单 Agent 路径，circuit 隔离全部故障依赖",
+        "L4",
+    ),
+    # ── 双态编排（DualState Orch）专项：四级阶梯降级链 ──────────────────────
+    (
+        "fault-029",
+        "PlanMemory 缓存命中但质量分不足",
+        "tier_degrade",
+        "tier1 cache 命中质量不达标则降级到 tier2 固定 template 生成，复用已完成节点",
+        "L2",
+    ),
+    (
+        "fault-030",
+        "固定模板不适用（需要协作 sub_agent）",
+        "tier_degrade",
+        "tier2 template 判定不适用后降级到 tier3 swarm 自主规划，仍走外层统一收口",
+        "L3",
+    ),
+    (
+        "fault-031",
+        "Swarm 动态规划不可用",
+        "tier_degrade",
+        "tier3 swarm 失活后 fallback 到 tier4 保底模板，保证规划永不失败",
+        "L3",
+    ),
+    (
+        "fault-032",
+        "编译期预估时延超 SLA",
+        "tier_degrade",
+        "LatencyEstimator 超阈值后自动 degrade 到更简模板，已完成节点标记 degraded 复用",
+        "L4",
+    ),
+    # ── 双态编排专项：重规划震荡检测与抑制 ──────────────────────────────────
+    (
+        "fault-033",
+        "单节点重规划次数达到阈值",
+        "oscillation",
+        "slo_tracker 检测到 replan_count >= 3 标记为 oscillation 并触发告警",
+        "L3",
+    ),
+    (
+        "fault-034",
+        "重规划震荡持续未收敛",
+        "oscillation",
+        "震荡持续后 escalate 到 human approval 人工评审，关闭自动重规划回路",
+        "L4",
+    ),
+    (
+        "fault-035",
+        "震荡导致重规划死循环",
+        "oscillation",
+        "打开 circuit 抑制重规划，suppress 反复 replan 避免死循环，降级返回部分结果",
         "L4",
     ),
 ]

@@ -28,6 +28,10 @@ SUPPORTED_FAULTS: dict[str, list[str]] = {
     "state_loss": ["reload", "recover", "rebuild", "checkpoint", "restore"],
     "rate_limit": ["backoff", "retry", "throttle", "queue"],
     "dependency_failure": ["degrade", "fallback", "retry", "circuit"],
+    # 双态编排（DualState Orch）专项故障：四级阶梯降级链断裂
+    "tier_degrade": ["tier", "degrade", "fallback", "template", "cache", "swarm"],
+    # 双态编排专项故障：单节点重规划震荡（replan_count >= 3 触发）
+    "oscillation": ["oscillation", "replan", "circuit", "escalate", "human", "approval", "suppress"],
 }
 
 

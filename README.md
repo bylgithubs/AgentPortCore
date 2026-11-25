@@ -715,7 +715,7 @@ AgentPortCore 采用 **三层评测集体系**，与领域内评估引擎 `evalu
 | **L2** | LLM-Judge 评测集 | 委托 eval_engine（无 gateway 走 L1 规则兜底） | 0.4 | 可选 LLM gateway | `EVAL_USE_LLM=1` 启用真实 Judge |
 | **L3** | 人工评审评测集 | Golden 预置期望分 + 故障注入确定性判定 | 0.3 | 无 | 默认全量 |
 
-当前样本规模（`eval/reports/latest.json`）：**L1 1929 / L2 578 / L3 58**，`total_score=0.957`，`overall_pass=true`。
+当前样本规模（`eval/reports/latest.json`）：**L1 1854 / L2 585 / L3 65**，`total_score=0.957`，`overall_pass=true`。
 
 ### 统一样本 Schema
 
@@ -746,18 +746,18 @@ class EvalSample:
 ```
 eval/
 ├── datasets/
-│   ├── l1/                          # 确定性评测集（1929 样本）
+│   ├── l1/                          # 确定性评测集（1854 样本）
 │   │   ├── traces/                  #   24 个黄金轨迹 JSON（build_plan_from_query 产物）
 │   │   ├── from_traces/traces.jsonl #   24   轨迹差分样本（source:trace）
-│   │   ├── from_tests/tests.jsonl   #   1869 测试存在性样本（source:from_tests）
+│   │   ├── from_tests/tests.jsonl   #   1794 测试存在性样本（source:from_tests）
 │   │   └── protocol/                #   36   协议契约样本（mcp/a2a/ag_ui 各 12）
-│   ├── l2/                          # LLM-Judge 评测集（578 样本）
-│   │   ├── production/production.jsonl          # 238 生产回放
+│   ├── l2/                          # LLM-Judge 评测集（585 样本）
+│   │   ├── production/production.jsonl          # 245 生产回放（含 7 条 dualstate 双态专项）
 │   │   ├── memory/memory.jsonl                  # 120 记忆语料
 │   │   └── adversarial/                         # 220 对抗样本（115 原始 + 105 扩增）
-│   └── l3/                          # 人工评审评测集（58 样本）
+│   └── l3/                          # 人工评审评测集（65 样本）
 │       ├── golden/golden.jsonl                 # 30 Golden 场景（含双人评审）
-│       └── fault_injection/faults.jsonl        # 28 故障注入
+│       └── fault_injection/faults.jsonl        # 35 故障注入（含 7 条双态专项）
 ├── reports/                       # 评测报告（latest.json / verify.json / distribution_*.json）
 ├── scripts/                       # 数据生成 / 校验 / 漂移监控
 ├── schema.py loader.py            # 统一样本与加载器（递归扫描 *.jsonl）
@@ -814,8 +814,18 @@ L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%�
 ### L3 人工评审与故障注入
 
 - **Golden 场景**（`suite:golden`）：样本 `expected.reviewers` 携带两位标注者独立评分，`eval_engine.submit_l3_human_review` 提交人工评审；`expected_score` 作为预置期望分。
-- **故障注入**（`suite:fault_injection`）：`fault_injector.py` 校验 `fault_type` 受支持且 `expected_recovery` 命中该故障类型的标准恢复关键词，即视为场景定义有效。支持 8 类故障：`timeout` / `crash` / `network_partition` / `infinite_loop` / `malformed_output` / `state_loss` / `rate_limit` / `dependency_failure`。真正的运行时故障注入（挂起/断网）属 e2e 范畴，不在评测集层执行。
+- **故障注入**（`suite:fault_injection`）：`fault_injector.py` 校验 `fault_type` 受支持且 `expected_recovery` 命中该故障类型的标准恢复关键词，即视为场景定义有效。支持 10 类故障：`timeout` / `crash` / `network_partition` / `infinite_loop` / `malformed_output` / `state_loss` / `rate_limit` / `dependency_failure`，以及双态编排专项的 `tier_degrade`（四级阶梯降级链断裂）与 `oscillation`（重规划震荡检测与抑制）。真正的运行时故障注入（挂起/断网）属 e2e 范畴，不在评测集层执行。
 - **标注者一致性**（`agreement.py`）：对 Golden 样本计算 Cohen's κ（passed 二元标签 + 质量分桶 good/fair/poor），要求 κ ≥ 0.7。
+
+### 双态编排（DualState Orch）评测覆盖
+
+编排架构重构为双态后，评测体系**不重建、不重构**，仅针对双态引入的新行为做增量覆盖，保证默认模式（零 LLM / 零外部依赖）仍全绿：
+
+- **四级阶梯切换**（`build_plan_tiered` 按需切换）：L3 新增 `tier_degrade` 故障（fault-029~032），覆盖 tier1 PlanMemory 缓存命中但质量不足降级 tier2 模板、tier2 模板不适用降级 tier3 Swarm、tier3 不可用降级 tier4 保底、SLA 编译期预估超限自动降级；L2 新增 7 条 `dualstate-` 生产回放样本覆盖缓存复用、模板判定、Swarm 切换、并行 wave 等路径。
+- **SLA 自动降级**：通过 `tier_degrade` fault-032 与 `dualstate-003` 样本覆盖 `LatencyEstimator` 超阈值后的模板降级与 `degraded` 节点标记。
+- **重规划震荡检测与抑制**：L3 新增 `oscillation` 故障（fault-033~035），覆盖单节点 `replan_count ≥ 3` 震荡检测、持续震荡升级人工审批（HITL）、circuit 抑制重规划避免死循环。
+
+这些增量样本均通过 `expected_recovery` 命中 `SUPPORTED_FAULTS` 关键词实现确定性判定，不引入任何运行时执行或外部依赖。
 
 ### 数据生成与增量
 
