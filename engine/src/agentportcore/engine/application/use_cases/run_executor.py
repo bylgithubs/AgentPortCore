@@ -720,6 +720,56 @@ async def _execute_handoff_plan(
         "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
 
+async def _execute_swarm_v20_fused(
+    *,
+    run,
+    run_id: str,
+    user_query: str,
+    agent_context: dict,
+    ctx,
+    dag_span,
+) -> tuple[str, dict[str, Any]]:
+    """tier3 兜底执行: 委托 Swarm V20 动态编排, 仅承担融合外壳的 execute 阶段。
+
+    security_gate/approval 由调用方在前置串接, quality_gate/closure 由调用方在
+    后置共享执行; 本函数只负责把 execute 交给 SwarmV20Agent 并收集最终输出。
+    """
+    _original_agent_slug = run.agent_slug
+    run.agent_slug = "SwarmV20Agent"
+    agent_context = dict(agent_context)
+    agent_context["plan_type"] = None
+    agent_context["use_swarm"] = False
+    agent_context.setdefault("user_query", user_query)
+
+    final_output = ""
+    try:
+        messages = await build_langchain_messages(run)
+        async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
+            if event is None:
+                continue
+            event_type, payload, thread_id, output_snippet = event
+            if output_snippet:
+                final_output = output_snippet
+            try:
+                await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
+            except Exception:
+                pass
+            if ctx.is_cancelled():
+                break
+    finally:
+        run.agent_slug = _original_agent_slug
+        try:
+            dag_span.set_attribute("swarm_v20_fused", True)
+        except Exception:
+            pass
+
+    dag_results: dict[str, Any] = {"swarm_v20": {"final_output": final_output}}
+    logger.info(
+        f"[swarm_v20_fused] run={run_id} delegated to SwarmV20Agent, output_len={len(final_output)}"
+    )
+    return final_output, dag_results
+
+
 async def _execute_dag_plan(
     *,
     run,
@@ -832,10 +882,17 @@ async def _execute_dag_plan(
         plan_data["matched_plan_id"] = tiered_result.get("matched_plan_id")
         plan_data["similarity"] = tiered_result.get("similarity")
 
-        dag_span.set_attribute("node_count", len(dag_plan.nodes))
-        dag_span.set_attribute("wave_count", len(dag_plan.waves))
+        _nodes = dag_plan.nodes if dag_plan is not None else []
+        _waves = dag_plan.waves if dag_plan is not None else []
+        _verify_node_id = (
+            dag_plan.verify_node.node_id
+            if (dag_plan is not None and dag_plan.verify_node)
+            else None
+        )
+        dag_span.set_attribute("node_count", len(_nodes))
+        dag_span.set_attribute("wave_count", len(_waves))
         dag_span.set_attribute("plan_source", plan_source)
-        dag_span.add_event("dag_plan_built", {"nodes": len(dag_plan.nodes), "waves": len(dag_plan.waves), "source": plan_source})
+        dag_span.add_event("dag_plan_built", {"nodes": len(_nodes), "waves": len(_waves), "source": plan_source})
 
         try:
             await event_bus.publish(
@@ -846,9 +903,9 @@ async def _execute_dag_plan(
                 "complexity_level": complexity_level,
                 "complexity_confidence": plan_data.get("complexity_confidence", 0.5),
                 "complexity_source": plan_data.get("complexity_source", "heuristic"),
-                "total_waves": len(dag_plan.waves),
-                "total_nodes": len(dag_plan.nodes),
-                "verify_node": dag_plan.verify_node.node_id if dag_plan.verify_node else None,
+                "total_waves": len(_waves),
+                "total_nodes": len(_nodes),
+                "verify_node": _verify_node_id,
                 "primary_agent": primary_agent,
                 "planner_source": getattr(dag_plan, "planner_source", None),
                 "planner_reasoning": getattr(dag_plan, "planner_reasoning", None),
@@ -978,61 +1035,74 @@ async def _execute_dag_plan(
             final_output = dag_plan.get("federated_output") if isinstance(dag_plan, dict) else getattr(dag_plan, "federated_output", None)
             return final_output or "[FederationPlan] distributed execution completed (local fallback empty)", None
 
-        for n in dag_plan.nodes:
-            await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
-
-        async def _dag_run_handler(node: Any, inputs: dict) -> "TaskResult":
-            await dag_state_repository.persist_node_state(run_id, node.node_id, "running")
-            return await run_dag_node(
-                run_id=run_id,
-                node=node,
-                agent_context=agent_context,
-                inputs=inputs,
-                thread_id=f"{run.conversation_thread_id}:dag:{node.node_id}"
-                if run.conversation_thread_id
-                else f"dag:{node.node_id}",
-                uid=run.uid,
-            )
-
-        dag_results = await execute_dag_with_replan(
-            run_id=run_id,
-            plan=dag_plan,
-            run_handler=_dag_run_handler,
-            cancel_checker=lambda: ctx.is_cancelled(),
-            agent_context={
-                **agent_context,
-                "user_query": plan_data.get("user_query", ""),
-                "instance_candidates": plan_data.get("instance_candidates"),
-                "complexity_level": complexity_level,
-                "primary_agent": primary_agent,
-                "uid": run.uid,
-            },
-        )
-
-        final_output = await _stream_summarize_results(
-            run_id=run_id,
-            user_query=user_query,
-            node_results=dag_results or {},
-            ctx=ctx,
-        )
-
-        if dag_plan.verify_node and dag_plan.verify_node.status == "completed":
-            verify_result = dag_plan.verify_node.result or {}
-            await event_bus.publish(run_id, "verify_result", verify_result)
-
-        dag_span.set_attribute("completed_node_count", len(dag_results or {}))
-
-        try:
-            await _record_dag_outcome_post_hooks(
-                dag_plan=dag_plan,
-                dag_results=dag_results,
+        if plan_source == "swarm_v20":
+            # tier3 兜底: 模板未命中/不适用 → 委托 Swarm V20 动态编排。
+            # 仍复用融合外壳: security_gate/approval 已在前面串接,
+            # quality_gate/closure 在后面共享执行 (仅 execute 阶段交给 Swarm)。
+            final_output, dag_results = await _execute_swarm_v20_fused(
                 run=run,
-                plan_data=plan_data,
                 run_id=run_id,
+                user_query=user_query,
+                agent_context=agent_context,
+                ctx=ctx,
                 dag_span=dag_span,
             )
-        except Exception as _hook_exc:
-            logger.debug(f"[post-hooks] skipped: {_hook_exc}")
+        else:
+            for n in dag_plan.nodes:
+                await dag_state_repository.persist_node_state(run_id, n.node_id, "pending")
+
+            async def _dag_run_handler(node: Any, inputs: dict) -> "TaskResult":
+                await dag_state_repository.persist_node_state(run_id, node.node_id, "running")
+                return await run_dag_node(
+                    run_id=run_id,
+                    node=node,
+                    agent_context=agent_context,
+                    inputs=inputs,
+                    thread_id=f"{run.conversation_thread_id}:dag:{node.node_id}"
+                    if run.conversation_thread_id
+                    else f"dag:{node.node_id}",
+                    uid=run.uid,
+                )
+
+            dag_results = await execute_dag_with_replan(
+                run_id=run_id,
+                plan=dag_plan,
+                run_handler=_dag_run_handler,
+                cancel_checker=lambda: ctx.is_cancelled(),
+                agent_context={
+                    **agent_context,
+                    "user_query": plan_data.get("user_query", ""),
+                    "instance_candidates": plan_data.get("instance_candidates"),
+                    "complexity_level": complexity_level,
+                    "primary_agent": primary_agent,
+                    "uid": run.uid,
+                },
+            )
+
+            final_output = await _stream_summarize_results(
+                run_id=run_id,
+                user_query=user_query,
+                node_results=dag_results or {},
+                ctx=ctx,
+            )
+
+            if dag_plan.verify_node and dag_plan.verify_node.status == "completed":
+                verify_result = dag_plan.verify_node.result or {}
+                await event_bus.publish(run_id, "verify_result", verify_result)
+
+            dag_span.set_attribute("completed_node_count", len(dag_results or {}))
+
+            try:
+                await _record_dag_outcome_post_hooks(
+                    dag_plan=dag_plan,
+                    dag_results=dag_results,
+                    run=run,
+                    plan_data=plan_data,
+                    run_id=run_id,
+                    dag_span=dag_span,
+                )
+            except Exception as _hook_exc:
+                logger.debug(f"[post-hooks] skipped: {_hook_exc}")
 
         # 交付前质量门控 (六维: completeness/relevance/format/safety/no_hallucination/token_budget)
         # 不通过时带着 qg_reasons 重新 synthesis 针对性修复, 最多 qg_max_iterations 次;
@@ -1048,7 +1118,7 @@ async def _execute_dag_plan(
             qg_plan = {
                 "tasks": [
                     {"task_id": n.node_id, "depends_on": list(getattr(n, "depends_on", []) or [])}
-                    for n in dag_plan.nodes
+                    for n in (dag_plan.nodes if dag_plan else [])
                 ],
                 "synthesis_task_id": None,
             }

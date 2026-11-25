@@ -156,6 +156,41 @@ def build_plan_from_query(
     )
 
 
+def _fixed_template_applicable(
+    *,
+    complexity_level: str,
+    primary_agent: str,
+    sub_agents: list[str] | None,
+) -> bool:
+    """固定模板是否适用（与 tier3 Swarm 兜底同级二选一，模板优先）。
+
+    判定依据来自 build_plan_from_query 的实际退化行为：固定模板的价值在于
+    预定义的多 Agent 协作骨架（ISOLATED 并行 / fork_context 上下文隔离）。
+    当没有可协作的 sub_agents（为空或全部等于 primary）时，L2/L3/L4 模板
+    退化为单 agent 串行，失去确定性复用价值 → 不适用，应交由 Swarm 动态 route。
+    L1 单节点直答模板始终适用（但 L1 通常不进入本阶梯规划）。
+    """
+    if complexity_level == "L1":
+        return True
+    if not sub_agents:
+        return False
+    primary = str(primary_agent).strip()
+    return any(
+        str(s).strip() and str(s).strip() != primary
+        for s in sub_agents
+    )
+
+
+def _swarm_v20_available() -> bool:
+    """Swarm V20 是否可用（mode != off），决定 tier3 兜底是否可触发。"""
+    try:
+        from agentportcore.engine.config.settings import get_settings
+
+        return getattr(get_settings(), "swarm_v20_mode", "off") != "off"
+    except Exception:
+        return False
+
+
 async def build_plan_tiered(
     *,
     user_query: str,
@@ -172,8 +207,8 @@ async def build_plan_tiered(
     """阶梯规划: PlanMemory 匹配 → 固定 DAG 模板 → 模板保底.
 
     返回 dict 包含:
-      plan: DagPlan
-      source: "plan_memory" | "fixed_template"
+      plan: DagPlan | None  (source=swarm_v20 时为 None，执行层按 source 分流)
+      source: "plan_memory" | "fixed_template" | "swarm_v20"
       matched_plan_id / similarity
       compile_warnings / compile_errors
       estimated_total_latency_ms: 编译期预估总耗时 (strict_compile 且有报告时)
@@ -206,7 +241,14 @@ async def build_plan_tiered(
         except Exception as exc:
             logger.warning(f"[tiered-plan] PlanMemory match failed, fallback: {exc}")
 
-    if plan is None and fixed_template_enabled:
+    # tier2: 固定 DAG 模板（与 tier3 Swarm 同级二选一，模板优先）。
+    # 仅当模板对当前 complexity/sub_agents 生成非退化协作计划时采用；
+    # 不适用则让 tier3 Swarm 兜底接手。
+    if plan is None and fixed_template_enabled and _fixed_template_applicable(
+        complexity_level=complexity_level,
+        primary_agent=primary_agent,
+        sub_agents=sub_agents,
+    ):
         plan = build_plan_from_query(
             complexity_level=complexity_level,
             plan_type=plan_type,
@@ -217,7 +259,17 @@ async def build_plan_tiered(
         source = "fixed_template"
         logger.info("[tiered-plan] using fixed DAG template")
 
-    if plan is None:
+    # tier3: 模板未命中/不适用 → dispatch 到 Swarm V20 动态编排（与模板同级兜底）。
+    # 此时 plan 保持 None，由执行层按 source=swarm_v20 分流到 SwarmV20Agent。
+    if plan is None and _swarm_v20_available():
+        source = "swarm_v20"
+        logger.info(
+            f"[tiered-plan] fixed template not applicable (complexity={complexity_level}, "
+            f"sub_agents={sub_agents}), dispatching to Swarm V20"
+        )
+
+    # tier4（保底）: 缓存/模板/Swarm 均不可用 → 强制 fixed_template，保证规划永不失败。
+    if plan is None and source != "swarm_v20":
         plan = build_plan_from_query(
             complexity_level=complexity_level,
             plan_type=plan_type,
@@ -228,12 +280,13 @@ async def build_plan_tiered(
         source = "fixed_template"
         compile_warnings.append("all planning tiers unavailable, forced fixed template fallback")
 
-    for node in plan.nodes:
-        if getattr(node, "scope", "kernel") != "kernel":
-            node.scope = "kernel"
+    if plan is not None:
+        for node in plan.nodes:
+            if getattr(node, "scope", "kernel") != "kernel":
+                node.scope = "kernel"
 
     estimated_total_latency_ms: float | None = None
-    if strict_compile:
+    if strict_compile and plan is not None:
         (
             compile_errors,
             compile_warnings,
