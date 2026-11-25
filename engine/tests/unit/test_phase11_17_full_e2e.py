@@ -25,9 +25,13 @@ class TestPhase11_17SettingsGrayScale:
             setattr(s, attr, False)
             assert getattr(s, attr) is False
 
-    def test_default_safe_disabled(self):
-        from agentportcore.engine.config.settings import get_settings
-        s = get_settings()
+    def test_default_safe_disabled(self, monkeypatch):
+        import os
+        for k in list(os.environ):
+            if k.startswith("AGENTPORTCORE_"):
+                monkeypatch.delenv(k, raising=False)
+        from agentportcore.engine.config.settings import Settings
+        s = Settings(_env_file=None)
         for attr in ["federation_circuit_v2_enabled", "enable_causal_graph",
                      "enable_delta_checkpoint", "enable_dynamic_execution_mode",
                      "supervisor_llm_decision_enabled"]:

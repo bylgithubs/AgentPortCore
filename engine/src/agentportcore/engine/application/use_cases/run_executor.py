@@ -1318,7 +1318,7 @@ async def _record_dag_outcome_post_hooks(
                 latency = float(dag_span.attributes.get("total_latency_ms", 0) or 0)
                 matched_plan_id = plan_data.get("matched_plan_id")
                 if matched_plan_id:
-                    ok = plan_mem.apply_feedback(str(matched_plan_id), success_rate)
+                    ok = await plan_mem.apply_feedback_async(str(matched_plan_id), success_rate)
                     if not ok:
                         logger.debug("[plan_memory] apply_feedback skipped (retriever unavailable)")
                 else:

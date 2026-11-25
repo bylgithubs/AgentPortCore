@@ -164,11 +164,6 @@ def validate_settings_combo(**overrides) -> list[str]:
                         f"依赖 {dep} (Phase {meta.get(dep, SettingMeta(phase=0, priority='P0', default=False)).phase}), 但 {dep}=False"
                     )
 
-    # ── DEPRECATED 2026-11-05: enable_llm_native_planner (Phase 6 PlannerAgent) 已删除,
-    #     此互斥检查不再有实际意义, 但保留 enable_pregel_execution 自身的校验 ──
-    # if overrides.get("enable_llm_native_planner") and overrides.get("enable_pregel_execution"):
-    #     warnings.append("[P0] enable_llm_native_planner=True 与 enable_pregel_execution=True 同时开启...")
-
     return warnings
 
 

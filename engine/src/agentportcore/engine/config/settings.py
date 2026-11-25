@@ -308,10 +308,6 @@ class Settings(BaseSettings):
 
     # ── Phase 6: LLM Native Planner ────────────────────────────────
     enable_llm_native_planner: bool = Field(default=False, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除, 此开关无效果. 新架构用 unified_orchestrator.planner_node + AgentFactory")
-    native_planner_temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除")
-    native_planner_max_tokens: int = Field(default=4096, ge=512, le=16384, description="[DEPRECATED 2026-11-05] Phase 6 PlannerAgent 已删除")
-    native_planner_complexity_threshold: str = Field(default="L3", description="Phase 6: 复杂度 >= 此等级才触发原生规划（L2/L3/L4）")
-    native_planner_fallback_to_builder: bool = Field(default=True, description="[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilderV2 已删除")
 
     # ── Phase 7: LLM Conditional ───────────────────────────────────
     enable_llm_conditional: bool = Field(default=False, description="Phase 7: 启用 LLM 条件分支求值（默认 False 开关）")
@@ -1201,8 +1197,6 @@ class Settings(BaseSettings):
             "plan_memory_adaptation_enabled",
             "plan_memory_adaptation_max_new_nodes",
             "enable_llm_native_planner",
-            "native_planner_temperature",
-            "native_planner_max_tokens",
             "enable_llm_conditional",
             "llm_conditional_confidence_threshold",
             "llm_conditional_max_tokens",

@@ -832,7 +832,7 @@ async def apply_plan_feedback(req: PlanFeedbackRequest) -> dict[str, Any]:
         pm = get_plan_memory()
         if pm is None:
             return {"success": False, "message": "enable_plan_memory=False"}
-        ok = pm.apply_feedback(req.plan_id, req.score, comment=req.comment)
+        ok = await pm.apply_feedback_async(req.plan_id, req.score, comment=req.comment)
         return {"success": ok, "plan_id": req.plan_id, "score": req.score}
     except Exception as exc:
         return {"success": False, "error": str(exc)}

@@ -45,6 +45,7 @@ class PlanMemory:
 
     def __init__(self, max_entries: int = 500, **_kwargs: Any) -> None:
         self._retriever: Any = None
+        self._bg_tasks: set[Any] = set()
         try:
             from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
 
@@ -137,11 +138,14 @@ class PlanMemory:
     def apply_feedback(
         self, plan_id: str, score: float, *, comment: str | None = None
     ) -> bool:
+        """同步 fire-and-forget 入口 (兼容旧同步调用方).
+
+        异步上下文中请优先用 apply_feedback_async 以确保反馈信号真正落库.
+        """
         if self._retriever is None:
             return False
         try:
-            import asyncio
-            asyncio.create_task(
+            task = asyncio.create_task(
                 self._retriever.apply_feedback(
                     plan_id=int(plan_id) if plan_id.isdigit() else 0,
                     success=score > 0.5,
@@ -150,7 +154,37 @@ class PlanMemory:
                     comment=comment,
                 )
             )
+            self._bg_tasks.add(task)
+
+            def _on_done(t: Any) -> None:
+                self._bg_tasks.discard(t)
+                exc = t.exception()
+                if exc is not None:
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        f"[plan_memory] bg apply_feedback failed: {type(exc).__name__}: {exc}"
+                    )
+
+            task.add_done_callback(_on_done)
             return True
+        except Exception:
+            return False
+
+    async def apply_feedback_async(
+        self, plan_id: str, score: float, *, comment: str | None = None
+    ) -> bool:
+        """异步入口: await 到底层 retriever, 确保质量反馈信号真正落库 (质量反馈环闭环)."""
+        if self._retriever is None:
+            return False
+        try:
+            return await self._retriever.apply_feedback(
+                plan_id=int(plan_id) if plan_id.isdigit() else 0,
+                success=score > 0.5,
+                score=score,
+                tenant_id="global",
+                comment=comment,
+            )
         except Exception:
             return False
 

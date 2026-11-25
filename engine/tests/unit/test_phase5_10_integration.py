@@ -30,9 +30,13 @@ def _reset_settings():
 class TestPhaseSwitchesDefaultFalse:
     """Phase 5-10 所有新开关默认 False, 不引入生产行为变化."""
 
-    def test_all_phase_switches_default_false(self):
-        _reset_settings()
-        s = get_settings()
+    def test_all_phase_switches_default_false(self, monkeypatch):
+        import os
+        for k in list(os.environ):
+            if k.startswith("AGENTPORTCORE_"):
+                monkeypatch.delenv(k, raising=False)
+        from agentportcore.engine.config.settings import Settings
+        s = Settings(_env_file=None)
         phase_keys = [
             "enable_llm_native_planner",
             "enable_llm_conditional",

@@ -441,11 +441,6 @@ def get_subagent_executor(run_repo=None):
     return SubagentExecutor(run_repo=run_repo)
 
 
-def get_dag_plan_builder_v2():
-    """[DEPRECATED 2026-11-05] Phase 6 DagPlanBuilderV2 已删除, 返回 None."""
-    return None
-
-
 def get_context_registry():
     from agentportcore.engine.domain.entities.context import BaseContext
 

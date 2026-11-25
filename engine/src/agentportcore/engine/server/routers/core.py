@@ -455,7 +455,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
         merged_plan_type = "plan_and_execute"
         merged_plan_data = {
-            "planner_source": "UnifiedOrchestrator",
+            "planner_source": "plan_and_execute",
             "evaluation_score": score,
             "iteration": iteration,
             "task_count": len(plan.get("tasks", [])) if isinstance(plan, dict) else 0,

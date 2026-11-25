@@ -137,6 +137,27 @@ class TestPlanMemoryFacade:
         assert result is False
 
     @pytest.mark.asyncio
+    async def test_apply_feedback_async_no_retriever(self):
+        pm = PlanMemory()
+        pm._retriever = None
+        result = await pm.apply_feedback_async("1", 0.8)
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_apply_feedback_async_awaits_retriever(self):
+        pm = PlanMemory()
+        fake_retriever = MagicMock()
+        fake_retriever.apply_feedback = AsyncMock(return_value=True)
+        pm._retriever = fake_retriever
+
+        result = await pm.apply_feedback_async("42", 0.9, comment="good")
+
+        assert result is True
+        fake_retriever.apply_feedback.assert_awaited_once_with(
+            plan_id=42, success=True, score=0.9, tenant_id="global", comment="good"
+        )
+
+    @pytest.mark.asyncio
     async def test_store_skips_when_embedder_unavailable(self):
         pm = PlanMemory()
         fake_retriever = MagicMock()
