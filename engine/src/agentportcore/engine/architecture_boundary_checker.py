@@ -13,7 +13,7 @@
 层编号约定（数字越小越基础/越被依赖，Layer 0 = 地基）：
   Layer 4 产品消费层 (apps/ frontend/)
   Layer 3 适配器层 (server/ agents/ interfaces/ infrastructure/ protocol/ adapters/ orchestrator/ planning/)
-  Layer 2 应用门面层 (EngineOrchestrator + deps.py + use_cases/)
+  Layer 2 应用门面层 (application/: deps.py + use_cases/)
   Layer 1 领域核心层 (domain/stable/ + domain/dynamic/ + domain/ports/ + domain/entities/)
   Layer 0 跨包契约层 (contracts/ + shared/)
 

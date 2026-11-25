@@ -30,7 +30,7 @@ class TestSchemaIsolationMultiTenant:
     def test_multi_tenant_valid_schemas_pass(self) -> None:
         s = Settings(
             tenant_mode="multi",
-            product_schemas=["agentportcore", "product_a", "product_b"],
+            product_schemas=["agentportcore", "product_a", "product_c"],
             schema_isolation_enabled=True,
         )
         _assert_schema_isolation(s)
@@ -56,7 +56,7 @@ class TestSchemaIsolationMultiTenant:
     def test_multi_tenant_requires_core_schema(self) -> None:
         s = Settings(
             tenant_mode="multi",
-            product_schemas=["product_a", "product_b"],
+            product_schemas=["product_a", "product_c"],
             schema_isolation_enabled=True,
         )
         with pytest.raises(AssertionError, match="core schema"):

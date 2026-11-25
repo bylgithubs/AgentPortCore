@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     max_projects_per_user: int = Field(default=100)
     max_kbs_per_project: int = Field(default=50)
     schema_isolation_enabled: bool = Field(default=True)
-    product_schemas: list[str] = Field(default_factory=lambda: ["agentportcore", "product_a", "product_b"])
+    product_schemas: list[str] = Field(default_factory=lambda: ["agentportcore", "product_a"])
 
     # ── Auth (JWT + Argon2id) ──────────────────────────────────────
     jwt_secret: str = Field(

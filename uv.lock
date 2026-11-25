@@ -10,7 +10,6 @@ resolution-markers = [
 members = [
     "agentportcore",
     "agentportcore-apps-product-a",
-    "agentportcore-apps-product-b",
     "agentportcore-contracts",
     "agentportcore-engine",
     "agentportcore-mcp-ecosystem",
@@ -42,7 +41,6 @@ dev = [
 ]
 workspace = [
     { name = "agentportcore-apps-product-a" },
-    { name = "agentportcore-apps-product-b" },
     { name = "agentportcore-contracts" },
     { name = "agentportcore-engine" },
     { name = "agentportcore-mcp-ecosystem" },
@@ -71,7 +69,6 @@ dev = [
 ]
 workspace = [
     { name = "agentportcore-apps-product-a", editable = "apps/product_a" },
-    { name = "agentportcore-apps-product-b", editable = "apps/product_b" },
     { name = "agentportcore-contracts", editable = "contracts" },
     { name = "agentportcore-engine", editable = "engine" },
     { name = "agentportcore-mcp-ecosystem", editable = "mcp_ecosystem" },
@@ -109,27 +106,6 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
-]
-
-[[package]]
-name = "agentportcore-apps-product-b"
-version = "0.1.0"
-source = { editable = "apps/product_b" }
-dependencies = [
-    { name = "agentportcore-contracts" },
-    { name = "agentportcore-engine" },
-    { name = "agentportcore-shared" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "agentportcore-contracts", editable = "contracts" },
-    { name = "agentportcore-engine", editable = "engine" },
-    { name = "agentportcore-shared", editable = "shared" },
-    { name = "pydantic", specifier = ">=2.9" },
-    { name = "pydantic-settings", specifier = ">=2.5" },
 ]
 
 [[package]]

@@ -12,9 +12,9 @@
 
 | Layer | 角色 | 物理目录 | 铁律违规范围 |
 |-------|------|---------|-------------|
-| **4（最外）** | 产品消费层（可选） | `apps/product_a/`、`apps/product_b/`、`frontend/` | 铁律不约束 |
+| **4（最外）** | 产品消费层（可选） | `apps/product_a/`、`frontend/` | 铁律不约束 |
 | **3（外围）** | 适配器层（入站 + 出站方向） | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`orchestrator/`、`planning/` | Rule 1-3 |
-| **2（中间）** | 应用门面层（统一编排） | `application/`、`apps/product_b/facade.py` | Rule 4-6 |
+| **2（中间）** | 应用门面层（统一编排） | `application/` | Rule 4-6 |
 | **1（最内）** | 领域核心层（stable + dynamic 双核心） | `domain/stable/`、`domain/dynamic/`、`domain/ports/` | Rule 7-9 |
 | **0（地基）** | 跨包契约层 | `contracts/`、`shared/` | Rule 10（Core 不能反向依赖） |
 
@@ -31,7 +31,6 @@
 ┌────────────────────────▼───────────────────┐
 │ Layer 2: 应用门面层 (中间，编排用例)        │  ← Rule 4-6：禁止直连 stable/services 等
 │  application/use_cases/  services/          │
-│  apps/product_b/facade.py (进程内槽位)      │
 └────────────────────────┬───────────────────┘
                          │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────▼───────────────────┐

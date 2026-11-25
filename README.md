@@ -91,9 +91,9 @@
 
 | Layer | 名称 | 物理目录 | 变化速率 | 铁律约束 |
 |-------|------|---------|---------|---------|
-| **4** | 产品消费层 | `apps/product_a/`、`apps/product_b/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
+| **4** | 产品消费层 | `apps/product_a/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
 | **3** | 适配器层 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`adapters/`、`orchestrator/`、`planning/` | 技术栈级 | Rule 1-3 |
-| **2** | 应用门面层 | `application/`、`apps/product_b/facade.py` | 业务流级 | Rule 4-6 |
+| **2** | 应用门面层 | `application/` | 业务流级 | Rule 4-6 |
 | **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-9 |
 | **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 10（Core 不能反向依赖） |
 
@@ -107,14 +107,14 @@
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Layer 4 — 产品消费层（可选，最外）                                            │
 │                                                                              │
-│  apps/product_a/（HTTP 远程消费）  apps/product_b/（进程内直调） frontend/    │
+│  apps/product_a/（HTTP 远程消费）  frontend/                                  │
 │  通过 contracts.EnginePort 调用 Layer 3 Engine API                            │
 └──────────────────────────────────┬───────────────────────────────────────────┘
                                    │ HTTP / EnginePort (可选消费路径)
 ┌──────────────────────────────────▼───────────────────────────────────────────┐
 │ Layer 3 — 适配器层（外围，技术翻译 + 编排运行时）                              │
 │                                                                              │
-│ 【入站方向】interfaces/cli  server/routers  adapters/cli_adapter  agents/    │
+│ 【入站方向】interfaces/cli  server/routers  agents/                           │
 │ 【编排运行时】orchestrator/（双态编排） planning/（四级阶梯）                 │
 │ 【出站方向】infrastructure/postgres  event_bus  llm_gateway  knowledge  ...  │
 │ 【协议暴露】protocol/（MCP / A2A / AG-UI）                                    │
@@ -126,8 +126,7 @@
 │ Layer 2 — 应用门面层 (中间，编排用例)                                        │
 │                                                                              │
 │  application/use_cases/run_executor  agent_stream  dag_orchestrator  ...     │
-│  application/engine_orchestrator.py  application/deps.py（DI 工厂）          │
-│  apps/product_b/facade.py（进程内直调槽位）                                  │
+│  application/deps.py（DI 工厂）                                             │
 │                                                                              │
 │  ⚠️ 硬边界② 禁止直连 infrastructure 内部实现 + domain.services，只能走 Port │
 └──────────────────────────────────┬───────────────────────────────────────────┘
@@ -249,8 +248,7 @@ AgentPortCore/
 │       └── architecture_boundary_checker.py  # 架构铁律静态检查器
 ├── orchestrator/               # ⚠️ DEPRECATED — 废弃 shim，re-export 自 engine.application.orchestrator
 ├── apps/                       # Layer 4 产品消费层（可选，最外）
-│   ├── product_a/              #   HTTP 远程消费引擎 API
-│   └── product_b/              #   Layer 2 Facade 进程内直调槽位
+│   └── product_a/              #   HTTP 远程消费引擎 API
 ├── eval/                       # 评测集体系（L1/L2/L3 三层 + 项目评估指标 + CI 门禁）
 │   ├── datasets/               #   l1/ l2/ l3/ 数据集（JSONL 样本 + 黄金轨迹）
 │   ├── runner.py               #   调度三层评测 + 聚合得分 + 产出报告

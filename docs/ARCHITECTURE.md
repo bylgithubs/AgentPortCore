@@ -49,9 +49,9 @@
 
 | Layer | 名称 | 物理目录 | 变化速率 | 铁律约束 |
 |-------|------|---------|---------|---------|
-| **4** | 产品消费层 | `apps/product_a/`、`apps/product_b/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
+| **4** | 产品消费层 | `apps/product_a/`、`frontend/` | 产品级（季度/年度） | 铁律不约束 |
 | **3** | 适配器层 | `server/`、`agents/`、`interfaces/`、`infrastructure/`、`protocol/`、`adapters/`、`orchestrator/`、`planning/` | 技术栈级 | Rule 1-3 |
-| **2** | 应用门面层 | `application/`、`apps/product_b/facade.py` | 业务流级 | Rule 4-6 |
+| **2** | 应用门面层 | `application/` | 业务流级 | Rule 4-6 |
 | **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-9 |
 | **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 10（Core 不能反向依赖） |
 
@@ -77,13 +77,12 @@
 │  【出站方向】 Postgres / LLM Gateway / EventBus / Sandbox     │
 │  engine/src/agentportcore/engine/infrastructure/             │
 │                                                              │
-│  硬边界: 只 import application.EngineOrchestrator             │
+│  硬边界: 只 import application（use_cases）                    │
 └────────────────────────────────┬─────────────────────────────┘
                                  │ CoreFacadePort / DynamicPortBundle (构造注入)
 ┌────────────────────────────────▼─────────────────────────────┐
 │ Layer 2: 应用门面层 (统一编排入口)                              │
-│  EngineOrchestrator.run() → Permission→Quota→Planning        │
-│    →Execute→Intervention→DataModel 全链路串联                │
+│  application/use_cases：双态编排 build_plan_tiered 收口       │
 │  contracts/ports.py = Layer 2 ↔ Layer 1 唯一跨层契约         │
 └────────────────────────────────┬─────────────────────────────┘
                                  │ CoreFacadePort / DynamicPortBundle (构造注入)
@@ -132,12 +131,10 @@
 
 ```
 engine/src/agentportcore/engine/
-├── adapters/                 # Layer 3 适配器层: 入站方向 (硬边界: 只 import EngineOrchestrator)
+├── adapters/                 # Layer 3 适配器层: 入站方向 (硬边界: 只 import application)
 │   ├── fastapi_adapter.py    #   FastAPI REST: /v1/run, /v1/eval, /v1/data/* ...
-│   ├── cli_adapter.py        #   CLI: run / quota / decompose / perms
 │   └── __init__.py
 ├── application/              # Layer 2 应用门面层: 统一编排
-│   ├── engine_orchestrator.py # ★ EngineOrchestrator.run() 全链路编排入口
 │   ├── orchestrator.py       #   向后兼容 re-export
 │   ├── run_service.py        #   RunApplicationService (21 port 老 DI — 渐进迁移)
 │   ├── deps.py               #   单例桥接

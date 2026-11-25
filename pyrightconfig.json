@@ -6,7 +6,6 @@
     "orchestrator/src",
     "mcp_ecosystem/src",
     "apps/product_a/src",
-    "apps/product_b/src",
     "deploy"
   ],
   "exclude": [

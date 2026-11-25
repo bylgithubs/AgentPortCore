@@ -6,12 +6,12 @@
 层编号约定（数字越小越基础/越被依赖，Layer 0 = 地基）：
   Layer 4 = 产品消费层（apps/product_a、frontend）
   Layer 3 = 适配器层（server/ agents/ interfaces/ infrastructure/ protocol/ adapters/）
-  Layer 2 = 应用门面层（application/、apps/product_b/facade.py）
+  Layer 2 = 应用门面层（application/）
   Layer 1 = 领域核心层（domain/stable/、domain/dynamic/、domain/ports/）
   Layer 0 = 跨包契约层（contracts/ + shared/）← 本文件所在层
 
 此文件是 **Layer 2 Application → Layer 1 Domain Core** 跨层精简契约。
-Application 层 (EngineOrchestrator) 必须 import 此文件中的 Protocol；
+Application 层（use_cases）必须 import 此文件中的 Protocol；
 禁止直连 domain/stable/services 或 domain/dynamic/services。
 
 细粒度完整方法（如 PlanningPort.get_plan_state/insert_step、

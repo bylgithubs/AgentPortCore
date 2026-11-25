@@ -4,7 +4,6 @@ members = [
     "shared",
     "engine",
     "apps/product_a",
-    "apps/product_b",
     "mcp_ecosystem",
 ]
 
@@ -17,7 +16,6 @@ agentportcore-contracts = { workspace = true }
 agentportcore-shared = { workspace = true }
 agentportcore-engine = { workspace = true }
 agentportcore-apps-product-a = { workspace = true }
-agentportcore-apps-product-b = { workspace = true }
 agentportcore-mcp_ecosystem = { workspace = true }
 
 [project]
@@ -44,7 +42,6 @@ workspace = [
     "agentportcore-shared",
     "agentportcore-engine",
     "agentportcore-apps-product-a",
-    "agentportcore-apps-product-b",
     "agentportcore-mcp_ecosystem",
 ]
 dev = [
@@ -118,7 +115,6 @@ include = [
     "orchestrator/src",
     "mcp_ecosystem/src",
     "apps/product_a/src",
-    "apps/product_b/src",
     "deploy",
 ]
 exclude = [
