@@ -43,7 +43,7 @@ class LLMEvalConfig:
         return bool(self.api_key) or bool(self.base_url)
 
     def to_env(self) -> dict[str, str]:
-        """导出为 OpenAI 兼容环境变量（供 deepeval / ragas 原生消费）。"""
+        """导出为 OpenAI 兼容环境变量（供本地 LLM-Judge scorer 消费）。"""
         env: dict[str, str] = {}
         if self.model:
             env.setdefault("OPENAI_MODEL", self.model)

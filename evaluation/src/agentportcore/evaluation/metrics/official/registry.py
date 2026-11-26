@@ -1,10 +1,14 @@
-"""维度 → metric 构建器的注册表。
+"""维度 → scorer 构建器的注册表（Langfuse 主平台）。
 
-将 14 维映射到各自的官方 metric / 薄适配 metric 构建器：
-- DeepEval 原生 metric（task/tool/instruction/dynamic_replan/orchestration/memory/safety）
-- Ragas 官方指标（rag_quality）
-- 官方框架薄适配（tenant_isolation / access_control / auditability / reliability /
-  latency / token_cost）：消费 SUT 侧原始结果，归一化口径与其它维度一致
+将 14 维映射到各自的 scorer：
+- ``langfuse_judge``：LLM-as-a-Judge（task/tool/instruction/dynamic_replan/
+  orchestration/memory/safety/rag_quality），通过 Langfuse 实验平台运行，
+  本地离线模式由 ``scorers.llm_judge`` 提供同口径兜底
+- ``adapter``：官方框架薄适配（opa-py-wasm / SLO / 时延 / token / trace 完备性），
+  消费 SUT 侧原始结果归一化
+
+原 DeepEval / Ragas 执行绑定层已删除（见 ``scorers/`` 新实现），此处不再保留
+旧 builder，避免新旧两套并存。
 """
 
 from __future__ import annotations
@@ -20,29 +24,14 @@ from agentportcore.evaluation.metrics.adapters.base import (
     TokenCostAdapter,
     TraceCompletenessAdapter,
 )
-from agentportcore.evaluation.metrics.official.deepeval_metrics import (
-    make_dynamic_replan,
-    make_instruction_following,
-    make_memory,
-    make_orchestration,
-    make_safety,
-    make_task_completion,
-    make_tool_calling,
-)
-from agentportcore.evaluation.metrics.official.ragas_metrics import make_ragas
+from agentportcore.evaluation.scorers import LLM_JUDGE_DIMENSIONS
+from agentportcore.evaluation.scorers.base import ScorerSpec
+from agentportcore.evaluation.scorers.llm_judge import build_llm_judge_scorer
 
-DEEPEVAL_METRIC_BUILDERS: dict[str, Callable[..., Any]] = {
-    "task_completion": make_task_completion,
-    "tool_calling": make_tool_calling,
-    "instruction_following": make_instruction_following,
-    "dynamic_replan": make_dynamic_replan,
-    "orchestration_correctness": make_orchestration,
-    "memory_consistency": make_memory,
-    "safety": make_safety,
-}
+LANGFUSE_JUDGE_DIMENSIONS: tuple[str, ...] = LLM_JUDGE_DIMENSIONS
 
-RAGAS_METRIC_BUILDERS: dict[str, Callable[..., Any]] = {
-    "rag_quality": make_ragas,
+JUDGE_SCORER_BUILDERS: dict[str, Callable[[], ScorerSpec]] = {
+    slug: (lambda s=slug: build_llm_judge_scorer(s)) for slug in LANGFUSE_JUDGE_DIMENSIONS
 }
 
 ADAPTER_BUILDERS: dict[str, type[BaseResultMetric]] = {
@@ -56,20 +45,18 @@ ADAPTER_BUILDERS: dict[str, type[BaseResultMetric]] = {
 
 
 def metric_kind(slug: str) -> str:
-    if slug in DEEPEVAL_METRIC_BUILDERS:
-        return "deepeval"
-    if slug in RAGAS_METRIC_BUILDERS:
-        return "ragas"
+    if slug in JUDGE_SCORER_BUILDERS:
+        return "langfuse_judge"
     if slug in ADAPTER_BUILDERS:
         return "adapter"
     return "unknown"
 
 
-def build_deepeval_metrics(slug: str, **kwargs: Any) -> Any:
-    builder = DEEPEVAL_METRIC_BUILDERS.get(slug)
+def build_judge_scorer(slug: str) -> ScorerSpec:
+    builder = JUDGE_SCORER_BUILDERS.get(slug)
     if builder is None:
-        raise KeyError(f"no DeepEval metric builder for dimension: {slug!r}")
-    return builder(**kwargs)
+        raise KeyError(f"no judge scorer builder for dimension: {slug!r}")
+    return builder()
 
 
 def build_adapter(slug: str) -> BaseResultMetric:
@@ -81,9 +68,9 @@ def build_adapter(slug: str) -> BaseResultMetric:
 
 __all__ = [
     "ADAPTER_BUILDERS",
-    "DEEPEVAL_METRIC_BUILDERS",
-    "RAGAS_METRIC_BUILDERS",
+    "JUDGE_SCORER_BUILDERS",
+    "LANGFUSE_JUDGE_DIMENSIONS",
     "build_adapter",
-    "build_deepeval_metrics",
+    "build_judge_scorer",
     "metric_kind",
 ]

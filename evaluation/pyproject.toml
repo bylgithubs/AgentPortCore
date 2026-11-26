@@ -5,12 +5,11 @@ description = "AgentPortCore: Independent evaluation kernel (official-first + se
 requires-python = ">=3.13"
 dependencies = [
     "agentportcore-contracts",
+    "langfuse>=2",
 ]
 
 [project.optional-dependencies]
 all = [
-    "deepeval>=4.3.6",
-    "ragas>=0.4.4",
     "pyrit>=1.2.1",
     "chaostoolkit>=1.21.4",
     "opentelemetry-sdk>=1.45.1",

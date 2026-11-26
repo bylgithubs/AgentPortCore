@@ -605,13 +605,15 @@ def setup_langfuse(
         os.environ["LANGFUSE_SECRET_KEY"] = secret_key
         os.environ.setdefault("LANGFUSE_HOST", base_url)
         try:
-            from langfuse import Langfuse
+            from agentportcore.evaluation import langfuse_client
 
-            lf = Langfuse(public_key=public_key, secret_key=secret_key, host=base_url)
-            lf.auth_check()
-            logger.info(f"Langfuse enabled: base_url={base_url}")
+            langfuse_client.reset_client()
+            if langfuse_client.get_client(force=True) is None:
+                logger.warning("Langfuse setup failed: client init/auth returned None")
+                return False
         except ImportError:
-            logger.info("Langfuse SDK not installed (pip install langfuse), OTel path available")
+            logger.info("agentportcore-evaluation langfuse client unavailable, OTel path available")
+        logger.info(f"Langfuse enabled: base_url={base_url}")
         return True
     except Exception as exc:
         logger.warning(f"Langfuse setup failed: {exc}")

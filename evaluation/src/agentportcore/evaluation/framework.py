@@ -453,6 +453,28 @@ class _LegacyEvalEngine:
     def register_rule(self, category: str, patterns: list[str]) -> None:
         self._rule_overrides[category] = patterns
 
+    def _mirror_eval_results_to_langfuse(self, run_id: str, results: list[JudgeEvalResult]) -> None:
+        """best-effort 把评测结果镜像发射到 Langfuse trace（未配置/失败均静默降级）。"""
+        try:
+            from agentportcore.evaluation import langfuse_client
+
+            if not langfuse_client.langfuse_configured():
+                return
+            for r in results:
+                langfuse_client.emit_run_score(
+                    run_id=run_id,
+                    name=f"{r.level.value}.quality",
+                    value=float(r.quality_score),
+                    metadata={"passed": r.passed, "judge_mode": r.judge_mode, "level": r.level.value},
+                )
+                for dim, val in (r.dimensions or {}).items():
+                    try:
+                        langfuse_client.emit_run_score(run_id=run_id, name=f"{r.level.value}.{dim}", value=float(val))
+                    except (TypeError, ValueError):
+                        continue
+        except Exception as exc:  # noqa: BLE001 - 镜像发射绝不阻断主评测流程
+            self._logger.debug("langfuse mirror failed: %s", exc)
+
     async def evaluate_run(
         self,
         *,
@@ -476,6 +498,7 @@ class _LegacyEvalEngine:
                 self._logger.warning(f"L2 eval failed: {exc}")
 
         self._run_evaluations.setdefault(run_id, []).extend(results)
+        self._mirror_eval_results_to_langfuse(run_id, results)
         return results
 
     def _l1_rule_based(self, run_id: str, query: str, result: str) -> JudgeEvalResult:
@@ -596,6 +619,7 @@ class _LegacyEvalEngine:
             judge_mode=f"human_review@{reviewer_id}",
         )
         self._run_evaluations.setdefault(run_id, []).append(result)
+        self._mirror_eval_results_to_langfuse(run_id, [result])
         try:
             self._logger.info(f"L3 HITL review submitted: run={run_id} reviewer={reviewer_id} score={quality_score}")
         except Exception:

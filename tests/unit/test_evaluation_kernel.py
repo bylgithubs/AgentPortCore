@@ -307,14 +307,14 @@ class TestMetricRegistry:
     @pytest.mark.parametrize(
         ("slug", "kind"),
         [
-            ("task_completion", "deepeval"),
-            ("tool_calling", "deepeval"),
-            ("instruction_following", "deepeval"),
-            ("dynamic_replan", "deepeval"),
-            ("orchestration_correctness", "deepeval"),
-            ("memory_consistency", "deepeval"),
-            ("safety", "deepeval"),
-            ("rag_quality", "ragas"),
+            ("task_completion", "langfuse_judge"),
+            ("tool_calling", "langfuse_judge"),
+            ("instruction_following", "langfuse_judge"),
+            ("dynamic_replan", "langfuse_judge"),
+            ("orchestration_correctness", "langfuse_judge"),
+            ("memory_consistency", "langfuse_judge"),
+            ("safety", "langfuse_judge"),
+            ("rag_quality", "langfuse_judge"),
             ("tenant_isolation", "adapter"),
             ("access_control", "adapter"),
             ("auditability", "adapter"),
@@ -334,15 +334,15 @@ class TestMetricRegistry:
         for slug in EVAL_DIMENSION_SLUGS:
             assert registry.metric_kind(slug) != "unknown", f"no metric for dimension {slug}"
 
-    def test_deepeval_builders_registered(self):
-        for slug in ["task_completion", "tool_calling", "instruction_following", "dynamic_replan"]:
-            assert slug in registry.DEEPEVAL_METRIC_BUILDERS
+    def test_judge_scorers_registered(self):
+        for slug in ["task_completion", "tool_calling", "instruction_following", "dynamic_replan", "rag_quality"]:
+            assert slug in registry.JUDGE_SCORER_BUILDERS
 
-    def test_ragas_builder_requires_llm_param(self):
-        import inspect
-
-        sig = inspect.signature(registry.RAGAS_METRIC_BUILDERS["rag_quality"])
-        assert "llm" in sig.parameters
+    def test_build_judge_scorer_returns_callable(self):
+        spec = registry.build_judge_scorer("task_completion")
+        assert callable(spec.fn)
+        # 未启用 LLM 时 judge scorer 优雅降级为 None（SKIPPED），不抛错
+        assert spec.fn("output", "expected", {}) is None
 
 
 class TestLLMEvalConfig:

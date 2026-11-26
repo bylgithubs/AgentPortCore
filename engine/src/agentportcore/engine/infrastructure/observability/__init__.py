@@ -18,7 +18,7 @@ from agentportcore.engine.infrastructure.observability.otel_tracer import (
     setup_langsmith,
     tracer,
 )
-from agentportcore.engine.infrastructure.observability.langsmith_engine import (
+from agentportcore.engine.infrastructure.observability.langfuse_engine import (
     EXPERIMENT_DATASET,
     accuracy_evaluator,
     ab_compare,

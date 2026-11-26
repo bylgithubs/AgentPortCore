@@ -316,38 +316,50 @@ def _dim_sample_limit() -> int:
 
 
 def collect_dimension_scores() -> list:
-    """增量产出 14 维（当前接入 DeepEval 维度）归一化评分，写入 report.dimensions。
+    """增量产出 14 维（Langfuse LLM-judge 维度）归一化评分，写入 report.dimensions。
 
     仅当 LLM 端点可用（``EVAL_USE_LLM=1`` 且有 key/base_url）时运行；否则返回空，
-    默认零外部依赖行为与 baseline 完全一致。adapter 维度（opa/OTel/chaos/locust）
-    需 SUT 侧提供原始结果，待 engine 产出埋点后经 adapter_raw 接入。
+    默认零外部依赖行为与 baseline 完全一致。若同时配置了 Langfuse（``LANGFUSE_*``），
+    每条样本的 judge 分会 best-effort 镜像发射到 Langfuse trace，用于平台侧聚合/实验。
+    adapter 维度（opa/OTel/chaos/locust）需 SUT 侧提供原始结果，待 engine 产出埋点后
+    经 adapter_raw 接入。
     """
+    from agentportcore.evaluation import langfuse_client
     from agentportcore.evaluation.config import resolve_llm_config
     from agentportcore.evaluation.dimensions import EVAL_DIMENSIONS
     from agentportcore.evaluation.metrics.official.registry import metric_kind
     from agentportcore.evaluation.metrics.official_runner import (
         aggregate_dimension_scores,
-        build_llm_test_case,
-        score_deepeval_dimension,
+        score_dimensions_for_sample,
     )
 
     cfg = resolve_llm_config()
     if not cfg.available:
         return []
-    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "deepeval"]
+    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
     samples = load_samples(level=LEVEL_L2)[: _dim_sample_limit()]
     per_sample: list[list] = []
     for s in samples:
         exp = s.expected or {}
         actual = exp.get("final_output") or exp.get("summary") or _fallback_l2_result(s.query or "")
-        tc = build_llm_test_case(input=s.query or "", actual_output=actual, expected_output=exp.get("final_output"))
-        dims = []
-        for slug in slugs:
-            try:
-                dims.append(score_deepeval_dimension(slug, tc, model=cfg.model))
-            except Exception:
-                continue
+        dims = score_dimensions_for_sample(
+            slugs=slugs,
+            input=s.query or "",
+            actual_output=actual,
+            expected_output=exp.get("final_output"),
+            model=cfg.model,
+        )
+        if langfuse_client.langfuse_configured():
+            for ds in dims:
+                if ds.score is not None:
+                    langfuse_client.emit_run_score(
+                        run_id=s.sample_id,
+                        name=ds.slug,
+                        value=float(ds.score),
+                        metadata={"level": "l2", "sample_id": s.sample_id},
+                    )
         per_sample.append(dims)
+    langfuse_client.flush()
     return aggregate_dimension_scores(per_sample)
 
 

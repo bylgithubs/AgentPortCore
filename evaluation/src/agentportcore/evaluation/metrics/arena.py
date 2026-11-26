@@ -1,17 +1,18 @@
-"""DeepEval Arena A/B 对比封装。
+"""双版本 A/B 并排对比（原 DeepEval Arena 封装已移除）。
 
-- ``build_arena_*``：把官方 ``ArenaGEval`` / ``ArenaTestCase`` / ``Contestant``
-  的构造接线集中在这里（惰性导入 deepeval），供 L3 回归守门脚本调用；实际 LLM
-  裁决由官方 metric 完成，不在此处实现判定逻辑。
-- ``compare_versions``：当 ``ArenaGEval``（需在线 LLM）不可用时的回退方案
-  ——对两版本预计算出的维度归一化分做轻量并排对比，仅输出人工参考结论，
-  不替代官方 LLM 裁决（对齐实施方案「风险与待验证项」回退约定）。
+历史版本：``build_contestant`` / ``build_arena_test_case`` / ``build_arena_geval``
+封装官方 DeepEval Arena 做在线 LLM 裁决。评测体系切换到 Langfuse 后，A/B 对比
+改由 ``agentportcore.engine.infrastructure.observability.langfuse_engine.ab_compare``
+基于 Langfuse Experiments 完成，这些 DeepEval 构造函数已删除（全仓无引用）。
+
+本模块仅保留纯算法的离线并排对比 ``compare_versions``，用于 L3 回归守门脚本在
+缺在线 LLM 时做维度级轻量参考对比（对齐实施方案「风险与待验证项」回退约定），
+不替代 Langfuse Experiments 的在线裁决。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
 from agentportcore.evaluation.dimensions import EVAL_DIMENSION_BY_SLUG
 
@@ -26,24 +27,6 @@ class ArenaComparison:
     winner: str = "tie"
     regressed_dimensions: list[str] = field(default_factory=list)
     regressions_only: bool = True  # 离线对比仅作参考
-
-
-def build_contestant(name: str, llm_test_case: Any, hyperparameters: dict[str, Any] | None = None):
-    from deepeval.test_case.arena_test_case import Contestant
-
-    return Contestant(name=name, test_case=llm_test_case, hyperparameters=hyperparameters or {})
-
-
-def build_arena_test_case(contestants: list[Any]):
-    from deepeval.test_case import ArenaTestCase
-
-    return ArenaTestCase(contestants=contestants)
-
-
-def build_arena_geval(name: str, criteria: str, model: str | None = None):
-    from deepeval.metrics import ArenaGEval
-
-    return ArenaGEval(name=name, criteria=criteria, model=model)
 
 
 def compare_versions(
@@ -100,8 +83,5 @@ def compare_versions(
 
 __all__ = [
     "ArenaComparison",
-    "build_arena_geval",
-    "build_arena_test_case",
-    "build_contestant",
     "compare_versions",
 ]
