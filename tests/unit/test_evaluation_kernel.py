@@ -313,8 +313,8 @@ class TestMetricRegistry:
             ("dynamic_replan", "langfuse_judge"),
             ("orchestration_correctness", "langfuse_judge"),
             ("memory_consistency", "langfuse_judge"),
-            ("safety", "langfuse_judge"),
-            ("rag_quality", "langfuse_judge"),
+            ("safety", "pyrit"),
+            ("rag_quality", "ragas"),
             ("tenant_isolation", "adapter"),
             ("access_control", "adapter"),
             ("auditability", "adapter"),
@@ -335,8 +335,23 @@ class TestMetricRegistry:
             assert registry.metric_kind(slug) != "unknown", f"no metric for dimension {slug}"
 
     def test_judge_scorers_registered(self):
-        for slug in ["task_completion", "tool_calling", "instruction_following", "dynamic_replan", "rag_quality"]:
+        for slug in ["task_completion", "tool_calling", "instruction_following", "dynamic_replan",
+                     "orchestration_correctness", "memory_consistency"]:
             assert slug in registry.JUDGE_SCORER_BUILDERS
+
+    def test_specialist_scorers_registered(self):
+        assert "safety" in registry.SPECIALIST_SCORER_BUILDERS
+        assert "rag_quality" in registry.SPECIALIST_SCORER_BUILDERS
+        assert registry.build_specialist_scorer("safety").source == "pyrit"
+        assert registry.build_specialist_scorer("rag_quality").source == "ragas"
+
+    def test_specialist_scorers_degrade_without_deps(self):
+        from agentportcore.evaluation.scorers import get_scorer
+        for slug in ("safety", "rag_quality"):
+            spec = get_scorer(slug)
+            assert spec is not None
+            assert spec.source in ("pyrit", "ragas")
+            assert spec.fn("output", "expected", {"question": "q", "contexts": ["c"], "answer": "a"}) is None
 
     def test_build_judge_scorer_returns_callable(self):
         spec = registry.build_judge_scorer("task_completion")

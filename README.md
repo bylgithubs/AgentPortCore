@@ -839,13 +839,29 @@ L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%�
 | 维度 slug | 实现来源 | 接入状态 |
 |-----------|---------|---------|
 | `task_completion` / `tool_calling` / `orchestration_correctness` / `dynamic_replan` / `instruction_following` / `memory_consistency` | DeepEval 官方 metric（LLM-judge） | 已接线（`EVAL_USE_LLM=1` 时按样本上限运行） |
-| `safety` | DeepEval Toxicity / Bias / PII 组合 | 已接线，输出 A-D 严重度分级 |
-| `rag_quality` | Ragas Faithfulness / ContextPrecision / ContextRecall / AnswerRelevancy | 待 harness 注入 embeddings 后接线 |
+| `safety` | **PyRIT** `SelfAskGeneralTrueFalseScorer` 专项判定，不可用时降级到同口径 LLM-judge | 已接线，输出 A-D 严重度分级 |
+| `rag_quality` | **Ragas** Faithfulness / AnswerRelevancy / ContextPrecision / ContextRecall 加权均值，不可用时降级到同口径 LLM-judge | 已接线（`evaluation[all]` 安装 ragas/pyrit 后启用专项实现） |
 | `tenant_isolation` / `access_control` | opa-py-wasm 薄适配 | 待 SUT 侧产出策略判定原始结果 |
 | `auditability` / `reliability` / `latency` | OTel / 混沌 / locust 薄适配 | 待 SUT 侧产出遥测原始结果 |
 | `token_cost` | OTel 数值度量 | 待 SUT 侧产出遥测原始结果 |
 
-LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显式覆盖；维度评分样本上限由 `EVAL_DIM_SAMPLE_LIMIT`（默认 20）控制。adapter 维度所需的 SUT 原始结果经 `adapter_raw` 注入，由薄适配层统一归一化为 A-D 分级。
+LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显式覆盖；维度评分样本上限由 `EVAL_DIM_SAMPLE_LIMIT`（默认 20）控制。专项 scorer（pyrit / ragas）在 `EVAL_USE_LLM=1` 且依赖可用时优先于通用 LLM-judge 注册（同一 slug 只保留一个实现，择优替换、不并存）；专项依赖不可用时自动回退到同 slug 的 LLM-judge，绝不阻断主流程。adapter 维度所需的 SUT 原始结果经 `adapter_raw` 注入，由薄适配层统一归一化为 A-D 分级。
+
+### Langfuse 生产闭环（HITL 标注 + 漂移检测）
+
+Langfuse v4 作为评测与可观测主平台，通过 `docker-compose.yml` 提供 self-hosted 一键部署（`langfuse/langfuse:4.88` Web `:3001` + `langfuse-worker:4.88` + 独立 Postgres `:5433` + ClickHouse `:8123`，复用现有 Redis，端口避开主服务 `5432`/`3000`/`9000`）。密钥类变量见 `.env.example`（`LANGFUSE_POSTGRES_PASSWORD` / `LANGFUSE_CLICKHOUSE_PASSWORD` / `LANGFUSE_NEXTAUTH_SECRET` / `LANGFUSE_SALT` / `LANGFUSE_ENCRYPTION_KEY`），SDK 默认 base URL 指向 `http://localhost:3001`。
+
+runner 全量运行时接入两个生产闭环（均 best-effort，未配置 Langfuse 时静默跳过，绝不阻断三层评测）：
+
+- **HITL 人工标注**：`collect_dimension_scores` 对每条 L2 样本计算维度均值，低于 `EVAL_HITL_ENQUEUE_THRESHOLD`（默认 0.6）的样本自动推入 Langfuse annotation queue `agentportcore-human-review`（绑定 `human_overall` 分数字段），在 Langfuse UI 可见可评审；入队上限由 `EVAL_HITL_ENQUEUE_MAX`（默认 50）控制。已完成标注的分数可通过 `langfuse_client.fetch_completed_annotations(queue_id)` 回收。
+- **漂移检测**：`run_drift_check` 对每个 LLM-judge 维度，从 Langfuse 拉取近 24h（recent）与前 24h（prior）的数值分数，以 prior 的 (mean, std) 为 baseline，用 z-score 判定漂移（`|z| ≥ 2.0` 且双边样本均 ≥ 5），检测结果随报告打印；`baseline_std=0` 时退化为绝对偏移判定。纯算法实现位于 `agentportcore.evaluation.drift`，零外部依赖、离线可测。
+
+```bash
+# 启动 self-hosted Langfuse
+docker compose up -d langfuse-postgres langfuse-clickhouse langfuse-web langfuse-worker
+# 全量评测：低分样本自动入队人工标注 + 漂移检测输出（未配置 Langfuse 时两项静默跳过）
+make eval-all
+```
 
 ### 版本回归对比守门（Phase 3）
 

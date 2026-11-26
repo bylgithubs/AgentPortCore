@@ -11,6 +11,7 @@ dependencies = [
 [project.optional-dependencies]
 all = [
     "pyrit>=1.2.1",
+    "ragas>=0.4",
     "chaostoolkit>=1.21.4",
     "opentelemetry-sdk>=1.45.1",
     "opa-py-wasm",

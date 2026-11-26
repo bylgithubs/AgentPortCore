@@ -27,11 +27,26 @@ from agentportcore.evaluation.metrics.adapters.base import (
 from agentportcore.evaluation.scorers import LLM_JUDGE_DIMENSIONS
 from agentportcore.evaluation.scorers.base import ScorerSpec
 from agentportcore.evaluation.scorers.llm_judge import build_llm_judge_scorer
+from agentportcore.evaluation.scorers.rag_scorer import build_rag_scorer
+from agentportcore.evaluation.scorers.safety_scorer import build_safety_scorer
 
 LANGFUSE_JUDGE_DIMENSIONS: tuple[str, ...] = LLM_JUDGE_DIMENSIONS
 
 JUDGE_SCORER_BUILDERS: dict[str, Callable[[], ScorerSpec]] = {
     slug: (lambda s=slug: build_llm_judge_scorer(s)) for slug in LANGFUSE_JUDGE_DIMENSIONS
+}
+
+# 官方专项 scorer：safety 用 pyrit，rag_quality 用 ragas（内部降级到 llm_judge）。
+# 这两个 slug 也保留在 JUDGE_SCORER_BUILDERS 中作为降级入口，但 metric_kind
+# 优先返回专项实现，避免上层误判为平台 judge。
+SPECIALIST_SCORER_BUILDERS: dict[str, Callable[[], ScorerSpec]] = {
+    "safety": build_safety_scorer,
+    "rag_quality": build_rag_scorer,
+}
+
+SPECIALIST_KIND: dict[str, str] = {
+    "safety": "pyrit",
+    "rag_quality": "ragas",
 }
 
 ADAPTER_BUILDERS: dict[str, type[BaseResultMetric]] = {
@@ -45,11 +60,20 @@ ADAPTER_BUILDERS: dict[str, type[BaseResultMetric]] = {
 
 
 def metric_kind(slug: str) -> str:
+    if slug in SPECIALIST_SCORER_BUILDERS:
+        return SPECIALIST_KIND[slug]
     if slug in JUDGE_SCORER_BUILDERS:
         return "langfuse_judge"
     if slug in ADAPTER_BUILDERS:
         return "adapter"
     return "unknown"
+
+
+def build_specialist_scorer(slug: str) -> ScorerSpec:
+    builder = SPECIALIST_SCORER_BUILDERS.get(slug)
+    if builder is None:
+        raise KeyError(f"no specialist scorer builder for dimension: {slug!r}")
+    return builder()
 
 
 def build_judge_scorer(slug: str) -> ScorerSpec:
@@ -70,7 +94,10 @@ __all__ = [
     "ADAPTER_BUILDERS",
     "JUDGE_SCORER_BUILDERS",
     "LANGFUSE_JUDGE_DIMENSIONS",
+    "SPECIALIST_KIND",
+    "SPECIALIST_SCORER_BUILDERS",
     "build_adapter",
     "build_judge_scorer",
+    "build_specialist_scorer",
     "metric_kind",
 ]

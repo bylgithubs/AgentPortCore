@@ -8,6 +8,14 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### ✨ 新增：Langfuse 评测体系生产闭环（专项 scorer / self-hosted / HITL / 漂移检测）
+
+- **专项 scorer 择优替换（同一 slug 不并存）**：`safety` 维度改由 **PyRIT** `SelfAskGeneralTrueFalseScorer` 单样本判定，`rag_quality` 改由 **Ragas**（faithfulness / answer_relevancy / context_precision / context_recall 加权均值）评分；两者注册顺序晚于通用 LLM-judge 以覆盖同 slug，专项依赖（`evaluation[all]` 中 `pyrit>=1.2.1` / `ragas>=0.4`）不可用时自动降级到同口径 LLM-judge，绝不阻断主流程。
+- **self-hosted 部署补齐**：`docker-compose.yml` 新增 4 个服务 — `langfuse-postgres`（`:5433`）、`langfuse-clickhouse`（`:8123`）、`langfuse-web`（`langfuse/langfuse:4.88`，`:3001`）、`langfuse-worker`（`langfuse/langfuse-worker:4.88`），新增 `langfuse_pgdata` / `langfuse_clickhouse_data` 卷，复用现有 Redis，端口避开主服务 `5432`/`3000`/`9000`；`.env.example` 补齐 `LANGFUSE_POSTGRES_PASSWORD` / `LANGFUSE_CLICKHOUSE_PASSWORD` / `LANGFUSE_NEXTAUTH_SECRET` / `LANGFUSE_SALT` / `LANGFUSE_ENCRYPTION_KEY`，SDK 默认 base URL 调整为 `http://localhost:3001`。
+- **HITL 标注接入生产**：`eval/runner.py` 对低分 L2 样本（维度均值 < `EVAL_HITL_ENQUEUE_THRESHOLD`，默认 0.6）自动推入 Langfuse annotation queue `agentportcore-human-review`（绑定 `human_overall` 分数字段），UI 可见可评审，入队上限 `EVAL_HITL_ENQUEUE_MAX`（默认 50）；`langfuse_client` 新增 `ensure_annotation_queue` / `enqueue_annotation` / `list_annotation_items` / `fetch_completed_annotations` 等原生 API 封装，全部 best-effort。
+- **漂移检测接入生产**：`run_drift_check` 对每个 LLM-judge 维度拉取近 24h vs 前 24h 分数，以 prior 的 (mean, std) 为 baseline，z-score 判定漂移（`|z| ≥ 2.0`、双边样本 ≥ 5，`baseline_std=0` 退化绝对偏移），随评测报告打印；纯算法位于 `agentportcore.evaluation.drift`，零外部依赖、离线可测。
+- **测试**：新增 `tests/unit/test_evaluation_drift.py` 覆盖漂移算法与生产接入降级；评测体系单元测试 194 项全绿，全量 `tests/unit` 801 passed / 76 skipped / 0 failed（排除 2 个预存环境配置问题文件）。
+
 ### 🗑️ 下线：死契约 / 僵尸根包 / 桩执行内核清理（唯一编排架构收口）
 
 - **死契约删除**：移除 `contracts/.../orchestration.py` 中无实现、无调用的 `OrchestrationPort` 协议及其 `__init__` 导出。

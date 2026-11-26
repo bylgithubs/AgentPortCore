@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import os
 import threading
@@ -309,3 +310,249 @@ def run_batched_evaluation(
     except Exception as exc:  # noqa: BLE001
         logger.warning("langfuse run_batched_evaluation failed: %s", exc)
         return None
+
+
+# ── 分数拉取（漂移检测 / 人工标注回收） ────────────────────────────────────
+
+
+def _score_to_dict(item: Any) -> dict[str, Any]:
+    subject = getattr(item, "subject", None)
+    trace_id = None
+    observation_id = None
+    if subject is not None:
+        trace_id = getattr(subject, "trace_id", None) or getattr(subject, "id", None)
+        observation_id = getattr(subject, "observation_id", None)
+    return {
+        "id": getattr(item, "id", None),
+        "name": getattr(item, "name", None),
+        "value": getattr(item, "value", None),
+        "data_type": getattr(getattr(item, "data_type", None), "value", None) or getattr(item, "data_type", None),
+        "source": getattr(item, "source", None),
+        "queue_id": getattr(item, "queue_id", None),
+        "author_user_id": getattr(item, "author_user_id", None),
+        "timestamp": getattr(item, "timestamp", None),
+        "trace_id": trace_id,
+        "observation_id": observation_id,
+    }
+
+
+def fetch_scores(
+    *,
+    name: str | None = None,
+    trace_id: str | None = None,
+    queue_id: str | None = None,
+    source: str | None = None,
+    data_type: str | None = None,
+    limit: int = 100,
+    from_timestamp: _dt.datetime | None = None,
+    to_timestamp: _dt.datetime | None = None,
+) -> list[dict[str, Any]]:
+    """从 Langfuse 拉取分数列表（best-effort，失败返回空列表）。"""
+    c = get_client()
+    if c is None:
+        return []
+    try:
+        dt = data_type
+        if data_type is not None:
+            try:
+                from langfuse.api.commons.types.score_data_type import ScoreDataType
+
+                dt = _enum_value(ScoreDataType, data_type, data_type)
+            except Exception:  # noqa: BLE001
+                pass
+        resp = c.api.scores.get_many(
+            name=name,
+            trace_id=trace_id,
+            queue_id=queue_id,
+            source=source,
+            data_type=dt,
+            limit=limit,
+            from_timestamp=from_timestamp,
+            to_timestamp=to_timestamp,
+        )
+        return [_score_to_dict(item) for item in getattr(resp, "data", []) or []]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse fetch_scores failed: %s", exc)
+        return []
+
+
+# ── Annotation Queue（HITL 人工标注 UI 接入） ──────────────────────────────
+
+
+def _enum_value(enum_cls: Any, value: str | None, default: Any) -> Any:
+    if value is None:
+        return default
+    try:
+        for member in enum_cls:
+            if member.value == value or str(member.name).lower() == str(value).lower():
+                return member
+    except Exception:  # noqa: BLE001
+        pass
+    return default
+
+
+def ensure_score_config(
+    name: str,
+    *,
+    data_type: str = "NUMERIC",
+    min_value: float = 0.0,
+    max_value: float = 1.0,
+    description: str | None = None,
+) -> str | None:
+    """确保一个 score config 存在，返回其 id；未配置/失败返回 None。"""
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        from langfuse.api.commons.types.score_config_data_type import ScoreConfigDataType
+
+        dt = _enum_value(ScoreConfigDataType, data_type, ScoreConfigDataType.NUMERIC)
+        cfg = c.api.score_configs.create(
+            name=name, data_type=dt, min_value=min_value, max_value=max_value, description=description
+        )
+        return getattr(cfg, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse ensure_score_config(%s) failed: %s", name, exc)
+        return None
+
+
+def _find_annotation_queue_id(name: str) -> str | None:
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        resp = c.api.annotation_queues.list_queues(limit=200)
+        for q in getattr(resp, "data", []) or []:
+            if getattr(q, "name", None) == name:
+                return getattr(q, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse list_queues failed: %s", exc)
+    return None
+
+
+def ensure_annotation_queue(
+    name: str,
+    score_names: list[str],
+    *,
+    description: str | None = None,
+) -> str | None:
+    """确保人工标注队列存在并绑定到指定 score config，返回 queue id。
+
+    ``score_names`` 对应评审时需要填写的分数字段（0-1 NUMERIC）。
+    已存在同名队列直接复用（官方优先，避免重复创建）。
+    """
+    existing = _find_annotation_queue_id(name)
+    if existing:
+        return existing
+    config_ids: list[str] = []
+    for sname in score_names:
+        cid = ensure_score_config(sname, description=f"annotation field for queue {name}")
+        if cid:
+            config_ids.append(cid)
+    if not config_ids:
+        return None
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        q = c.api.annotation_queues.create_queue(
+            name=name, score_config_ids=config_ids, description=description
+        )
+        return getattr(q, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("langfuse create_annotation_queue(%s) failed: %s", name, exc)
+        return None
+
+
+def enqueue_annotation(queue_id: str, object_id: str, *, object_type: str = "TRACE") -> bool:
+    """把一条 trace/observation 推入人工标注队列（Langfuse UI 可见）。"""
+    c = get_client()
+    if c is None:
+        return False
+    try:
+        from langfuse.api.annotation_queues.types.annotation_queue_object_type import (
+            AnnotationQueueObjectType,
+        )
+
+        ot = _enum_value(AnnotationQueueObjectType, object_type, AnnotationQueueObjectType.TRACE)
+        c.api.annotation_queues.create_queue_item(queue_id=queue_id, object_id=object_id, object_type=ot)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse enqueue_annotation(%s) failed: %s", object_id, exc)
+        return False
+
+
+def list_annotation_items(
+    queue_id: str, *, status: str | None = None, limit: int = 100
+) -> list[dict[str, Any]]:
+    """列出队列中的标注条目（PENDING / COMPLETED）。"""
+    c = get_client()
+    if c is None:
+        return []
+    try:
+        from langfuse.api.annotation_queues.types.annotation_queue_status import (
+            AnnotationQueueStatus,
+        )
+
+        st = _enum_value(AnnotationQueueStatus, status, None) if status else None
+        resp = c.api.annotation_queues.list_queue_items(queue_id=queue_id, status=st, limit=limit)
+        out: list[dict[str, Any]] = []
+        for it in getattr(resp, "data", []) or []:
+            out.append(
+                {
+                    "id": getattr(it, "id", None),
+                    "object_id": getattr(it, "object_id", None),
+                    "object_type": getattr(getattr(it, "object_type", None), "value", None)
+                    or getattr(it, "object_type", None),
+                    "status": getattr(getattr(it, "status", None), "value", None) or getattr(it, "status", None),
+                    "completed_at": getattr(it, "completed_at", None),
+                    "created_at": getattr(it, "created_at", None),
+                }
+            )
+        return out
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse list_annotation_items(%s) failed: %s", queue_id, exc)
+        return []
+
+
+def fetch_completed_annotations(queue_id: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    """回收某队列已完成人工标注产生的分数（= 拉取带 queue_id 的分数）。"""
+    return fetch_scores(queue_id=queue_id, limit=limit)
+
+
+# ── 漂移检测（生产采样闭环） ───────────────────────────────────────────────
+
+
+def check_drift(
+    metric_name: str,
+    baseline_mean: float,
+    baseline_std: float,
+    *,
+    window_hours: int = 24,
+    limit: int = 500,
+    threshold_z: float = 2.0,
+    min_samples: int = 5,
+) -> Any | None:
+    """拉取近 ``window_hours`` 的 metric 分数，对比 baseline 判定漂移。
+
+    返回 :class:`agentportcore.evaluation.drift.DriftResult` 或 None（无数据/未配置）。
+    """
+    from agentportcore.evaluation.drift import detect_drift
+
+    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=window_hours)
+    scores = fetch_scores(name=metric_name, data_type="NUMERIC", limit=limit, from_timestamp=since)
+    values: list[float] = []
+    for s in scores:
+        v = s.get("value")
+        if isinstance(v, (int, float)):
+            values.append(float(v))
+    if not values:
+        return None
+    return detect_drift(
+        values,
+        baseline_mean,
+        baseline_std,
+        threshold_z=threshold_z,
+        min_samples=min_samples,
+        metric=metric_name,
+    )

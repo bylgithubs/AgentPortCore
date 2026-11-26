@@ -13,12 +13,27 @@ from .adapter_scorers import all_adapter_scorers
 from .base import ScorerSpec
 from .dag_scorer import DAG_SCORER
 from .llm_judge import LLM_JUDGE_DIMENSIONS, all_llm_judge_scorers
+from .rag_scorer import build_rag_scorer
+from .safety_scorer import build_safety_scorer
+
+
+def all_specialist_scorers() -> dict[str, ScorerSpec]:
+    """官方专项 scorer（pyrit 安全 / ragas RAG），覆盖同 slug 的 llm_judge。"""
+    return {
+        "safety": build_safety_scorer(),
+        "rag_quality": build_rag_scorer(),
+    }
 
 
 def build_scorer_registry() -> dict[str, ScorerSpec]:
-    """构建 slug → ScorerSpec 全量注册表（惰性，每次调用重建以拾取配置变更）。"""
+    """构建 slug → ScorerSpec 全量注册表（惰性，每次调用重建以拾取配置变更）。
+
+    专项 scorer 排在 llm_judge 之后注册：同一 slug 择优替换为官方专项实现，
+    不允许新旧两套并存；专项内部不可用时自行降级到 llm_judge。
+    """
     registry: dict[str, ScorerSpec] = {}
     registry.update(all_llm_judge_scorers())
+    registry.update(all_specialist_scorers())
     registry.update(all_adapter_scorers())
     registry["dag_structure"] = DAG_SCORER
     return registry

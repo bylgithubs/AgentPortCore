@@ -14,6 +14,7 @@ from agentportcore.evaluation.framework import (
     ThreeLayerEvalEngine,
     eval_engine,
 )
+from agentportcore.evaluation.drift import DriftResult, compute_baseline, detect_drift
 from agentportcore.evaluation.severity import (
     SEVERITY_SCORE,
     SeverityGrade,
@@ -24,6 +25,7 @@ from agentportcore.evaluation.severity import (
 from agentportcore.evaluation.sut import SystemUnderTest
 
 __all__ = [
+    "DriftResult",
     "EvalLevel",
     "EvaluationCriterion",
     "EvaluationLevel",

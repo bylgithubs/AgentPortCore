@@ -339,6 +339,8 @@ def collect_dimension_scores() -> list:
     slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
     samples = load_samples(level=LEVEL_L2)[: _dim_sample_limit()]
     per_sample: list[list] = []
+    low_scoring: list[str] = []
+    review_threshold = float(os.environ.get("EVAL_HITL_ENQUEUE_THRESHOLD", "0.6"))
     for s in samples:
         exp = s.expected or {}
         actual = exp.get("final_output") or exp.get("summary") or _fallback_l2_result(s.query or "")
@@ -349,6 +351,10 @@ def collect_dimension_scores() -> list:
             expected_output=exp.get("final_output"),
             model=cfg.model,
         )
+        scored = [float(ds.score) for ds in dims if ds.score is not None]
+        sample_mean = sum(scored) / len(scored) if scored else 0.0
+        if sample_mean < review_threshold:
+            low_scoring.append(s.sample_id)
         if langfuse_client.langfuse_configured():
             for ds in dims:
                 if ds.score is not None:
@@ -360,7 +366,70 @@ def collect_dimension_scores() -> list:
                     )
         per_sample.append(dims)
     langfuse_client.flush()
+    enqueued = enqueue_for_human_review(low_scoring)
+    if enqueued:
+        print(f"[runner] enqueued {enqueued} low-scoring samples to Langfuse annotation queue")
     return aggregate_dimension_scores(per_sample)
+
+
+HITL_QUEUE_NAME = "agentportcore-human-review"
+HITL_QUEUE_FIELDS = ["human_overall"]
+DRIFT_RECENT_HOURS = 24
+DRIFT_PRIOR_HOURS = 48
+DRIFT_MIN_SAMPLES = 5
+
+
+def enqueue_for_human_review(sample_ids: list[str]) -> int:
+    """把低分样本推入 Langfuse 人工标注队列（HITL UI 可见）。best-effort。"""
+    if not sample_ids:
+        return 0
+    from agentportcore.evaluation import langfuse_client
+
+    if not langfuse_client.langfuse_configured():
+        return 0
+    max_enqueue = int(os.environ.get("EVAL_HITL_ENQUEUE_MAX", "50"))
+    queue_id = langfuse_client.ensure_annotation_queue(HITL_QUEUE_NAME, HITL_QUEUE_FIELDS)
+    if not queue_id:
+        return 0
+    n = 0
+    for sid in sample_ids[:max_enqueue]:
+        if langfuse_client.enqueue_annotation(queue_id, sid):
+            n += 1
+    return n
+
+
+def run_drift_check() -> dict[str, dict]:
+    """生产采样闭环：对比近 24h 与前 24h 的 Langfuse 分数，输出漂移维度。best-effort。"""
+    import datetime as _dt
+
+    from agentportcore.evaluation import langfuse_client
+    from agentportcore.evaluation.dimensions import EVAL_DIMENSIONS
+    from agentportcore.evaluation.drift import compute_baseline, detect_drift
+    from agentportcore.evaluation.metrics.official.registry import metric_kind
+
+    if not langfuse_client.langfuse_configured():
+        return {}
+    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
+    now = _dt.datetime.now(_dt.timezone.utc)
+    recent_since = now - _dt.timedelta(hours=DRIFT_RECENT_HOURS)
+    prior_since = now - _dt.timedelta(hours=DRIFT_PRIOR_HOURS)
+    drifted: dict[str, dict] = {}
+    for slug in slugs:
+        recent = langfuse_client.fetch_scores(
+            name=slug, data_type="NUMERIC", limit=500, from_timestamp=recent_since
+        )
+        prior = langfuse_client.fetch_scores(
+            name=slug, data_type="NUMERIC", limit=500, from_timestamp=prior_since, to_timestamp=recent_since
+        )
+        recent_vals = [float(s["value"]) for s in recent if isinstance(s.get("value"), (int, float))]
+        prior_vals = [float(s["value"]) for s in prior if isinstance(s.get("value"), (int, float))]
+        if len(recent_vals) < DRIFT_MIN_SAMPLES or len(prior_vals) < DRIFT_MIN_SAMPLES:
+            continue
+        bmean, bstd = compute_baseline(prior_vals)
+        result = detect_drift(recent_vals, bmean, bstd, metric=slug)
+        if result.drifted:
+            drifted[slug] = result.to_dict()
+    return drifted
 
 
 def _summarize(results: list[SampleResult]) -> tuple[float, dict[str, int], list[dict[str, Any]]]:
@@ -453,6 +522,20 @@ def run(levels: list[str], report_path: str | None = None) -> EvalReport:
     print(f"[runner] report saved -> {out}")
     if snap_path:
         print(f"[runner] baseline snapshot saved -> {snap_path}")
+    try:
+        drifted = run_drift_check()
+        if drifted:
+            print(f"[runner] drift detected on {len(drifted)} dimension(s):")
+            for slug, info in drifted.items():
+                print(
+                    f"    - {slug}: direction={info['direction']} "
+                    f"|z|={info['z_score']:.2f} baseline={info['baseline_mean']:.3f} "
+                    f"current={info['current_mean']:.3f}"
+                )
+        else:
+            print("[runner] no significant drift detected")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[runner] drift check skipped (best-effort): {exc}")
     return report
 
 
