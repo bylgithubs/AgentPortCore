@@ -3,8 +3,8 @@
 将 14 维映射到各自的官方 metric / 薄适配 metric 构建器：
 - DeepEval 原生 metric（task/tool/instruction/dynamic_replan/orchestration/memory/safety）
 - Ragas 官方指标（rag_quality）
-- 官方框架薄适配（tenant_isolation / access_control / auditability / reliability / latency）
-- token_cost 由 OTel metrics + prometheus 消费，留由 online/性能层填充
+- 官方框架薄适配（tenant_isolation / access_control / auditability / reliability /
+  latency / token_cost）：消费 SUT 侧原始结果，归一化口径与其它维度一致
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from agentportcore.evaluation.metrics.adapters.base import (
     LatencyAdapter,
     PolicyViolationAdapter,
     SLOAdapter,
+    TokenCostAdapter,
     TraceCompletenessAdapter,
 )
 from agentportcore.evaluation.metrics.official.deepeval_metrics import (
@@ -50,6 +51,7 @@ ADAPTER_BUILDERS: dict[str, type[BaseResultMetric]] = {
     "auditability": TraceCompletenessAdapter,
     "reliability": SLOAdapter,
     "latency": LatencyAdapter,
+    "token_cost": TokenCostAdapter,
 }
 
 
@@ -60,8 +62,6 @@ def metric_kind(slug: str) -> str:
         return "ragas"
     if slug in ADAPTER_BUILDERS:
         return "adapter"
-    if slug == "token_cost":
-        return "otel_metric"
     return "unknown"
 
 

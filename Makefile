@@ -49,7 +49,7 @@ PG_CONTAINER := agentportcore-postgres
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean db-setup db-reset format check verify \
-        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment eval-regression
+        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment eval-regression eval-capacity
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -249,6 +249,9 @@ eval-increment: ## L2 每周增量样本生成（按 ISO 周确定性新增，�
 
 eval-regression: ## 版本回归对比守门（最新快照 vs latest.json；仅参考不阻塞，--block 需直接调脚本传参）
 	uv run python eval/scripts/regression_gate.py
+
+eval-capacity: ## locust 容量压测门禁（SUT 不可达时优雅跳过；EVAL_CAPACITY_TARGET 指定目标，--block 需直接调脚本传参）
+	uv run python eval/scripts/capacity_gate.py
 
 # ═══════════════════════════════════════════════════════════════════════
 #  八、清理

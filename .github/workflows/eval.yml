@@ -53,6 +53,9 @@ jobs:
         run: uv sync --all-extras
       - name: Run L2 eval (default mode, no LLM gateway)
         run: uv run python -m eval.runner --level l2
+      - name: Capacity smoke gate (locust; skips if SUT unreachable, non-blocking)
+        run: uv run python eval/scripts/capacity_gate.py --users 10 --run-time 20s --json
+        continue-on-error: true
       - name: Upload eval report
         if: always()
         uses: actions/upload-artifact@v4
@@ -114,6 +117,9 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Capacity gate (locust; weekly load profile, skips if SUT unreachable, non-blocking)
+        run: uv run python eval/scripts/capacity_gate.py --users 30 --run-time 60s --json
+        continue-on-error: true
       - name: Upload eval report
         if: always()
         uses: actions/upload-artifact@v4

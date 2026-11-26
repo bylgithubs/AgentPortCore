@@ -923,8 +923,8 @@ uv run python eval/scripts/regression_gate.py --baseline <path> --candidate <pat
 | Job | 触发时机 | 内容 | 阻塞性 |
 |-----|---------|------|--------|
 | `eval-l1-gate` | PR（main/develop）+ 手动 | 跑 L1 + 数据集健康校验 | **PR 必过** |
-| `eval-l2-nightly` | 每天 UTC 02:00 | 跑 L2（默认模式） | 非阻塞 |
-| `eval-full` | 每周日 UTC 20:00 + 手动 | L2 周增量生成 → 漂移监控 → 三层全量聚合 → 版本回归对比（vs 上周 run，非阻塞参考） | 报告归档 |
+| `eval-l2-nightly` | 每天 UTC 02:00 | 跑 L2（默认模式）→ 容量冒烟门禁（SUT 不可达优雅跳过，非阻塞） | 非阻塞 |
+| `eval-full` | 每周日 UTC 20:00 + 手动 | L2 周增量生成 → 漂移监控 → 三层全量聚合 → 版本回归对比（vs 上周 run，非阻塞参考）→ 容量门禁（weekly load，非阻塞） | 报告归档 |
 
 `concurrency` 按 ref 分组并取消进行中的运行，避免重复评测。
 
@@ -938,6 +938,7 @@ make eval-all         # 三层全量评测，输出聚合报告（默认零外�
 make eval-check       # 终态验收校验（数量/覆盖/复现/全绿/真实占比/一致性）
 make eval-increment   # L2 每周增量样本生成（幂等可重入）
 make eval-regression  # 版本回归对比守门（最新快照 vs latest，仅参考；--block 需直接调脚本）
+make eval-capacity    # locust 容量压测门禁（SUT 不可达优雅跳过；EVAL_CAPACITY_TARGET 指定目标；--block 需直接调脚本）
 
 EVAL_USE_LLM=1 make eval-l2          # 启用真实 LLM Judge
 EVAL_USE_HARNESS=1 make eval-l1       # 对接 PlanBenchmarkHarness

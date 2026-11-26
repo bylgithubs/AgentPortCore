@@ -351,7 +351,6 @@ class PlanRegressionTest:
             nodes = getattr(baseline_plan, "nodes", []) or []
             if not nodes:
                 return baseline_plan
-            # TODO: 后续应改用 dag_plan.build_plan_from_query 重新生成
             return baseline_plan
         except Exception as exc:
             logger.debug("PlanRegressionTest replan skipped: %s", exc)

@@ -175,6 +175,24 @@ class LatencyAdapter(BaseResultMetric):
         return AdapterResult(slug=self.slug, score=round(score, 6), raw=raw, source=self.source)
 
 
+class TokenCostAdapter(BaseResultMetric):
+    """Token 预算适配（token_cost 维度）：``{"tokens_used": int, "budget_tokens": int}``。
+
+    score = clamp(budget / used)，用量在预算内记满分，超支按比例扣分。
+    """
+
+    def measure(self, raw: dict[str, Any]) -> AdapterResult:
+        used = float(raw.get("tokens_used", 0) or 0)
+        budget = float(raw.get("budget_tokens", 0) or 0)
+        if used <= 0 or budget <= 0:
+            score = 0.0
+        else:
+            score = max(0.0, min(1.0, budget / used))
+        result = AdapterResult(slug=self.slug, score=round(score, 6), raw=raw, source=self.source)
+        result.details.update(tokens_used=used, budget_tokens=budget)
+        return result
+
+
 __all__ = [
     "AdapterResult",
     "BaseResultMetric",
@@ -183,5 +201,6 @@ __all__ = [
     "SEVERITY_WORD_MAP",
     "SLOAdapter",
     "SeverityAdapter",
+    "TokenCostAdapter",
     "TraceCompletenessAdapter",
 ]

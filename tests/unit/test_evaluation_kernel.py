@@ -29,6 +29,7 @@ from agentportcore.evaluation.metrics.adapters.base import (
     PolicyViolationAdapter,
     SEVERITY_WORD_MAP,
     SLOAdapter,
+    TokenCostAdapter,
     TraceCompletenessAdapter,
 )
 from agentportcore.evaluation.metrics.arena import compare_versions
@@ -231,6 +232,14 @@ class TestAdapters:
         assert abs(LatencyAdapter("latency").measure({"p95": 400, "threshold_ms": 200}).score - 0.5) < 1e-6
         assert LatencyAdapter("latency").measure({"p95": 0, "threshold_ms": 200}).score == 0.0
 
+    def test_token_cost_budget_ratio(self):
+        assert abs(TokenCostAdapter("token_cost").measure({"tokens_used": 100, "budget_tokens": 100}).score - 1.0) < 1e-6
+        assert abs(TokenCostAdapter("token_cost").measure({"tokens_used": 200, "budget_tokens": 100}).score - 0.5) < 1e-6
+        under = TokenCostAdapter("token_cost").measure({"tokens_used": 50, "budget_tokens": 100})
+        assert under.score == 1.0
+        assert under.details["tokens_used"] == 50
+        assert TokenCostAdapter("token_cost").measure({"tokens_used": 0, "budget_tokens": 100}).score == 0.0
+
 
 class TestArenaOffline:
     def test_compare_versions_detects_regression(self):
@@ -311,11 +320,15 @@ class TestMetricRegistry:
             ("auditability", "adapter"),
             ("reliability", "adapter"),
             ("latency", "adapter"),
-            ("token_cost", "otel_metric"),
+            ("token_cost", "adapter"),
         ],
     )
     def test_metric_kind_mapping(self, slug, kind):
         assert registry.metric_kind(slug) == kind
+
+    def test_all_adapter_dims_buildable(self):
+        for slug in ["tenant_isolation", "access_control", "auditability", "reliability", "latency", "token_cost"]:
+            assert isinstance(registry.build_adapter(slug), registry.BaseResultMetric)
 
     def test_all_dimensions_have_metric_kind(self):
         for slug in EVAL_DIMENSION_SLUGS:
@@ -439,6 +452,11 @@ class TestOfficialRunnerAggregation:
     def test_score_adapter_latency_within_threshold(self):
         ds = score_adapter_dimension("latency", {"p95": 100, "threshold_ms": 200})
         assert ds.score == pytest.approx(1.0)
+
+    def test_score_adapter_token_cost_over_budget(self):
+        ds = score_adapter_dimension("token_cost", {"tokens_used": 200, "budget_tokens": 100})
+        assert ds.score == pytest.approx(0.5)
+        assert ds.score_type == "numeric_0_1"
 
     def test_aggregate_adapter_uses_provided_severity(self):
         from agentportcore.evaluation.metrics.adapters.base import AdapterResult
