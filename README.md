@@ -1034,7 +1034,7 @@ POST   /v1/agent-configs/{instance_id}/resolve-context  # 合并 manifest overri
 4. **契约先行**：新 Port 实现必须通过 `tests/contracts/test_core_port_protocol.py` 双向契约测试
 5. **Mock 优先**：单元测试用 `domain.mocks` Fake Port 隔离，不依赖 LangGraph / eval_engine
 6. **架构铁律**：任何 `architecture_boundary_checker` 失败都是**构建阻塞级**错误
-7. **覆盖率基线**：`make cov` 生成 `engine/coverage.xml`（配置见 `engine/pyproject.toml` 的 `[tool.coverage]`，排除 tests / alembic / domain.mocks）；当前 engine unit 套件对 `agentportcore` 包行+分支覆盖约 **39%**，HTTP router 层由根目录 `tests/` 集成测试补充覆盖。
+7. **覆盖率基线**：`make cov` 生成 `engine/coverage.xml`（配置见 `engine/pyproject.toml` 的 `[tool.coverage]`，排除 tests / alembic / domain.mocks）；当前 engine 套件（unit + router 集成）对 `agentportcore` 包行+分支覆盖约 **39%**，coverage.xml 行率约 **44%**。HTTP router 层主覆盖源为 `engine/tests/integration/test_routers_db.py`：基于真实 Postgres 用 TestClient 端到端覆盖 200/401/404/422/503 五类分支（不 mock adapter，零副作用），已将 `dag_canvas` 9.4%→**55.8%**、`swarm_status`→**82%**、`orchestrator`→**81%**、`server/main`→**70%**；无 PG 时该模块自动跳过，不影响零依赖默认全绿。
 
 ## 技术栈
 

@@ -226,7 +226,7 @@ test-fusion: ## 只跑融合方案相关测试 (fusion_*)
 	uv run pytest tests/unit/test_fusion_*.py -v --tb=short
 
 cov: ## 生成 engine 覆盖率报告（输出 engine/coverage.xml）
-	cd engine && uv run --with pytest-cov pytest tests/unit --cov=agentportcore --cov-report=term-missing --cov-report=xml:coverage.xml -q
+	cd engine && uv run --with pytest-cov pytest tests/unit tests/integration/test_routers_db.py --cov=agentportcore --cov-report=term-missing --cov-report=xml:coverage.xml -q
 
 # ── 评测集体系 (eval/) ─────────────────────────────────────────────────
 eval-l1: ## L1 确定性评测（轨迹差分/测试存在性/协议契约），PR 必过关卡，<=60s
