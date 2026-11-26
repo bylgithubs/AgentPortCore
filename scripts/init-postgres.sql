@@ -466,3 +466,22 @@ $$);
 -- ALTER SYSTEM SET app.key = 'your-encryption-key-here';
 -- SELECT pg_reload_conf();
 -- SELECT current_setting('app.key') LIKE 'your-encryption-key%' AS key_ok;
+
+-- ============================================================
+-- Section 9: Langfuse 独立 database 初始化（合并入主 PG 实例，与 agentportcore 库物理隔离）
+-- 幂等：role / database 已存在则跳过
+-- 主库 template1 已预装 postgis / pg_stat_statements / pg_search / vector 等扩展，
+-- 新建 langfuse 库自动继承等价环境，Langfuse 表落在 public schema，与主库互不干扰。
+-- 密码与 docker-compose 的 LANGFUSE_POSTGRES_PASSWORD 默认值一致（默认 langfuse）。
+-- ============================================================
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'langfuse') THEN
+        CREATE ROLE langfuse LOGIN PASSWORD 'langfuse';
+    END IF;
+END $$;
+
+SELECT 'CREATE DATABASE langfuse OWNER langfuse'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'langfuse')\gexec
+
+GRANT ALL PRIVILEGES ON DATABASE langfuse TO langfuse;

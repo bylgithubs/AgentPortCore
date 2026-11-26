@@ -344,25 +344,8 @@ services:
       start_period: "120s"
     restart: unless-stopped
   # ── Langfuse v4 self-hosted（评测 / 可观测平台）──────────────────
-  langfuse-postgres:
-    image: postgres:15-alpine
-    container_name: langfuse-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: langfuse
-      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-langfuse}
-      POSTGRES_DB: langfuse
-    volumes:
-    - langfuse_pgdata:/var/lib/postgresql/data
-    ports:
-    - "5433:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
   langfuse-clickhouse:
-    image: clickhouse/clickhouse-server:24.8
+    image: clickhouse/clickhouse-server:26.9
     container_name: langfuse-clickhouse
     restart: unless-stopped
     ulimits:
@@ -379,7 +362,7 @@ services:
     ports:
     - "8123:8123"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf 'http://localhost:8123/?query=SELECT%201' || exit 1"]
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -388,21 +371,32 @@ services:
     container_name: langfuse-web
     restart: unless-stopped
     depends_on:
-      langfuse-postgres:
+      postgres:
         condition: service_healthy
       langfuse-clickhouse:
         condition: service_healthy
       redis:
         condition: service_started
     environment:
-      DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@langfuse-postgres:5432/langfuse
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@postgres:5432/langfuse
       CLICKHOUSE_URL: http://langfuse-clickhouse:8123
-      CLICKHOUSE_MIGRATION_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
       REDIS_URL: redis://redis:6379
+      REDIS_CONNECTION_STRING: redis://redis:6379
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change-me-nextauth-secret}
       NEXTAUTH_URL: http://localhost:3001
       SALT: ${LANGFUSE_SALT:-change-me-salt}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: agentportcore
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: agentportcore
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://dev-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_ENABLE_EXPERIMENT_FEATURES: "true"
@@ -410,7 +404,7 @@ services:
     ports:
     - "3001:3000"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/public/health || exit 1"]
+      test: ["CMD", "node", "-e", "require('http').get({host:require('os').hostname(),port:3000,path:'/api/public/health'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 10
@@ -420,7 +414,7 @@ services:
     container_name: langfuse-worker
     restart: unless-stopped
     depends_on:
-      langfuse-postgres:
+      postgres:
         condition: service_healthy
       langfuse-clickhouse:
         condition: service_healthy
@@ -429,12 +423,24 @@ services:
       langfuse-web:
         condition: service_started
     environment:
-      DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@langfuse-postgres:5432/langfuse
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@postgres:5432/langfuse
       CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
       REDIS_URL: redis://redis:6379
+      REDIS_CONNECTION_STRING: redis://redis:6379
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change-me-nextauth-secret}
       SALT: ${LANGFUSE_SALT:-change-me-salt}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: agentportcore
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: agentportcore
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://dev-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
 volumes:
@@ -447,5 +453,4 @@ volumes:
   mineru_cache: null
   paddlex_cache: null
   funasr_cache: null
-  langfuse_pgdata: null
   langfuse_clickhouse_data: null

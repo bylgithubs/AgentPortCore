@@ -849,7 +849,16 @@ LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显�
 
 ### Langfuse 生产闭环（HITL 标注 + 漂移检测）
 
-Langfuse v4 作为评测与可观测主平台，通过 `docker-compose.yml` 提供 self-hosted 一键部署（`langfuse/langfuse:4.88` Web `:3001` + `langfuse-worker:4.88` + 独立 Postgres `:5433` + ClickHouse `:8123`，复用现有 Redis，端口避开主服务 `5432`/`3000`/`9000`）。密钥类变量见 `.env.example`（`LANGFUSE_POSTGRES_PASSWORD` / `LANGFUSE_CLICKHOUSE_PASSWORD` / `LANGFUSE_NEXTAUTH_SECRET` / `LANGFUSE_SALT` / `LANGFUSE_ENCRYPTION_KEY`），SDK 默认 base URL 指向 `http://localhost:3001`。
+Langfuse v4 作为评测与可观测主平台，通过 `docker-compose.yml` 提供 self-hosted 一键部署（`langfuse/langfuse:4.88` Web `:3001` + `langfuse-worker:4.88` + ClickHouse `:8123`，**Postgres 复用主库实例（5432）的独立 `langfuse` database，与 `agentportcore` 库物理隔离**，复用现有 Redis，端口避开主服务 `3000`/`9000`）。密钥类变量见 `.env.example`（`LANGFUSE_POSTGRES_PASSWORD` / `LANGFUSE_CLICKHOUSE_PASSWORD` / `LANGFUSE_NEXTAUTH_SECRET` / `LANGFUSE_SALT` / `LANGFUSE_ENCRYPTION_KEY`），SDK 默认 base URL 指向 `http://localhost:3001`。
+
+单节点 self-hosted 部署要点（均已在 `docker-compose.yml` 预置，开箱即用，无需额外配置）：
+
+- **Postgres 复用主库实例**：Langfuse 不单独起 PG，数据落在主库（5432）的独立 `langfuse` database，与主业务 `agentportcore` database 物理隔离、零表名/schema 冲突；主库 `template1` 已预装 postgis/pg_stat_statements/pg_search/vector 等扩展，新建 `langfuse` 库自动继承等价运行环境。`langfuse` database 与 role 由 `scripts/init-postgres.sql` 幂等创建（删卷干净重建时自动生成），Web/Worker 的 `DATABASE_URL` 指向 `postgres:5432/langfuse`。
+- `CLICKHOUSE_CLUSTER_ENABLED=false`：单节点 ClickHouse 建表用 `MergeTree`，不依赖 ZooKeeper；若缺省为 `true` 会生成 `ReplicatedMergeTree` DDL，单节点无 ZooKeeper 时迁移失败。
+- `CLICKHOUSE_MIGRATION_URL=clickhouse://langfuse-clickhouse:9000`：迁移工具走 native 协议（9000），不可用 HTTP（8123），否则报 `unknown driver http`。
+- `REDIS_CONNECTION_STRING=redis://redis:6379`：v4 worker 的队列（BullMQ）读取此变量（而非 `REDIS_URL`），缺失时 worker 回退连 `localhost:6379` 失败并拒绝启动。
+- `LANGFUSE_S3_EVENT_UPLOAD_*`：v4 强制要求事件上传的 S3 兼容存储，本项目复用现有 `dev-minio`（`http://dev-minio:9000`，bucket `langfuse`，凭证 `agentportcore`/`agentportcore`），无需单独部署 minio；首次启动前需在 minio 中创建 `langfuse` bucket。
+- ClickHouse 健康检查用容器自带 `clickhouse-client`（镜像不含 `curl`）；Web 健康检查用 `node` 内连容器 hostname（镜像不含 `curl`/`wget`，且服务绑定容器 IP 而非 `localhost`）。
 
 runner 全量运行时接入两个生产闭环（均 best-effort，未配置 Langfuse 时静默跳过，绝不阻断三层评测）：
 
@@ -858,7 +867,7 @@ runner 全量运行时接入两个生产闭环（均 best-effort，未配置 Lan
 
 ```bash
 # 启动 self-hosted Langfuse
-docker compose up -d langfuse-postgres langfuse-clickhouse langfuse-web langfuse-worker
+docker compose up -d langfuse-clickhouse langfuse-web langfuse-worker
 # 全量评测：低分样本自动入队人工标注 + 漂移检测输出（未配置 Langfuse 时两项静默跳过）
 make eval-all
 ```

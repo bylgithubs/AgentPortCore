@@ -87,16 +87,21 @@ def test_langfuse_client_degrades_without_config(monkeypatch):
 
 
 def test_runner_hitl_drift_degrade_without_langfuse(monkeypatch):
-    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
-    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
-    monkeypatch.delenv("AGENTPORTCORE_LANGFUSE_SECRET_KEY", raising=False)
-    monkeypatch.delenv("AGENTPORTCORE_LANGFUSE_PUBLIC_KEY", raising=False)
     import sys
     from pathlib import Path
 
     runner_path = Path(__file__).resolve().parents[2] / "eval"
     sys.path.insert(0, str(runner_path))
-    import runner
+    import runner  # noqa: F401  -- 导入会触发 load_dotenv 回填环境变量
+
+    for key in (
+        "LANGFUSE_SECRET_KEY",
+        "LANGFUSE_PUBLIC_KEY",
+        "AGENTPORTCORE_LANGFUSE_SECRET_KEY",
+        "AGENTPORTCORE_LANGFUSE_PUBLIC_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    langfuse_client.reset_client()
 
     assert runner.enqueue_for_human_review(["s1", "s2"]) == 0
     assert runner.run_drift_check() == {}
