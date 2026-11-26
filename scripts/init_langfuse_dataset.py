@@ -3,7 +3,7 @@
 创建 agentportcore-baseline-v1 Dataset, 包含 12 个 L1-L4 任务.
 首次运行:
     LANGFUSE_PUBLIC_KEY=xxx LANGFUSE_SECRET_KEY=xxx \\
-    LANGFUSE_HOST=http://localhost:3000 python scripts/init_langfuse_dataset.py
+    LANGFUSE_HOST=http://localhost:3001 python scripts/init_langfuse_dataset.py
 
 后续 regression_eval.py 会自动引用此 Dataset 做 Engine 自动回归.
 """

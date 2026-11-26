@@ -21,7 +21,7 @@ _CLIENT: Any | None = None
 _CLIENT_LOCK = threading.Lock()
 _DISABLED = False  # 鉴权失败/未配置后置位，避免反复重试
 
-DEFAULT_BASE_URL = "http://localhost:3000"
+DEFAULT_BASE_URL = "http://localhost:3001"
 
 
 def _env(name: str, prefix: str = "") -> str | None:
@@ -48,6 +48,10 @@ def get_client(*, force: bool = False) -> Any | None:
     """
     global _CLIENT, _DISABLED
     if _DISABLED and not force:
+        return None
+    if not langfuse_configured():
+        # 配置缺失（含运行中被移除）：即使存在缓存客户端也不再使用，
+        # 保证 best-effort 降级契约在所有入口一致。
         return None
     if _CLIENT is not None and not force:
         return _CLIENT

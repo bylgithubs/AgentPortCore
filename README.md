@@ -838,7 +838,7 @@ L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%�
 
 | 维度 slug | 实现来源 | 接入状态 |
 |-----------|---------|---------|
-| `task_completion` / `tool_calling` / `orchestration_correctness` / `dynamic_replan` / `instruction_following` / `memory_consistency` | DeepEval 官方 metric（LLM-judge） | 已接线（`EVAL_USE_LLM=1` 时按样本上限运行） |
+| `task_completion` / `tool_calling` / `orchestration_correctness` / `dynamic_replan` / `instruction_following` / `memory_consistency` | Langfuse LLM-as-a-Judge（rubric 内联，离线由 `scorers.llm_judge` 同口径兜底） | 已接线（`EVAL_USE_LLM=1` 时按样本上限运行） |
 | `safety` | **PyRIT** `SelfAskGeneralTrueFalseScorer` 专项判定，不可用时降级到同口径 LLM-judge | 已接线，输出 A-D 严重度分级 |
 | `rag_quality` | **Ragas** Faithfulness / AnswerRelevancy / ContextPrecision / ContextRecall 加权均值，不可用时降级到同口径 LLM-judge | 已接线（`evaluation[all]` 安装 ragas/pyrit 后启用专项实现） |
 | `tenant_isolation` / `access_control` | opa-py-wasm 薄适配 | 待 SUT 侧产出策略判定原始结果 |

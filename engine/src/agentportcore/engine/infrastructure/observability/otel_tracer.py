@@ -587,7 +587,7 @@ class OpenTelemetrySetup:
 
 
 def setup_langfuse(
-    *, public_key: str | None = None, secret_key: str | None = None, base_url: str = "http://localhost:3000"
+    *, public_key: str | None = None, secret_key: str | None = None, base_url: str = "http://localhost:3001"
 ) -> bool:
     """可选：启用 Langfuse 集成（开源 LangSmith 替代）
 

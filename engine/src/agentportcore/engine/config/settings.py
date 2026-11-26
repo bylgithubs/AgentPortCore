@@ -236,7 +236,7 @@ class Settings(BaseSettings):
     langfuse_enabled: bool = Field(default=False)
     langfuse_public_key: str | None = Field(default=None)
     langfuse_secret_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
-    langfuse_base_url: str = Field(default="http://localhost:3000")
+    langfuse_base_url: str = Field(default="http://localhost:3001")
 
     # ── Agent Router ──────────────────────────────────────────────────
     router_strategy: Literal["heuristic", "embedding", "hybrid"] = Field(default="hybrid")
