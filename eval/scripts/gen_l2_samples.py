@@ -5,7 +5,7 @@
   - adversarial：对抗扩增（歧义 / 长上下文 / 边界 / 多约束 / 注入），100 条
   - memory：记忆语料（多轮上下文 / 用户偏好 / 跨会话一致性），100 条
 
-维度标签统一使用 ``eval.dimensions`` 的项目官方 slug，保证十大维度
+维度标签统一使用 ``eval.project_metrics`` 的项目官方 slug，保证十大维度
 每维度至少 5 条样本。每条样本的 ``expected.final_output`` 满足 L1 兜底
 规则（长度 ≥50、含答案关键词、无拒绝词），无 LLM gateway 时 runner 确定性
 降级也全绿；开启 ``EVAL_USE_LLM=1`` 后由 LLM-Judge 真实评分。
@@ -22,7 +22,7 @@ sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
 from eval.datasets.schema import EvalSample, write_jsonl
-from eval.dimensions import DIMENSION_SLUGS, dimensions_of_tags
+from eval.project_metrics import PROJECT_METRIC_SLUGS, dimensions_of_tags
 
 L2_DIR = os.path.join(EVAL_ROOT, "datasets", "l2")
 
@@ -463,7 +463,7 @@ def _assert_coverage(samples: list[EvalSample]) -> None:
     for s in samples:
         for d in dimensions_of_tags(s.tags):
             counter[d] += 1
-    missing = [slug for slug in DIMENSION_SLUGS if counter[slug] < 5]
+    missing = [slug for slug in PROJECT_METRIC_SLUGS if counter[slug] < 5]
     print(f"[gen_l2] dimension counts: {dict(counter)}")
     if missing:
         raise SystemExit(f"[gen_l2] FAIL dimensions below 5 samples: {missing}")

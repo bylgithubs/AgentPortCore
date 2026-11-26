@@ -17,7 +17,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from eval.loader import LEVEL_L3, EvalSample
-from eval.report import SampleResult
+from agentportcore.evaluation.report import SampleResult
 
 SUPPORTED_FAULTS: dict[str, list[str]] = {
     "timeout": ["retry", "timeout", "backoff", "deadline"],

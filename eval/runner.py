@@ -25,7 +25,7 @@ if PROJECT_ROOT not in sys.path:
 from eval import EVAL_ROOT
 from eval.datasets.schema import LEVELS as _LEVELS
 from eval.loader import LEVEL_L1, LEVEL_L2, LEVEL_L3, LEVELS, EvalSample, load_samples
-from eval.report import EvalReport, SampleResult
+from agentportcore.evaluation.report import EvalReport, SampleResult
 
 WEIGHTS = {LEVEL_L1: 0.3, LEVEL_L2: 0.4, LEVEL_L3: 0.3}
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")

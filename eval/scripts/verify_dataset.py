@@ -23,7 +23,7 @@ sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
 from eval.agreement import KAPPA_THRESHOLD, l3_reviewer_agreement
-from eval.dimensions import DIMENSION_NAMES, DIMENSION_SLUGS, coverage, dimensions_of_tags
+from eval.project_metrics import PROJECT_METRIC_NAMES, PROJECT_METRIC_SLUGS, coverage, dimensions_of_tags
 from eval.loader import LEVELS, count_by_level, load_samples
 
 MIN_COUNTS = {"l1": 90, "l2": 400, "l3": 58}
@@ -62,12 +62,12 @@ def _check_coverage() -> tuple[bool, dict[str, int]]:
     meeting = cov["dimensions_meeting_min"]
     ratio = cov["coverage_ratio"]
     print(f"[verify] dimension coverage (min >= {MIN_PER_DIMENSION} per dimension):")
-    for slug in DIMENSION_SLUGS:
+    for slug in PROJECT_METRIC_SLUGS:
         n = per_dim.get(slug, 0)
-        name = DIMENSION_NAMES.get(slug, slug)
+        name = PROJECT_METRIC_NAMES.get(slug, slug)
         tag = "OK" if n >= MIN_PER_DIMENSION else "LOW"
         print(f"  {slug:22s} ({name}): {n:5d} -> {tag}")
-    print(f"  meeting_min: {meeting}/{len(DIMENSION_SLUGS)}  coverage_ratio={ratio:.4f} (need >= {MIN_COVERAGE})")
+    print(f"  meeting_min: {meeting}/{len(PROJECT_METRIC_SLUGS)}  coverage_ratio={ratio:.4f} (need >= {MIN_COVERAGE})")
     ok = ratio >= MIN_COVERAGE
     if not ok:
         print(f"  FAIL: coverage {ratio:.4f} < {MIN_COVERAGE}")

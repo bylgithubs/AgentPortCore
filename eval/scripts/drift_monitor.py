@@ -19,7 +19,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
-from eval.dimensions import DIMENSION_SLUGS, dimensions_of_tags
+from eval.project_metrics import PROJECT_METRIC_SLUGS, dimensions_of_tags
 from eval.loader import load_samples
 
 REPORTS_DIR = os.path.join(EVAL_ROOT, "reports")
@@ -37,7 +37,7 @@ def _snapshot_path(year: int, week: int) -> str:
 
 def _collect_distribution() -> dict[str, dict[str, int]]:
     samples = load_samples(level="l2")
-    dim_counts: dict[str, int] = {d: 0 for d in DIMENSION_SLUGS}
+    dim_counts: dict[str, int] = {d: 0 for d in PROJECT_METRIC_SLUGS}
     complexity_counts: dict[str, int] = {}
     source_counts: dict[str, int] = {}
     for s in samples:
