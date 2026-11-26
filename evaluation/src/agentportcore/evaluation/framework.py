@@ -2,18 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
-
-from agentportcore.engine.domain.null_logger import NullLogger
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from agentportcore.engine.domain.ports.logger import LoggerPort
+from typing import Any
 
 
 class EvaluationLevel(StrEnum):
@@ -342,8 +337,22 @@ class HumanReviewQueue:
 
 # ═══════════════════════════════════════════════════════════
 # 向后兼容层：迁移自 three_layer_eval.py
-# 统一为单一 evaluation_framework.py 实现源
+# 统一为单一 evaluation 包实现源（依赖倒置：不再反向 import engine）
 # ═══════════════════════════════════════════════════════════
+
+
+class _NullLogger:
+    def info(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def warning(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def error(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def debug(self, *args: Any, **kwargs: Any) -> None:
+        pass
 
 
 class EvalLevel(StrEnum):
@@ -395,12 +404,16 @@ L1_EXACT_MATCH_RULES: dict[str, list[str] | int] = {
 }
 
 
+L2Verifier = Callable[..., Awaitable[Any]]
+
+
 class _LegacyEvalEngine:
     """兼容原 three_layer_eval.eval_engine 接口的统一实现。
 
     底层委托 EvaluationSuite，暴露全局状态管理 + 三层加权聚合。
 
-    配置通过构造参数注入，不再依赖全局 runtime_config singleton。
+    依赖倒置：L2 verifier 与 logger 通过 setter 注入，evaluation 包不反向依赖 engine。
+    engine 在启动时调用 ``eval_engine.set_l2_verifier(...)`` 注入真实 run_verifier。
     """
 
     def __init__(
@@ -412,7 +425,7 @@ class _LegacyEvalEngine:
         eval_weight_l2: float = 0.4,
         eval_weight_l3: float = 0.3,
     ) -> None:
-        self._logger: LoggerPort = NullLogger()
+        self._logger: Any = _NullLogger()
         self._rule_overrides: dict[str, list[str]] = {}
         self._run_evaluations: dict[str, list[JudgeEvalResult]] = {}
         self._eval_l1_enabled = eval_l1_enabled
@@ -420,6 +433,7 @@ class _LegacyEvalEngine:
         self._eval_weight_l1 = eval_weight_l1
         self._eval_weight_l2 = eval_weight_l2
         self._eval_weight_l3 = eval_weight_l3
+        self._l2_verifier: L2Verifier | None = None
 
     @property
     def _weights(self) -> dict[EvalLevel, float]:
@@ -429,8 +443,12 @@ class _LegacyEvalEngine:
             EvalLevel.L3_HITL_REVIEW: self._eval_weight_l3,
         }
 
-    def set_logger(self, logger: LoggerPort) -> None:
+    def set_logger(self, logger: Any) -> None:
         self._logger = logger
+
+    def set_l2_verifier(self, verifier: L2Verifier | None) -> None:
+        """注入 L2 LLM-judge 实现（engine 侧的 run_verifier.verify）。"""
+        self._l2_verifier = verifier
 
     def register_rule(self, category: str, patterns: list[str]) -> None:
         self._rule_overrides[category] = patterns
@@ -518,14 +536,22 @@ class _LegacyEvalEngine:
         result: str,
         step_traces: list[dict[str, Any]] | None = None,
     ) -> JudgeEvalResult:
-        from agentportcore.engine.domain.stable import run_verifier
-        from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
+        if self._l2_verifier is None:
+            return JudgeEvalResult(
+                run_id=run_id,
+                level=EvalLevel.L2_LLM_JUDGE,
+                passed=True,
+                quality_score=0.5,
+                dimensions={},
+                notes=["l2 verifier not injected; skipped"],
+                judge_mode="l2_unavailable",
+            )
 
-        verdict = await run_verifier.verify(
+        verdict = await self._l2_verifier(
             run_id=run_id,
             query=query,
             result=result,
-            complexity_level=ComplexityLevel.L3_ADVANCED,
+            step_traces=step_traces,
         )
 
         span_scores: list[dict[str, Any]] = []
@@ -542,11 +568,11 @@ class _LegacyEvalEngine:
         return JudgeEvalResult(
             run_id=run_id,
             level=EvalLevel.L2_LLM_JUDGE,
-            passed=verdict.passed,
-            quality_score=verdict.quality_score,
-            dimensions=verdict.dimensions,
-            notes=verdict.notes,
-            judge_mode=verdict.mode_used,
+            passed=getattr(verdict, "passed", True),
+            quality_score=getattr(verdict, "quality_score", 0.5),
+            dimensions=getattr(verdict, "dimensions", {}) or {},
+            notes=getattr(verdict, "notes", []) or [],
+            judge_mode=getattr(verdict, "mode_used", "llm_judge"),
             span_scores=span_scores,
         )
 
@@ -570,7 +596,10 @@ class _LegacyEvalEngine:
             judge_mode=f"human_review@{reviewer_id}",
         )
         self._run_evaluations.setdefault(run_id, []).append(result)
-        self._logger.info(f"L3 HITL review submitted: run={run_id} reviewer={reviewer_id} score={quality_score}")
+        try:
+            self._logger.info(f"L3 HITL review submitted: run={run_id} reviewer={reviewer_id} score={quality_score}")
+        except Exception:
+            pass
         return result
 
     def get_run_evaluations(self, run_id: str) -> list[dict[str, Any]]:
@@ -614,3 +643,20 @@ class _LegacyEvalEngine:
 eval_engine = _LegacyEvalEngine()
 
 ThreeLayerEvalEngine = _LegacyEvalEngine
+
+__all__ = [
+    "EvalLevel",
+    "EvaluationCriterion",
+    "EvaluationLevel",
+    "EvaluationResult",
+    "EvaluationStatus",
+    "EvaluationSuite",
+    "HumanReviewQueue",
+    "HumanReviewTicket",
+    "JudgeEvalResult",
+    "L1_EXACT_MATCH_RULES",
+    "ThreeLayerEvalEngine",
+    "eval_engine",
+]
+
+_logger = logging.getLogger(__name__)

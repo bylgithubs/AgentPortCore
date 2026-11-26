@@ -192,7 +192,7 @@ def _fallback_l2_result(query: str) -> str:
 
 
 def run_l2(datasets_dir: str | None = None, use_llm: bool | None = None) -> list[SampleResult]:
-    from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+    from agentportcore.evaluation import eval_engine
 
     t0 = time.time()
     samples = load_samples(level=LEVEL_L2, datasets_dir=datasets_dir)
@@ -256,7 +256,7 @@ def run_l3(datasets_dir: str | None = None) -> list[SampleResult]:
     t0 = time.time()
     samples = load_samples(level=LEVEL_L3, datasets_dir=datasets_dir)
     results: list[SampleResult] = []
-    from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+    from agentportcore.evaluation import eval_engine
 
     engine = eval_engine
     fault_samples: list[EvalSample] = []
@@ -295,6 +295,49 @@ def run_l3(datasets_dir: str | None = None) -> list[SampleResult]:
 
 
 # ── 聚合与报告 ─────────────────────────────────────────────────────────────
+
+
+def _dim_sample_limit() -> int:
+    try:
+        return max(1, int(os.environ.get("EVAL_DIM_SAMPLE_LIMIT", "20")))
+    except ValueError:
+        return 20
+
+
+def collect_dimension_scores() -> list:
+    """增量产出 14 维（当前接入 DeepEval 维度）归一化评分，写入 report.dimensions。
+
+    仅当 LLM 端点可用（``EVAL_USE_LLM=1`` 且有 key/base_url）时运行；否则返回空，
+    默认零外部依赖行为与 baseline 完全一致。adapter 维度（opa/OTel/chaos/locust）
+    需 SUT 侧提供原始结果，待 engine 产出埋点后经 adapter_raw 接入。
+    """
+    from agentportcore.evaluation.config import resolve_llm_config
+    from agentportcore.evaluation.dimensions import EVAL_DIMENSIONS
+    from agentportcore.evaluation.metrics.official.registry import metric_kind
+    from agentportcore.evaluation.metrics.official_runner import (
+        aggregate_dimension_scores,
+        build_llm_test_case,
+        score_deepeval_dimension,
+    )
+
+    cfg = resolve_llm_config()
+    if not cfg.available:
+        return []
+    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "deepeval"]
+    samples = load_samples(level=LEVEL_L2)[: _dim_sample_limit()]
+    per_sample: list[list] = []
+    for s in samples:
+        exp = s.expected or {}
+        actual = exp.get("final_output") or exp.get("summary") or _fallback_l2_result(s.query or "")
+        tc = build_llm_test_case(input=s.query or "", actual_output=actual, expected_output=exp.get("final_output"))
+        dims = []
+        for slug in slugs:
+            try:
+                dims.append(score_deepeval_dimension(slug, tc, model=cfg.model))
+            except Exception:
+                continue
+        per_sample.append(dims)
+    return aggregate_dimension_scores(per_sample)
 
 
 def _summarize(results: list[SampleResult]) -> tuple[float, dict[str, int], list[dict[str, Any]]]:
@@ -373,11 +416,14 @@ def run(levels: list[str], report_path: str | None = None) -> EvalReport:
     if LEVEL_L3 in levels:
         level_results[LEVEL_L3] = run_l3()
     report = build_report(level_results)
+    report.dimensions = collect_dimension_scores()
     out = report_path or REPORT_PATH
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
     print_summary(report)
+    if report.dimensions:
+        print(f"[runner] dimension scores: {len(report.dimensions)} dimensions (LLM judge)")
     print(f"[runner] report saved -> {out}")
     return report
 

@@ -111,10 +111,10 @@ async def _seed_default_instances() -> None:
 
 
 async def init_domain_services() -> None:
+    from agentportcore.evaluation import eval_engine
     from agentportcore.engine.agents.registry import agent_registry
     from agentportcore.engine.application.deps import logger as _app_logger
     from agentportcore.engine.domain.dynamic import execution_blackboard
-    from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
     from agentportcore.engine.domain.stable import agent_market, run_verifier, tenant_resolver
     from agentportcore.engine.domain.stable import set_logger as set_llm_sec_logger
     from agentportcore.engine.domain.stable import set_logger as set_manifest_logger
@@ -135,6 +135,18 @@ async def init_domain_services() -> None:
     set_llm_sec_logger(_app_logger)
     set_manifest_logger(_app_logger)
     set_quota_logger(_app_logger)
+
+    async def _eval_l2_verifier_adapter(*, run_id: str, query: str, result: str, step_traces=None):
+        from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
+
+        return await run_verifier.verify(
+            run_id=run_id,
+            query=query,
+            result=result,
+            complexity_level=ComplexityLevel.L3_ADVANCED,
+        )
+
+    eval_engine.set_l2_verifier(_eval_l2_verifier_adapter)
 
     await agent_market.initialize()
     logger.info("Domain services wired: providers + logger injected")

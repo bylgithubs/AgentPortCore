@@ -5,6 +5,7 @@ members = [
     "engine",
     "apps/product_a",
     "mcp_ecosystem",
+    "evaluation",
 ]
 
 [tool.uv]
@@ -17,6 +18,7 @@ agentportcore-shared = { workspace = true }
 agentportcore-engine = { workspace = true }
 agentportcore-apps-product-a = { workspace = true }
 agentportcore-mcp_ecosystem = { workspace = true }
+agentportcore-evaluation = { workspace = true }
 
 [project]
 name = "agentportcore"
@@ -43,6 +45,7 @@ workspace = [
     "agentportcore-engine",
     "agentportcore-apps-product-a",
     "agentportcore-mcp_ecosystem",
+    "agentportcore-evaluation",
 ]
 dev = [
     "httpx>=0.28.1",
@@ -50,6 +53,7 @@ dev = [
     "prometheus-client>=0.26.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "agentportcore-evaluation[all]",
 ]
 
 [tool.ruff]

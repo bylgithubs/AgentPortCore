@@ -21,6 +21,7 @@ from agentportcore.contracts.run import (
     RunStatus,
     RunSummary,
 )
+from agentportcore.contracts.sut import SystemUnderTest
 from agentportcore.contracts.token_governor import TokenGovernorPort
 
 __all__ = [
@@ -45,6 +46,7 @@ __all__ = [
     "RunStatus",
     "RunSummary",
     "StreamEvent",
+    "SystemUnderTest",
     "TokenGovernorPort",
     "ToolDefinition",
 ]

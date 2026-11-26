@@ -1,5 +1,5 @@
 {
-  "generated_at": 1795632655.32218,
+  "generated_at": 1795685841.5466712,
   "level_scores": {
     "l1": 1.0,
     "l2": 0.8925,
@@ -29,5 +29,6 @@
     "l2": 585,
     "l3": 65
   },
-  "failures": []
+  "failures": [],
+  "dimensions": []
 }

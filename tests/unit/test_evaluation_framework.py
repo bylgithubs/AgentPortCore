@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from agentportcore.engine.domain.dynamic.services.evaluation_framework import (
+from agentportcore.evaluation import (
     EvaluationLevel,
     EvaluationResult,
     EvaluationStatus,

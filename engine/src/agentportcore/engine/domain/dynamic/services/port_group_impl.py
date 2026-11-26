@@ -23,7 +23,7 @@ from agentportcore.engine.domain.dynamic.ports.port_groups import (
 from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
 from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
-from agentportcore.engine.domain.dynamic.services.evaluation_framework import HumanReviewQueue, eval_engine
+from agentportcore.evaluation import HumanReviewQueue, eval_engine
 from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
 from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
@@ -976,7 +976,7 @@ class InterventionPortImpl(InterventionPort):
       │   get_run_evaluations(run_id)   → eval_engine              │
       └────────────────────────────────────────────────────────────┘
 
-    数据源: domain.dynamic.services.evaluation_framework.eval_engine
+    数据源: agentportcore.evaluation.eval_engine
     """
     CB_THRESHOLD = 3
     CB_COOLDOWN_S = 60.0
@@ -1173,7 +1173,7 @@ class InterventionPortImpl(InterventionPort):
         return True
 
     def _ensure_default_suite(self, suite_id: str, name: str = "default"):
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import EvaluationSuite
+        from agentportcore.evaluation import EvaluationSuite
 
         suite = self._eval_suites.get(suite_id)
         if suite:
@@ -1265,7 +1265,7 @@ class InterventionPortImpl(InterventionPort):
         step_traces: Any = None,
         complexity: str = "L3",
     ) -> list[Any]:
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+        from agentportcore.evaluation import eval_engine
 
         return await eval_engine.evaluate_run(
             run_id=run_id, query=query, result=result,
@@ -1273,7 +1273,7 @@ class InterventionPortImpl(InterventionPort):
         )
 
     def get_aggregate_score(self, run_id: str) -> float:
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+        from agentportcore.evaluation import eval_engine
 
         return eval_engine.get_aggregate_score(run_id)
 
@@ -1286,7 +1286,7 @@ class InterventionPortImpl(InterventionPort):
         notes: str | None = None,
         dimension_scores: Any = None,
     ) -> Any:
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+        from agentportcore.evaluation import eval_engine
 
         return eval_engine.submit_l3_human_review(
             run_id=run_id, reviewer_id=reviewer_id, passed=passed,
@@ -1294,12 +1294,12 @@ class InterventionPortImpl(InterventionPort):
         )
 
     def get_run_evaluations(self, run_id: str) -> list[dict[str, Any]]:
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+        from agentportcore.evaluation import eval_engine
 
         return eval_engine.get_run_evaluations(run_id)
 
     def snapshot(self) -> dict[str, Any]:
-        from agentportcore.engine.domain.dynamic.services.evaluation_framework import eval_engine
+        from agentportcore.evaluation import eval_engine
 
         return eval_engine.snapshot()
 

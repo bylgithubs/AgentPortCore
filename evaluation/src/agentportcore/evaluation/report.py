@@ -1,0 +1,66 @@
+"""统一评测报告模型与序列化。
+
+本模块是报告数据结构的单一事实来源。顶层 ``eval/report.py`` 仅做再导出，
+避免 runner / scripts / fault_injector 各自维护一套模型。
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from agentportcore.evaluation.severity import SeverityGrade
+
+
+@dataclass
+class SampleResult:
+    sample_id: str
+    level: str
+    score: float
+    passed: bool
+    status: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DimensionScore:
+    """单个评测维度的评分结果（含原始分、归一化分与严重度）。"""
+
+    slug: str
+    score_type: str
+    raw: object
+    score: float
+    severity: SeverityGrade | None = None
+    source: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class EvalReport:
+    generated_at: float
+    level_scores: dict[str, float]
+    total_score: float
+    overall_pass: bool
+    counts: dict[str, dict[str, int]]
+    sample_count: dict[str, int]
+    failures: list[dict[str, Any]] = field(default_factory=list)
+    dimensions: list[DimensionScore] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["dimensions"] = [
+            {
+                "slug": d.slug,
+                "score_type": d.score_type,
+                "raw": d.raw,
+                "score": d.score,
+                "severity": d.severity.value if d.severity else None,
+                "source": d.source,
+                "details": d.details,
+            }
+            for d in self.dimensions
+        ]
+        return data
+
+
+__all__ = ["DimensionScore", "EvalReport", "SampleResult"]

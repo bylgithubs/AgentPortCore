@@ -832,6 +832,21 @@ L1 另外两类样本：
 
 L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%，防止纯对抗合成样本稀释真实性。
 
+### 14 维官方框架评测（Phase 2）
+
+评测内核已独立为 `agentportcore.evaluation` 包，定义 14 个对齐 2026 主流红队/评测标准的逐样本评分维度（维度定义、严重度 A-D 分级映射、报告结构、一致性度量均以该包为单一事实来源）。`EVAL_USE_LLM=1` 且配置可用 LLM 端点时，runner 会在报告 `dimensions` 字段增量产出各维度归一化评分（0-1）；默认关闭时 `dimensions` 为空，三层基线分数与行为完全不变（零回归、零外部依赖）。
+
+| 维度 slug | 实现来源 | 接入状态 |
+|-----------|---------|---------|
+| `task_completion` / `tool_calling` / `orchestration_correctness` / `dynamic_replan` / `instruction_following` / `memory_consistency` | DeepEval 官方 metric（LLM-judge） | 已接线（`EVAL_USE_LLM=1` 时按样本上限运行） |
+| `safety` | DeepEval Toxicity / Bias / PII 组合 | 已接线，输出 A-D 严重度分级 |
+| `rag_quality` | Ragas Faithfulness / ContextPrecision / ContextRecall / AnswerRelevancy | 待 harness 注入 embeddings 后接线 |
+| `tenant_isolation` / `access_control` | opa-py-wasm 薄适配 | 待 SUT 侧产出策略判定原始结果 |
+| `auditability` / `reliability` / `latency` | OTel / 混沌 / locust 薄适配 | 待 SUT 侧产出遥测原始结果 |
+| `token_cost` | OTel 数值度量 | 待 SUT 侧产出遥测原始结果 |
+
+LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显式覆盖；维度评分样本上限由 `EVAL_DIM_SAMPLE_LIMIT`（默认 20）控制。adapter 维度所需的 SUT 原始结果经 `adapter_raw` 注入，由薄适配层统一归一化为 A-D 分级。
+
 ### L3 人工评审与故障注入
 
 - **Golden 场景**（`suite:golden`）：样本 `expected.reviewers` 携带两位标注者独立评分，`eval_engine.submit_l3_human_review` 提交人工评审；`expected_score` 作为预置期望分。

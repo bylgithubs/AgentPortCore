@@ -1,71 +1,26 @@
-"""L1 Checkpoint 黄金轨迹差分引擎。
+"""L1 Checkpoint 黄金轨迹差分：engine 侧 harness。
 
-将 ``build_plan_from_query`` 产出的确定性 DagPlan 序列化为黄金轨迹，
-评测时对同一 query 重新生成计划并做结构化差分：
-  - node_coverage: 新轨迹节点对黄金节点的覆盖率
-  - wave_count_diff: 波次数偏差（应为 0）
-  - node_count_diff: 节点数偏差（应为 0）
-
-差分是纯确定性计算，零 LLM 调用，固定输入下结果完全可复现。
-对接现有 ``PlanBenchmarkHarness`` 的报告字段（dag_node_count / dag_wave_count）。
+纯 DAG 差分算法（``diff_traces`` / ``GoldenTrace`` / ``TraceDiffResult``）
+的单一事实来源已迁入 ``agentportcore.evaluation.metrics.custom.dag_structure_diff``；
+本模块仅保留与 engine ``build_plan_from_query`` / ``PlanBenchmarkHarness``
+耦合的轨迹生成与加载逻辑。
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
 from typing import Any
 
 from eval import DATASETS_DIR
 
+from agentportcore.evaluation.metrics.custom.dag_structure_diff import (
+    GoldenTrace,
+    TraceDiffResult,
+    diff_traces,
+)
+
 GOLDEN_TRACE_DIR = os.path.join(DATASETS_DIR, "l1", "traces")
-
-
-@dataclass
-class GoldenTrace:
-    trace_id: str
-    query: str
-    complexity_level: str
-    primary_agent: str
-    sub_agents: list[str] = field(default_factory=list)
-    node_ids: list[str] = field(default_factory=list)
-    waves: list[list[str]] = field(default_factory=list)
-    node_count: int = 0
-    wave_count: int = 0
-    agents: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "trace_id": self.trace_id,
-            "query": self.query,
-            "complexity_level": self.complexity_level,
-            "primary_agent": self.primary_agent,
-            "sub_agents": self.sub_agents,
-            "node_ids": self.node_ids,
-            "waves": self.waves,
-            "node_count": self.node_count,
-            "wave_count": self.wave_count,
-            "agents": self.agents,
-            "metadata": self.metadata,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> GoldenTrace:
-        return cls(
-            trace_id=data["trace_id"],
-            query=data.get("query", ""),
-            complexity_level=data.get("complexity_level", "L2"),
-            primary_agent=data.get("primary_agent", "ChatbotAgent"),
-            sub_agents=list(data.get("sub_agents") or []),
-            node_ids=list(data.get("node_ids") or []),
-            waves=[list(w) for w in (data.get("waves") or [])],
-            node_count=int(data.get("node_count", 0)),
-            wave_count=int(data.get("wave_count", 0)),
-            agents=list(data.get("agents") or []),
-            metadata=dict(data.get("metadata") or {}),
-        )
 
 
 def plan_to_trace(
@@ -105,55 +60,7 @@ def plan_to_trace(
     )
 
 
-@dataclass
-class TraceDiffResult:
-    trace_id: str
-    passed: bool
-    score: float
-    node_coverage: float
-    wave_count_diff: int
-    node_count_diff: int
-    details: dict[str, Any] = field(default_factory=dict)
-
-
-def diff_traces(golden: GoldenTrace, current: GoldenTrace) -> TraceDiffResult:
-    golden_set = set(golden.node_ids)
-    current_set = set(current.node_ids)
-    coverage = len(golden_set & current_set) / len(golden_set) if golden_set else 0.0
-
-    wave_diff = abs(current.wave_count - golden.wave_count)
-    node_diff = abs(current.node_count - golden.node_count)
-
-    wave_match = 1.0 if wave_diff == 0 else 0.0
-    node_count_ratio = node_diff / max(golden.node_count, 1)
-    node_count_match = max(0.0, 1.0 - node_count_ratio)
-
-    score = round(coverage * 0.5 + wave_match * 0.25 + node_count_match * 0.25, 4)
-    passed = coverage >= 0.9 and wave_diff == 0 and node_diff == 0
-
-    return TraceDiffResult(
-        trace_id=golden.trace_id,
-        passed=passed,
-        score=score,
-        node_coverage=round(coverage, 4),
-        wave_count_diff=wave_diff,
-        node_count_diff=node_diff,
-        details={
-            "golden_nodes": golden.node_ids,
-            "current_nodes": current.node_ids,
-            "golden_waves": golden.waves,
-            "current_waves": current.waves,
-        },
-    )
-
-
 def _build_benchmark_report(golden: GoldenTrace, current: GoldenTrace, passed: bool) -> dict[str, Any]:
-    """产出 PlanBenchmarkReport 结构，作为 L1 轨迹差分的附加报告字段。
-
-    默认基于差分结果自构造（零额外开销、确定性）；当 ``EVAL_USE_HARNESS=1``
-    时优先调用现有 ``PlanBenchmarkHarness.run``，失败则回退到自构造，保证
-    harness 未完全实现时评测仍全绿，harness 补全后自动复用其编译/能力校验。
-    """
     if os.environ.get("EVAL_USE_HARNESS") == "1":
         try:
             from agentportcore.engine.domain.dynamic.services.benchmark_harness import PlanBenchmarkHarness
