@@ -80,3 +80,4 @@ engine/src/agenthexcore/engine/workspaces/local_sandbox/
 
 # Eval drift snapshots (weekly generated artifacts, do not commit)
 eval/reports/distribution_*.json
+eval/reports/snapshots/

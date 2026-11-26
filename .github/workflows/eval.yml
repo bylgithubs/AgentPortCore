@@ -95,6 +95,25 @@ jobs:
         continue-on-error: true
       - name: Run full eval (default mode, no LLM gateway)
         run: uv run python -m eval.runner
+      - name: Regression compare vs last weekly run (reference, non-blocking)
+        run: |
+          mkdir -p /tmp/baseline
+          LAST_ID=$(gh run list --workflow=eval.yml --status=success --limit=1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || echo "")
+          if [ -z "$LAST_ID" ]; then
+            echo "no previous successful eval run found (likely first run); skip regression compare"
+            exit 0
+          fi
+          echo "last successful eval run id: $LAST_ID"
+          if gh run download "$LAST_ID" --name eval-full-report --dir /tmp/baseline 2>/dev/null && [ -f /tmp/baseline/latest.json ]; then
+            uv run python eval/scripts/regression_gate.py \
+              --baseline /tmp/baseline/latest.json --candidate eval/reports/latest.json \
+              --total-threshold 0.02 --dim-threshold 0.02 --json
+          else
+            echo "baseline artifact not available; skip regression compare"
+          fi
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload eval report
         if: always()
         uses: actions/upload-artifact@v4

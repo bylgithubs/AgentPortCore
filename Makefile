@@ -49,7 +49,7 @@ PG_CONTAINER := agentportcore-postgres
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean db-setup db-reset format check verify \
-        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment
+        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment eval-regression
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -246,6 +246,9 @@ eval-check: ## 评测集终态验收校验（数量/维度覆盖/L1复现/L2真�
 
 eval-increment: ## L2 每周增量样本生成（按 ISO 周确定性新增，幂等可重入）
 	uv run python eval/scripts/increment_l2.py
+
+eval-regression: ## 版本回归对比守门（最新快照 vs latest.json；仅参考不阻塞，--block 需直接调脚本传参）
+	uv run python eval/scripts/regression_gate.py
 
 # ═══════════════════════════════════════════════════════════════════════
 #  八、清理

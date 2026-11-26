@@ -847,6 +847,23 @@ L2 真实样本占比（`source:production` + `source:memory`）要求 ≥ 60%�
 
 LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显式覆盖；维度评分样本上限由 `EVAL_DIM_SAMPLE_LIMIT`（默认 20）控制。adapter 维度所需的 SUT 原始结果经 `adapter_raw` 注入，由薄适配层统一归一化为 A-D 分级。
 
+### 版本回归对比守门（Phase 3）
+
+模型切换 / Prompt 变更 / 版本迭代时，对比候选评测报告与基线快照，裁决候选版本是否相对基线退化，对齐实施方案 §5.3 / §6 Phase 3：
+
+- **离线报告并排对比**（`eval/scripts/regression_gate.py`）：纯函数实现，零 LLM 依赖，默认仅输出参考结论、不阻塞门禁；显式 `--block` 时存在退化则退出码非 0，可接入 CI。该模式对齐 §7 风险 #1 回退约定——不替代官方 `ArenaGEval` pairwise 裁决（后者需在线 LLM，由 `EVAL_USE_LLM=1` 启用）。
+- **基线快照存档**：runner 全量运行（`--level all`）时，除 `eval/reports/latest.json` 外，额外将报告存档为 `eval/reports/snapshots/report-<时间戳>.json`，作为回归对比的 baseline 来源；单 level 运行不存档，避免非全量报告污染基线。
+
+```bash
+# 对比最新快照（baseline）与 latest.json（candidate），仅参考
+uv run python eval/scripts/regression_gate.py
+# 指定报告 + 阈值 + 阻塞模式（退化时退出码 1）
+uv run python eval/scripts/regression_gate.py --baseline <path> --candidate <path> \
+    --block --total-threshold 0.02 --dim-threshold 0.05
+```
+
+判定口径：`candidate.total - baseline.total < -total_threshold`、baseline pass → candidate fail、任一维度归一化分降幅超 `dim_threshold`，任一命中即记入 `reasons`。维度级对比复用 `evaluation.metrics.arena.compare_versions`，缺 `dimensions` 数据（默认无 LLM）时优雅降级为总分 / 层级对比。
+
 ### L3 人工评审与故障注入
 
 - **Golden 场景**（`suite:golden`）：样本 `expected.reviewers` 携带两位标注者独立评分，`eval_engine.submit_l3_human_review` 提交人工评审；`expected_score` 作为预置期望分。
@@ -879,6 +896,7 @@ LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显�
 | `increment_l2.py` | **L2 每周增量**：按 ISO 周确定性新增（≥ 50/周），幂等 |
 | `drift_monitor.py` | 监控 L2 数据集分布漂移（仅告警，非阻塞） |
 | `verify_dataset.py` | 终态验收校验（CI 门禁） |
+| `regression_gate.py` | 版本回归对比守门（候选报告 vs 基线快照，默认参考不阻塞，`--block` 可接 CI） |
 
 周度增量通过 GitHub Actions 自动提交回仓库（`eval: weekly L2 increment (auto)`），保证评测集持续生长。
 
@@ -906,7 +924,7 @@ LLM 端点配置复用项目既有 `OPENAI_*` 约定，支持 `EVAL_LLM_*` 显�
 |-----|---------|------|--------|
 | `eval-l1-gate` | PR（main/develop）+ 手动 | 跑 L1 + 数据集健康校验 | **PR 必过** |
 | `eval-l2-nightly` | 每天 UTC 02:00 | 跑 L2（默认模式） | 非阻塞 |
-| `eval-full` | 每周日 UTC 20:00 + 手动 | L2 周增量生成 → 漂移监控 → 三层全量聚合 | 报告归档 |
+| `eval-full` | 每周日 UTC 20:00 + 手动 | L2 周增量生成 → 漂移监控 → 三层全量聚合 → 版本回归对比（vs 上周 run，非阻塞参考） | 报告归档 |
 
 `concurrency` 按 ref 分组并取消进行中的运行，避免重复评测。
 
@@ -919,6 +937,7 @@ make eval-l3          # L3 人工评审（Golden 预置分 + 故障注入判定�
 make eval-all         # 三层全量评测，输出聚合报告（默认零外部依赖全绿）
 make eval-check       # 终态验收校验（数量/覆盖/复现/全绿/真实占比/一致性）
 make eval-increment   # L2 每周增量样本生成（幂等可重入）
+make eval-regression  # 版本回归对比守门（最新快照 vs latest，仅参考；--block 需直接调脚本）
 
 EVAL_USE_LLM=1 make eval-l2          # 启用真实 LLM Judge
 EVAL_USE_HARNESS=1 make eval-l1       # 对接 PlanBenchmarkHarness

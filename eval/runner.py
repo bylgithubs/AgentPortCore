@@ -29,6 +29,17 @@ from eval.report import EvalReport, SampleResult
 
 WEIGHTS = {LEVEL_L1: 0.3, LEVEL_L2: 0.4, LEVEL_L3: 0.3}
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
+SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
+
+
+def _save_snapshot(report: EvalReport) -> str | None:
+    """全量报告存档为时间戳快照，供版本回归对比取 baseline。"""
+    os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(report.generated_at))
+    path = os.path.join(SNAPSHOT_DIR, f"report-{stamp}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
+    return path
 
 
 def _has_tag(sample: EvalSample, tag: str) -> bool:
@@ -421,10 +432,15 @@ def run(levels: list[str], report_path: str | None = None) -> EvalReport:
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
+    snap_path = None
+    if report_path is None and set(levels) >= set(LEVELS):
+        snap_path = _save_snapshot(report)
     print_summary(report)
     if report.dimensions:
         print(f"[runner] dimension scores: {len(report.dimensions)} dimensions (LLM judge)")
     print(f"[runner] report saved -> {out}")
+    if snap_path:
+        print(f"[runner] baseline snapshot saved -> {snap_path}")
     return report
 
 
