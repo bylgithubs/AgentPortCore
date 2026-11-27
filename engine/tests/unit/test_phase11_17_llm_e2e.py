@@ -25,10 +25,13 @@ class TestPlanExecutionEventBus:
         fake_eb.publish = AsyncMock(side_effect=_fake_publish)
         monkeypatch.setattr(run_executor, "event_bus", fake_eb)
 
-        with open(run_executor.__file__) as f:
-            content = f.read()
+        from agentportcore.engine.application.use_cases import main_skeleton_runner
+        content = ""
+        for _mod in (run_executor, main_skeleton_runner):
+            with open(_mod.__file__) as f:
+                content += f.read()
         assert "dag_plan_built" in content
-        print("run_executor dag_plan_built event_bus.publish ✅")
+        print("main-path dag_plan_built event_bus.publish ✅")
 
 
 class TestDynamicExecutionModeLLMEndToEnd:

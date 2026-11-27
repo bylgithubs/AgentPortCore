@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         LLMFactoryPort,
         LLMGatewayPort,
         LoggerPort,
+        MemoryOrchestrationPort,
         MetricsPort,
         RunRepositoryPort,
         SandboxPort,
@@ -81,6 +82,7 @@ _agent_factory: Any = None
 _fed_router: Any = None
 _time_travel: Any = None
 _plan_memory_retriever: Any = None
+_memory_orchestration: MemoryOrchestrationPort | None = None
 
 
 def init_deps() -> None:
@@ -93,6 +95,7 @@ def init_deps() -> None:
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
     global _checkpoint_store
     global _config_loader, _plan_learning, _agent_factory, _fed_router, _time_travel, _plan_memory_retriever
+    global _memory_orchestration
 
     if _initialized:
         return
@@ -311,9 +314,18 @@ def init_deps() -> None:
             logger.debug(f"[实施方案5.3] AgentFactory init skipped: {exc}")
             _agent_factory = None
 
+        try:
+            from agentportcore.engine.agents.memory.port_adapter import get_memory_orchestration_adapter
+
+            _memory_orchestration = get_memory_orchestration_adapter()
+            logger.info("[记忆解耦] MemoryOrchestrationAdapter wired via MemoryOrchestrationPort")
+        except Exception as exc:
+            logger.debug(f"[记忆解耦] MemoryOrchestrationAdapter init skipped: {exc}")
+            _memory_orchestration = None
+
         _initialized = True
         logger.info(
-            "Application deps initialized: 22 ports wired + 6 实施方案模块 "
+            "Application deps initialized: 23 ports wired + 6 实施方案模块 "
             "(ConfigDomainLoaderV5, PlanMemoryRetriever, PlanLearningMiddleware, "
             "AgentFactory, FederationRouter, TimeTravelService)"
         )
@@ -329,6 +341,7 @@ def reset_deps() -> None:
     global _embeddings, _llm_factory, _sandbox, _knowledge_base, _knowledge_acl, _knowledge_cache, _db_manager
     global _checkpoint_store
     global _config_loader, _plan_learning, _agent_factory, _fed_router, _time_travel, _plan_memory_retriever
+    global _memory_orchestration
     _run_repository = None
     _agent_registry = None
     _llm_gateway = None
@@ -358,6 +371,7 @@ def reset_deps() -> None:
     _agent_factory = None
     _time_travel = None
     _plan_memory_retriever = None
+    _memory_orchestration = None
 
     _plan_learning_ref = _plan_learning
     _fed_router_ref = _fed_router
@@ -433,6 +447,18 @@ def get_complexity_estimator():
     from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityEstimator
 
     return ComplexityEstimator()
+
+
+def get_main_workflow():
+    """获取主 Workflow 固定骨架（内置确定性外壳）。
+
+    主运行路径必须使用固定骨架：MainSkeletonRunner 的 handler 绑定到固定
+    node_id (security_gate/approval/execute/closure)，PG 热更新版可能改写 node_id
+    导致派发失配，故这里固定取内置骨架。
+    """
+    from agentportcore.engine.domain.dynamic.services.main_workflow import get_default_main_workflow
+
+    return get_default_main_workflow()
 
 
 def get_subagent_executor(run_repo=None):
@@ -514,6 +540,7 @@ _DEPS_EXPORT_MAP: dict[str, str] = {
     "plan_learning": "_plan_learning",
     "fed_router": "_fed_router",
     "time_travel": "_time_travel",
+    "memory_orchestration": "_memory_orchestration",
 }
 
 

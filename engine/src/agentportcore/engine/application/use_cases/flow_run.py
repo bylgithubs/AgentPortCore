@@ -535,7 +535,7 @@ class FlowRunUseCase:
             })
 
         try:
-            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+            from agentportcore.engine.application import deps
 
             uid = state.variable_store.get("uid") or state.variable_store.get("user_id") or "default"
             user_query = state.variable_store.get("user_query", "")
@@ -600,7 +600,7 @@ class FlowRunUseCase:
                 "agent_slug": "flow_runner",
                 "run_output": final_output,
             }
-            await cognitive_orchestrator.consolidate_after_run(
+            await deps.memory_orchestration.consolidate_after_run(
                 run_id=state.run_id,
                 run_result=run_result,
                 success=not state.failed and not state.cancelled,

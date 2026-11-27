@@ -199,7 +199,7 @@ AgentPortCore/
 │       ├── application/        # Layer 2 应用门面层 (中间编排)
 │       │   ├── engine_orchestrator.py
 │       │   ├── deps.py         #   DI 工厂（唯一允许 domain.service 访问入口）
-│       │   └── use_cases/      #   run_executor / agent_stream / dag_plan / flow_run / memory_service / ...
+│       │   └── use_cases/      #   run_executor / agent_stream / dag_plan / flow_run / ...
 │       ├── orchestrator/       # Layer 3 编排运行时 — 仅保留被主路径复用的子模块（旧 unified_orchestrator 已下线）
 │       │   ├── complexity_evaluator.py    #   ComplexityEvaluator 统一复杂度判定（主路径复用）
 │       │   ├── security_gate.py          #   四层安全闸门（主路径复用）
@@ -504,7 +504,7 @@ pre_run_boost(query, uid) → {chunks, sources}
 post_run_consolidation(run_id, run_output, run_context)
 ```
 
-应用层门面：`application/use_cases/memory_service.py`（`pre_run_memory_boost` / `post_run_memory_consolidation`）。
+记忆系统经 Port 协议解耦：契约定义于 `domain/ports/memory_orchestration.py`（`MemoryOrchestrationPort`），默认实现为 `agents/memory/port_adapter.py`，经 `application/deps.py` 注入为 `deps.memory_orchestration`。Application / Infrastructure 层一律通过该端口访问（`pre_run_boost` / `post_run_consolidation` / `build_context` / `consolidate_after_run` / `store_memory` 等），不直接依赖 `agents.memory` 实现；旧 `use_cases/memory_service.py` 门面已删除。
 
 ### 角色差异化策略
 

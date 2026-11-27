@@ -81,12 +81,12 @@ class BlackboardPersistenceService:
             if not entries:
                 return 0
 
-            from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+            from agentportcore.engine.application import deps
 
             merged = 0
             for key, entry_data in entries.items():
                 try:
-                    await memory_orchestrator.store_memory(
+                    await deps.memory_orchestration.store_memory(
                         content=f"[Blackboard:{run_id}] {key} = {entry_data.get('value', '')}",
                         source=f"blackboard:{run_id}",
                         agent_id=agent_id,

@@ -17,6 +17,15 @@
 - **测试**：新增 `tests/unit/test_evaluation_drift.py` 覆盖漂移算法与生产接入降级；评测体系单元测试 194 项全绿，全量 `tests/unit` 801 passed / 76 skipped / 0 failed（排除 2 个预存环境配置问题文件）。
 - **Postgres 合并入主库（以项目 PG 优先）**：Langfuse 不再独立部署 Postgres（原 `:5433` 容器与 `langfuse_pgdata` 卷下线），数据迁移至主库实例（5432）的独立 `langfuse` database，与主业务 `agentportcore` database 物理隔离、零表名/schema 冲突；主库 `template1` 已预装 postgis/pg_stat_statements/vector 等扩展，新建 `langfuse` 库继承等价运行环境。`langfuse` database 与 role 由 `scripts/init-postgres.sql` 幂等创建（删卷干净重建时自动生成），Web/Worker 的 `DATABASE_URL` 指向 `postgres:5432/langfuse`；已验证 admin123 账号数据完整迁移、登录正常。
 
+### 🔧 重构：主运行路径接入 Workflow-Led 主骨架（消除文档与实现偏差）
+
+- **主路径调度外壳替换**：`run_executor.py::_execute_dag_plan` 原约 600 行内联顺序编排（trigger→plan→security_gate→approval→execute→closure 全部硬编码在函数体内）整体删除，替换为委托主路径专属骨架调度器 `MainSkeletonRunner`（`application/use_cases/main_skeleton_runner.py`）：加载 `MainWorkflowBuilder` 构建的固定 `FlowDefinition` 骨架，按其 `node_order` 驱动节点，handler 绑定固定 node_id。
+- **运行时行为零漂移**：各节点 handler 逐行搬迁原内联逻辑并复用已验证实现——`security_gate` / `approval` / `closure` 复用 `workflow_nodes.py` 现成节点处理器；`plan`（澄清 / 模型路由 / 四级阶梯规划）、`execute`（SLA 启动 / Federation 路由 / SwarmV20 兜底 / DAG 执行 / 质量门控）复用 `run_executor` 原逻辑；`execute_run(run_id)` 签名、事件总线事件、终态行为及模块级辅助函数（`_build_dag_run_result` / `_record_dag_outcome_post_hooks` / `_produce_degraded_output` 等）保持不变。
+- **不复用自定义 Flow 调度器**：主路径未复用 `FlowRunUseCase`（后者自带四层门禁、记忆固化、`flow_*` 终态事件，与主路径外层职责重复），新建主路径专属 `MainSkeletonRunner` 仅承担骨架调度外壳，避免新旧两套并存。
+- **死代码激活**：`deps.py::get_main_workflow()` 工厂此前全仓无调用方，现由主骨架调度器使用。
+- **测试**：全量 `engine/tests/unit` 912 passed / 0 failed；同步更新 `test_phase11_17_llm_e2e.py` 中耦合实现文件位置的静态源码扫描断言，扫描范围覆盖新的主路径文件（断言意图不变）。
+- **文档**：`docs/ARCHITECTURE.md` / `docs/ARCHITECTURE_QUICKSTART.md` 修正“主骨架由 flow_run 驱动”的过时描述，区分主路径（`MainSkeletonRunner`）与自定义 Flow 端点（`FlowRunUseCase`）两条调度路径。
+
 ### 🗑️ 下线：死契约 / 僵尸根包 / 桩执行内核清理（唯一编排架构收口）
 
 - **死契约删除**：移除 `contracts/.../orchestration.py` 中无实现、无调用的 `OrchestrationPort` 协议及其 `__init__` 导出。

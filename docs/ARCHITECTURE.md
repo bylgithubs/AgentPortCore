@@ -546,7 +546,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 ### 8.1 多 Agent 自主规划与 Workflow 整合架构
 
-重构后采用 **双态编排（DualState Orch）**：外层 Workflow-Led 确定性主骨架 + 内层 DagPlan 内核。外层 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建确定性 `FlowDefinition` 骨架，由 `flow_run` 用例驱动执行；内层 DagPlan 由 `build_plan_tiered` 四级阶梯生成，在 `execute` 节点按 source 分流委托 `execute_dag_with_replan`（tier1/2/4 固定模板/PlanMemory）或 `SwarmV20Agent`（tier3 动态自主态）运行。
+重构后采用 **双态编排（DualState Orch）**：外层 Workflow-Led 确定性主骨架 + 内层 DagPlan 内核。外层 `MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建确定性 `FlowDefinition` 骨架，主路径由 `MainSkeletonRunner`（`application/use_cases/main_skeleton_runner.py`）按骨架 `node_order` 驱动节点，自定义 Flow 端点由 `FlowRunUseCase`（`application/use_cases/flow_run.py`）驱动；内层 DagPlan 由 `build_plan_tiered` 四级阶梯生成，在 `execute` 节点按 source 分流委托 `execute_dag_with_replan`（tier1/2/4 固定模板/PlanMemory）或 `SwarmV20Agent`（tier3 动态自主态）运行。
 
 #### 外层：确定性主骨架
 
@@ -567,10 +567,10 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 | `sla_monitor` | SLA | 后台守护节点，监控成本与延迟 |
 | `closure` | CLOSURE | 合规闭环（审计 / 脱敏 / 资源释放 / 合规校验） |
 
-节点处理器分布：
-- `security_gate_node` / `approval_node` / `closure_node` → `domain/dynamic/services/workflow_nodes.py`
-- `plan` 节点 → `application/use_cases/flow_run.py`（调用 `dag_plan.py::build_plan_tiered`）
-- `trigger` / `execute` 调度 → `application/use_cases/flow_run.py`
+节点处理器分布（主路径与自定义 Flow 共用合规节点，编排外壳各自独立）：
+- `security_gate_node` / `approval_node` / `closure_node` → `domain/dynamic/services/workflow_nodes.py`（两条路径共用）
+- 主路径 `trigger` / `plan` / `execute` handler → `application/use_cases/main_skeleton_runner.py`（`plan` 调用 `dag_plan.py::build_plan_tiered`，`execute` 委托 `dag_exec.py::execute_dag_with_replan`；节点业务逻辑复用 `run_executor` 已验证实现，仅替换调度外壳）
+- 自定义 Flow 端点调度 → `application/use_cases/flow_run.py`（`FlowRunUseCase`，自带四层门禁 / 记忆固化 / `flow_*` 终态事件）
 
 #### 内核：动态 DagPlan
 
@@ -623,7 +623,7 @@ pre_run_boost(query: str, uid: str | None) → {chunks, sources, total_entries}
 post_run_consolidation(run_id, run_output, run_context, agent_slug, uid)
 ```
 
-应用层门面位于 `application/use_cases/memory_service.py`，提供 `pre_run_memory_boost` 和 `post_run_memory_consolidation` 两个用例。
+记忆系统经 Port 协议解耦：契约 `MemoryOrchestrationPort` 位于 `domain/ports/memory_orchestration.py`，默认实现 `MemoryOrchestrationAdapter` 位于 `agents/memory/port_adapter.py`（全仓唯一允许直连 `agents.memory.orchestrator` 的位置），经 `application/deps.py` 注入为 `deps.memory_orchestration`。Application / Infrastructure 层一律通过该端口访问记忆能力，不再直接依赖 `agents.memory` 实现；旧 `application/use_cases/memory_service.py` 门面已删除。
 
 #### 角色差异化策略
 

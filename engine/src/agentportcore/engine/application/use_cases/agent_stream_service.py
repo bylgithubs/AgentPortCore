@@ -354,10 +354,10 @@ class AgentStreamService:
 
         _memory_ctx = ""
         try:
-            from agentportcore.engine.agents.memory.orchestrator import cognitive_orchestrator
+            from agentportcore.engine.application import deps
 
             node_agent_slug = getattr(node, "agent_slug", None) or agent_context.get("primary_agent", "")
-            wm = await cognitive_orchestrator.build_context(
+            wm = await deps.memory_orchestration.build_context(
                 agent_slug=node_agent_slug,
                 current_query=f"{_user_query}\n{_task_desc}",
                 conversation_thread_id=thread_id,

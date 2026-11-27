@@ -409,26 +409,26 @@ app.add_typer(memory_app, name="memory")
 @memory_app.command("status")
 def memory_status() -> None:
     """View Memory Auto-Orchestrator status"""
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    typer.echo(f"auto_orchestration_enabled: {memory_orchestrator.is_enabled}")
+    typer.echo(f"auto_orchestration_enabled: {deps.memory_orchestration.is_enabled}")
 
 
 @memory_app.command("enable")
 def memory_enable() -> None:
     """Enable Memory Auto-Orchestrator"""
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    memory_orchestrator.enable()
+    deps.memory_orchestration.enable()
     typer.echo("memory auto-orchestration enabled")
 
 
 @memory_app.command("disable")
 def memory_disable() -> None:
     """Disable Memory Auto-Orchestrator"""
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    memory_orchestrator.disable()
+    deps.memory_orchestration.disable()
     typer.echo("memory auto-orchestration disabled")
 
 

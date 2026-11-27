@@ -11,24 +11,24 @@ router = APIRouter(tags=["observability"])
 
 @router.get("/memory/status")
 async def memory_status():
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    return JSONResponse(content={"auto_orchestration_enabled": memory_orchestrator.is_enabled})
+    return JSONResponse(content={"auto_orchestration_enabled": deps.memory_orchestration.is_enabled})
 
 
 @router.post("/memory/enable")
 async def memory_enable():
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    memory_orchestrator.enable()
+    deps.memory_orchestration.enable()
     return JSONResponse(content={"enabled": True})
 
 
 @router.post("/memory/disable")
 async def memory_disable():
-    from agentportcore.engine.application.use_cases.memory_service import memory_orchestrator
+    from agentportcore.engine.application import deps
 
-    memory_orchestrator.disable()
+    deps.memory_orchestration.disable()
     return JSONResponse(content={"enabled": False})
 
 

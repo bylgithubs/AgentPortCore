@@ -25,6 +25,7 @@ from agentportcore.engine.domain.ports.llm_factory import LLMFactoryPort
 from agentportcore.engine.domain.ports.llm_gateway import LLMGatewayPort
 from agentportcore.engine.domain.ports.logger import LoggerPort
 from agentportcore.engine.domain.ports.manifest_repository import AgentManifestRepositoryPort
+from agentportcore.engine.domain.ports.memory_orchestration import MemoryOrchestrationPort
 from agentportcore.engine.domain.ports.observability import MetricsPort, StepTracerPort
 from agentportcore.engine.domain.ports.rate_limiter import RateLimiterPort
 from agentportcore.engine.domain.ports.reranker import RerankerPort
@@ -69,6 +70,7 @@ __all__ = [
     "LLMGatewayPort",
     "LeaseManagerPort",
     "LoggerPort",
+    "MemoryOrchestrationPort",
     "MetricsPort",
     "RateLimiterPort",
     "RerankerPort",
