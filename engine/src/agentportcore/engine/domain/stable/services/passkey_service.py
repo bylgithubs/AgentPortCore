@@ -3,9 +3,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
-import jwt
 import webauthn
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from loguru import logger
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, options_to_json
 from webauthn.helpers.structs import (
@@ -48,7 +48,6 @@ class PasskeyService:
         return origin
 
     def _sign_challenge(self, kind: str, uid: str, challenge: bytes) -> str:
-        settings = get_settings()
         now = time.time()
         payload = {
             "type": f"passkey_{kind}",
@@ -57,16 +56,14 @@ class PasskeyService:
             "iat": int(now),
             "exp": int(now + _CHALLENGE_TTL_SECONDS),
         }
-        return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+        return get_auth_service().sign_token(payload)
 
     def _verify_challenge(self, token: str, kind: str, uid: str) -> bytes:
         if not token:
             raise PasskeyError("缺少 challenge token")
-        settings = get_settings()
-        try:
-            payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        except jwt.InvalidTokenError as exc:
-            raise PasskeyError("challenge token 无效或已过期") from exc
+        payload = get_auth_service().decode_token(token)
+        if payload is None:
+            raise PasskeyError("challenge token 无效或已过期")
         if payload.get("type") != f"passkey_{kind}" or payload.get("uid") != uid:
             raise PasskeyError("challenge token 与用户/流程不匹配")
         return base64url_to_bytes(payload["challenge"])

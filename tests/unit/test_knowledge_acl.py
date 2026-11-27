@@ -9,7 +9,7 @@ from fastapi import HTTPException
 def _mock_settings(monkeypatch, trusted_uids: list[str] | None = None):
 
     fake = MagicMock()
-    fake.knowledge_trusted_uids = trusted_uids or []
+    fake.internal_service_uids = trusted_uids or []
     monkeypatch.setattr("agentportcore.engine.server.deps.knowledge_auth._is_trusted", AsyncMock(return_value=False))
     return fake
 
@@ -150,3 +150,138 @@ class TestKnowledgeAuth:
 
         result = await batch_check_kb_access([], "u1")
         assert result == {}
+
+
+class TestInternalServiceBypass:
+    """7.7.3/7.7.7 内部服务账号绕过: scope 白名单 + 审计 + fail-close 收紧。"""
+
+    @pytest.mark.asyncio
+    async def test_internal_service_uid_read_bypasses_and_audits(self, monkeypatch):
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.audit.audit_logger import audit_logger
+        from agentportcore.engine.server.deps.knowledge_auth import _is_trusted
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "internal_service_uids", ["svc-1"])
+        monkeypatch.setattr(settings, "internal_service_allowed_capabilities", ["read"])
+        before = len(audit_logger.list(action="internal_service_bypass"))
+
+        ok = await _is_trusted("svc-1", "read", "kb-42")
+        assert ok is True
+
+        after = audit_logger.list(action="internal_service_bypass")
+        assert len(after) == before + 1
+        ev = after[-1]
+        assert ev.actor_id == "svc-1"
+        assert ev.is_security_event is True
+        assert ev.metadata.get("capability") == "read"
+
+    @pytest.mark.asyncio
+    async def test_internal_service_uid_write_not_allowed_fail_close(self, monkeypatch):
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.audit.audit_logger import audit_logger
+        from agentportcore.engine.server.deps.knowledge_auth import _is_trusted
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "internal_service_uids", ["svc-1"])
+        monkeypatch.setattr(settings, "internal_service_allowed_capabilities", ["read"])
+        before = len(audit_logger.list(action="internal_service_bypass"))
+
+        ok = await _is_trusted("svc-1", "write", "kb-42")
+        assert ok is False
+        assert len(audit_logger.list(action="internal_service_bypass")) == before
+
+    @pytest.mark.asyncio
+    async def test_non_internal_uid_never_bypasses(self, monkeypatch):
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.server.deps.knowledge_auth import _is_trusted
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "internal_service_uids", ["svc-1"])
+        monkeypatch.setattr(settings, "internal_service_allowed_capabilities", ["read", "write"])
+        assert await _is_trusted("random-user", "read", "kb-1") is False
+
+    @pytest.mark.asyncio
+    async def test_empty_whitelist_never_bypasses(self, monkeypatch):
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.server.deps.knowledge_auth import _is_trusted
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "internal_service_uids", [])
+        monkeypatch.setattr(settings, "internal_service_allowed_capabilities", ["read", "write", "admin"])
+        assert await _is_trusted("svc-1", "read", "kb-1") is False
+
+
+class TestListKbsPortRouting:
+    """7.5.4: list_kbs 的共享/继承可见性必须走 PermissionPort，不再直连 ResourcePermission 表。"""
+
+    @staticmethod
+    def _wire(monkeypatch, all_rows, shared_ids):
+        from agentportcore.engine.infrastructure.postgres import permission_adapter
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.knowledge.services import kb_service as kb_svc_mod
+
+        adapter = MagicMock()
+        adapter.filter_readable = AsyncMock(return_value=list(shared_ids))
+        monkeypatch.setattr(permission_adapter, "get_permission_adapter", lambda: adapter)
+
+        class _FakeKB:
+            def __init__(self, kid, uid):
+                self.id = kid
+                self.uid = uid
+
+        rows = [_FakeKB(kid, uid) for kid, uid in all_rows]
+
+        tenant_result = MagicMock()
+        tenant_result.scalar_one_or_none = MagicMock(return_value="t1")
+        kbs_result = MagicMock()
+        kbs_result.scalars.return_value.all.return_value = rows
+
+        mock_db = MagicMock()
+        mock_db.execute = AsyncMock(side_effect=[tenant_result, kbs_result])
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_db)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        monkeypatch.setattr(db_manager, "read_session", lambda **kw: mock_ctx)
+        monkeypatch.setattr(kb_svc_mod, "kb_model_to_domain", lambda m: m.id)
+        return adapter, kb_svc_mod
+
+    @pytest.mark.asyncio
+    async def test_owner_kb_always_visible_and_shared_filtered_by_port(self, monkeypatch):
+        adapter, kb_svc_mod = self._wire(
+            monkeypatch,
+            all_rows=[("kb-owner", "u1"), ("kb-shared", "other"), ("kb-hidden", "other")],
+            shared_ids=["kb-shared"],
+        )
+
+        svc = kb_svc_mod.KnowledgeBaseService()
+        result = await svc.list_kbs(uid="u1")
+
+        assert set(result) == {"kb-owner", "kb-shared"}
+        adapter.filter_readable.assert_called_once_with(
+            "kb", ["kb-shared", "kb-hidden"], "u1", tenant_id="t1"
+        )
+
+    @pytest.mark.asyncio
+    async def test_list_kbs_empty_when_no_rows_and_port_not_called(self, monkeypatch):
+        adapter, kb_svc_mod = self._wire(monkeypatch, all_rows=[], shared_ids=[])
+
+        svc = kb_svc_mod.KnowledgeBaseService()
+        result = await svc.list_kbs(uid="u1")
+
+        assert result == []
+        adapter.filter_readable.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_list_kbs_returns_all_when_everything_owned(self, monkeypatch):
+        adapter, kb_svc_mod = self._wire(
+            monkeypatch,
+            all_rows=[("kb-a", "u1"), ("kb-b", "u1")],
+            shared_ids=[],
+        )
+
+        svc = kb_svc_mod.KnowledgeBaseService()
+        result = await svc.list_kbs(uid="u1")
+
+        assert set(result) == {"kb-a", "kb-b"}
+        adapter.filter_readable.assert_not_called()

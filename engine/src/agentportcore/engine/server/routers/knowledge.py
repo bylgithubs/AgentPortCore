@@ -183,10 +183,14 @@ async def add_file(
     uid: str = "default-user",
 ) -> KnowledgeFileResponse:
     adapter = get_knowledge_base_adapter()
+    from agentportcore.engine.domain.stable.services.quota_enforcer import QuotaExceededError
+
     try:
         f = await adapter.add_file(kb_id, file_path, uid=uid, content_type=content_type)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
     return _file_to_response(f)
 
 

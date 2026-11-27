@@ -92,10 +92,9 @@ class KnowledgeBaseService:
         uid: str,
         project_id: int | None = None,
     ) -> list[KnowledgeBase]:
-        from sqlalchemy import or_
-        from agentportcore.engine.infrastructure.postgres.models import (
-            AppUser,
-            ResourcePermission,
+        from agentportcore.engine.infrastructure.postgres.models import AppUser
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            get_permission_adapter,
         )
 
         async with db_manager.read_session(uid=uid) as db:
@@ -104,27 +103,25 @@ class KnowledgeBaseService:
             )
             user_tenant = user_row.scalar_one_or_none() or ""
 
-            shared_kb_ids = select(ResourcePermission.resource_id).where(
-                ResourcePermission.resource_type == "kb",
-                or_(
-                    (ResourcePermission.subject_type == "user")
-                    & (ResourcePermission.subject_id == uid),
-                    (ResourcePermission.subject_type == "tenant")
-                    & (ResourcePermission.subject_id == user_tenant),
-                ),
-            )
-
-            stmt = select(KBModel).where(
-                ~KBModel.is_deleted,
-                or_(
-                    KBModel.uid == uid,
-                    KBModel.id.in_(shared_kb_ids),
-                ),
-            )
+            stmt = select(KBModel).where(~KBModel.is_deleted)
             if project_id is not None:
                 stmt = stmt.where(KBModel.project_id == project_id)
             result = await db.execute(stmt)
-            return [kb_model_to_domain(m) for m in result.scalars().all()]
+            all_kbs = result.scalars().all()
+            if not all_kbs:
+                return []
+
+            # owner KB 属数据归属判定, 不经过权限端口; 共享/继承可见性统一走 PermissionPort (7.5.4)
+            owner_kb_ids = {str(m.id) for m in all_kbs if m.uid == uid}
+            candidate_ids = [str(m.id) for m in all_kbs if str(m.id) not in owner_kb_ids]
+            shared_ids: set[str] = set()
+            if candidate_ids:
+                adapter = get_permission_adapter()
+                shared_ids = set(
+                    await adapter.filter_readable("kb", candidate_ids, uid, tenant_id=user_tenant)
+                )
+            readable = owner_kb_ids | shared_ids
+            return [kb_model_to_domain(m) for m in all_kbs if str(m.id) in readable]
 
     async def update_kb(
         self,

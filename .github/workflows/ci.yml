@@ -245,6 +245,21 @@ jobs:
       - name: pytest
         run: uv run pytest tests/unit/ tests/contracts/ -v --tb=short -m "unit or contract"
 
+  test-chaos:
+    name: Test (chaos / fail-close release gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: pip install uv --quiet
+      - name: Install workspace
+        run: uv sync --all-extras
+      - name: pytest chaos (7.19.7 fail-close gate)
+        run: uv run pytest tests/chaos/ -v --tb=short -m chaos
+
   test-integration:
     name: Test (integration with Postgres)
     runs-on: ubuntu-latest

@@ -23,6 +23,8 @@ def _settings(**kw):
         jwt_active_kid=None,
         jwt_access_expire_minutes=60,
         jwt_refresh_expire_days=7,
+        service_token_max_ttl_seconds=3600,
+        service_token_default_ttl_seconds=900,
     )
     base.update(kw)
     return types.SimpleNamespace(**base)

@@ -39,36 +39,30 @@ async def _derive_scopes(
     tenant_id: str,
     department_id: str,
 ) -> dict[str, str]:
-    """批量推导每个 agent_instance 的可见范围 (private/department/tenant)."""
+    """批量推导每个 agent_instance 的可见范围 (private/department/tenant).
+
+    授权记录统一通过 PermissionPort 读取, 不再直连 ResourcePermission 表 (7.5.4).
+    """
     if not instance_ids:
         return {}
-    from sqlalchemy import or_, select
+    from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+        get_permission_adapter,
+    )
 
-    from agentportcore.engine.infrastructure.postgres.database import db_manager
-    from agentportcore.engine.infrastructure.postgres.models import ResourcePermission
-
-    subject_filters = [
-        (ResourcePermission.subject_type == "tenant") & (ResourcePermission.subject_id == tenant_id)
-    ]
-    if department_id:
-        subject_filters.append(
-            (ResourcePermission.subject_type == "department")
-            & (ResourcePermission.subject_id == department_id)
-        )
-    subject_clause = or_(*subject_filters)
-
+    adapter = get_permission_adapter()
     scopes: dict[str, str] = {iid: "private" for iid in instance_ids}
-    async with db_manager.read_session() as db:
-        stmt = select(ResourcePermission.resource_id, ResourcePermission.subject_type).where(
-            ResourcePermission.resource_type == "agent_instance",
-            ResourcePermission.resource_id.in_(instance_ids),
-            subject_clause,
-        )
-        for rid, stype in (await db.execute(stmt)).fetchall():
-            if stype == "tenant":
-                scopes[rid] = "tenant"
-            elif stype == "department" and scopes[rid] != "tenant":
-                scopes[rid] = "department"
+    for iid in instance_ids:
+        for perm in await adapter.list_permissions("agent_instance", iid):
+            stype = perm.get("subject_type")
+            sid = perm.get("subject_id")
+            if stype == "tenant" and sid == tenant_id:
+                scopes[iid] = "tenant"
+            elif (
+                stype == "department"
+                and sid == department_id
+                and scopes[iid] != "tenant"
+            ):
+                scopes[iid] = "department"
     return scopes
 
 

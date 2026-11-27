@@ -8,6 +8,7 @@ import httpx
 import jwt
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from loguru import logger
 
 _STATE_TTL_SECONDS = 600
@@ -57,7 +58,6 @@ class SsoService:
         )
 
     def create_state_token(self, provider: str) -> str:
-        settings = get_settings()
         now = time.time()
         payload = {
             "type": "sso_state",
@@ -66,15 +66,13 @@ class SsoService:
             "iat": int(now),
             "exp": int(now + _STATE_TTL_SECONDS),
         }
-        return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+        return get_auth_service().sign_token(payload)
 
     def verify_state_token(self, state: str, provider: str) -> bool:
         if not state:
             return False
-        settings = get_settings()
-        try:
-            payload = jwt.decode(state, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        except jwt.InvalidTokenError:
+        payload = get_auth_service().decode_token(state)
+        if payload is None:
             return False
         return payload.get("type") == "sso_state" and payload.get("provider") == provider
 

@@ -105,6 +105,7 @@ markers = [
     "integration: Architecture/contract integration tests",
     "e2e: End-to-end tests against running server",
     "eval: Evaluation dataset samples (L1 from-tests source)",
+    "chaos: Chaos / fault-injection tests asserting fail-close semantics (prod release gate)",
 ]
 filterwarnings = [
     "ignore::ResourceWarning:aiosqlite.*",

@@ -90,6 +90,8 @@ class KnowledgeFileService:
                     limit=s.knowledge_max_files_per_kb,
                 )
 
+            await self._enforce_tenant_storage_quota(db, kb_model.tenant_id or "global", size or 0)
+
             new_id = uuid.uuid4().hex
             model = FileModel(
                 id=new_id,
@@ -111,6 +113,33 @@ class KnowledgeFileService:
             await db.flush()
             await invalidate_kb_cache(kb_id)
             return file_model_to_domain(model)
+
+    async def _enforce_tenant_storage_quota(self, db, tenant_id: str, incoming_bytes: int) -> None:
+        """7.13: kb 文档写入前强校验租户 max_storage_mb, 超限 fail-close."""
+        if not incoming_bytes:
+            return
+        from sqlalchemy import func
+
+        from agentportcore.engine.domain.stable.services.quota_enforcer import (
+            QuotaExceededError,
+            check_max_storage_mb,
+        )
+        from agentportcore.engine.infrastructure.postgres.tenant_repository import (
+            tenant_repository,
+        )
+
+        tenant = await tenant_repository.get_by_id(tenant_id)
+        if tenant is None:
+            return
+        sum_result = await db.execute(
+            select(func.coalesce(func.sum(FileModel.file_size), 0))
+            .join(KBModel, FileModel.kb_id == KBModel.id)
+            .where(KBModel.tenant_id == tenant_id)
+        )
+        current_total = sum_result.scalar() or 0
+        reason = check_max_storage_mb(tenant, current_total + incoming_bytes)
+        if reason:
+            raise QuotaExceededError(reason)
 
     async def list_files(self, kb_id: str, *, uid: str) -> list[KnowledgeFile]:
         async with db_manager.read_session(uid=uid) as db:

@@ -31,6 +31,8 @@ class AuthService:
             self._jwt_active_kid = None
         self._access_expire_minutes = settings.jwt_access_expire_minutes
         self._refresh_expire_days = settings.jwt_refresh_expire_days
+        self._service_token_max_ttl = settings.service_token_max_ttl_seconds
+        self._service_token_default_ttl = settings.service_token_default_ttl_seconds
 
     def _signing_key(self) -> tuple[str, str | None]:
         """返回 (secret, kid); 配置了 kid 时使用轮换表中的密钥并在 header 携带 kid (7.10.3)。"""
@@ -107,6 +109,12 @@ class AuthService:
         except jwt.InvalidTokenError:
             return None
 
+    def sign_token(self, payload: dict[str, Any]) -> str:
+        """统一签发入口 (7.7.7): 复用 kid 轮换密钥签名, 业务侧不得直接持有 jwt_secret 自签。"""
+        secret, kid = self._signing_key()
+        headers = {"kid": kid} if kid else None
+        return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
+
     @property
     def access_expire_seconds(self) -> int:
         return self._access_expire_minutes * 60
@@ -126,6 +134,58 @@ class AuthService:
         secret, kid = self._signing_key()
         headers = {"kid": kid} if kid else None
         return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
+
+    def create_service_token(
+        self,
+        *,
+        uid: str,
+        scopes: list[str],
+        tenant_id: str,
+        ttl_seconds: int | None = None,
+    ) -> str:
+        """7.7.7 签发服务账号令牌: 短 TTL (<= max) + scope 白名单 + tenant 绑定, 复用 kid 轮换密钥。
+
+        禁止业务侧自签, 统一由此入口签发 (供内部服务账号、MCP client、SDK 调 authz-service 使用)。
+        """
+        now = time.time()
+        requested = ttl_seconds if ttl_seconds and ttl_seconds > 0 else self._service_token_default_ttl
+        if requested > self._service_token_max_ttl:
+            logger.warning(
+                "[auth] service token ttl=%ds exceeds max %ds, clamped",
+                requested,
+                self._service_token_max_ttl,
+            )
+            requested = self._service_token_max_ttl
+        expire = now + requested
+        payload: dict[str, Any] = {
+            "sub": uid,
+            "tenant_id": tenant_id,
+            "type": "service",
+            "scope": list(scopes or []),
+            "jti": uuid.uuid4().hex,
+            "iat": now,
+            "exp": expire,
+        }
+        secret, kid = self._signing_key()
+        headers = {"kid": kid} if kid else None
+        return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
+
+    def verify_service_token(
+        self,
+        token: str,
+        *,
+        required_scope: str | None = None,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """7.7.7 校验服务账号令牌: type=service + 可选 scope / tenant 绑定校验, 失败返回 None (fail-close)。"""
+        payload = self.decode_token(token)
+        if not payload or payload.get("type") != "service":
+            return None
+        if required_scope and required_scope not in (payload.get("scope") or []):
+            return None
+        if tenant_id and payload.get("tenant_id") != tenant_id:
+            return None
+        return payload
 
 
 _auth_service: AuthService | None = None

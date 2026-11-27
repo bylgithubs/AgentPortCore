@@ -195,6 +195,16 @@ class Settings(BaseSettings):
         default_factory=dict,
         description="JWT 多密钥轮换表 {kid: secret}; 解码时按 token header 的 kid 选取, 未命中回退 jwt_secret",
     )
+    service_token_max_ttl_seconds: int = Field(
+        default=3600,
+        ge=60,
+        description="7.7.7 服务账号令牌最大 TTL (秒), 强制 ≤1h 上限",
+    )
+    service_token_default_ttl_seconds: int = Field(
+        default=900,
+        ge=60,
+        description="7.7.7 服务账号令牌默认 TTL (秒)",
+    )
     argon2_time_cost: int = Field(default=3, ge=1, description="Argon2id 时间成本")
     argon2_memory_cost: int = Field(default=65536, ge=1024, description="Argon2id 内存成本（KB）")
     argon2_parallelism: int = Field(default=4, ge=1, description="Argon2id 并行度")
@@ -272,6 +282,15 @@ class Settings(BaseSettings):
             key = os.environ.get(env_var)
             if key and name in self.llm_providers and self.llm_providers[name].api_key is None:
                 self.llm_providers[name] = self.llm_providers[name].model_copy(update={"api_key": SecretStr(key) if key else None})
+        legacy = os.environ.get("KNOWLEDGE_TRUSTED_UIDS") or os.environ.get("AGENTPORTCORE_KNOWLEDGE_TRUSTED_UIDS")
+        if legacy:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[settings] 检测到已弃用配置 KNOWLEDGE_TRUSTED_UIDS, 已迁移到 internal_service_uids (7.7.3); 请尽快更新配置"
+            )
+            migrated = [x.strip() for x in legacy.split(",") if x.strip()]
+            self.internal_service_uids = list(dict.fromkeys([*self.internal_service_uids, *migrated]))
         return self
 
     # ── Protocol: MCP ──────────────────────────────────────────────────
@@ -1002,7 +1021,14 @@ class Settings(BaseSettings):
     knowledge_cb_recovery_seconds: int = Field(default=30)
     knowledge_cb_redis_sync: bool = Field(default=False)
 
-    knowledge_trusted_uids: list[str] = Field(default_factory=list)
+    internal_service_uids: list[str] = Field(
+        default_factory=list,
+        description="7.7.3/7.7.7 内部服务账号 uid 白名单; 命中后仅在 internal_service_allowed_capabilities 范围内绕过 ReBAC 并写审计, 普通用户 uid 不得绕过",
+    )
+    internal_service_allowed_capabilities: list[str] = Field(
+        default_factory=lambda: ["read"],
+        description="7.7.7 内部服务账号绕过允许的 capability scope; 默认仅 read, 写/管理须真实授权",
+    )
     knowledge_search_cache_ttl: int = Field(default=300)
 
     graph_extractor_max_concurrency: int = Field(default=2)

@@ -86,7 +86,11 @@ class AuthzServiceAdapter(ACLPort):
             tid=tenant_id, did=department_id,
         )
         if self._cache_enabled:
-            cached = self._cache.get(key)
+            try:
+                cached = self._cache.get(key)
+            except Exception as exc:
+                logger.warning(f"[authz] cache get failed, degrade to upstream: {exc}")
+                cached = None
             if cached is not None:
                 return bool(cached)
         body = {
@@ -119,7 +123,10 @@ class AuthzServiceAdapter(ACLPort):
                 layer=reason_to_layer(reason), reason=reason,
             )
         if self._cache_enabled:
-            self._cache.set(key, allowed)
+            try:
+                self._cache.set(key, allowed)
+            except Exception as exc:
+                logger.warning(f"[authz] cache set failed, ignored: {exc}")
         if self._shadow is not None:
             await self._shadow_compare("authorize", body, allowed)
         return allowed

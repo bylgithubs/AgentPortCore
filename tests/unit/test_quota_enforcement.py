@@ -67,3 +67,47 @@ def test_service_blocks_creation_when_max_agents_exceeded(monkeypatch):
         assert await repo.count_by_tenant("t1") == 2
 
     asyncio.run(run())
+
+
+class _FakeScalar:
+    def __init__(self, val):
+        self._v = val
+
+    def scalar(self):
+        return self._v
+
+
+class _FakeDB:
+    def __init__(self, total):
+        self._total = total
+
+    async def execute(self, stmt):
+        return _FakeScalar(self._total)
+
+
+def test_storage_quota_enforcer_blocks_when_exceeded(monkeypatch):
+    """7.13: add_file 前租户存储超限 -> fail-close 抛 QuotaExceededError."""
+    from agentportcore.engine.infrastructure.knowledge.services.file_service import (
+        KnowledgeFileService,
+    )
+
+    class _FakeTenantRepo:
+        async def get_by_id(self, tenant_id: str):
+            return _tenant(max_storage_mb=1)
+
+    monkeypatch.setattr(
+        "agentportcore.engine.infrastructure.postgres.tenant_repository.tenant_repository",
+        _FakeTenantRepo(),
+    )
+    svc = KnowledgeFileService()
+
+    async def run():
+        over = 1024 * 1024  # current_total + incoming 超过 1MB
+        with pytest.raises(QuotaExceededError):
+            await svc._enforce_tenant_storage_quota(_FakeDB(1), "t1", over)
+        # 未超限不抛
+        await svc._enforce_tenant_storage_quota(_FakeDB(0), "t1", 100)
+        # incoming=0 跳过校验
+        await svc._enforce_tenant_storage_quota(_FakeDB(10**9), "t1", 0)
+
+    asyncio.run(run())
