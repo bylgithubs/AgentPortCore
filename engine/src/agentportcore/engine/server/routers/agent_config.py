@@ -45,13 +45,18 @@ def _svc():
 
 @router.post("/agent-configs")
 async def create_config_instance(req: CreateConfigInstanceRequest) -> dict[str, Any]:
-    inst = await _svc().create_instance(
-        manifest_slug=req.manifest_slug,
-        tenant_id=req.tenant_id,
-        owner_user_id=req.owner_user_id,
-        config_overrides=req.config_overrides,
-        is_subagent=req.is_subagent,
-    )
+    from agentportcore.engine.domain.stable.services.quota_enforcer import QuotaExceededError
+
+    try:
+        inst = await _svc().create_instance(
+            manifest_slug=req.manifest_slug,
+            tenant_id=req.tenant_id,
+            owner_user_id=req.owner_user_id,
+            config_overrides=req.config_overrides,
+            is_subagent=req.is_subagent,
+        )
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
     return {
         "instance_id": str(inst.instance_id),
         "manifest_slug": inst.manifest_slug,

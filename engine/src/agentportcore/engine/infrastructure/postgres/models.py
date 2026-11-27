@@ -34,6 +34,13 @@ class AppUser(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
     last_login_at = Column(DateTime(timezone=True), nullable=True)
+    # 7.8.1 MFA (TOTP): mfa_secret 经 SecretManager Fernet 加密后落盘, mfa_enabled 表示已激活
+    mfa_secret = Column(Text, nullable=True)
+    mfa_enabled = Column(Boolean, default=False, nullable=False, server_default="false")
+    # 7.8.1 SSO: 企业 IdP 身份 {provider, sub, email, name}, 同一 provider+sub 唯一对应用户
+    sso_identity = Column(JSONB, nullable=True)
+    # 7.8.7 Passkey/WebAuthn: 公钥凭证列表 [{credential_id, public_key, sign_count, transports}]
+    passkey_credentials = Column(JSONB, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
@@ -632,6 +639,7 @@ class TenantRecord(Base):
     name = Column(String(256), nullable=False)
     plan = Column(String(32), nullable=False, default="free")
     api_key_hash = Column(String(128), nullable=True, index=True)
+    api_key_hash_secondary = Column(String(128), nullable=True, index=True)
     is_active = Column(Boolean, nullable=False, default=True)
     quota = Column(JSONB, nullable=False, default=dict)
     usage = Column(JSONB, nullable=False, default=dict)
@@ -1005,4 +1013,28 @@ class RiskProfile(Base):
 
     __table_args__ = (
         UniqueConstraint("subject_type", "subject_id", name="uq_risk_profiles_subject"),
+    )
+
+
+class AuditLog(Base):
+    """7.9 权限审计落库 + 分层归因 (rbac|rebac|abac|infra). 追加写, 无 update/delete API."""
+
+    __tablename__ = "audit_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    event_type = Column(String(64), nullable=False, index=True)
+    tenant_id = Column(String(64), nullable=False, default="global", server_default="global", index=True)
+    uid = Column(String(64), nullable=True, index=True)
+    resource_type = Column(String(64), nullable=True, index=True)
+    resource_id = Column(String(256), nullable=True, index=True)
+    action = Column(String(64), nullable=True)
+    result = Column(String(16), nullable=True, comment="allow|deny|success|failure")
+    layer = Column(String(16), nullable=True, index=True, comment="rbac|rebac|abac|infra")
+    metadata_json = Column(JSONB, nullable=True)
+    ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_audit_logs_created_at", "created_at"),
+        Index("ix_audit_logs_tenant_event", "tenant_id", "event_type"),
     )

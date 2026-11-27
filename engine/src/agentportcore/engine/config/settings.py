@@ -28,6 +28,26 @@ class LLMProviderConfig(BaseModel):
         return getattr(self, key)
 
 
+class SsoProviderConfig(BaseModel):
+    """7.8.1 单个 OIDC/OAuth2 SSO provider 配置."""
+
+    client_id: str
+    client_secret: SecretStr
+    discovery_url: str | None = Field(
+        default=None,
+        description="OIDC discovery endpoint (如 https://idp/.well-known/openid-configuration); 配置后自动发现端点",
+    )
+    authorize_url: str | None = None
+    access_token_url: str | None = None
+    userinfo_url: str | None = None
+    scopes: list[str] = Field(default_factory=lambda: ["openid", "email", "profile"])
+    tenant_id: str = Field(default="global", description="该 provider 登录用户归属租户")
+    default_role: str = Field(default="member", description="该 provider 新建用户默认角色")
+
+    def get_plain_client_secret(self) -> str:
+        return self.client_secret.get_secret_value()
+
+
 def _default_llm_providers() -> dict[str, LLMProviderConfig]:
     return {
         "deepseek": LLMProviderConfig(
@@ -131,6 +151,16 @@ class Settings(BaseSettings):
     max_kbs_per_project: int = Field(default=50)
     schema_isolation_enabled: bool = Field(default=True)
     product_schemas: list[str] = Field(default_factory=lambda: ["agentportcore", "product_a"])
+    # 7.6.1 PG RLS 全链路: session 工厂自动从 ContextVar 注入 app.current_tenant/current_user
+    rls_auto_inject_enabled: bool = Field(
+        default=True,
+        description="7.6.1 DB session 自动注入租户/用户 RLS 上下文 (HTTP 请求经中间件已有 current_tenant, 认证后有 current_user); 无上下文时不注入, 不破坏后台任务",
+    )
+    # 7.7.5 启动期建 RLS 策略: 默认关闭, 因启用前须确保所有查询路径均注入上下文或授予 BYPASSRLS, 否则无 current_user 的后台查询会返回空
+    rls_policies_auto_create: bool = Field(
+        default=False,
+        description="7.7.5 启动期自动创建 RLS 策略 (默认关); 启用前置: 全路径注入上下文或后台账号 BYPASSRLS, 否则会导致无上下文查询返回空; prod 下创建失败将中止启动",
+    )
 
     # ── Auth (JWT + Argon2id) ──────────────────────────────────────
     jwt_secret: str = Field(
@@ -153,6 +183,10 @@ class Settings(BaseSettings):
         default=None,
         description="Fernet 主密钥 (base64 url-safe 32B), 用于加密落盘敏感字段; prod 缺失将拒绝启动",
     )
+    secret_manager_impl: str = Field(
+        default="local",
+        description="7.10 密钥管理适配器: local(默认 Fernet) | kms(云 KMS, 需 register_secret_manager_adapter 注册具体实现); 未注册选中将 fail-close",
+    )
     jwt_active_kid: str | None = Field(
         default=None,
         description="当前签发 JWT 使用的 kid; 为空时使用 jwt_secret 且不携带 kid (向后兼容)",
@@ -168,6 +202,34 @@ class Settings(BaseSettings):
     allow_public_registration: bool = Field(
         default=False,
         description="是否允许公开注册，默认关闭 (7.8.3)：仅 SSO 或管理员邀请可创建账号；dev/local 可设 AGENTPORTCORE_ALLOW_PUBLIC_REGISTRATION=true 临时开启",
+    )
+    # ── 开发态降级开关 (7.8.6 / 7.20, 仅 dev/local/test 生效, prod 开启将拒绝启动) ──
+    dev_skip_mfa: bool = Field(
+        default=False,
+        description="7.8.6 开发态跳过 MFA 校验 (仅 dev/local/test 生效); prod 开启将拒绝启动",
+    )
+    dev_fixed_token: str | None = Field(
+        default=None,
+        description="7.8.6 开发态固定 token 直接鉴权 (仅 dev/local/test 生效); prod 配置将拒绝启动",
+    )
+
+    # ── SSO (7.8.1, OAuth2/OIDC via Authlib) ─────────────────────────
+    sso_enabled: bool = Field(default=False, description="启用 SSO 登录 (需配置 sso_providers)")
+    sso_callback_base_url: str = Field(
+        default="",
+        description="SSO 回调外部可访问基址 (如 https://api.example.com); 为空则从请求 Host 推断",
+    )
+    sso_providers: dict[str, SsoProviderConfig] = Field(
+        default_factory=dict,
+        description="SSO provider 配置, key 为 provider 名称 (如 okta/google), 路由 /auth/sso/{provider}; 环境变量传 JSON: AGENTPORTCORE_SSO_PROVIDERS='{...}'",
+    )
+
+    # ── Passkey / WebAuthn (7.8.7) ───────────────────────────────────
+    passkey_rp_name: str = Field(default="AgentPortCore", description="WebAuthn RP 展示名")
+    passkey_rp_id: str | None = Field(default=None, description="WebAuthn RP ID; 为空则从请求 Host 推导 (如 localhost); prod 建议显式配置")
+    passkey_allowed_origins: list[str] = Field(
+        default_factory=list,
+        description="WebAuthn 允许的 origin 白名单; 空列表信任请求 Origin (仅 dev/local); prod 必须显式配置, 否则拒绝",
     )
     # ── 验证码 (短信/邮箱) ────────────────────────────────────────
     verification_code_length: int = Field(default=6, ge=4, le=8, description="验证码位数")
@@ -242,6 +304,10 @@ class Settings(BaseSettings):
     federation_endpoints: list[str] = Field(default_factory=list)
     federation_engine_id: str = Field(default="local_default", description="本引擎唯一标识, Federation 签名头 X-Engine-ID 注入")
     federation_secret_key: str | None = Field(default=None, description="Federation HMAC-SHA256 签名密钥, 所有引擎必须共享")
+    federation_pair_secrets: dict[str, str] = Field(
+        default_factory=dict,
+        description="7.10 Federation 按对密钥: {engine_id: shared_secret}, 优先级高于全局 federation_secret_key",
+    )
 
     # ── Observability: Tracing ────────────────────────────────────────
     otel_exporter: Literal["none", "jaeger", "otlp", "console"] = Field(default="none")
@@ -797,6 +863,18 @@ class Settings(BaseSettings):
     object_store_bucket: str = Field(default="agentportcore-knowledge")
     object_store_use_ssl: bool = Field(default=False)
     object_store_local_dir: str = Field(default="./.agentportcore/object-store")
+    object_store_tenant_prefix_enabled: bool = Field(
+        default=True,
+        description="7.6.3 对象存储 (MinIO/S3) key 自动加租户前缀 tenant/{tid}/ 实现租户隔离; 无租户上下文时不加, 兼容后台任务",
+    )
+    object_store_sse_enabled: bool = Field(
+        default=False,
+        description="7.6.3 对象存储服务端加密 (SSE-S3/SSE-KMS): 开启后 put_object 传递 SSE 上下文; 需 MinIO/S3 服务端已配置 KMS 或默认加密, 否则忽略",
+    )
+    object_store_sse_kms_key_id: str | None = Field(
+        default=None,
+        description="7.6.3 SSE-KMS 主密钥 ID (云 KMS 或 MinIO KES); 配置后 put_object 使用 SseKMS; 留空则 SSE 依赖服务端 bucket 默认加密策略",
+    )
 
     # ── Cache ─────────────────────────────────────────────────────────
     knowledge_cache_enabled: bool = Field(default=False)

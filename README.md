@@ -1056,7 +1056,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 
 | Router | 路径前缀 | 核心端点 | 说明 |
 |--------|---------|---------|------|
-| **auth** | `/v1/auth` | 登录 / 注册 / 验证码 / JWT 刷新 | 用户认证（argon2 + JWT） |
+| **auth** | `/v1/auth` | 登录 / 注册 / 验证码 / JWT 刷新 / MFA / SSO / Passkey | 用户认证（argon2 + JWT + TOTP MFA + OIDC SSO + WebAuthn Passkey） |
 | **core** | `/v1/agents` `/v1/runs` `/v1/threads` | 注册表、Run CRUD、Thread、消息 | Agent 注册 → 调度执行 → 会话消息全链路 |
 | **orchestrator** | `/v1/orchestrator` | `POST /run` · `GET /info` · `POST /assess-complexity` | 双态编排 L1-L4 入口（SSE 流） |
 | **agent_config** | `/v1/agent-configs` | CRUD + `list-visible` (ACL) + `resolve-context` + `set-default` | Agent 配置实例级管理，ShareScope 四种可见性 |

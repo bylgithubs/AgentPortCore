@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 from agentportcore.engine.config.settings import get_settings
 from cryptography.fernet import Fernet, InvalidToken
@@ -15,8 +15,24 @@ class SecretError(Exception):
     """密钥配置/解密失败，prod 下应阻断启动或拒绝写。"""
 
 
-class SecretManager:
-    """对称加密门面 (7.10): Fernet 加密落盘敏感字段。
+@runtime_checkable
+class SecretManagerPort(Protocol):
+    """7.10 密钥管理端口: 敏感字段加解密抽象, 本地 Fernet / 云 KMS 适配器按配置切换."""
+
+    @property
+    def ephemeral(self) -> bool: ...
+
+    def encrypt(self, plaintext: str) -> str: ...
+
+    def decrypt(self, ciphertext: str) -> str: ...
+
+
+def is_prod(env: str) -> bool:
+    return env not in _DEV_ENVS
+
+
+class LocalFernetSecretManager:
+    """本地 Fernet 对称加密适配器 (7.10 短期/默认).
 
     - prod: secret_master_key 缺失或非法 → raise SecretError (由启动期拦截)
     - dev/local/test: 未配置主密钥时生成进程内临时密钥 (重启失效, 仅便于本地联调)
@@ -60,20 +76,52 @@ class SecretManager:
             raise SecretError("decrypt failed: invalid token or wrong master key") from exc
 
 
-def is_prod(env: str) -> bool:
-    return env not in _DEV_ENVS
+# 向后兼容: 旧代码 / 测试直接引用 SecretManager 类
+SecretManager = LocalFernetSecretManager
 
 
-_manager: SecretManager | None = None
+class KmsSecretManager:
+    """云 KMS 适配器契约 (7.10 中期): 实现 SecretManagerPort 的基类。
+
+    具体云厂商 (AWS KMS / 阿里云 KMS) 通过 register_secret_manager_adapter("kms", impl)
+    注册; 未注册时选中 kms 将 fail-close (prod 拒绝启动, dev 抛出清晰错误)。
+    子类需实现 encrypt / decrypt; ephemeral 恒为 False (KMS 托管密钥不落进程内)。
+    """
+
+    ephemeral = False
+
+    def encrypt(self, plaintext: str) -> str:
+        raise SecretError("KMS adapter not registered; implement encrypt()")
+
+    def decrypt(self, ciphertext: str) -> str:
+        raise SecretError("KMS adapter not registered; implement decrypt()")
 
 
-def get_secret_manager() -> SecretManager:
+_ADAPTERS: dict[str, type[SecretManagerPort]] = {
+    "local": LocalFernetSecretManager,
+    "kms": KmsSecretManager,
+}
+
+
+def register_secret_manager_adapter(name: str, cls: type[SecretManagerPort]) -> None:
+    """注册云 KMS 等外部适配器; 同名覆盖 (测试用)。"""
+    _ADAPTERS[name] = cls
+
+
+_manager: SecretManagerPort | None = None
+
+
+def get_secret_manager() -> SecretManagerPort:
     global _manager
     if _manager is None:
         s = get_settings()
+        impl = getattr(s, "secret_manager_impl", "local") or "local"
+        cls = _ADAPTERS.get(impl)
+        if cls is None:
+            raise SecretError(f"unknown secret_manager_impl={impl!r}; registered: {sorted(_ADAPTERS)}")
         raw = s.secret_master_key
         key = raw.get_secret_value() if hasattr(raw, "get_secret_value") else raw
-        _manager = SecretManager(key, s.app_env)
+        _manager = cls(key, s.app_env)  # type: ignore[call-arg]
     return _manager
 
 

@@ -65,31 +65,70 @@ class MinioObjectStore:
 
         return await run_sync(_runner)
 
+    def _tenant_key(self, key: str) -> str:
+        """7.6.3 对象存储租户前缀隔离: key 前加 tenant/{tid}/ ; 无上下文 / 开关关闭时原样返回 (兼容后台任务)."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            if not get_settings().object_store_tenant_prefix_enabled:
+                return key
+            from agentportcore.engine.server.middleware import current_tenant
+
+            tenant = current_tenant.get()
+        except Exception:
+            return key
+        tid = getattr(tenant, "tenant_id", None)
+        if not tid:
+            return key
+        prefix = f"tenant/{tid}/"
+        return key if key.startswith(prefix) else f"{prefix}{key}"
+
+    def _get_sse(self):
+        """7.6.3 服务端加密上下文: 配置 kms_key_id 时返回 SseKMS, 否则 None (依赖服务端 bucket 默认加密). 任何异常降级不传 SSE, 不阻塞主流程."""
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            s = get_settings()
+            if not s.object_store_sse_enabled or not s.object_store_sse_kms_key_id:
+                return None
+            from minio.sse import SseKMS
+
+            return SseKMS(s.object_store_sse_kms_key_id, None)
+        except Exception as exc:
+            logger.debug(f"[minio_store] SSE context unavailable, fallback plain: {exc}")
+            return None
+
     async def put(self, key: str, data: bytes) -> str:
+        key = self._tenant_key(key)
         from io import BytesIO
 
         client = self._get_client()
         await self._ensure_bucket()
         data_stream = BytesIO(data)
+        sse = self._get_sse()
 
         def _put() -> None:
-            client.put_object(self._bucket, key, data_stream, length=len(data))
+            client.put_object(self._bucket, key, data_stream, length=len(data), sse=sse)
 
         await run_sync(_put)
         return f"minio://{self._bucket}/{key}"
 
     async def stream_put(self, key: str, stream, size: int | None = None) -> str:
+        key = self._tenant_key(key)
         client = self._get_client()
         await self._ensure_bucket()
 
+        sse = self._get_sse()
+
         def _put() -> None:
             length = size if size is not None else -1
-            client.put_object(self._bucket, key, stream, length=length if length > 0 else -1, part_size=8 * 1024 * 1024)
+            client.put_object(self._bucket, key, stream, length=length if length > 0 else -1, part_size=8 * 1024 * 1024, sse=sse)
 
         await run_sync(_put)
         return f"minio://{self._bucket}/{key}"
 
     async def get(self, key: str) -> bytes | None:
+        key = self._tenant_key(key)
         client = self._get_client()
 
         def _get() -> bytes | None:
@@ -102,6 +141,7 @@ class MinioObjectStore:
         return await run_sync(_get)
 
     async def download_to_file(self, key: str, dest_path: str) -> bool:
+        key = self._tenant_key(key)
         client = self._get_client()
         await self._ensure_bucket()
 
@@ -115,6 +155,7 @@ class MinioObjectStore:
         return await run_sync(_fget)
 
     async def delete(self, key: str) -> None:
+        key = self._tenant_key(key)
         client = self._get_client()
 
         def _del() -> None:
@@ -124,6 +165,7 @@ class MinioObjectStore:
         await run_sync(_del)
 
     async def exists(self, key: str) -> bool:
+        key = self._tenant_key(key)
         client = self._get_client()
 
         def _exists() -> bool:
@@ -136,6 +178,7 @@ class MinioObjectStore:
         return await run_sync(_exists)
 
     async def size(self, key: str) -> int:
+        key = self._tenant_key(key)
         client = self._get_client()
 
         def _size() -> int:
@@ -148,6 +191,7 @@ class MinioObjectStore:
         return await run_sync(_size)
 
     async def list(self, prefix: str = "") -> list[dict[str, Any]]:
+        prefix = self._tenant_key(prefix)
         client = self._get_client()
         await self._ensure_bucket()
 

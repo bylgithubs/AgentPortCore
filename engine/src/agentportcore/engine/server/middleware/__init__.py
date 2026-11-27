@@ -19,7 +19,15 @@ if TYPE_CHECKING:
     from fastapi import Request
     from starlette.responses import Response
 
+    from agentportcore.engine.infrastructure.postgres.models import AppUser
+
 current_tenant: ContextVar[Tenant] = ContextVar("current_tenant")
+current_user: ContextVar["AppUser | None"] = ContextVar("current_user", default=None)
+
+
+def get_current_user() -> "AppUser | None":
+    """读取当前请求认证用户 (由 deps/auth 写入), 供 DB session 注入 RLS 上下文 (7.6.1)."""
+    return current_user.get()
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):
@@ -94,8 +102,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         client_ip = request.client.host if request.client else "unknown"
+        limit_key = self._resolve_limit_key(request, client_ip)
 
-        allowed = await self._check_allowed(client_ip)
+        allowed = await self._check_allowed(limit_key)
         if not allowed:
             from fastapi.responses import JSONResponse
             body = JSONResponse(
@@ -110,19 +119,49 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         response.headers["X-RateLimit-Limit"] = str(self.default_rpm)
         return response
 
-    async def _check_allowed(self, client_ip: str) -> bool:
+    async def _check_allowed(self, key: str) -> bool:
         if self._redis_client is not None:
             try:
-                key = f"rl:{client_ip}:{int(_time.time() // 60)}"
+                rkey = f"rl:{key}:{int(_time.time() // 60)}"
                 pipe = self._redis_client.pipeline()
-                pipe.incr(key)
-                pipe.expire(key, 60)
+                pipe.incr(rkey)
+                pipe.expire(rkey, 60)
                 count, _ = await pipe.execute()
                 return count <= self.default_rpm
             except Exception:
                 pass
-        bucket = self._get_bucket(client_ip)
+        bucket = self._get_bucket(key)
         return bucket.acquire()
+
+    @staticmethod
+    def _resolve_limit_key(request: "Request", client_ip: str) -> str:
+        """7.13: 速率限制维度从 IP 改为 tenant_id + uid (IP 兜底), 与租户配额关联.
+
+        tenant_id 取自 TenantContextMiddleware 注入的 current_tenant ContextVar;
+        uid 轻量解码 Bearer token 的 sub; 两者皆无则回退 client_ip.
+        """
+        tenant_id = ""
+        try:
+            tenant_id = current_tenant.get().tenant_id or ""
+        except Exception:
+            pass
+        uid = ""
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+            if token.count(".") == 2:
+                try:
+                    from agentportcore.engine.domain.stable.services.auth_service import (
+                        get_auth_service,
+                    )
+
+                    payload = get_auth_service().decode_token(token)
+                    uid = (payload or {}).get("sub", "") or ""
+                except Exception:
+                    uid = ""
+        if tenant_id or uid:
+            return f"t:{tenant_id or '-'}:u:{uid or '-'}"
+        return f"ip:{client_ip}"
 
     def _get_bucket(self, key: str) -> _TokenBucket:
         with self._buckets_lock:

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from agentportcore.engine.domain.value_objects.roles import is_at_least
 from agentportcore.engine.infrastructure.postgres.models import AppUser
@@ -13,11 +14,33 @@ from agentportcore.engine.infrastructure.postgres.permission_adapter import (
     get_permission_adapter,
 )
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
+from agentportcore.engine.server.middleware import current_user as _current_user_ctx
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.stable.services.auth_service import AuthService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+
+
+async def _resolve_dev_user(token: str) -> AppUser | None:
+    """7.8.6 开发态固定 token 直接鉴权: 命中后映射到 global 租户的 super_admin 调试账号.
+
+    仅 dev/local/test 生效; prod 下 dev_fixed_token 已被启动期校验拒绝, 此处双重兜底.
+    """
+    settings = get_settings()
+    if settings.app_env == "prod" or not settings.dev_fixed_token:
+        return None
+    if token != settings.dev_fixed_token:
+        return None
+    repo = UserRepository()
+    try:
+        users = await repo.list_by_tenant("global", limit=50)
+    except Exception:
+        return None
+    for u in users:
+        if u.role == "super_admin" and u.is_active and not u.is_deleted:
+            return u
+    return None
 
 
 async def get_current_user(
@@ -31,6 +54,10 @@ async def get_current_user(
         )
 
     token = credentials.credentials
+    dev_user = await _resolve_dev_user(token)
+    if dev_user is not None:
+        _current_user_ctx.set(dev_user)
+        return dev_user
     auth_service = get_auth_service()
     payload = auth_service.decode_token(token)
     if payload is None or payload.get("type") != "access":
@@ -65,6 +92,7 @@ async def get_current_user(
             detail="用户不存在或已被禁用",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    _current_user_ctx.set(user)
     return user
 
 
@@ -74,6 +102,10 @@ async def get_optional_current_user(
     if credentials is None or not credentials.credentials:
         return None
     token = credentials.credentials
+    dev_user = await _resolve_dev_user(token)
+    if dev_user is not None:
+        _current_user_ctx.set(dev_user)
+        return dev_user
     auth_service = get_auth_service()
     payload = auth_service.decode_token(token)
     if payload is None or payload.get("type") != "access":
@@ -86,7 +118,10 @@ async def get_optional_current_user(
     if not uid:
         return None
     repo = UserRepository()
-    return await repo.get_by_uid(uid)
+    user = await repo.get_by_uid(uid)
+    if user is not None:
+        _current_user_ctx.set(user)
+    return user
 
 
 def require_role(*allowed_roles: str) -> Callable:

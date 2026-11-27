@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.value_objects.roles import is_system_role
 from agentportcore.engine.infrastructure.authz.spicedb_client import SpiceDBClient
 from loguru import logger
 
@@ -63,6 +64,10 @@ async def sync_user_tenant_membership(uid: str, tenant_id: str | None, role: str
     失败仅告警不影响主流程 (PG 为迁移期事实源).
     """
     if not sync_enabled() or not uid or not tenant_id:
+        return
+    # 7.3.10: 系统级角色 (super_admin/ops/support) 不进 SpiceDB, 仍由 RBAC 入口层
+    # (check_system_action) / authz-service 查 users.role 判定, 职责不重叠.
+    if is_system_role(role or ""):
         return
     client = _new_client()
     try:

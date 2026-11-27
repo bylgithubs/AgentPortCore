@@ -99,3 +99,6 @@ class InMemoryAgentConfigInstanceRepo:
 
     async def find_by_manifest(self, manifest_slug: str) -> list[AgentConfigInstance]:
         return [inst for inst in self._store.values() if inst.manifest_slug == manifest_slug]
+
+    async def count_by_tenant(self, tenant_id: str) -> int:
+        return sum(1 for inst in self._store.values() if inst.tenant_id == tenant_id)

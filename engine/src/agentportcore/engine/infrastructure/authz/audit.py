@@ -33,6 +33,23 @@ def _safe(fn: Any) -> None:
         pass
 
 
+def _persist_db(event_type: str, **kwargs: Any) -> None:
+    """7.9 异步落库到 audit_logs 表; 失败静默, 绝不影响主流程 (fail-open)."""
+    try:
+        from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
+        from agentportcore.engine.infrastructure.postgres.audit_repository import AuditRepository
+
+        async def _write() -> None:
+            try:
+                await AuditRepository().insert(event_type=event_type, **kwargs)
+            except Exception:
+                pass
+
+        safe_create_task(_write(), name=f"audit_db_{event_type}")
+    except Exception:
+        pass
+
+
 def record_authz_deny(
     *,
     resource_type: str,
@@ -59,6 +76,17 @@ def record_authz_deny(
         )
 
     _safe(_do)
+    _persist_db(
+        "authz.deny",
+        tenant_id=tenant_id,
+        uid=uid,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        action=action,
+        result="deny",
+        layer=layer,
+        metadata={"reason": reason},
+    )
 
     # 7.4.7: 授权失败计入滑动窗口, 命中阈值升级 risk_level, 驱动 ABAC 收紧
     try:
@@ -106,6 +134,15 @@ def record_authz_grant(
         )
 
     _safe(_do)
+    _persist_db(
+        "authz.grant",
+        tenant_id=tenant_id,
+        uid=operator,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        result="allow",
+        metadata={"subject_type": subject_type, "subject_id": subject_id, "role": role},
+    )
 
 
 def record_authz_revoke(
@@ -127,6 +164,14 @@ def record_authz_revoke(
         )
 
     _safe(_do)
+    _persist_db(
+        "authz.revoke",
+        uid=operator,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        result="allow",
+        metadata={"subject_type": subject_type, "subject_id": subject_id},
+    )
 
 
 def record_login(
@@ -150,3 +195,34 @@ def record_login(
         )
 
     _safe(_do)
+    _persist_db(
+        "auth.login",
+        tenant_id=tenant_id,
+        uid=uid or identifier,
+        action="login",
+        result="success" if success else "failure",
+        metadata={"identifier": identifier, "reason": reason},
+        ip=client_ip,
+    )
+
+
+def record_key_rotation(
+    *,
+    target: str,
+    action: str,
+    actor: str | None = None,
+    tenant_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """7.10 记录密钥/凭证轮换事件 (api_key / JWT kid / federation pair), 归因 layer=infra."""
+    _persist_db(
+        "key.rotate",
+        tenant_id=tenant_id or "global",
+        uid=actor,
+        resource_type="secret",
+        resource_id=target,
+        action=action,
+        result="allow",
+        layer="infra",
+        metadata=metadata or {},
+    )

@@ -19,7 +19,6 @@ from agentportcore.engine.domain.stable.services.governance import (
     governance,
 )
 from agentportcore.engine.domain.stable.services.manifest import Fingerprint
-from agentportcore.engine.domain.stable.services.quota_enforcer import tenant_resolver
 from agentportcore.engine.domain.stable.services.token_governor import TokenBudget, token_governor
 from agentportcore.engine.domain.stable.services.verifier import Verdict, run_verifier
 
@@ -46,7 +45,6 @@ __all__ = [
     "governance",
     "run_verifier",
     "set_logger",
-    "tenant_resolver",
     "token_governor",
 ]
 

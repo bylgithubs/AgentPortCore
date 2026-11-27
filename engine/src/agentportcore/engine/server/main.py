@@ -59,6 +59,23 @@ def _assert_production_security(settings) -> None:
         fatal.append("jwt_secret 使用了默认占位值, prod 必须通过 AGENTPORTCORE_JWT_SECRET 覆盖")
     if not settings.secret_master_key:
         fatal.append("secret_master_key 未配置, prod 必须设置 AGENTPORTCORE_SECRET_MASTER_KEY (Fernet 主密钥)")
+    from agentportcore.engine.infrastructure.secret_manager import _ADAPTERS, is_prod as _is_prod_env
+    impl = getattr(settings, "secret_manager_impl", "local") or "local"
+    if impl not in _ADAPTERS:
+        fatal.append(f"secret_manager_impl={impl!r} 未注册, 可选: {sorted(_ADAPTERS)}")
+    elif impl == "kms":
+        # kms 基类未被子类覆盖 → 选中即 fail-close (不允许用占位适配器跑 prod)
+        from agentportcore.engine.infrastructure.secret_manager import KmsSecretManager
+        if _ADAPTERS.get("kms") is KmsSecretManager:
+            fatal.append("secret_manager_impl=kms 但未注册具体云 KMS 适配器 (register_secret_manager_adapter)")
+    if _is_prod_env(getattr(settings, "app_env", "prod")) and impl != "local" and impl not in _ADAPTERS:
+        fatal.append(f"prod 下 secret_manager_impl={impl!r} 未注册, 拒绝启动")
+    if settings.dev_skip_mfa:
+        fatal.append("dev_skip_mfa 在 prod 环境不允许开启 (7.8.6)")
+    if settings.dev_fixed_token:
+        fatal.append("dev_fixed_token 在 prod 环境不允许配置 (7.8.6)")
+    if not settings.mcp_server_auth_required:
+        fatal.append("mcp_server_auth_required 在 prod 环境不允许关闭 (7.8.5/7.8.8, MCP 端点禁止裸奔)")
     if fatal:
         msg = "生产环境安全校验失败, 拒绝启动:\n  - " + "\n  - ".join(fatal)
         logger.critical(msg)
@@ -92,6 +109,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database()
     except Exception as exc:
         logger.warning(f"init_database failed (no Postgres?): {exc}")
+    if settings.rls_policies_auto_create:
+        try:
+            from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import (
+                ensure_rls_policies,
+            )
+
+            await ensure_rls_policies()
+            logger.info("[rls] RLS policies ensured at startup (7.7.5)")
+        except Exception as exc:
+            if settings.app_env == "prod":
+                logger.critical(f"[rls] ensure_rls_policies failed in prod, abort startup: {exc}")
+                import sys
+
+                sys.exit(1)
+            logger.warning(f"[rls] ensure_rls_policies skipped (non-prod): {exc}")
 
     try:
         await init_knowledge_extensions()
@@ -174,7 +206,7 @@ if _settings.rate_limit_enabled:
         default_rpm=_settings.rate_limit_default_rpm,
         redis_url=_settings.rate_limit_redis_url,
     )
-    logger.info(f"RateLimitMiddleware enabled: {_settings.rate_limit_default_rpm} RPM/IP")
+    logger.info(f"RateLimitMiddleware enabled: {_settings.rate_limit_default_rpm} RPM per tenant+uid (IP fallback)")
 
 app.add_middleware(TenantContextMiddleware)
 

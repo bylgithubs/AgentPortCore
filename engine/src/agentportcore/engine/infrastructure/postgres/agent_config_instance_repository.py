@@ -112,6 +112,21 @@ class PostgresAgentConfigInstanceRepo:
             referenced_subagents=list(referenced_subagents or []),
         )
 
+    async def count_by_tenant(self, tenant_id: str) -> int:
+        if not self._db_available and self._auto_fallback:
+            return await self._fallback.count_by_tenant(tenant_id)
+
+        from sqlalchemy import func, select
+
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.models import AgentConfigInstance as DBModel
+
+        async with db_manager.session() as db:
+            result = await db.execute(
+                select(func.count()).select_from(DBModel).where(DBModel.tenant_id == tenant_id)
+            )
+            return result.scalar() or 0
+
     async def get(self, instance_id: str) -> AgentConfigInstance | None:
         _iid = str(instance_id)
         if not self._db_available and self._auto_fallback:

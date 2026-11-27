@@ -61,12 +61,25 @@ class FederationRouter:
         cb_store: Any | None = None,
         secret_key: str | None = None,
         engine_id: str = "local_default",
+        pair_secrets: dict[str, str] | None = None,
     ) -> None:
         self._endpoints: dict[str, EngineEndpoint] = {}
         self._logger = logger or logging.getLogger(__name__)
         self._cb = cb_store
-        self._secret_key = secret_key
+        self._pair_secrets: dict[str, str] = dict(pair_secrets or {})
         self._engine_id = engine_id
+        # 7.10 未显式传入时从配置加载 (兼容所有默认构造点)
+        if secret_key is None and not self._pair_secrets:
+            try:
+                from agentportcore.engine.infrastructure.config.settings import settings as _s
+                secret_key = getattr(_s, "federation_secret_key", None)
+                if not self._pair_secrets:
+                    self._pair_secrets = dict(getattr(_s, "federation_pair_secrets", {}) or {})
+                if engine_id == "local_default":
+                    self._engine_id = getattr(_s, "federation_engine_id", engine_id)
+            except Exception:
+                pass
+        self._secret_key = secret_key
 
     def register(self, endpoint: EngineEndpoint) -> None:
         self._endpoints[endpoint.engine_id] = endpoint
@@ -324,21 +337,28 @@ class FederationRouter:
     def _is_https(url: str) -> bool:
         return url.startswith("https://")
 
-    def _sign_payload(self, payload: dict, timestamp: float, nonce: str) -> str:
+    def _sign_payload(self, payload: dict, timestamp: float, nonce: str, secret: str) -> str:
         if not self._secret_key:
             return ""
         canonical = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
         msg = f"{canonical}|{timestamp:.6f}|{nonce}".encode()
         return hmac.new(
-            self._secret_key.encode("utf-8"), msg, hashlib.sha256
+            secret.encode("utf-8"), msg, hashlib.sha256
         ).hexdigest()
 
-    def _build_auth_headers(self, payload: dict, url: str) -> dict[str, str]:
+    def _resolve_secret(self, engine_id: str | None) -> str | None:
+        """7.10 按对密钥优先: 指定 engine_id 的配对密钥命中则用之, 否则回退全局 secret."""
+        if engine_id and engine_id in self._pair_secrets:
+            return self._pair_secrets[engine_id]
+        return self._secret_key
+
+    def _build_auth_headers(self, payload: dict, url: str, target_engine_id: str | None = None) -> dict[str, str]:
         headers: dict[str, str] = {
             "X-Engine-ID": self._engine_id,
         }
-        if not self._secret_key:
-            self._logger.debug("FEDERATED no secret_key configured → unsigned request")
+        secret = self._resolve_secret(target_engine_id)
+        if not secret:
+            self._logger.debug("FEDERATED no secret configured for target=%s → unsigned request", target_engine_id)
             return headers
         if not self._is_https(url):
             self._logger.warning(
@@ -347,7 +367,7 @@ class FederationRouter:
             )
         timestamp = time.time()
         nonce = os.urandom(16).hex()
-        signature = self._sign_payload(payload, timestamp, nonce)
+        signature = self._sign_payload(payload, timestamp, nonce, secret)
         headers.update({
             "X-Federation-Timestamp": f"{timestamp:.6f}",
             "X-Federation-Nonce": nonce,
@@ -374,6 +394,22 @@ class FederationRouter:
         expected = hmac.new(secret_key.encode("utf-8"), msg, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
+    def verify_request_signature(
+        self,
+        payload: dict,
+        signature: str,
+        source_engine_id: str | None,
+        timestamp: float,
+        nonce: str,
+        *,
+        max_skew_s: float = 300.0,
+    ) -> bool:
+        """7.10 入站校验: 按源 engine_id 取配对密钥, 未命中回退全局密钥 (fail-close: 无密钥则拒绝)."""
+        secret = self._resolve_secret(source_engine_id)
+        if not secret:
+            return False
+        return self.verify_signature(payload, signature, secret, timestamp, nonce, max_skew_s=max_skew_s)
+
     async def httpx_call_with_retry(
         self,
         endpoint: EngineEndpoint,
@@ -397,7 +433,7 @@ class FederationRouter:
         base_url = endpoint.base_url.rstrip("/")
         engine_type = endpoint.engine_type
         url = f"{base_url}{path}"
-        auth_headers = self._build_auth_headers(payload, url)
+        auth_headers = self._build_auth_headers(payload, url, engine_id)
         cb_level = f"federation:{engine_id}"
 
         if self._cb is not None:

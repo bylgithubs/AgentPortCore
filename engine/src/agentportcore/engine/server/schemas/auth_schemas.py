@@ -96,6 +96,8 @@ class LoginRequest(BaseModel):
         default=None,
         description="租户ID；多租户模式下必填，单租户模式下使用默认 global",
     )
+    mfa_code: str | None = Field(default=None, min_length=6, max_length=8, description="MFA TOTP 验证码 (登录第二步或一步完成时提交)")
+    mfa_challenge: str | None = Field(default=None, description="MFA 挑战令牌 (登录第二步提交, 由 /auth/login 第一步返回)")
     client: str = Field(
         default="console",
         description="客户端类型: console=控制台, product-a/product-b/...=各产品端",
@@ -110,8 +112,8 @@ class LoginRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_login_method(self):
-        if self.password is None and self.code is None:
-            raise ValueError("密码或验证码必填")
+        if self.password is None and self.code is None and self.mfa_challenge is None:
+            raise ValueError("密码或验证码必填 (MFA 第二步可仅传 mfa_challenge)")
         return self
 
 
@@ -185,3 +187,52 @@ class SendCodeResponse(BaseModel):
     sent: bool = True
     expires_in: int = Field(description="验证码过期秒数")
     resend_after: int = Field(description="重发间隔秒数")
+
+class MfaEnrollResponse(BaseModel):
+    secret: str = Field(description="TOTP 共享密钥 (base32), 仅本次返回明文, 请立即扫码绑定")
+    otpauth_uri: str = Field(description="otpauth:// 扫码 URI")
+
+
+class MfaActivateRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=8, description="当前 TOTP 验证码, 用于确认绑定并激活 MFA")
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_challenge: str = Field(..., description="/auth/login 第一步返回的 MFA 挑战令牌")
+    code: str = Field(..., min_length=6, max_length=8, description="当前 TOTP 验证码")
+
+
+class MfaChallengeResponse(BaseModel):
+    mfa_required: bool = True
+    mfa_challenge: str = Field(description="5 分钟有效的 MFA 挑战令牌, 用于第二步换取正式 token")
+    expires_in: int = Field(default=300, description="挑战令牌过期秒数")
+
+
+class MfaStatusResponse(BaseModel):
+    mfa_enabled: bool
+
+
+class PasskeyOptionsResponse(BaseModel):
+    """7.8.7 WebAuthn options + 服务端签名的 challenge token."""
+
+    options: dict
+    challenge_token: str
+
+
+class PasskeyRegisterFinishRequest(BaseModel):
+    credential: dict
+    challenge_token: str
+
+
+class PasskeyLoginBeginRequest(BaseModel):
+    username: str
+
+
+class PasskeyLoginFinishRequest(BaseModel):
+    username: str
+    credential: dict
+    challenge_token: str
+
+
+class PasskeyCredentialsResponse(BaseModel):
+    credentials: list[dict]

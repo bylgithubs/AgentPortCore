@@ -58,7 +58,27 @@ def _local_set(key: str, value: Any, ttl: float) -> None:
     _local_cache[key] = (value, time.monotonic() + ttl)
 
 
+def _tenant_prefix() -> str:
+    """7.6.2 读取当前租户, 返回 key 前缀 tenant:{tid}: ; 无上下文返回空串 (后台任务/全局缓存保持兼容)."""
+    try:
+        from agentportcore.engine.server.middleware import current_tenant
+
+        tenant = current_tenant.get()
+    except Exception:
+        return ""
+    tid = getattr(tenant, "tenant_id", None)
+    return f"tenant:{tid}:" if tid else ""
+
+
+def _tenant_key(key: str) -> str:
+    prefix = _tenant_prefix()
+    if prefix and not key.startswith(prefix):
+        return f"{prefix}{key}"
+    return key
+
+
 async def cache_get(key: str, ttl: float = 30.0) -> Any | None:
+    key = _tenant_key(key)
     value = _local_get(key)
     if value is not None:
         return value
@@ -83,6 +103,7 @@ async def cache_get(key: str, ttl: float = 30.0) -> Any | None:
 
 
 async def cache_set(key: str, value: Any, ttl: int = 300) -> None:
+    key = _tenant_key(key)
     _local_set(key, value, float(ttl))
 
     r = await get_redis()
@@ -100,6 +121,7 @@ async def cache_set(key: str, value: Any, ttl: int = 300) -> None:
 
 
 async def cache_delete(key: str) -> None:
+    key = _tenant_key(key)
     _local_cache.pop(key, None)
 
     r = await get_redis()

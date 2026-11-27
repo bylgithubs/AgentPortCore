@@ -40,6 +40,7 @@ class AgentConfigService:
         config_overrides: dict[str, Any] | None = None,
         is_subagent: bool = False,
     ) -> Any:
+        await self._enforce_max_agents_quota(tenant_id)
         return await self._instance_port.create(
             manifest_slug=manifest_slug,
             tenant_id=tenant_id,
@@ -47,6 +48,26 @@ class AgentConfigService:
             config_overrides=config_overrides or {},
             is_subagent=is_subagent,
         )
+
+    async def _enforce_max_agents_quota(self, tenant_id: str) -> None:
+        """7.13: 创建 agent 前强校验 max_agents 配额, 超限 fail-close."""
+        from agentportcore.engine.domain.stable.services.quota_enforcer import (
+            QuotaExceededError,
+            check_max_agents,
+        )
+        from agentportcore.engine.infrastructure.postgres.tenant_repository import (
+            tenant_repository,
+        )
+
+        tenant = await tenant_repository.get_by_id(tenant_id)
+        if tenant is None:
+            return
+        count = 0
+        if hasattr(self._instance_port, "count_by_tenant"):
+            count = await self._instance_port.count_by_tenant(tenant_id)
+        reason = check_max_agents(tenant, count)
+        if reason:
+            raise QuotaExceededError(reason)
 
     async def get_instance(self, instance_id: str) -> Any:
         return await self._instance_port.get(instance_id)

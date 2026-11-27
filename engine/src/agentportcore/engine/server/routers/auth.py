@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from agentportcore.engine.domain.stable.services.verification_code_service import (
     get_verification_code_service,
 )
+from agentportcore.engine.domain.stable.services.mfa_service import get_mfa_service
+from agentportcore.engine.domain.stable.services.sso_service import SsoError, get_sso_service
+from agentportcore.engine.domain.stable.services.passkey_service import PasskeyError, get_passkey_service
 from agentportcore.engine.infrastructure.authz.audit import record_login
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.deps.auth import get_current_user
@@ -18,8 +22,19 @@ from agentportcore.engine.server.schemas.auth_schemas import (
     SendCodeRequest,
     SendCodeResponse,
     UserResponse,
+    MfaActivateRequest,
+    MfaChallengeResponse,
+    MfaEnrollResponse,
+    MfaStatusResponse,
+    MfaVerifyRequest,
+    PasskeyCredentialsResponse,
+    PasskeyLoginBeginRequest,
+    PasskeyLoginFinishRequest,
+    PasskeyOptionsResponse,
+    PasskeyRegisterFinishRequest,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from starlette.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -142,8 +157,8 @@ async def register(req: RegisterRequest) -> AuthResponse:
     )
 
 
-@router.post("/login", response_model=AuthResponse)
-async def login(req: LoginRequest, request: Request) -> AuthResponse:
+@router.post("/login", response_model=MfaChallengeResponse | AuthResponse)
+async def login(req: LoginRequest, request: Request) -> MfaChallengeResponse | AuthResponse:
     tenant_id = _resolve_tenant_id(req.tenant_id)
     client_ip = request.client.host if request.client else None
 
@@ -194,6 +209,22 @@ async def login(req: LoginRequest, request: Request) -> AuthResponse:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="该账号无权登录产品端",
             )
+
+        # 7.8.1 MFA: 已激活用户需二次校验; 一步完成 (带 mfa_code) 直接校验, 否则签发挑战令牌走两步
+        if user.mfa_enabled:
+            mfa_svc = get_mfa_service()
+            if req.mfa_code is not None:
+                secret = mfa_svc.decrypt_secret(user.mfa_secret)
+                if not mfa_svc.verify_totp(secret, req.mfa_code):
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="MFA 验证码错误或已过期",
+                    )
+            else:
+                challenge = mfa_svc.create_challenge_token(
+                    uid=user.uid, tenant_id=user.tenant_id
+                )
+                return MfaChallengeResponse(mfa_challenge=challenge, expires_in=300)
 
         await repo.update_last_login(user.id)
 
@@ -298,3 +329,282 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
 @router.get("/me", response_model=MeResponse)
 async def get_me(current_user=Depends(get_current_user)) -> MeResponse:
     return MeResponse.model_validate(current_user)
+
+
+@router.get("/mfa/status", response_model=MfaStatusResponse)
+async def mfa_status(current_user=Depends(get_current_user)) -> MfaStatusResponse:
+    """7.8.1 查询当前用户 MFA 激活状态."""
+    return MfaStatusResponse(mfa_enabled=bool(current_user.mfa_enabled))
+
+
+@router.post("/mfa/enroll", response_model=MfaEnrollResponse)
+async def mfa_enroll(current_user=Depends(get_current_user)) -> MfaEnrollResponse:
+    """7.8.1 开始绑定 TOTP: 生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活."""
+    mfa_svc = get_mfa_service()
+    secret = mfa_svc.generate_secret()
+    repo = UserRepository()
+    await repo.update_mfa(current_user.uid, mfa_secret=mfa_svc.encrypt_secret(secret), mfa_enabled=False)
+    return MfaEnrollResponse(
+        secret=secret,
+        otpauth_uri=mfa_svc.build_provisioning_uri(account_name=current_user.username, secret=secret),
+    )
+
+
+@router.post("/mfa/activate", response_model=MfaStatusResponse)
+async def mfa_activate(req: MfaActivateRequest, current_user=Depends(get_current_user)) -> MfaStatusResponse:
+    """7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA."""
+    repo = UserRepository()
+    mfa_svc = get_mfa_service()
+    secret = mfa_svc.decrypt_secret(current_user.mfa_secret)
+    if not mfa_svc.verify_totp(secret, req.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MFA 验证码错误或已过期, 无法激活",
+        )
+    await repo.update_mfa(current_user.uid, mfa_secret=current_user.mfa_secret, mfa_enabled=True)
+    return MfaStatusResponse(mfa_enabled=True)
+
+
+@router.post("/mfa/verify", response_model=AuthResponse)
+async def mfa_verify(req: MfaVerifyRequest, request: Request) -> AuthResponse:
+    """7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码换取正式访问令牌."""
+    client_ip = request.client.host if request.client else None
+    mfa_svc = get_mfa_service()
+    payload = mfa_svc.verify_challenge_token(req.mfa_challenge)
+    if payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="MFA 挑战令牌无效或已过期",
+        )
+    uid = payload.get("sub")
+    tenant_id = payload.get("tenant_id")
+    repo = UserRepository()
+    user = await repo.get_by_uid(uid) if uid else None
+    if user is None or not user.is_active or user.is_deleted or user.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户不存在或已被禁用",
+        )
+    secret = mfa_svc.decrypt_secret(user.mfa_secret)
+    if not mfa_svc.verify_totp(secret, req.code):
+        record_login(identifier=user.username, tenant_id=user.tenant_id, success=False, reason="mfa_invalid", client_ip=client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="MFA 验证码错误或已过期",
+        )
+    await repo.update_last_login(user.id)
+    auth_service = get_auth_service()
+    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
+    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)
+    record_login(identifier=user.username, tenant_id=user.tenant_id, success=True, uid=user.uid, client_ip=client_ip)
+    return AuthResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=auth_service.access_expire_seconds,
+        user=UserResponse.model_validate(user),
+    )
+
+
+@router.post("/mfa/disable", response_model=MfaStatusResponse)
+async def mfa_disable(req: MfaActivateRequest, current_user=Depends(get_current_user)) -> MfaStatusResponse:
+    """7.8.1 关闭 MFA: 需校验当前 TOTP 验证码, 通过后清除密钥并停用."""
+    if not current_user.mfa_enabled:
+        return MfaStatusResponse(mfa_enabled=False)
+    mfa_svc = get_mfa_service()
+    secret = mfa_svc.decrypt_secret(current_user.mfa_secret)
+    if not mfa_svc.verify_totp(secret, req.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MFA 验证码错误, 无法关闭",
+        )
+    repo = UserRepository()
+    await repo.update_mfa(current_user.uid, mfa_secret=None, mfa_enabled=False)
+    return MfaStatusResponse(mfa_enabled=False)
+
+
+def _sso_callback_url(request: Request, provider: str) -> str:
+    settings = get_settings()
+    base = (settings.sso_callback_base_url or str(request.base_url)).rstrip("/")
+    return f"{base}/auth/sso/{provider}/callback"
+
+
+@router.get("/sso/{provider}")
+async def sso_login(provider: str, request: Request):
+    """7.8.1 发起 OIDC/OAuth2 授权码流, 302 重定向到 IdP."""
+    settings = get_settings()
+    if not settings.sso_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SSO 未启用")
+    sso = get_sso_service()
+    if sso.get_provider(provider) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未知 SSO provider: {provider}")
+    callback = _sso_callback_url(request, provider)
+    try:
+        url = await sso.build_authorize_url(provider, callback)
+    except SsoError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return RedirectResponse(url)
+
+
+@router.get("/sso/{provider}/callback", response_model=AuthResponse)
+async def sso_callback(
+    provider: str,
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> AuthResponse:
+    """7.8.1 SSO 回调: 校验 state → 换 token → upsert 用户 → 签发 JWT."""
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"SSO 登录被拒绝: {error}")
+    if not code or not state:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SSO 回调缺少 code 或 state")
+    settings = get_settings()
+    if not settings.sso_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SSO 未启用")
+    sso = get_sso_service()
+    cfg = sso.get_provider(provider)
+    if cfg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未知 SSO provider: {provider}")
+    if not sso.verify_state_token(state, provider):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SSO state 无效或已过期")
+    callback = _sso_callback_url(request, provider)
+    try:
+        identity = await sso.exchange(provider, callback, code)
+    except SsoError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    email = identity.get("email")
+    sub = identity["sub"]
+    repo = UserRepository()
+    user = await repo.get_by_email(email, cfg.tenant_id) if email else None
+    if user is None:
+        username = (identity.get("name") or email or f"sso_{sub[:12]}")[:128]
+        try:
+            user = await repo.create(
+                username=username, password_hash=None,
+                tenant_id=cfg.tenant_id, role=cfg.default_role, email=email,
+            )
+        except IntegrityError:
+            user = await repo.create(
+                username=f"sso_{sub[:12]}", password_hash=None,
+                tenant_id=cfg.tenant_id, role=cfg.default_role, email=email,
+            )
+    await repo.update_sso_identity(
+        user.uid, {"provider": provider, "sub": sub, "email": email, "name": identity.get("name")}
+    )
+    from agentportcore.engine.infrastructure.authz.user_sync import sync_user_tenant_membership
+
+    await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+    auth_service = get_auth_service()
+    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
+    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)
+    return AuthResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=auth_service.access_expire_seconds,
+        user=UserResponse.model_validate(user),
+    )
+
+
+def _passkey_web_context(request: Request) -> tuple[str, str]:
+    svc = get_passkey_service()
+    rp_id = svc.resolve_rp_id(request.url.hostname)
+    origin = svc.check_origin(request.headers.get("origin"))
+    return rp_id, origin
+
+
+@router.post("/passkey/register/begin", response_model=PasskeyOptionsResponse)
+async def passkey_register_begin(
+    request: Request, current_user=Depends(get_current_user)
+) -> PasskeyOptionsResponse:
+    """7.8.7 已登录用户发起 Passkey 注册 (WebAuthn attestation)."""
+    svc = get_passkey_service()
+    rp_id, _ = _passkey_web_context(request)
+    return PasskeyOptionsResponse(
+        **svc.begin_registration(current_user.uid, current_user.username, rp_id)
+    )
+
+
+@router.post("/passkey/register/finish", response_model=PasskeyCredentialsResponse)
+async def passkey_register_finish(
+    req: PasskeyRegisterFinishRequest,
+    request: Request,
+    current_user=Depends(get_current_user),
+) -> PasskeyCredentialsResponse:
+    svc = get_passkey_service()
+    rp_id, origin = _passkey_web_context(request)
+    try:
+        cred = svc.finish_registration(
+            current_user.uid, req.credential, req.challenge_token, rp_id, origin
+        )
+    except PasskeyError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    creds = list(current_user.passkey_credentials or [])
+    creds.append({**cred, "created_at": datetime.now(timezone.utc).isoformat()})
+    repo = UserRepository()
+    await repo.update_passkey_credentials(current_user.uid, creds)
+    return PasskeyCredentialsResponse(credentials=creds)
+
+
+@router.get("/passkey/credentials", response_model=PasskeyCredentialsResponse)
+async def passkey_list_credentials(
+    current_user=Depends(get_current_user),
+) -> PasskeyCredentialsResponse:
+    return PasskeyCredentialsResponse(credentials=list(current_user.passkey_credentials or []))
+
+
+@router.post("/passkey/login/begin", response_model=PasskeyOptionsResponse)
+async def passkey_login_begin(
+    req: PasskeyLoginBeginRequest, request: Request
+) -> PasskeyOptionsResponse:
+    """7.8.7 Passkey 登录: 按用户名查凭证并生成 assertion options."""
+    repo = UserRepository()
+    user = await repo.get_by_username(req.username)
+    if user is None or not user.passkey_credentials:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="无可用 Passkey 凭证")
+    svc = get_passkey_service()
+    rp_id, _ = _passkey_web_context(request)
+    return PasskeyOptionsResponse(
+        **svc.begin_authentication(user.uid, user.passkey_credentials, rp_id)
+    )
+
+
+@router.post("/passkey/login/finish", response_model=AuthResponse)
+async def passkey_login_finish(
+    req: PasskeyLoginFinishRequest, request: Request
+) -> AuthResponse:
+    repo = UserRepository()
+    user = await repo.get_by_username(req.username)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey 登录失败")
+    svc = get_passkey_service()
+    rp_id, origin = _passkey_web_context(request)
+    try:
+        result = svc.finish_authentication(
+            user.uid,
+            user.passkey_credentials or [],
+            req.credential,
+            req.challenge_token,
+            rp_id,
+            origin,
+        )
+    except PasskeyError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    creds = []
+    for c in user.passkey_credentials or []:
+        if c.get("credential_id") == result["credential_id"]:
+            c = {**c, "sign_count": result["new_sign_count"]}
+        creds.append(c)
+    await repo.update_passkey_credentials(user.uid, creds)
+    from agentportcore.engine.infrastructure.authz.user_sync import sync_user_tenant_membership
+
+    await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+    auth_service = get_auth_service()
+    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
+    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)
+    return AuthResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=auth_service.access_expire_seconds,
+        user=UserResponse.model_validate(user),
+    )

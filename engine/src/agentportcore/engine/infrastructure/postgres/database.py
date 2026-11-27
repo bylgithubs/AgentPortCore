@@ -22,6 +22,57 @@ class Base(DeclarativeBase):
     pass
 
 
+async def _apply_rls_context(session: "AsyncSession", uid: str | None) -> None:
+    """7.6.1 注入 RLS / 租户隔离上下文到当前 DB 会话 (仅 PostgreSQL 生效).
+
+    - 显式传入 uid 时优先使用 (兼容现有调用方);
+    - 否则从 ContextVar 读取当前认证用户与租户 (HTTP 路径经 deps/auth / TenantContextMiddleware 写入);
+    - schema_isolation_enabled 时设置 search_path 到租户独立 schema (SET LOCAL, 事务结束自动恢复, 连接归还干净);
+    - 无任何上下文时不注入, 兼容后台任务 / CLI, 不破坏现有行为;
+    - 受 settings.rls_auto_inject_enabled 开关控制; 非 PG 环境 (sqlite 测试) 无操作.
+    """
+    settings = get_settings()
+    user_id: str | None = uid
+    tenant_id: str | None = None
+    if user_id is None:
+        if not settings.rls_auto_inject_enabled:
+            return
+        try:
+            from agentportcore.engine.server import middleware as _mw
+        except Exception:
+            return
+        u = _mw.current_user.get()
+        if u is not None:
+            user_id = getattr(u, "uid", None)
+        try:
+            tenant = _mw.current_tenant.get()
+        except LookupError:
+            tenant = None
+        if tenant is not None:
+            tenant_id = getattr(tenant, "tenant_id", None)
+    if user_id is None and tenant_id is None:
+        return
+    try:
+        is_pg = "postgres" in str(session.bind.dialect.name)
+    except Exception:
+        is_pg = False
+    if not is_pg:
+        return
+    if tenant_id is not None:
+        await session.execute(
+            text("SELECT set_config('app.current_tenant', :tid, false)"), {"tid": str(tenant_id)}
+        )
+        if settings.schema_isolation_enabled:
+            from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import (
+                get_tenant_schema,
+            )
+            schema = get_tenant_schema(tenant_id)
+            await session.execute(text(f'SET LOCAL search_path TO "{schema}", public'))
+    if user_id is not None:
+        await session.execute(
+            text("SELECT set_config('app.current_user', :uid, false)"), {"uid": str(user_id)}
+        )
+
 class DatabaseManager:
     _instance: DatabaseManager | None = None
 
@@ -339,8 +390,7 @@ class DatabaseManager:
         await self.ensure_initialized()
         async with self._session_factory() as session:
             try:
-                if uid is not None:
-                    await session.execute(text("SELECT set_config('app.current_user', :uid, false)"), {"uid": uid})
+                await _apply_rls_context(session, uid)
                 yield session
                 await session.commit()
             except Exception:
@@ -352,8 +402,7 @@ class DatabaseManager:
         await self.ensure_initialized()
         async with self._session_factory() as session:
             try:
-                if uid is not None:
-                    await session.execute(text("SELECT set_config('app.current_user', :uid, false)"), {"uid": uid})
+                await _apply_rls_context(session, uid)
                 yield session
             except Exception:
                 await session.rollback()

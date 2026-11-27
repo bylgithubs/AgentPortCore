@@ -462,8 +462,18 @@ class SandboxManager:
     async def _assert_execute_authorized(
         self, session_id: str, caller_uid: str, caller_tenant: str = ""
     ) -> None:
-        """execute 前统一授权 Check sandbox#execute, 未授权 → 拒绝 (fail-close)."""
+        """execute 前统一授权 Check sandbox#execute, 未授权 → 拒绝 (fail-close).
+
+        7.12 无调用方上下文 (caller_uid 为空) 默认拒绝; 仅 dev/local/test 显式降级放行,
+        prod 一律 fail-close, 避免匿名调用绕过所有权校验.
+        """
         if not caller_uid:
+            env = get_settings().app_env
+            if env not in ("dev", "local", "test"):
+                raise PermissionError(
+                    f"sandbox execute denied: missing caller context (env={env})"
+                )
+            logger.debug("sandbox execute skipped authz: no caller_uid (env=%s)", env)
             return
         tenant = caller_tenant or self._session_tenant.get(session_id, "")
         allowed = False
@@ -643,7 +653,7 @@ class SandboxManager:
         flush_handle: _aio.Handle | None = None
         _loop = _aio.get_running_loop()
         _flush_lock = _aio.Lock()
-        CHUNK_DEBOUNCE_MS = get_settings().sandboxCHUNK_DEBOUNCE_MS
+        CHUNK_DEBOUNCE_MS = get_settings().sandbox_chunk_debounce_ms
 
         async def _do_flush() -> None:
             nonlocal flush_handle

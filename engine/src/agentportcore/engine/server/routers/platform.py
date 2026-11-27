@@ -364,6 +364,64 @@ async def audit_security_events(limit: int = 50, _=Depends(require_system_action
     return JSONResponse(content={"security_events": [e.to_dict() for e in events], "count": len(events)})
 
 
+@router.get("/audit/logs")
+async def audit_logs_query(
+    tenant_id: str | None = None,
+    uid: str | None = None,
+    event_type: str | None = None,
+    layer: str | None = Query(default=None, description="rbac|rebac|abac|infra"),
+    resource_type: str | None = None,
+    action: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    _=Depends(require_system_action("audit:view")),
+):
+    """7.9 审计日志落库查询 (分层归因), 受 audit:view 保护; 仅追加写, 无 update/delete."""
+    from agentportcore.engine.infrastructure.postgres.audit_repository import AuditRepository
+
+    rows, total = await AuditRepository().list(
+        tenant_id=tenant_id, uid=uid, event_type=event_type, layer=layer,
+        resource_type=resource_type, action=action, limit=limit, offset=offset,
+    )
+    items = [
+        {
+            "id": r.id, "event_type": r.event_type, "tenant_id": r.tenant_id,
+            "uid": r.uid, "resource_type": r.resource_type, "resource_id": r.resource_id,
+            "action": r.action, "result": r.result, "layer": r.layer,
+            "metadata": r.metadata_json, "ip": r.ip,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+    return JSONResponse(content={"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+@router.post("/tenants/{tenant_id}/api-key/rotate")
+async def rotate_tenant_api_key(tenant_id: str, user=Depends(require_min_role("admin"))):
+    """7.10 轮换 tenant api_key: 新 key 写入 secondary 槽, 旧 key 过渡期内仍有效 (双 key)."""
+    from agentportcore.engine.domain.stable.services.key_rotation_service import (
+        rotate_tenant_api_key as _rotate,
+    )
+    try:
+        new_key = await _rotate(tenant_id, getattr(user, "uid", None))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    return JSONResponse(content={"api_key": new_key, "message": "new key issued; old key still valid until /promote (dual-key window)"})
+
+
+@router.post("/tenants/{tenant_id}/api-key/promote")
+async def promote_tenant_api_key(tenant_id: str, user=Depends(require_min_role("admin"))):
+    """7.10 提升 secondary 为 primary 并清空 secondary, 旧 key 立即失效."""
+    from agentportcore.engine.domain.stable.services.key_rotation_service import (
+        promote_tenant_api_key as _promote,
+    )
+    try:
+        await _promote(tenant_id, getattr(user, "uid", None))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    return JSONResponse(content={"ok": True, "message": "secondary promoted to primary; old key invalidated"})
+
+
 @router.get("/tokens/stats")
 async def token_stats(_=Depends(require_min_role("ops"))):
     total = _get_token_budget_mgr().get_total_usage()

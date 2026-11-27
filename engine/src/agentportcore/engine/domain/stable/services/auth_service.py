@@ -111,6 +111,22 @@ class AuthService:
     def access_expire_seconds(self) -> int:
         return self._access_expire_minutes * 60
 
+    def create_mfa_challenge_token(self, *, uid: str, tenant_id: str) -> str:
+        """7.8.1 MFA 挑战令牌: 密码校验通过但二次因子未完成时签发, 有效期 5 分钟, 仅用于换取正式 token."""
+        now = time.time()
+        expire = now + 5 * 60
+        payload: dict[str, Any] = {
+            "sub": uid,
+            "tenant_id": tenant_id,
+            "type": "mfa_challenge",
+            "jti": uuid.uuid4().hex,
+            "iat": now,
+            "exp": expire,
+        }
+        secret, kid = self._signing_key()
+        headers = {"kid": kid} if kid else None
+        return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
+
 
 _auth_service: AuthService | None = None
 

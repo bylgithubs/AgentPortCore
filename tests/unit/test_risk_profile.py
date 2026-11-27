@@ -264,3 +264,28 @@ async def test_escalate_does_not_downgrade(fake_redis, no_pg):
     await escalate_risk("u9", "high", reason="test")
     await escalate_risk("u9", "low", reason="should_not_downgrade")
     assert await get_risk_level("u9") == "high"
+
+async def test_end_to_end_deny_escalation_drives_abac_block(fake_redis, no_pg, monkeypatch):
+    """7.4.7 闭环端到端: record_authz_deny → record_security_event(异步) → risk_level 升级
+    → abac_risk_gate(enforce) 拦截敏感动作, 放行非敏感动作."""
+    import asyncio
+
+    from agentportcore.engine.config import settings as settings_mod
+    from agentportcore.engine.infrastructure.authz.audit import record_authz_deny
+    from agentportcore.engine.infrastructure.authz.risk_profile import abac_risk_gate, get_risk_level
+
+    s = settings_mod.get_settings()
+    monkeypatch.setattr(s, "authz_service_abac_mode", "enforce")
+    monkeypatch.setattr(s, "authz_risk_elevated_threshold", 3)
+
+    for _ in range(3):
+        record_authz_deny(
+            resource_type="kb", resource_id="r-loop", uid="u-loop",
+            action="read", tenant_id="t1", layer="rebac", reason="probe",
+        )
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert await get_risk_level("u-loop") == "elevated"
+    assert await abac_risk_gate(uid="u-loop", action="delete", resource_type="kb") is False
+    assert await abac_risk_gate(uid="u-loop", action="read", resource_type="kb") is True
