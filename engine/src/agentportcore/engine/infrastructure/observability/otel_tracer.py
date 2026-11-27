@@ -1,4 +1,4 @@
-"""OpenTelemetry + LangSmith 可观测性集成
+"""OpenTelemetry + Langfuse 可观测性集成
 
 2026 年生产部署标配：全链路追踪。
 AgentPortCore 的层级结构天然适合 OTel Span：
@@ -16,15 +16,14 @@ AgentPortCore 的层级结构天然适合 OTel Span：
 OTel 优势：
 - 与 2026 年所有主流 APM 工具无缝对接（Jaeger, OTLP, Datadog）
 - AgentPortCore 内置 metrics 系统自动导出为 OTel Counter/Gauge/Histogram
-- LangSmith 可选：LangChain 生态专业调试平台
+- Langfuse：LangChain/LangGraph 细粒度 run 追踪，官方 CallbackHandler 通过
+  var_child_runnable_config 在 run 上下文内全局挂载，以 trace_id=run_id 关联 engine run trace
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextvars
 import os
-import threading
 import time
 from typing import Any
 
@@ -34,8 +33,6 @@ _current_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("
 _current_span_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("span_id", default=None)
 
 _current_run_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_run_id", default=None)
-_langsmith_main_loop: asyncio.AbstractEventLoop | None = None
-_langsmith_cb_lock = threading.Lock()
 
 
 class SimpleSpan:
@@ -91,7 +88,7 @@ class SimpleSpan:
 
 
 class OTelTracer:
-    """可观测性 Tracer（支持原生 OTel + LangSmith + SimpleTracer fallback）"""
+    """可观测性 Tracer（支持原生 OTel + Langfuse + SimpleTracer fallback）"""
 
     def __init__(self) -> None:
         self._enabled = False
@@ -324,228 +321,41 @@ class RunTraceContext:
         return self.run_id
 
 
-def set_langsmith_main_loop(loop: asyncio.AbstractEventLoop | None) -> None:
-    global _langsmith_main_loop
-    _langsmith_main_loop = loop
+def enter_langfuse_run_trace(run_id: str) -> contextvars.Token | None:
+    """在 run 上下文内挂载 per-run Langfuse LangChain CallbackHandler。
 
+    利用 LangChain 官方 ``var_child_runnable_config`` contextvar，使当前 run 内
+    所有 LangChain/LangGraph 调用自动携带该 handler，细粒度 run 写入 Langfuse，
+    并以 ``trace_id=run_id`` 关联到 engine 的 run trace（与 emit_run_score 对齐）。
 
-class LangSmithCircuitBreaker:
-    """LangSmith 熔断器：双层熔断策略，不影响主执行流程。
-
-    第一层（对话级）：单次对话累积 2 次 429 限流后，对当前 run 禁用 tracing。
-    第二层（日级）：单日累积 5 次 429 限流后，当天全局关闭 LangSmith，次日自动恢复。
-
-    工作原理：
-    - 挂载到 langsmith Client 的 tracing_error_callback 上
-    - 按 run_id 维度累积对话级 429 次数，按日期累积日级 429 次数
-    - 触发熔断后：
-      1. 设置 LANGCHAIN_TRACING_V2=false 防止新 tracer 创建
-      2. 设置 _GLOBAL_TRACING_ENABLED=False
-      3. patch Client._create_run 为 no-op，停止向队列喂数据
-      4. 通过 event_bus 向前端推送 system_warning 事件
-    - 日级熔断会在次日（日期变化）自动重置，恢复 LangSmith
-    """
-
-    def __init__(self, run_threshold: int = 2, daily_threshold: int = 5) -> None:
-        self._run_threshold = run_threshold
-        self._daily_threshold = daily_threshold
-        self._429_counts: dict[str, int] = {}
-        self._open_run_ids: set[str] = set()
-        self._notified_run_ids: set[str] = set()
-        self._daily_count = 0
-        self._daily_date: str | None = None
-        self._daily_open = False
-        self._daily_notified = False
-        self._original_create_run: Any = None
-        self._active_run_id: str | None = None
-
-    @property
-    def is_open(self) -> bool:
-        return self._daily_open or bool(self._open_run_ids)
-
-    @property
-    def is_daily_open(self) -> bool:
-        return self._daily_open
-
-    def set_active_run(self, run_id: str) -> None:
-        self._active_run_id = run_id
-
-    def install(self, client: Any) -> None:
-        try:
-            from langsmith.client import Client
-
-            self._original_create_run = Client._create_run
-
-            def _guarded_create_run(client_self: Any, *args: Any, **kwargs: Any) -> Any:
-                if self._daily_open:
-                    return None
-                run_id = _current_run_id.get() or self._active_run_id
-                if run_id and run_id in self._open_run_ids:
-                    return None
-                return self._original_create_run(client_self, *args, **kwargs)
-
-            Client._create_run = _guarded_create_run
-            client._tracing_error_callback = self._on_error
-            logger.info("[LangSmithCircuitBreaker] installed on langsmith client")
-        except Exception as exc:
-            logger.warning(f"[LangSmithCircuitBreaker] install failed: {exc}")
-
-    def _today(self) -> str:
-        from datetime import date
-
-        return date.today().isoformat()
-
-    def _rollover_if_new_day(self) -> None:
-        today = self._today()
-        if self._daily_date != today:
-            if self._daily_open:
-                logger.info(
-                    f"[LangSmithCircuitBreaker] new day detected ({today}), "
-                    "re-enabling LangSmith tracing after daily circuit break."
-                )
-                try:
-                    os.environ["LANGSMITH_TRACING_V2"] = "true"
-                except Exception:
-                    pass
-                try:
-                    from langsmith._internal import _context
-
-                    _context._GLOBAL_TRACING_ENABLED = None
-                except Exception:
-                    pass
-            self._daily_count = 0
-            self._daily_date = today
-            self._daily_open = False
-            self._daily_notified = False
-
-    def _on_error(self, error: Exception) -> None:
-        from langsmith.utils import LangSmithRateLimitError
-
-        if not isinstance(error, LangSmithRateLimitError):
-            return
-
-        run_id = self._active_run_id or _current_run_id.get() or "_global"
-        with _langsmith_cb_lock:
-            self._rollover_if_new_day()
-            if self._daily_open:
-                return
-
-            self._daily_count += 1
-            daily_count = self._daily_count
-            logger.warning(
-                f"[LangSmithCircuitBreaker] 429 rate limit detected "
-                f"(run={run_id}, daily={daily_count}/{self._daily_threshold})"
-            )
-
-            if daily_count >= self._daily_threshold:
-                self._trip_daily(run_id)
-                return
-
-            self._429_counts[run_id] = self._429_counts.get(run_id, 0) + 1
-            run_count = self._429_counts[run_id]
-            if run_count >= self._run_threshold:
-                self._trip_run(run_id)
-
-    def _trip_run(self, run_id: str) -> None:
-        if run_id in self._open_run_ids:
-            return
-        self._open_run_ids.add(run_id)
-        logger.error(
-            f"[LangSmithCircuitBreaker] RUN CIRCUIT OPEN — LangSmith tracing disabled for run={run_id} "
-            f"after {self._run_threshold} cumulative 429 errors. Main execution continues."
-        )
-        self._notify_frontend(run_id, "LangSmith 429 限流，当前对话追踪已暂停")
-
-    def _trip_daily(self, run_id: str) -> None:
-        if self._daily_open:
-            return
-        self._daily_open = True
-        logger.error(
-            "[LangSmithCircuitBreaker] DAILY CIRCUIT OPEN — LangSmith tracing disabled for the rest of "
-            f"the day after {self._daily_threshold} cumulative 429 errors. "
-            "Will auto-recover tomorrow. Main execution continues."
-        )
-        try:
-            os.environ["LANGSMITH_TRACING_V2"] = "false"
-        except Exception:
-            pass
-        try:
-            from langsmith._internal import _context
-
-            _context._GLOBAL_TRACING_ENABLED = False
-        except Exception:
-            pass
-        self._notify_frontend(run_id, "LangSmith 429 限流，今日追踪已关闭，次日恢复", is_daily=True)
-
-    def _notify_frontend(self, run_id: str, message: str, *, is_daily: bool = False) -> None:
-        if is_daily:
-            if self._daily_notified:
-                return
-            self._daily_notified = True
-        else:
-            if run_id in self._notified_run_ids:
-                return
-            self._notified_run_ids.add(run_id)
-        loop = _langsmith_main_loop
-        if loop is None or loop.is_closed():
-            return
-        try:
-            from agentportcore.engine.application.deps import event_bus
-
-            coro = event_bus.publish(
-                run_id,
-                "system_warning",
-                {"type": "langsmith_rate_limited", "message": message},
-                namespace="wf",
-            )
-            asyncio.run_coroutine_threadsafe(coro, loop)
-        except Exception as exc:
-            logger.debug(f"[LangSmithCircuitBreaker] notify failed: {exc}")
-
-    def reset_run(self, run_id: str) -> None:
-        if self._active_run_id == run_id:
-            self._active_run_id = None
-        self._open_run_ids.discard(run_id)
-        self._429_counts.pop(run_id, None)
-        self._notified_run_ids.discard(run_id)
-
-
-_langsmith_breaker = LangSmithCircuitBreaker()
-
-
-def set_langsmith_active_run(run_id: str) -> None:
-    _langsmith_breaker.set_active_run(run_id)
-
-
-def reset_langsmith_run(run_id: str) -> None:
-    _langsmith_breaker.reset_run(run_id)
-
-
-def setup_langsmith(*, api_key: str | None = None, project: str = "agentportcore") -> bool:
-    """可选：启用 LangSmith 集成（LangChain 生态专业调试平台）
-
-    LangSmith 在 2026 年已成为 LangGraph 生产部署的标配调试工具。
-    AgentPortCore 作为平台级产品，应该支持但不强依赖。
+    未配置 Langfuse 密钥或 handler 构造失败时降级（返回 None），绝不阻断主执行流程。
+    配套 :func:`reset_langfuse_run_trace` 在 run 结束时还原 contextvar。
     """
     try:
-        os.environ["LANGSMITH_TRACING_V2"] = "true"
-        if api_key:
-            os.environ["LANGSMITH_API_KEY"] = api_key
-        os.environ["LANGSMITH_PROJECT"] = project
+        from agentportcore.evaluation.langfuse_client import langfuse_configured
 
-        try:
-            from langsmith.run_trees import get_cached_client
+        if not langfuse_configured():
+            return None
+        from langchain_core.runnables.config import var_child_runnable_config
+        from langfuse.langchain import CallbackHandler
 
-            client = get_cached_client()
-            _langsmith_breaker.install(client)
-        except Exception as exc:
-            logger.warning(f"[LangSmithCircuitBreaker] client install skipped: {exc}")
-
-        logger.info(f"LangSmith enabled: project={project}")
-        return True
+        handler = CallbackHandler(trace_context={"trace_id": run_id})
+        return var_child_runnable_config.set({"callbacks": [handler]})
     except Exception as exc:
-        logger.warning(f"LangSmith setup failed: {exc}")
-        return False
+        logger.debug(f"langfuse run trace attach skipped (run={run_id}): {exc}")
+        return None
+
+
+def reset_langfuse_run_trace(token: contextvars.Token | None) -> None:
+    """还原 :func:`enter_langfuse_run_trace` 设置的 LangChain child config。"""
+    if token is None:
+        return
+    try:
+        from langchain_core.runnables.config import var_child_runnable_config
+
+        var_child_runnable_config.reset(token)
+    except Exception as exc:
+        logger.debug(f"langfuse run trace reset failed: {exc}")
 
 
 class OpenTelemetrySetup:
@@ -589,11 +399,11 @@ class OpenTelemetrySetup:
 def setup_langfuse(
     *, public_key: str | None = None, secret_key: str | None = None, base_url: str = "http://localhost:3001"
 ) -> bool:
-    """可选：启用 Langfuse 集成（开源 LangSmith 替代）
+    """启用 Langfuse 集成（LLM 可观测后端）
 
-    Langfuse 2026 年已成为 LangSmith 的主流开源替代，提供等价的 Trace UI / Eval /
-    Datasets / Experiments 能力，支持 OTel ingestion。
-    与 LangSmith 互斥，同时设置时 LangSmith 优先。
+    提供 Trace UI / Eval / Datasets / Experiments 能力，并通过
+    :func:`enter_langfuse_run_trace` 覆盖 LangChain/LangGraph 细粒度 run 追踪。
+    未配置密钥时为 no-op，不影响主流程。
     """
     import os
 

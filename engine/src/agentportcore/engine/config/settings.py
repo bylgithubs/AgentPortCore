@@ -229,11 +229,8 @@ class Settings(BaseSettings):
     metrics_enabled: bool = Field(default=True)
     metrics_prometheus_export: bool = Field(default=True)
 
-    # ── Observability: LangSmith / Langfuse ────────────────────────────
-    langsmith_enabled: bool = Field(default=False)
-    langsmith_api_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
-    langsmith_project: str = Field(default="agentportcore")
-    langfuse_enabled: bool = Field(default=False)
+    # ── Observability: Langfuse ────────────────────────────────────────
+    langfuse_enabled: bool = Field(default=True)
     langfuse_public_key: str | None = Field(default=None)
     langfuse_secret_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     langfuse_base_url: str = Field(default="http://localhost:3001")

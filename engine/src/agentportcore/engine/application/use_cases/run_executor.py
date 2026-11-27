@@ -54,8 +54,8 @@ async def execute_run(run_id: str) -> None:
     from agentportcore.engine.infrastructure.observability.otel_tracer import (
         RunTraceContext,
         _current_run_id,
-        reset_langsmith_run,
-        set_langsmith_active_run,
+        enter_langfuse_run_trace,
+        reset_langfuse_run_trace,
     )
 
     async with RunTraceContext(
@@ -64,7 +64,7 @@ async def execute_run(run_id: str) -> None:
         attributes={"run_type": str(run.run_type)},
     ):
         _run_id_token = _current_run_id.set(run_id)
-        set_langsmith_active_run(run_id)
+        _langfuse_token = enter_langfuse_run_trace(run_id)
         try:
             ctx = lease_manager.create_run_context(run_id)
             _run_start = time.time()
@@ -344,7 +344,7 @@ async def execute_run(run_id: str) -> None:
         finally:
             await ctx.close()
             _current_run_id.reset(_run_id_token)
-            reset_langsmith_run(run_id)
+            reset_langfuse_run_trace(_langfuse_token)
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:

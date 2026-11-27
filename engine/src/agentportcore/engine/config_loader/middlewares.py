@@ -71,7 +71,7 @@ class CostGuardMiddleware(AgentMiddleware):
     """实施方案5.7 CostGuardMiddleware — 成本守卫.
 
     拦截每次model调用, 超过阈值时返回fallback response.
-    实际计费由LangSmith/token meter负责, 这里做软限流.
+    实际计费由 Langfuse/token meter 负责, 这里做软限流.
     """
 
     _SYSTEM_PROMPT_APPEND = "\n\n【成本守卫】已触发token预算软限制, 请用最简洁的回答完成剩余任务。"

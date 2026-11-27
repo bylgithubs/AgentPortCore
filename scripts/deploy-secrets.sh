@@ -54,7 +54,6 @@ kubectl create secret generic agentportcore-secrets \
     --from-literal=pg-app-key="${PG_APP_KEY_B64}" \
     --from-literal=pg-dsn="${PG_DSN:-postgresql://postgres:changeme@pg-primary.multiagent.svc.cluster.local:5432/multiagent}" \
     --from-literal=redis-url="${REDIS_URL:-redis://redis-master.multiagent.svc.cluster.local:6379/0}" \
-    --from-literal=langsmith-api-key="${LANGSMITH_API_KEY:-}" \
     --dry-run=client -o yaml | kubectl apply -f -
 
 echo "   ✅ Secret 更新完成"

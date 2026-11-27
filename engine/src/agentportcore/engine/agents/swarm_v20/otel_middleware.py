@@ -43,11 +43,8 @@ def attach_otel_listeners(compiled_graph: Any) -> Any:
     try:
         from langchain_core.tracers.schemas import Run
     except Exception:
-        try:
-            from langsmith.schemas import Run  # type: ignore
-        except Exception:
-            logger.warning("[otel] Run schema not available — OTel listeners skipped")
-            return compiled_graph
+        logger.warning("[otel] Run schema not available — OTel listeners skipped")
+        return compiled_graph
 
     try:
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
