@@ -348,23 +348,35 @@ async def execute_run(run_id: str) -> None:
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:
+    """设置租户隔离上下文 (RLS).
+
+    fail-close: 设置失败时记录告警、发布安全事件, 然后重新抛出异常终止 run,
+    避免在隔离失效的情况下继续执行 (实施方案 7.7.2).
+    sqlite/dev 环境下 set_rls_user 为 no-op, 不会触发此路径.
+    """
     try:
         await security_gateway.set_rls_user(uid)
     except Exception as exc:
         logger.error(
-            f"RLS user setup FAILED for run={run_id}, uid={uid}: {exc}. Tenant isolation may be compromised!",
+            f"RLS user setup FAILED for run={run_id}, uid={uid}: {exc}. "
+            f"Tenant isolation compromised — aborting run (fail-close).",
             exc_info=True,
         )
-        await event_bus.publish(
-            run_id,
-            "security_warning",
-            {
-                "type": "rls_setup_failed",
-                "uid": uid,
-                "run_id": run_id,
-                "error": str(exc)[:500],
-            },
-        )
+        metrics.incr("agentportcore_run_security_violation", labels={"level": "rls_setup"})
+        try:
+            await event_bus.publish(
+                run_id,
+                "security_warning",
+                {
+                    "type": "rls_setup_failed",
+                    "uid": uid,
+                    "run_id": run_id,
+                    "error": str(exc)[:500],
+                },
+            )
+        except Exception:
+            pass
+        raise
 
 
 async def _execute_swarm_run(

@@ -727,10 +727,18 @@ async def get_user_detail(uid: str, _=Depends(require_system_action("user:view")
 
 @router.patch("/admin/users/{uid}/role", response_model=UserResponse)
 async def update_user_role(uid: str, role: str, _=Depends(require_system_action("user:manage"))):
+    from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
+    from agentportcore.engine.infrastructure.authz.user_sync import (
+        sync_user_tenant_membership,
+    )
+
     repo = UserRepository()
     user = await repo.update_role(uid, role)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+    # 角色变更 → 吊销该 uid 已签发 token, 闭合权限残留窗口 (7.8.9)
+    await revoke_user_tokens(user.uid)
     return UserResponse.model_validate(user)
 
 
@@ -738,17 +746,41 @@ async def update_user_role(uid: str, role: str, _=Depends(require_system_action(
 async def set_user_active(
     uid: str, is_active: bool, _=Depends(require_system_action("user:manage"))
 ):
+    from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
+    from agentportcore.engine.infrastructure.authz.user_sync import (
+        remove_user_tenant_membership,
+        sync_user_tenant_membership,
+    )
+
     repo = UserRepository()
     user = await repo.set_active(uid, is_active)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if is_active:
+        await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+    else:
+        await remove_user_tenant_membership(user.uid, user.tenant_id)
+        # 禁用 → 吊销该 uid 已签发 token (7.8.9)
+        await revoke_user_tokens(user.uid)
     return UserResponse.model_validate(user)
 
 
 @router.delete("/admin/users/{uid}")
 async def delete_user(uid: str, _=Depends(require_system_action("user:manage"))):
+    from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
+    from agentportcore.engine.infrastructure.authz.user_sync import (
+        remove_user_tenant_membership,
+    )
+
     repo = UserRepository()
+    user = await repo.get_by_uid(uid)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    tenant_id = user.tenant_id
     ok = await repo.soft_delete(uid)
     if not ok:
         raise HTTPException(status_code=404, detail="User not found")
+    await remove_user_tenant_membership(uid, tenant_id)
+    # 删除 → 吊销该 uid 已签发 token (7.8.9)
+    await revoke_user_tokens(uid)
     return JSONResponse(content={"deleted": True, "uid": uid})

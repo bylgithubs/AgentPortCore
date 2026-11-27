@@ -44,7 +44,7 @@ async def init_default_users() -> None:
                 logger.debug(f"[init-users] user already exists: {item['username']}")
             continue
         password_hash = auth_service.hash_password(item["password"])
-        await repo.create(
+        created = await repo.create(
             username=item["username"],
             password_hash=password_hash,
             tenant_id="global",
@@ -52,6 +52,11 @@ async def init_default_users() -> None:
             app_id=item["app_id"],
             email=item["email"],
         )
+        from agentportcore.engine.infrastructure.authz.user_sync import (
+            sync_user_tenant_membership,
+        )
+
+        await sync_user_tenant_membership(created.uid, created.tenant_id, created.role)
         logger.info(
             f"[init-users] created default user: {item['username']} "
             f"(role={item['role']}, app_id={item['app_id']}, password={item['password']})"

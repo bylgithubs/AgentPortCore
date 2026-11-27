@@ -445,6 +445,66 @@ services:
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+  spicedb:
+    image: authzed/spicedb:latest
+    command:
+    - serve
+    - --grpc-preshared-key=${SPICEDB_PRESHARED_KEY:-spicedb-dev-key}
+    - --http-enabled
+    - --http-addr=0.0.0.0:8443
+    - --datastore-engine=memory
+    ports:
+    - 8443:8443
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://localhost:8443/health/ready || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  opa:
+    image: openpolicyagent/opa:latest
+    command:
+    - run
+    - --server
+    - --addr=0.0.0.0:8181
+    ports:
+    - 8181:8181
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://localhost:8181/health || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  authz-service:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile.api
+    command:
+    - python
+    - -m
+    - authz_service.main
+    environment:
+      AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_PERMISSION_ADAPTER_IMPL: authz_service
+      AGENTPORTCORE_SPICEDB_HTTP_URL: http://spicedb:8443
+      AGENTPORTCORE_SPICEDB_TOKEN: ${SPICEDB_PRESHARED_KEY:-spicedb-dev-key}
+      AGENTPORTCORE_OPA_URL: http://opa:8181
+      AGENTPORTCORE_AUTHZ_SERVICE_TOKEN: ${AUTHZ_SERVICE_TOKEN:-authz-dev-token}
+      AGENTPORTCORE_AUTHZ_SERVICE_ABAC_MODE: ${AUTHZ_ABAC_MODE:-off}
+    ports:
+    - 5052:5052
+    depends_on:
+      postgres:
+        condition: service_healthy
+      spicedb:
+        condition: service_healthy
+      opa:
+        condition: service_started
+    restart: unless-stopped
 volumes:
   pgdata: null
   prometheus_data: null

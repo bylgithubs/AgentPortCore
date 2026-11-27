@@ -47,10 +47,31 @@ def _assert_schema_isolation(settings) -> None:
     logger.info("schema isolation verified: %s", schemas)
 
 
+_DEFAULT_JWT_SECRET = "change-me-in-production-please-use-a-long-random-string"
+
+
+def _assert_production_security(settings) -> None:
+    """prod 环境安全弱配置拒绝启动 (7.10 / 7.20): 禁止默认 jwt_secret, 必须配置主密钥。"""
+    if settings.app_env != "prod":
+        return
+    fatal: list[str] = []
+    if not settings.jwt_secret or settings.jwt_secret == _DEFAULT_JWT_SECRET:
+        fatal.append("jwt_secret 使用了默认占位值, prod 必须通过 AGENTPORTCORE_JWT_SECRET 覆盖")
+    if not settings.secret_master_key:
+        fatal.append("secret_master_key 未配置, prod 必须设置 AGENTPORTCORE_SECRET_MASTER_KEY (Fernet 主密钥)")
+    if fatal:
+        msg = "生产环境安全校验失败, 拒绝启动:\n  - " + "\n  - ".join(fatal)
+        logger.critical(msg)
+        import sys
+
+        sys.exit(msg)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _assert_schema_isolation(settings)
+    _assert_production_security(settings)
     try:
         from agentportcore.engine.domain.dynamic.ports.port_schema_contract import check_port_schema_alignment
 

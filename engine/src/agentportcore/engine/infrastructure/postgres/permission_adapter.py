@@ -1,26 +1,32 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from agentportcore.engine.domain.ports.acl import ACLPort, ResourceAccess
 from agentportcore.engine.domain.value_objects.roles import (
-    RESOURCE_ROLE_PERMISSIONS,
     is_at_least,
     system_action_allowed,
 )
+from agentportcore.engine.infrastructure.authz.audit import (
+    record_authz_deny,
+    record_authz_grant,
+    record_authz_revoke,
+)
+from agentportcore.engine.infrastructure.authz.schema import RESOURCE_TYPES, role_permissions
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     AppUser,
+    Department,
     KnowledgeBase,
     ResourcePermission,
 )
 
-RESOURCE_TYPES = frozenset({"kb", "project", "agent_instance", "system", "tenant"})
 SUBJECT_TYPES = frozenset({"user", "department", "tenant"})
 
 
-def _role_allows(role: str, action: str) -> bool:
-    return action in RESOURCE_ROLE_PERMISSIONS.get(role or "viewer", frozenset())
+def _role_allows(resource_type: str, role: str, action: str) -> bool:
+    return action in role_permissions(resource_type, role)
 
 
 class PostgresPermissionAdapter(ACLPort):
@@ -64,25 +70,26 @@ class PostgresPermissionAdapter(ACLPort):
         if resource_type not in RESOURCE_TYPES:
             return set()
 
-        subject_filters = [
-            (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
-        ]
-        if department_id:
-            subject_filters.append(
-                (ResourcePermission.subject_type == "department")
-                & (ResourcePermission.subject_id == department_id)
-            )
-        if tenant_id:
-            subject_filters.append(
-                (ResourcePermission.subject_type == "tenant")
-                & (ResourcePermission.subject_id == tenant_id)
-            )
-
         from sqlalchemy import or_
 
-        subject_clause = or_(*subject_filters)
-
         async with db_manager.read_session() as db:
+            subject_filters = [
+                (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
+            ]
+            if department_id:
+                dept_ids = await self._resolve_department_ancestor_ids(db, department_id, tenant_id)
+                if dept_ids:
+                    subject_filters.append(
+                        (ResourcePermission.subject_type == "department")
+                        & (ResourcePermission.subject_id.in_(dept_ids))
+                    )
+            if tenant_id:
+                subject_filters.append(
+                    (ResourcePermission.subject_type == "tenant")
+                    & (ResourcePermission.subject_id == tenant_id)
+                )
+            subject_clause = or_(*subject_filters)
+
             direct_stmt = select(ResourcePermission.role).where(
                 ResourcePermission.resource_type == resource_type,
                 ResourcePermission.resource_id == resource_id,
@@ -114,6 +121,31 @@ class PostgresPermissionAdapter(ACLPort):
         row = (await db.execute(stmt)).first()
         return row[0] if row and row[0] is not None else None
 
+    @staticmethod
+    async def _resolve_department_ancestor_ids(db, department_id: str, tenant_id: str) -> list[str]:
+        """解析部门及其祖先链 (含自身), 用于部门授权递归匹配.
+
+        替代非递归的精确匹配: 授予父部门权限时, 子部门成员应继承可见.
+        带环检测避免脏数据导致死循环.
+        """
+        from sqlalchemy import select
+
+        ids: list[str] = []
+        seen: set[str] = set()
+        current: str | None = department_id
+        while current and current not in seen:
+            seen.add(current)
+            ids.append(current)
+            row = await db.execute(
+                select(Department.parent_id).where(
+                    Department.id == current,
+                    Department.tenant_id == tenant_id,
+                    ~Department.is_deleted,
+                )
+            )
+            current = row.scalar_one_or_none()
+        return ids
+
     async def check_system_action(self, uid: str, action: str) -> bool:
         """控制台系统级权限校验 — 基于 users.role 全局身份.
 
@@ -138,6 +170,43 @@ class PostgresPermissionAdapter(ACLPort):
         tenant_id: str = "",
         department_id: str = "",
     ) -> bool:
+        allowed = await self._authorize_impl(
+            resource_type, resource_id, uid,
+            action=action, tenant_id=tenant_id, department_id=department_id,
+        )
+        abac_blocked = False
+        if allowed:
+            # 7.4.7: ReBAC 通过后叠加 ABAC 风险收紧 (mode=off 时零开销直接放行)
+            from agentportcore.engine.infrastructure.authz.risk_profile import abac_risk_gate
+            if not await abac_risk_gate(
+                uid=uid, action=action, resource_type=resource_type, tenant_id=tenant_id
+            ):
+                allowed = False
+                abac_blocked = True
+        if not allowed:
+            if abac_blocked:
+                layer, reason = "abac", "abac_risk_tighten"
+            else:
+                # 分层归因 (7.9): system/tenant 走 RBAC 入口层, 其余资源走 ReBAC 关系层
+                layer = "rbac" if resource_type in ("system", "tenant") else "rebac"
+                reason = "pg_adapter_denied"
+            record_authz_deny(
+                resource_type=resource_type, resource_id=resource_id, uid=uid,
+                action=action, tenant_id=tenant_id, layer=layer,
+                reason=reason,
+            )
+        return allowed
+
+    async def _authorize_impl(
+        self,
+        resource_type: str,
+        resource_id: str,
+        uid: str,
+        *,
+        action: str = "read",
+        tenant_id: str = "",
+        department_id: str = "",
+    ) -> bool:
         if resource_type == "system":
             return await self.check_system_action(uid, action)
         if resource_type == "tenant":
@@ -147,24 +216,8 @@ class PostgresPermissionAdapter(ACLPort):
             resource_type, resource_id, uid, tenant_id=tenant_id, department_id=department_id
         )
         if not roles:
-            try:
-                from agentportcore.engine.infrastructure.postgres.models import KnowledgeBase
-
-                if resource_type == "kb":
-                    from sqlalchemy import select
-
-                    async with db_manager.read_session() as db:
-                        own_stmt = select(KnowledgeBase).where(
-                            KnowledgeBase.id == resource_id,
-                            KnowledgeBase.uid == uid,
-                            ~KnowledgeBase.is_deleted,
-                        )
-                        if (await db.execute(own_stmt)).scalar_one_or_none() is not None:
-                            return True
-            except Exception:
-                pass
             return False
-        return any(_role_allows(role, action) for role in roles)
+        return any(_role_allows(resource_type, role, action) for role in roles)
 
     async def _authorize_tenant(
         self, uid: str, target_tenant_id: str, action: str, *, tenant_id: str = ""
@@ -202,22 +255,24 @@ class PostgresPermissionAdapter(ACLPort):
 
         from sqlalchemy import or_, select
 
-        subject_filters = [
-            (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
-        ]
-        if department_id:
-            subject_filters.append(
-                (ResourcePermission.subject_type == "department")
-                & (ResourcePermission.subject_id == department_id)
-            )
-        if tenant_id:
-            subject_filters.append(
-                (ResourcePermission.subject_type == "tenant")
-                & (ResourcePermission.subject_id == tenant_id)
-            )
-        subject_clause = or_(*subject_filters)
-
         async with db_manager.read_session() as db:
+            subject_filters = [
+                (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
+            ]
+            if department_id:
+                dept_ids = await self._resolve_department_ancestor_ids(db, department_id, tenant_id)
+                if dept_ids:
+                    subject_filters.append(
+                        (ResourcePermission.subject_type == "department")
+                        & (ResourcePermission.subject_id.in_(dept_ids))
+                    )
+            if tenant_id:
+                subject_filters.append(
+                    (ResourcePermission.subject_type == "tenant")
+                    & (ResourcePermission.subject_id == tenant_id)
+                )
+            subject_clause = or_(*subject_filters)
+
             direct_stmt = select(ResourcePermission.resource_id, ResourcePermission.role).where(
                 ResourcePermission.resource_type == resource_type,
                 ResourcePermission.resource_id.in_(resource_ids),
@@ -228,7 +283,7 @@ class PostgresPermissionAdapter(ACLPort):
 
             allowed: set[str] = set()
             for rid, role in rows:
-                if _role_allows(role or "viewer", action):
+                if _role_allows(resource_type, role or "viewer", action):
                     allowed.add(rid)
 
             if resource_type == "kb":
@@ -250,20 +305,9 @@ class PostgresPermissionAdapter(ACLPort):
                     )
                     inherit_rows = (await db.execute(inherit_stmt)).fetchall()
                     for project_id_str, role in inherit_rows:
-                        if _role_allows(role or "viewer", action):
+                        if _role_allows(resource_type, role or "viewer", action):
                             for kb_id in project_to_kbs.get(int(project_id_str), []):
                                 allowed.add(kb_id)
-
-                try:
-                    owner_stmt = select(KnowledgeBase.id).where(
-                        KnowledgeBase.id.in_(resource_ids),
-                        KnowledgeBase.uid == uid,
-                        ~KnowledgeBase.is_deleted,
-                    )
-                    owner_rows = (await db.execute(owner_stmt)).scalars().all()
-                    allowed.update(owner_rows)
-                except Exception:
-                    pass
 
         return [rid for rid in resource_ids if rid in allowed]
 
@@ -306,6 +350,11 @@ class PostgresPermissionAdapter(ACLPort):
             else:
                 existing.role = role
             await db.flush()
+        record_authz_grant(
+            resource_type=resource_type, resource_id=resource_id,
+            subject_type=subject_type, subject_id=subject_id,
+            role=role, tenant_id=tenant_id,
+        )
 
     async def revoke(
         self,
@@ -326,6 +375,10 @@ class PostgresPermissionAdapter(ACLPort):
                 )
             )
             await db.flush()
+        record_authz_revoke(
+            resource_type=resource_type, resource_id=resource_id,
+            subject_type=subject_type, subject_id=subject_id,
+        )
 
     async def list_permissions(
         self,
@@ -354,26 +407,77 @@ class PostgresPermissionAdapter(ACLPort):
             ]
 
 
-_permission_adapter: PostgresPermissionAdapter | None = None
+_permission_adapter: Any = None
 
 
-def get_permission_adapter() -> PostgresPermissionAdapter:
+def _build_postgres_adapter() -> PostgresPermissionAdapter:
+    """复用应用层已初始化的 PostgresPermissionAdapter 单例, 否则新建."""
+    try:
+        from agentportcore.engine.application import deps as _deps
+
+        if getattr(_deps, "_initialized", False):
+            inst = getattr(_deps, "knowledge_acl", None)
+            if isinstance(inst, PostgresPermissionAdapter):
+                return inst
+    except Exception:
+        pass
+    return PostgresPermissionAdapter()
+
+
+def _build_authz_service_adapter() -> Any:
+    from agentportcore.engine.config.settings import get_settings
+    from agentportcore.engine.infrastructure.authz import AuthzServiceAdapter, TTLCache
+
+    s = get_settings()
+    shadow = _build_postgres_adapter() if s.authz_service_shadow_enabled else None
+    cache = TTLCache(max_size=s.authz_cache_max_size, ttl_seconds=s.authz_cache_ttl_seconds)
+    return AuthzServiceAdapter(
+        base_url=s.authz_service_base_url,
+        token=s.authz_service_token,
+        timeout=s.authz_service_timeout_seconds,
+        cache=cache,
+        cache_enabled=s.authz_cache_enabled,
+        shadow_adapter=shadow,
+        abac_mode=s.authz_service_abac_mode,
+    )
+
+
+def _build_memory_adapter() -> Any:
+    from agentportcore.engine.infrastructure.authz.memory_adapter import InMemoryPermissionAdapter
+
+    return InMemoryPermissionAdapter()
+
+
+def get_permission_adapter() -> Any:
+    """按 permission_adapter_impl 装配权限适配器 (7.5.2).
+
+    默认 postgres 保持现有行为; 切到 authz_service 时领域/应用层零改动.
+    """
     global _permission_adapter
-    if _permission_adapter is None:
-        try:
-            from agentportcore.engine.application import deps as _deps
+    if _permission_adapter is not None:
+        return _permission_adapter
+    impl = "postgres"
+    try:
+        from agentportcore.engine.config.settings import get_settings
 
-            if getattr(_deps, "_initialized", False):
-                inst = getattr(_deps, "knowledge_acl", None)
-                if isinstance(inst, PostgresPermissionAdapter):
-                    _permission_adapter = inst
-        except Exception:
-            pass
-        if _permission_adapter is None:
-            _permission_adapter = PostgresPermissionAdapter()
+        impl = get_settings().permission_adapter_impl
+    except Exception:
+        pass
+    if impl == "authz_service":
+        _permission_adapter = _build_authz_service_adapter()
+    elif impl == "memory":
+        _permission_adapter = _build_memory_adapter()
+    else:
+        _permission_adapter = _build_postgres_adapter()
     return _permission_adapter
 
 
-def get_acl_adapter() -> PostgresPermissionAdapter:
+def get_acl_adapter() -> Any:
     """向后兼容入口 — 委托给统一权限适配器."""
     return get_permission_adapter()
+
+
+def reset_permission_adapter() -> None:
+    """重置单例 (仅测试用)."""
+    global _permission_adapter
+    _permission_adapter = None

@@ -986,7 +986,7 @@ uv run pytest tests/ -q
 
 ## 服务启动方式
 
-项目共 4 个可独立启动的服务：
+项目可独立启动的服务如下（authz-service 为可选独立授权服务，默认不启用）：
 
 | 服务 | 模块路径 | 端口 | 说明 |
 |------|---------|------|------|
@@ -994,6 +994,7 @@ uv run pytest tests/ -q
 | Engine Worker | `agentportcore.engine.worker.main:app` | 5051 | 独立后台 Worker（分布式部署时单独启动） |
 | Product A | `agentportcore.apps.product_a.server.main:app` | 5060 | Layer4 产品 BFF |
 | Frontend Gateway | `pnpm dev:gateway` | 5180 | 前端 Vite dev gateway |
+| authz-service | `python -m authz_service.main` | 5052 | 独立授权服务（SpiceDB + OPA，权限系统重构阶段二；仅 `permission_adapter_impl=authz_service` 时需要，默认 postgres 模式不启动） |
 
 ### 方式 1：直接运行 main.py（推荐开发时最方便）
 

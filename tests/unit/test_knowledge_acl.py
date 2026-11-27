@@ -107,7 +107,7 @@ class TestKnowledgeAuth:
         assert "kb5" not in result
 
         adapter.filter_readable.assert_called_once_with(
-            "kb", ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", action="read"
+            "kb", ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", action="read", tenant_id=""
         )
 
     @pytest.mark.asyncio

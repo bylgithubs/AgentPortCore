@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from typing import Any
+
+from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.infrastructure.authz.opa_client import OPAClient
+from agentportcore.engine.infrastructure.authz.schema import OPA_POLICY, SPICEDB_SCHEMA
+from agentportcore.engine.infrastructure.authz.spicedb_client import SpiceDBClient
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from loguru import logger
+
+from .service import AuthzService
+from .user_resolver import UserIdentity, make_pg_user_resolver
+
+_authz_service: AuthzService | None = None
+_service_token: str = ""
+
+
+async def _get_service() -> AuthzService:
+    if _authz_service is None:
+        raise RuntimeError("authz service not initialized")
+    return _authz_service
+
+
+def _verify_token(authorization: str | None = Header(default=None)) -> None:
+    if not _service_token:
+        return
+    expected = f"Bearer {_service_token}"
+    if authorization != expected:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid service token")
+
+
+async def _write_schema() -> None:
+    s = get_settings()
+    spicedb = SpiceDBClient(s.spicedb_http_url, token=s.spicedb_token, timeout=s.authz_service_timeout_seconds)
+    try:
+        await spicedb.write_schema(SPICEDB_SCHEMA)
+        logger.info("[authz] SpiceDB schema written")
+    finally:
+        await spicedb.aclose()
+
+
+async def _push_opa_policy() -> None:
+    import httpx
+
+    s = get_settings()
+    # OPA 原生 PUT /v1/policies/<id> 装载策略 (无需挂载文件)
+    url = f"{s.opa_url.rstrip('/')}/v1/policies/agentportcore.authz"
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.put(url, content=OPA_POLICY, headers={"Content-Type": "text/plain"})
+        if resp.status_code >= 400:
+            logger.warning(f"[authz] push OPA policy HTTP {resp.status_code}: {resp.text[:200]}")
+        else:
+            logger.info("[authz] OPA policy pushed")
+    except Exception as exc:
+        logger.warning(f"[authz] push OPA policy skipped (opa unavailable): {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _authz_service, _service_token
+    s = get_settings()
+    _service_token = s.authz_service_token or os.getenv("AUTHZ_SERVICE_TOKEN", "")
+    spicedb = SpiceDBClient(
+        s.spicedb_http_url, token=s.spicedb_token, timeout=s.authz_service_timeout_seconds
+    )
+    opa = OPAClient(s.opa_url, policy_path=s.opa_policy_path, timeout=2.0)
+    _authz_service = AuthzService(
+        spicedb=spicedb,
+        opa=opa,
+        user_resolver=make_pg_user_resolver(),
+        default_abac_mode=s.authz_service_abac_mode,
+    )
+    try:
+        await _write_schema()
+        await _push_opa_policy()
+    except Exception as exc:
+        logger.warning(f"[authz] startup provisioning skipped: {exc}")
+    yield
+    await spicedb.aclose()
+    await opa.aclose()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="AgentPortCore Authz Service", version="0.1.0", lifespan=lifespan)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    auth = Depends(_verify_token)
+
+    @app.post("/v1/authz/check", dependencies=[auth])
+    async def check(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, Any]:
+        return await svc.check(
+            body["resource_type"], body["resource_id"], body["uid"], body["action"],
+            tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
+            abac_mode=body.get("abac_mode", ""),
+        )
+
+    @app.post("/v1/authz/bulk_check", dependencies=[auth])
+    async def bulk_check(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, Any]:
+        return await svc.bulk_check(
+            body["resource_type"], body["resource_ids"], body["uid"], body["action"],
+            tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
+            abac_mode=body.get("abac_mode", ""),
+        )
+
+    @app.post("/v1/authz/system_check", dependencies=[auth])
+    async def system_check(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, Any]:
+        return await svc.system_check(body["uid"], body["action"])
+
+    @app.post("/v1/authz/relationships/write", dependencies=[auth])
+    async def rel_write(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, str]:
+        await svc.grant(
+            body["resource_type"], body["resource_id"], body["subject_type"],
+            body["subject_id"], body["role"],
+        )
+        return {"status": "ok"}
+
+    @app.post("/v1/authz/relationships/delete", dependencies=[auth])
+    async def rel_delete(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, str]:
+        await svc.revoke(
+            body["resource_type"], body["resource_id"], body["subject_type"], body["subject_id"]
+        )
+        return {"status": "ok"}
+
+    @app.get("/v1/authz/permissions", dependencies=[auth])
+    async def permissions(
+        resource_type: str, resource_id: str, svc: AuthzService = Depends(_get_service)
+    ) -> list[dict]:
+        return await svc.list_permissions(resource_type, resource_id)
+
+    @app.get("/v1/authz/user_access", dependencies=[auth])
+    async def user_access(
+        uid: str, resource_type: str, tenant_id: str, svc: AuthzService = Depends(_get_service)
+    ) -> list[dict]:
+        return await svc.user_access(uid, resource_type, tenant_id)
+
+    @app.post("/v1/admin/schema", dependencies=[auth])
+    async def admin_schema() -> dict[str, str]:
+        await _write_schema()
+        return {"status": "ok"}
+
+    @app.post("/v1/admin/sync", dependencies=[auth])
+    async def admin_sync() -> dict[str, Any]:
+        from .sync import full_sync_to_spicedb
+
+        stats = await full_sync_to_spicedb()
+        return {"status": "ok", "stats": stats}
+
+    return app

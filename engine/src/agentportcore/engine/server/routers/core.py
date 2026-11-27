@@ -9,6 +9,7 @@ from agentportcore.engine.agents.instance_selector import select_best_instances_
 from agentportcore.engine.application.deps import db_manager, event_bus, metrics, scheduler
 from agentportcore.engine.application.use_cases import run_service
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.server.deps.auth import get_current_user
 from agentportcore.engine.server.routers._shared import _err, make_sse_response, sse_stream
 from agentportcore.engine.server.schemas import (
     AgentInfoResponse,
@@ -35,7 +36,7 @@ from agentportcore.engine.server.schemas import (
     WaveProgressResponse,
 )
 from agentportcore.engine.server.schemas.health_schemas import StandardError
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 from sqlalchemy import Integer, func, select
@@ -801,9 +802,17 @@ async def get_sandbox_session_history(
 
 
 @router.post("/sandbox/sessions/{session_id}/execute")
-async def execute_sandbox_command(session_id: str, body: dict) -> dict:
-    """执行 sandbox 命令。命令输出通过已订阅的 SSE events stream 实时推送。"""
+async def execute_sandbox_command(
+    session_id: str,
+    body: dict,
+    current_user=Depends(get_current_user),
+) -> dict:
+    """执行 sandbox 命令。命令输出通过已订阅的 SSE events stream 实时推送。
+
+    7.12: execute 增加调用方所有权校验, 仅会话 owner (或被授权者) 可执行.
+    """
     from agentportcore.engine.infrastructure.sandbox.manager import sandbox_manager
+    from agentportcore.engine.server.middleware import get_current_tenant
 
     command = body.get("command", "").strip()
     timeout = int(body.get("timeout", 180))
@@ -812,8 +821,18 @@ async def execute_sandbox_command(session_id: str, body: dict) -> dict:
     if session_id not in sandbox_manager._sessions:
         raise HTTPException(status_code=404, detail=f"sandbox session {session_id} not found")
 
+    caller_uid = getattr(current_user, "uid", "")
+    caller_tenant = ""
     try:
-        rc, stdout, stderr = await sandbox_manager.execute(session_id, command, timeout=timeout)
+        caller_tenant = getattr(get_current_tenant(), "tenant_id", "")
+    except Exception:
+        caller_tenant = ""
+
+    try:
+        rc, stdout, stderr = await sandbox_manager.execute(
+            session_id, command, timeout=timeout,
+            caller_uid=caller_uid, caller_tenant=caller_tenant,
+        )
         return {
             "exit_code": rc,
             "stdout": stdout,
@@ -821,6 +840,8 @@ async def execute_sandbox_command(session_id: str, body: dict) -> dict:
             "stdout_len": len(stdout),
             "stderr_len": len(stderr),
         }
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

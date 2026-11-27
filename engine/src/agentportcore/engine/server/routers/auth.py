@@ -5,6 +5,7 @@ from agentportcore.engine.domain.stable.services.auth_service import get_auth_se
 from agentportcore.engine.domain.stable.services.verification_code_service import (
     get_verification_code_service,
 )
+from agentportcore.engine.infrastructure.authz.audit import record_login
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.deps.auth import get_current_user
 from agentportcore.engine.server.schemas.auth_schemas import (
@@ -18,7 +19,7 @@ from agentportcore.engine.server.schemas.auth_schemas import (
     SendCodeResponse,
     UserResponse,
 )
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -121,6 +122,12 @@ async def register(req: RegisterRequest) -> AuthResponse:
             detail="用户已存在",
         ) from None
 
+    from agentportcore.engine.infrastructure.authz.user_sync import (
+        sync_user_tenant_membership,
+    )
+
+    await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+
     access_token = auth_service.create_access_token(
         uid=user.uid, tenant_id=user.tenant_id, role=user.role
     )
@@ -136,70 +143,82 @@ async def register(req: RegisterRequest) -> AuthResponse:
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(req: LoginRequest) -> AuthResponse:
+async def login(req: LoginRequest, request: Request) -> AuthResponse:
     tenant_id = _resolve_tenant_id(req.tenant_id)
+    client_ip = request.client.host if request.client else None
 
     repo = UserRepository()
     auth_service = get_auth_service()
 
-    user = await repo.find_by_identifier(req.identifier, tenant_id, app_id=req.client)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="账号不存在或密码错误",
-        )
-
-    if req.code is not None:
-        target = user.phone or user.email
-        if not target:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="该账号未绑定手机号或邮箱，无法使用验证码登录",
-            )
-        svc = get_verification_code_service()
-        if not svc.verify_code(target, "login", req.code):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="验证码错误或已过期",
-            )
-    else:
-        if not auth_service.verify_password(req.password, user.password_hash):
+    try:
+        user = await repo.find_by_identifier(req.identifier, tenant_id, app_id=req.client)
+        if user is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="账号不存在或密码错误",
             )
 
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="账号已被禁用",
-        )
+        if req.code is not None:
+            target = user.phone or user.email
+            if not target:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="该账号未绑定手机号或邮箱，无法使用验证码登录",
+                )
+            svc = get_verification_code_service()
+            if not svc.verify_code(target, "login", req.code):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="验证码错误或已过期",
+                )
+        else:
+            if not auth_service.verify_password(req.password, user.password_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="账号不存在或密码错误",
+                )
 
-    if req.client == "console" and user.role != "super_admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="该账号无权登录控制台",
-        )
-    if req.client.startswith("product-") and user.role != "member":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="该账号无权登录产品端",
-        )
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="账号已被禁用",
+            )
 
-    await repo.update_last_login(user.id)
+        if req.client == "console" and user.role != "super_admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="该账号无权登录控制台",
+            )
+        if req.client.startswith("product-") and user.role != "member":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="该账号无权登录产品端",
+            )
 
-    access_token = auth_service.create_access_token(
-        uid=user.uid, tenant_id=user.tenant_id, role=user.role
-    )
-    refresh_token = auth_service.create_refresh_token(
-        uid=user.uid, tenant_id=user.tenant_id
-    )
-    return AuthResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_in=auth_service.access_expire_seconds,
-        user=UserResponse.model_validate(user),
-    )
+        await repo.update_last_login(user.id)
+
+        access_token = auth_service.create_access_token(
+            uid=user.uid, tenant_id=user.tenant_id, role=user.role
+        )
+        refresh_token = auth_service.create_refresh_token(
+            uid=user.uid, tenant_id=user.tenant_id
+        )
+        record_login(
+            identifier=req.identifier, tenant_id=tenant_id, success=True,
+            uid=user.uid, client_ip=client_ip,
+        )
+        return AuthResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_in=auth_service.access_expire_seconds,
+            user=UserResponse.model_validate(user),
+        )
+    except HTTPException as exc:
+        record_login(
+            identifier=req.identifier, tenant_id=tenant_id, success=False,
+            reason=str(exc.detail), client_ip=client_ip,
+        )
+        raise
 
 
 @router.post("/reset-password")
@@ -239,6 +258,14 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="刷新令牌无效或已过期",
+        )
+
+    from agentportcore.engine.infrastructure.authz.token_revocation import is_token_revoked
+
+    if await is_token_revoked(payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌已被吊销，请重新登录",
         )
 
     uid = payload.get("sub")

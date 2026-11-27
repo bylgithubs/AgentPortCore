@@ -40,6 +40,15 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    from agentportcore.engine.infrastructure.authz.token_revocation import is_token_revoked
+
+    if await is_token_revoked(payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌已被吊销，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     uid = payload.get("sub")
     if not uid:
         raise HTTPException(
@@ -68,6 +77,10 @@ async def get_optional_current_user(
     auth_service = get_auth_service()
     payload = auth_service.decode_token(token)
     if payload is None or payload.get("type") != "access":
+        return None
+    from agentportcore.engine.infrastructure.authz.token_revocation import is_token_revoked
+
+    if await is_token_revoked(payload):
         return None
     uid = payload.get("sub")
     if not uid:

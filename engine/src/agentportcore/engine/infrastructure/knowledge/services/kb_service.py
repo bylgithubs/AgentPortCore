@@ -7,6 +7,9 @@ from agentportcore.engine.infrastructure.knowledge.mappers import file_model_to_
 from agentportcore.engine.infrastructure.object_store.uri import is_object_store_uri
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
+    AppUser,
+)
+from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgeBase as KBModel,
 )
 from agentportcore.engine.infrastructure.postgres.models import (
@@ -59,7 +62,21 @@ class KnowledgeBaseService:
             )
             db.add(model)
             await db.flush()
-            return kb_model_to_domain(model)
+            tenant_row = await db.execute(select(AppUser.tenant_id).where(AppUser.uid == uid))
+            kb_tenant_id = tenant_row.scalar_one_or_none() or "global"
+            kb_domain = kb_model_to_domain(model)
+
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+        await get_permission_adapter().grant(
+            resource_type="kb",
+            resource_id=new_id,
+            subject_type="user",
+            subject_id=uid,
+            role="owner",
+            tenant_id=kb_tenant_id,
+        )
+        return kb_domain
 
     async def get_kb(self, kb_id: str, *, uid: str) -> KnowledgeBase | None:
         async with db_manager.read_session(uid=uid) as db:

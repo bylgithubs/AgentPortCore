@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import time
+import uuid
 from typing import Any
 
 import jwt
@@ -20,8 +21,33 @@ class AuthService:
         )
         self._jwt_secret = settings.jwt_secret
         self._jwt_algorithm = settings.jwt_algorithm
+        self._jwt_keys: dict[str, str] = dict(settings.jwt_keys or {})
+        self._jwt_active_kid = settings.jwt_active_kid
+        if self._jwt_active_kid and self._jwt_active_kid not in self._jwt_keys:
+            logger.warning(
+                "[auth] jwt_active_kid=%s 不在 jwt_keys 中, 回退使用 jwt_secret (不携带 kid)",
+                self._jwt_active_kid,
+            )
+            self._jwt_active_kid = None
         self._access_expire_minutes = settings.jwt_access_expire_minutes
         self._refresh_expire_days = settings.jwt_refresh_expire_days
+
+    def _signing_key(self) -> tuple[str, str | None]:
+        """返回 (secret, kid); 配置了 kid 时使用轮换表中的密钥并在 header 携带 kid (7.10.3)。"""
+        if self._jwt_active_kid and self._jwt_active_kid in self._jwt_keys:
+            return self._jwt_keys[self._jwt_active_kid], self._jwt_active_kid
+        return self._jwt_secret, None
+
+    def _decode_key(self, token: str) -> str:
+        """按 token header 的 kid 选取校验密钥; 无 kid 或未命中回退默认密钥 (向后兼容)。"""
+        try:
+            header = jwt.get_unverified_header(token)
+        except jwt.InvalidTokenError:
+            return self._jwt_secret
+        kid = header.get("kid")
+        if kid and kid in self._jwt_keys:
+            return self._jwt_keys[kid]
+        return self._jwt_secret
 
     def hash_password(self, password: str) -> str:
         return self._hasher.hash(password)
@@ -38,35 +64,41 @@ class AuthService:
             return False
 
     def create_access_token(self, *, uid: str, tenant_id: str, role: str) -> str:
-        now = datetime.now(UTC)
-        expire = now + timedelta(minutes=self._access_expire_minutes)
+        now = time.time()
+        expire = now + self._access_expire_minutes * 60
         payload: dict[str, Any] = {
             "sub": uid,
             "tenant_id": tenant_id,
             "role": role,
             "type": "access",
+            "jti": uuid.uuid4().hex,
             "iat": now,
             "exp": expire,
         }
-        return jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
+        secret, kid = self._signing_key()
+        headers = {"kid": kid} if kid else None
+        return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
 
     def create_refresh_token(self, *, uid: str, tenant_id: str) -> str:
-        now = datetime.now(UTC)
-        expire = now + timedelta(days=self._refresh_expire_days)
+        now = time.time()
+        expire = now + self._refresh_expire_days * 86400
         payload: dict[str, Any] = {
             "sub": uid,
             "tenant_id": tenant_id,
             "type": "refresh",
+            "jti": uuid.uuid4().hex,
             "iat": now,
             "exp": expire,
         }
-        return jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
+        secret, kid = self._signing_key()
+        headers = {"kid": kid} if kid else None
+        return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
 
     def decode_token(self, token: str) -> dict[str, Any] | None:
         try:
             payload = jwt.decode(
                 token,
-                self._jwt_secret,
+                self._decode_key(token),
                 algorithms=[self._jwt_algorithm],
             )
             return payload

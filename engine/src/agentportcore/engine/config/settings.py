@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     )
 
     # ── App / Server ──────────────────────────────────────────────────
+    app_env: Literal["dev", "local", "test", "prod"] = Field(
+        default="dev",
+        description="运行环境: dev/local/test 允许调试降级开关; prod 下安全弱配置将拒绝启动",
+    )
     app_host: str = Field(default="0.0.0.0")
     app_port: int = Field(default=5050)
     cors_origins: str = Field(
@@ -135,22 +139,35 @@ class Settings(BaseSettings):
     )
     jwt_algorithm: str = Field(default="HS256", description="JWT 签名算法")
     jwt_access_expire_minutes: int = Field(
-        default=60 * 24,
+        default=60,
         ge=1,
-        description="Access Token 过期时间（分钟），默认 24 小时",
+        description="Access Token 过期时间（分钟），默认 60 分钟 (7.8.4 缩短暴露窗口，配合 refresh token 续期)",
     )
     jwt_refresh_expire_days: int = Field(
         default=7,
         ge=1,
         description="Refresh Token 过期时间（天）",
     )
+    # ── KMS / 密钥轮换 (7.10) ──────────────────────────────────────
+    secret_master_key: SecretStr | None = Field(
+        default=None,
+        description="Fernet 主密钥 (base64 url-safe 32B), 用于加密落盘敏感字段; prod 缺失将拒绝启动",
+    )
+    jwt_active_kid: str | None = Field(
+        default=None,
+        description="当前签发 JWT 使用的 kid; 为空时使用 jwt_secret 且不携带 kid (向后兼容)",
+    )
+    jwt_keys: dict[str, str] = Field(
+        default_factory=dict,
+        description="JWT 多密钥轮换表 {kid: secret}; 解码时按 token header 的 kid 选取, 未命中回退 jwt_secret",
+    )
     argon2_time_cost: int = Field(default=3, ge=1, description="Argon2id 时间成本")
     argon2_memory_cost: int = Field(default=65536, ge=1024, description="Argon2id 内存成本（KB）")
     argon2_parallelism: int = Field(default=4, ge=1, description="Argon2id 并行度")
     password_min_length: int = Field(default=8, ge=6, description="密码最小长度")
     allow_public_registration: bool = Field(
-        default=True,
-        description="是否允许公开注册，生产环境建议关闭后通过邀请制",
+        default=False,
+        description="是否允许公开注册，默认关闭 (7.8.3)：仅 SSO 或管理员邀请可创建账号；dev/local 可设 AGENTPORTCORE_ALLOW_PUBLIC_REGISTRATION=true 临时开启",
     )
     # ── 验证码 (短信/邮箱) ────────────────────────────────────────
     verification_code_length: int = Field(default=6, ge=4, le=8, description="验证码位数")
@@ -199,7 +216,14 @@ class Settings(BaseSettings):
     mcp_enabled: bool = Field(default=True)
     mcp_server_port: int = Field(default=5051)
     mcp_server_transport: Literal["streamable_http", "sse", "stdio"] = Field(default="streamable_http")
-    mcp_server_auth_required: bool = Field(default=False)
+    mcp_server_auth_required: bool = Field(
+        default=True,
+        description="MCP HTTP 端点是否强制认证 (fail-close 默认开启; 本地联调可设 AGENTPORTCORE_MCP_SERVER_AUTH_REQUIRED=false)",
+    )
+    mcp_api_key_default_role: str = Field(
+        default="member",
+        description="7.8.8 外部 MCP client 经 X-API-Key 认证后，用于派生 MCP 工具作用域的默认角色 (member=标准读写, viewer=只读)",
+    )
     mcp_agent_addressing_enabled: bool = Field(default=True)
 
     # ── Protocol: A2A ──────────────────────────────────────────────────
@@ -986,6 +1010,41 @@ class Settings(BaseSettings):
     tool_security_enabled: bool = Field(default=True)
     tool_param_validation: bool = Field(default=True)
     tool_sideeffect_detection: bool = Field(default=True)
+
+    # ── Authorization Service (authz-service, 实施方案阶段二) ───────────
+    # 适配器装配: postgres(迁移过渡/回退) | authz_service(独立服务, SpiceDB+OPA) | memory(零依赖)
+    permission_adapter_impl: Literal["postgres", "authz_service", "memory"] = Field(default="postgres")
+    authz_service_base_url: str = Field(default="http://localhost:5052")
+    authz_service_token: str = Field(default="", description="服务账号访问 authz-service 的 Bearer token")
+    authz_service_timeout_seconds: float = Field(default=3.0)
+    # 影子验证: 开启后 PG 与 authz-service 双写、读对比, 不一致仅告警不切流 (7.16.3)
+    authz_service_shadow_enabled: bool = Field(default=False)
+    # ABAC 模式: off(不评估) | log_only(仅记录不拦截) | enforce(拒绝) (7.16.4)
+    authz_service_abac_mode: Literal["off", "log_only", "enforce"] = Field(default="off")
+    # 本地缓存 (SDK 侧)
+    authz_cache_enabled: bool = Field(default=True)
+    authz_cache_ttl_seconds: int = Field(default=60)
+    authz_cache_max_size: int = Field(default=10000)
+    # 权限变更后 token 实时吊销 (Redis 黑名单 jti + 按 uid 吊销时间戳, 7.8.9)
+    authz_token_revocation_enabled: bool = Field(
+        default=True,
+        description="权限变更时吊销该 uid 已签发 token (Redis 不可用时优雅降级, 残留风险受 TTL 约束)",
+    )
+    # 异常行为 → 风险画像 → ABAC 收紧闭环 (7.4.7, 不依赖外部风控系统, 基于审计/metrics 内闭环)
+    authz_risk_detection_enabled: bool = Field(
+        default=True,
+        description="检测异常行为并更新主体 risk_level, 驱动 ABAC 自动收紧 (Redis/PG 故障时降级放行)",
+    )
+    authz_risk_window_seconds: int = Field(default=60, description="异常行为滑动窗口(秒)")
+    authz_risk_elevated_threshold: int = Field(default=5, description="窗口内授权失败次数达到 elevated")
+    authz_risk_high_threshold: int = Field(default=15, description="窗口内授权失败次数达到 high")
+    authz_risk_cross_tenant_probes: int = Field(default=3, description="窗口内跨租户探测租户数达到 high")
+    authz_risk_decay_minutes: int = Field(default=30, description="观察期(无异常)后 risk_level 自动回落一级")
+    # authz-service 进程内部依赖 (SpiceDB HTTP 网关 + OPA)
+    spicedb_http_url: str = Field(default="http://localhost:8443")
+    spicedb_token: str = Field(default="", description="SpiceDB preshared key")
+    opa_url: str = Field(default="http://localhost:8181")
+    opa_policy_path: str = Field(default="agentportcore/authz")
 
     # ── Governance / HITL ─────────────────────────────────────────────
     governance_enabled: bool = Field(default=True)

@@ -119,6 +119,9 @@ async def verify_four_layer_gate(
 
 async def ensure_rls_policies() -> None:
     async with db_manager.session() as db:
+        if not _is_postgres(db):
+            logger.debug("RLS policies skipped: not PostgreSQL (dev/test sqlite)")
+            return
         for table in (
             "agent_runs",
             "messages",
@@ -160,7 +163,11 @@ async def ensure_rls_policies() -> None:
                         )
                     logger.info(f"RLS policy created: {policy_name} on {table}")
                 except Exception as exc:
-                    logger.debug(f"RLS policy skipped (may need superuser): {exc}")
+                    logger.error(
+                        f"RLS policy creation FAILED for {table} (may need superuser; "
+                        f"row-level isolation NOT active until fixed): {exc}",
+                        exc_info=True,
+                    )
 
         for table in ("store", "checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             policy_name = f"langgraph_{table}_tenant_isolation"
@@ -190,8 +197,22 @@ async def ensure_rls_policies() -> None:
                 logger.debug(f"RLS policy skipped for {table}: {exc}")
 
 
+def _is_postgres(db) -> bool:
+    """判断当前会话是否为 PostgreSQL (RLS / schema 隔离仅 PG 生效)."""
+    try:
+        return "postgres" in str(db.bind.dialect.name)
+    except Exception:
+        return False
+
+
 async def set_rls_user(uid: str) -> None:
+    """设置 RLS 当前用户上下文 (仅 PostgreSQL; sqlite/dev 环境无操作).
+
+    PG 上设置失败会向上抛异常, 由调用方 (run_executor) fail-close 终止执行.
+    """
     async with db_manager.session() as db:
+        if not _is_postgres(db):
+            return
         await db.execute(text("SELECT set_config('app.current_user', :uid, true)"), {"uid": uid})
 
 
@@ -220,9 +241,12 @@ async def set_tenant_context(tenant_id: str, uid: str | None = None) -> None:
 
     - schema: 设置 search_path 到租户独立 schema (物理隔离)
     - RLS: 设置 app.current_user (逻辑隔离)
+    仅 PostgreSQL 生效; sqlite/dev 环境无操作.
     """
     schema_name = f"{TENANT_SCHEMA_PREFIX}{tenant_id}"
     async with db_manager.session() as db:
+        if not _is_postgres(db):
+            return
         try:
             await db.execute(
                 text("SELECT set_config('app.current_tenant', :tenant, true)"),

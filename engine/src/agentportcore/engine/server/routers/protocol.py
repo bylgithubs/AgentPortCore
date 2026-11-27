@@ -1,18 +1,113 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.value_objects.roles import is_system_role
+from agentportcore.engine.infrastructure.postgres.models import AppUser
+from agentportcore.engine.infrastructure.postgres.tenant_repository import (
+    hash_api_key,
+    tenant_repository,
+)
+from agentportcore.engine.server.deps.auth import get_optional_current_user
 from agentportcore.engine.server.routers._shared import _err
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 
 router = APIRouter(tags=["protocol"])
 
+# MCP 工具声明的权限 scope (见 mcp_server.py 注册声明)
+_MCP_PERM_READONLY: frozenset[str] = frozenset({"kb:read", "multimodal:read"})
+_MCP_PERM_STANDARD: frozenset[str] = frozenset(
+    {"agent:invoke", "kb:read", "sandbox:execute", "run:create", "multimodal:read", "multimodal:write"}
+)
+
+
+def _derive_mcp_permissions(role: str | None) -> list[str]:
+    """按用户全局角色派生 MCP 工具权限集 (替换硬编码 ['*']).
+
+    - 系统角色 (super_admin/ops/support): 全量
+    - owner / member: 常规读写
+    - viewer / 未知: 只读
+    """
+    if is_system_role(role or ""):
+        return sorted(_MCP_PERM_STANDARD)
+    if role in ("owner", "member"):
+        return sorted(_MCP_PERM_STANDARD)
+    return sorted(_MCP_PERM_READONLY)
+
+
+def _resolve_mcp_tenant_id() -> str:
+    """解析当前请求的租户 ID, 透传给 call_tool 用于纳管工具的 ReBAC 校验."""
+    try:
+        from agentportcore.engine.server.middleware import get_current_tenant
+
+        tenant = get_current_tenant()
+        return getattr(tenant, "tenant_id", "") or "default"
+    except Exception:
+        return "default"
+
+
+@dataclass
+class McpClientPrincipal:
+    """7.8.8 外部 MCP client 经 X-API-Key 认证后的合成主体.
+
+    uid 形如 ``mcp_client:{tenant_id}``, 绑定租户由 TenantContextMiddleware
+    从同一 API Key 解析并写入 current_tenant 上下文; role 用于按
+    ``_derive_mcp_permissions`` 派生该 client 可调用的内置 MCP 工具作用域.
+    纳管第三方工具仍走 ReBAC, 未显式授权时 fail-close 拒绝.
+    """
+
+    uid: str
+    role: str
+    tenant_id: str
+
+
+McpPrincipal = AppUser | McpClientPrincipal
+
+
+async def get_mcp_principal(
+    request: Request,
+    user: AppUser | None = Depends(get_optional_current_user),
+) -> McpPrincipal | None:
+    """解析 MCP 调用主体: 优先内部用户 JWT (7.8.5), 其次外部 client X-API-Key (7.8.8)."""
+    if user is not None:
+        return user
+    api_key = request.headers.get("X-API-Key")
+    if not api_key:
+        return None
+    try:
+        tenant = await tenant_repository.get_by_api_key(hash_api_key(api_key))
+    except Exception:
+        logger.exception("MCP API Key 认证解析失败")
+        return None
+    if tenant is None:
+        return None
+    role = get_settings().mcp_api_key_default_role or "member"
+    return McpClientPrincipal(uid=f"mcp_client:{tenant.tenant_id}", role=role, tenant_id=tenant.tenant_id)
+
+
+async def _mcp_current_user(
+    principal: McpPrincipal | None = Depends(get_mcp_principal),
+) -> McpPrincipal | None:
+    """MCP 端点认证依赖: mcp_server_auth_required=True 时强制认证 (fail-close).
+
+    支持内部用户 JWT (7.8.5) 与外部 client X-API-Key (7.8.8) 两种凭证,
+    任一有效即放行; 均无效时拒绝.
+    """
+    if get_settings().mcp_server_auth_required and principal is None:
+        raise HTTPException(
+            status_code=401,
+            detail="MCP 端点需要有效访问令牌或 API Key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
 
 @router.post("/mcp")
-async def mcp_jsonrpc_endpoint(request: Request):
+async def mcp_jsonrpc_endpoint(request: Request, principal: McpPrincipal | None = Depends(_mcp_current_user)):
     """MCP JSON-RPC 2.0 端点（Streamable HTTP 传输）
 
     支持 MCP v2025-03-26 协议：
@@ -28,7 +123,14 @@ async def mcp_jsonrpc_endpoint(request: Request):
     except Exception:
         return _err("INVALID_JSON", "Request body must be valid JSON-RPC", status=400)
 
-    context = {"permissions": ["*"], "uid": request.headers.get("x-user-uid", "mcp-user")}
+    if principal is not None:
+        uid = principal.uid
+        permissions = _derive_mcp_permissions(principal.role)
+    else:
+        uid = "mcp-dev"
+        permissions = sorted(_MCP_PERM_STANDARD)
+    tenant_id = _resolve_mcp_tenant_id()
+    context = {"permissions": permissions, "uid": uid, "tenant_id": tenant_id}
     from agentportcore.engine.protocol.mcp_server import handle_mcp_jsonrpc
 
     result = await handle_mcp_jsonrpc(body, context=context)

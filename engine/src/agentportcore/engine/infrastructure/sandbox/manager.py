@@ -337,6 +337,7 @@ class SandboxManager:
         self._gc_interval = gc_interval_seconds
         self._sessions: dict[str, SandboxSession] = {}
         self._session_tenant: dict[str, str] = {}
+        self._session_owner: dict[str, str] = {}
         self._tenant_sessions: dict[str, set[str]] = {}
         self._lock = asyncio.Lock()
         self._session_last_active: dict[str, float] = {}
@@ -433,6 +434,53 @@ class SandboxManager:
         except Exception as exc:
             logger.debug(f"sandbox persist failed (non-critical): {exc}")
 
+    async def _register_owner(self, session_id: str, uid: str, tenant_id: str) -> None:
+        """会话创建即写入关系存储: user#uid → sandbox#session_id owner (7.12).
+
+        失败仅记录日志, 不阻塞会话创建 (execute 时 fail-close 兜底).
+        """
+        try:
+            from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+            await get_permission_adapter().grant(
+                "sandbox", session_id, "user", uid, "owner", tenant_id=tenant_id
+            )
+        except Exception as exc:
+            logger.debug(f"sandbox owner grant skipped (non-critical): {exc}")
+
+    async def _unregister_owner(self, session_id: str) -> None:
+        owner_uid = self._session_owner.pop(session_id, None)
+        if not owner_uid:
+            return
+        try:
+            from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+            await get_permission_adapter().revoke("sandbox", session_id, "user", owner_uid)
+        except Exception as exc:
+            logger.debug(f"sandbox owner revoke skipped (non-critical): {exc}")
+
+    async def _assert_execute_authorized(
+        self, session_id: str, caller_uid: str, caller_tenant: str = ""
+    ) -> None:
+        """execute 前统一授权 Check sandbox#execute, 未授权 → 拒绝 (fail-close)."""
+        if not caller_uid:
+            return
+        tenant = caller_tenant or self._session_tenant.get(session_id, "")
+        allowed = False
+        try:
+            from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+            allowed = await get_permission_adapter().authorize(
+                "sandbox", session_id, caller_uid, action="execute", tenant_id=tenant
+            )
+        except Exception as exc:
+            logger.warning(f"sandbox execute authz check failed (fail-close): {exc}")
+            allowed = False
+        if not allowed:
+            raise PermissionError(
+                f"sandbox execute denied for user {caller_uid} on session {session_id}"
+            )
+
     def _compute_session_id(self, uid: str, thread_id: str) -> str:
         raw = f"{uid}:{thread_id}"
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
@@ -489,8 +537,10 @@ class SandboxManager:
 
             self._sessions[session_id] = session
             self._session_tenant[session_id] = tenant_id
+            self._session_owner[session_id] = uid
             self._tenant_sessions.setdefault(tenant_id, set()).add(session_id)
             self._touch_active(session_id)
+            await self._register_owner(session_id, uid, tenant_id)
             await self._publish(
                 session_id,
                 "sandbox_created",
@@ -557,10 +607,19 @@ class SandboxManager:
 
         return _SandboxSessionAdapter(enhanced, workdir, self._auto_cleanup)
 
-    async def execute(self, session_id: str, command: str, timeout: int = 180) -> tuple[int, str, str]:
+    async def execute(
+        self,
+        session_id: str,
+        command: str,
+        timeout: int = 180,
+        *,
+        caller_uid: str = "",
+        caller_tenant: str = "",
+    ) -> tuple[int, str, str]:
         session = self._sessions.get(session_id)
         if session is None:
             raise RuntimeError(f"sandbox session {session_id} not found")
+        await self._assert_execute_authorized(session_id, caller_uid, caller_tenant)
         self._touch_active(session_id)
 
         import asyncio as _aio
@@ -680,9 +739,29 @@ class SandboxManager:
         )
         return rc, stdout, stderr
 
+    async def execute_checked(
+        self,
+        session_id: str,
+        command: str,
+        *,
+        timeout: int = 180,
+        caller_uid: str = "",
+        caller_tenant: str = "",
+    ) -> tuple[int, str, str]:
+        """供 MCP / SandboxPort 适配器复用: 先做所有权校验, 再直接执行 (无事件流)."""
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise RuntimeError(f"sandbox session {session_id} not found")
+        await self._assert_execute_authorized(
+            session_id, caller_uid, caller_tenant or self._session_tenant.get(session_id, "")
+        )
+        self._touch_active(session_id)
+        return await session.execute(command, timeout)
+
     async def destroy(self, session_id: str) -> None:
         session = self._sessions.pop(session_id, None)
         tenant = self._session_tenant.pop(session_id, None)
+        await self._unregister_owner(session_id)
         if tenant is not None:
             tenant_set = self._tenant_sessions.get(tenant)
             if tenant_set is not None:

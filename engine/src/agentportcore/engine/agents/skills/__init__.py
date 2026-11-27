@@ -10,7 +10,6 @@ from agentportcore.engine.agents.skills.base import (
     load_manifest_from_yaml,
     skill_registry,
 )
-from agentportcore.engine.agents.skills.runtime import invoke_skill_tool, register_skill_tools_to_gateway
 
 __all__ = [
     "SkillManifest",
@@ -20,9 +19,7 @@ __all__ = [
     "ToolApprovalService",
     "discover_skills_in_directory",
     "generate_skill_id",
-    "invoke_skill_tool",
     "load_manifest_from_yaml",
-    "register_skill_tools_to_gateway",
     "skill_registry",
     "tool_approval_service",
 ]

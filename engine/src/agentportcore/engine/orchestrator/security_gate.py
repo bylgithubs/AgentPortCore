@@ -235,7 +235,7 @@ async def permission_check_node(state: SecurityGateState) -> dict[str, Any]:
             "security_log": [log_entry],
         }
 
-    passed = True
+    passed = False
     reason = ""
     try:
         from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import (
@@ -251,9 +251,13 @@ async def permission_check_node(state: SecurityGateState) -> dict[str, Any]:
         if not passed:
             reason = str(result.details)
     except Exception as exc:
-        logger.warning(f"[SecurityGate] permission_check failed: {exc}, defaulting to pass")
-        passed = True
-        reason = f"check_error: {exc}"
+        logger.error(
+            f"[SecurityGate] permission_check error, fail-close (blocked): uid={uid} "
+            f"project_id={project_id} thread_id={thread_id} run_id={run_id}: {exc}",
+            exc_info=True,
+        )
+        passed = False
+        reason = f"check_error_fail_close: {exc}"
 
     log_entry = {
         "stage": "permission_check",

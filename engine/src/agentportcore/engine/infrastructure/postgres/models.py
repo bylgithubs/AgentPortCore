@@ -985,3 +985,24 @@ class MemoryAuditLog(Base):
         Index("ix_audit_action", "action"),
         Index("ix_audit_created_at", "created_at"),
     )
+
+
+class RiskProfile(Base):
+    """主体风险画像 (7.4.7): uid/tenant 的 risk_level, Redis 热数据 + PG 持久化.
+
+    异常行为命中规则 → 升级 risk_level → ABAC 自动收紧; 观察期无异常 → 回落.
+    """
+    __tablename__ = "risk_profiles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    subject_type = Column(String(32), nullable=False, default="user", server_default="user", index=True)
+    subject_id = Column(String(64), nullable=False, index=True)
+    tenant_id = Column(String(64), nullable=False, default="global", server_default="global", index=True)
+    risk_level = Column(String(16), nullable=False, default="low", server_default="low")
+    reason = Column(Text, nullable=True)
+    last_event_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("subject_type", "subject_id", name="uq_risk_profiles_subject"),
+    )

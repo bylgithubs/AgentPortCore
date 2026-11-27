@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from agentportcore.engine.domain.ports.acl import ACLPort, ResourceAccess
+from loguru import logger
+
+from .audit import reason_to_layer, record_authz_deny, record_authz_grant, record_authz_revoke
+from .cache import TTLCache
+from .errors import AuthzUpstreamError
+
+
+class AuthzServiceAdapter(ACLPort):
+    """SDK 适配器: 实现 PermissionPort, 经 HTTP 调用独立 authz-service (7.5.1 / 7.17).
+
+    - 端口方法签名不变 → 领域/应用层零改动;
+    - 本地缓存 (TTL LRU) 降低网络跳数, grant/revoke 后全量失效;
+    - fail-close: 网络/上游异常 → 拒绝 (authorize=False / filter=[]) 并记安全违规;
+    - 影子验证 (可选): 同时调 PG 适配器对比, 不一致仅告警不切流 (7.16.3).
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        token: str = "",
+        timeout: float = 3.0,
+        *,
+        cache: TTLCache | None = None,
+        cache_enabled: bool = True,
+        shadow_adapter: Any = None,
+        abac_mode: str = "off",
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
+        self._headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self._owned = client is None
+        self._cache = cache if cache is not None else TTLCache(max_size=10000, ttl_seconds=60)
+        self._cache_enabled = cache_enabled
+        self._shadow = shadow_adapter
+        self._abac_mode = abac_mode
+
+    async def aclose(self) -> None:
+        if self._owned:
+            await self._client.aclose()
+
+    # ── 内部 HTTP ──────────────────────────────────────────────
+    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            resp = await self._client.post(path, json=body, headers=self._headers)
+        except httpx.HTTPError as exc:
+            raise AuthzUpstreamError(f"authz-service {path} failed: {exc}") from exc
+        if resp.status_code >= 400:
+            raise AuthzUpstreamError(f"authz-service {path} HTTP {resp.status_code}: {resp.text[:200]}")
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise AuthzUpstreamError(f"authz-service {path} non-json: {exc}") from exc
+
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        try:
+            resp = await self._client.get(path, params=params, headers=self._headers)
+        except httpx.HTTPError as exc:
+            raise AuthzUpstreamError(f"authz-service {path} failed: {exc}") from exc
+        if resp.status_code >= 400:
+            raise AuthzUpstreamError(f"authz-service {path} HTTP {resp.status_code}: {resp.text[:200]}")
+        return resp.json()
+
+    @staticmethod
+    def _cache_key(prefix: str, **kw: Any) -> str:
+        return prefix + ":" + "|".join(f"{k}={kw[k]}" for k in sorted(kw))
+
+    # ── PermissionPort ─────────────────────────────────────────
+    async def authorize(
+        self,
+        resource_type: str,
+        resource_id: str,
+        uid: str,
+        *,
+        action: str = "read",
+        tenant_id: str = "",
+        department_id: str = "",
+    ) -> bool:
+        key = self._cache_key(
+            "chk", rt=resource_type, rid=resource_id, uid=uid, act=action,
+            tid=tenant_id, did=department_id,
+        )
+        if self._cache_enabled:
+            cached = self._cache.get(key)
+            if cached is not None:
+                return bool(cached)
+        body = {
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "uid": uid,
+            "action": action,
+            "tenant_id": tenant_id,
+            "department_id": department_id,
+            "abac_mode": self._abac_mode,
+        }
+        reason = ""
+        try:
+            data = await self._post("/v1/authz/check", body)
+            allowed = bool(data.get("allow", False))
+            if not allowed:
+                reason = data.get("reason", "")
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] authorize fail-close: {exc}")
+            record_authz_deny(
+                resource_type=resource_type, resource_id=resource_id, uid=uid,
+                action=action, tenant_id=tenant_id, layer="infra",
+                reason="authz_service_unavailable",
+            )
+            return False
+        if not allowed:
+            record_authz_deny(
+                resource_type=resource_type, resource_id=resource_id, uid=uid,
+                action=action, tenant_id=tenant_id,
+                layer=reason_to_layer(reason), reason=reason,
+            )
+        if self._cache_enabled:
+            self._cache.set(key, allowed)
+        if self._shadow is not None:
+            await self._shadow_compare("authorize", body, allowed)
+        return allowed
+
+    async def filter_readable(
+        self,
+        resource_type: str,
+        resource_ids: list[str],
+        uid: str,
+        *,
+        tenant_id: str = "",
+        department_id: str = "",
+        action: str = "read",
+    ) -> list[str]:
+        if not resource_ids:
+            return []
+        body = {
+            "resource_type": resource_type,
+            "resource_ids": resource_ids,
+            "uid": uid,
+            "action": action,
+            "tenant_id": tenant_id,
+            "department_id": department_id,
+            "abac_mode": self._abac_mode,
+        }
+        try:
+            data = await self._post("/v1/authz/bulk_check", body)
+            allowed = list(data.get("allowed", []) or [])
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] filter_readable fail-close: {exc}")
+            return []
+        if self._shadow is not None:
+            await self._shadow_compare("filter_readable", body, allowed)
+        return [rid for rid in resource_ids if rid in set(allowed)]
+
+    async def grant(
+        self,
+        resource_type: str,
+        resource_id: str,
+        subject_type: str,
+        subject_id: str,
+        role: str,
+        *,
+        tenant_id: str,
+    ) -> None:
+        body = {
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+            "role": role,
+            "tenant_id": tenant_id,
+        }
+        # 影子期双写: 先写 PG (源), 再写 authz-service (7.16.3), 保证源数据不丢
+        if self._shadow is not None:
+            try:
+                await self._shadow.grant(
+                    resource_type, resource_id, subject_type, subject_id, role, tenant_id=tenant_id
+                )
+            except Exception as exc:
+                logger.error(f"[authz] shadow grant to PG failed: {exc}")
+        try:
+            await self._post("/v1/authz/relationships/write", body)
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] grant to authz-service failed (PG may be ahead): {exc}")
+            if self._shadow is None:
+                raise
+        record_authz_grant(
+            resource_type=resource_type, resource_id=resource_id,
+            subject_type=subject_type, subject_id=subject_id,
+            role=role, tenant_id=tenant_id,
+        )
+        self._cache.clear()
+
+    async def revoke(
+        self,
+        resource_type: str,
+        resource_id: str,
+        subject_type: str,
+        subject_id: str,
+    ) -> None:
+        body = {
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+        }
+        if self._shadow is not None:
+            try:
+                await self._shadow.revoke(resource_type, resource_id, subject_type, subject_id)
+            except Exception as exc:
+                logger.error(f"[authz] shadow revoke from PG failed: {exc}")
+        try:
+            await self._post("/v1/authz/relationships/delete", body)
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] revoke from authz-service failed: {exc}")
+            if self._shadow is None:
+                raise
+        record_authz_revoke(
+            resource_type=resource_type, resource_id=resource_id,
+            subject_type=subject_type, subject_id=subject_id,
+        )
+        self._cache.clear()
+
+    async def list_permissions(self, resource_type: str, resource_id: str) -> list[dict]:
+        try:
+            data = await self._get(
+                "/v1/authz/permissions",
+                params={"resource_type": resource_type, "resource_id": resource_id},
+            )
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] list_permissions fail-close: {exc}")
+            return []
+        return list(data or [])
+
+    async def get_user_resource_access(
+        self, uid: str, *, resource_type: str, tenant_id: str
+    ) -> list[ResourceAccess]:
+        try:
+            data = await self._get(
+                "/v1/authz/user_access",
+                params={"uid": uid, "resource_type": resource_type, "tenant_id": tenant_id},
+            )
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] get_user_resource_access fail-close: {exc}")
+            return []
+        return [
+            ResourceAccess(resource_type=resource_type, resource_id=r["resource_id"], role=r.get("role", "viewer"))
+            for r in (data or [])
+        ]
+
+    async def check_system_action(self, uid: str, action: str) -> bool:
+        """控制台系统级权限校验 (RBAC 入口层, 7.2)."""
+        try:
+            data = await self._post("/v1/authz/system_check", {"uid": uid, "action": action})
+            return bool(data.get("allow", False))
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] check_system_action fail-close: {exc}")
+            return False
+
+    # ── 影子验证 (7.16.3) ──────────────────────────────────────
+    async def _shadow_compare(self, op: str, body: dict[str, Any], authz_result: Any) -> None:
+        try:
+            if op == "authorize":
+                pg = await self._shadow.authorize(
+                    body["resource_type"], body["resource_id"], body["uid"],
+                    action=body["action"], tenant_id=body["tenant_id"],
+                    department_id=body["department_id"],
+                )
+                if bool(pg) != bool(authz_result):
+                    logger.warning(
+                        f"[authz-shadow] MISMATCH authorize: body={body} authz={authz_result} pg={pg}"
+                    )
+            elif op == "filter_readable":
+                pg = await self._shadow.filter_readable(
+                    body["resource_type"], body["resource_ids"], body["uid"],
+                    tenant_id=body["tenant_id"], department_id=body["department_id"],
+                    action=body["action"],
+                )
+                if set(pg) != set(authz_result):
+                    logger.warning(
+                        f"[authz-shadow] MISMATCH filter_readable: body={body} "
+                        f"authz={sorted(authz_result)} pg={sorted(pg)}"
+                    )
+        except Exception as exc:
+            logger.warning(f"[authz-shadow] compare error (ignored): {exc}")

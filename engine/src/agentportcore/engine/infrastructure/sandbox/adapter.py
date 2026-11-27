@@ -32,7 +32,9 @@ class SandboxAdapter(SandboxPort):
         thread_id: str = "default",
     ) -> tuple[int, str, str]:
         session = await self._manager.acquire(uid, thread_id)
-        return await session.execute(command, timeout=timeout)
+        return await self._manager.execute_checked(
+            session.session_id, command, timeout=timeout, caller_uid=uid
+        )
 
     def _session_id(self, uid: str, thread_id: str) -> str:
         import hashlib

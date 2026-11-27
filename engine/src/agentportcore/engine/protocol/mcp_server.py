@@ -99,16 +99,87 @@ class MCPServerManager:
         self._rate_limiters: dict[str, list[float]] = {}
         self._tasks: dict[str, dict[str, Any]] = {}
         self._progress_tokens: dict[str, str] = {}
+        # 第三方/动态工具纳管 (ReBAC, 阶段三 7.3.9):
+        # 注册即写 owner tuple, 注销即清理, call_tool 统一走 ReBAC Check.
+        # 内置工具 (无 owner_uid) 暂留字符串 permissions 兼容层, 待用户身份
+        # 同步 (7.3.10) 落地后迁移内置工具并删除兼容层.
+        self._managed_tools: set[str] = set()
+        self._tool_ownership: dict[str, dict[str, str]] = {}
 
-    def register_tool(self, tool: MCPTool) -> None:
+    def register_tool(
+        self,
+        tool: MCPTool,
+        *,
+        owner_uid: str = "",
+        tenant_id: str = "default",
+        visibility: str = "owner",
+    ) -> None:
         self._tools[tool.name] = tool
         logger.info(f"MCP tool registered: {tool.name}")
+        if owner_uid:
+            self._managed_tools.add(tool.name)
+            self._tool_ownership[tool.name] = {
+                "owner_uid": owner_uid,
+                "tenant_id": tenant_id,
+                "visibility": visibility,
+            }
+            self._schedule_tool_grant(tool.name, owner_uid, tenant_id, visibility)
+
+    def _schedule_tool_grant(
+        self, name: str, owner_uid: str, tenant_id: str, visibility: str
+    ) -> None:
+        from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
+
+        async def _grant() -> None:
+            await self._grant_tool_ownership(name, owner_uid, tenant_id, visibility)
+
+        safe_create_task(_grant(), name=f"mcp_tool_grant:{name}")
+
+    async def _grant_tool_ownership(
+        self, name: str, owner_uid: str, tenant_id: str, visibility: str
+    ) -> None:
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+        adapter = get_permission_adapter()
+        try:
+            await adapter.grant("tool", name, "user", owner_uid, "owner", tenant_id=tenant_id)
+            if visibility == "tenant":
+                await adapter.grant("tool", name, "tenant", tenant_id, "member", tenant_id=tenant_id)
+        except Exception as exc:
+            logger.debug(f"authz grant tool owner failed (best-effort): {name} {exc}")
 
     def unregister_tool(self, name: str) -> bool:
         if name in self._tools:
             del self._tools[name]
+            if name in self._managed_tools:
+                self._managed_tools.discard(name)
+                ownership = self._tool_ownership.pop(name, {})
+                self._schedule_tool_revoke(name, ownership)
             return True
         return False
+
+    def _schedule_tool_revoke(self, name: str, ownership: dict[str, str]) -> None:
+        from agentportcore.engine.infrastructure.asyncio_utils import safe_create_task
+
+        async def _revoke() -> None:
+            await self._revoke_tool_ownership(name, ownership)
+
+        safe_create_task(_revoke(), name=f"mcp_tool_revoke:{name}")
+
+    async def _revoke_tool_ownership(self, name: str, ownership: dict[str, str]) -> None:
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+        adapter = get_permission_adapter()
+        owner_uid = ownership.get("owner_uid", "")
+        tenant_id = ownership.get("tenant_id", "default")
+        visibility = ownership.get("visibility", "owner")
+        try:
+            if owner_uid:
+                await adapter.revoke("tool", name, "user", owner_uid)
+            if visibility == "tenant":
+                await adapter.revoke("tool", name, "tenant", tenant_id)
+        except Exception as exc:
+            logger.debug(f"authz revoke tool owner failed (best-effort): {name} {exc}")
 
     def register_resource(self, resource: MCPResource) -> None:
         self._resources[resource.uri] = resource
@@ -340,8 +411,17 @@ class MCPServerManager:
         if not self._check_rate_limit(name, tool.rate_limit_per_minute):
             return {"content": [{"type": "text", "text": "Rate limit exceeded"}], "isError": True}
 
-        if tool.permissions and context:
-            ctx_perms = context.get("permissions", [])
+        ctx = context or {}
+        if name in self._managed_tools:
+            caller_uid = ctx.get("uid", "")
+            caller_tenant = ctx.get("tenant_id", "")
+            if not await self._check_tool_invoke_authorized(name, caller_uid, caller_tenant):
+                return {
+                    "content": [{"type": "text", "text": "Permission denied: not authorized to invoke tool"}],
+                    "isError": True,
+                }
+        elif tool.permissions and context:
+            ctx_perms = ctx.get("permissions", [])
             if not any(p in ctx_perms for p in tool.permissions):
                 return {
                     "content": [{"type": "text", "text": f"Permission denied: need {tool.permissions}"}],
@@ -463,6 +543,27 @@ class MCPServerManager:
             return False
         window.append(now)
         return True
+
+    async def _check_tool_invoke_authorized(
+        self, name: str, caller_uid: str, caller_tenant: str
+    ) -> bool:
+        """纳管工具统一 ReBAC Check (tool#invoke), fail-close.
+
+        无调用方身份或授权适配器异常均视为拒绝, 防止基础设施故障时
+        动态工具被越权调用.
+        """
+        if not caller_uid:
+            return False
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
+
+        adapter = get_permission_adapter()
+        try:
+            return await adapter.authorize(
+                "tool", name, caller_uid, action="invoke", tenant_id=caller_tenant
+            )
+        except Exception as exc:
+            logger.debug(f"authz check tool invoke failed (fail-close): {name} {exc}")
+            return False
 
     async def read_resource(self, uri: str) -> dict[str, Any]:
         resource = self._resources.get(uri)
@@ -790,10 +891,10 @@ async def _sandbox_execute_via_mcp(command: str, timeout: int = 30, language: st
     thread_id = kwargs.get("thread_id") or ctx.get("thread_id", "mcp-thread")
     try:
         session = await sandbox_manager.acquire(uid, thread_id)
-        if language == "python":
-            rc, stdout, stderr = await session.execute(f"python3 -c {command!r}", timeout=timeout)
-        else:
-            rc, stdout, stderr = await session.execute(command, timeout=timeout)
+        cmd = f"python3 -c {command!r}" if language == "python" else command
+        rc, stdout, stderr = await sandbox_manager.execute_checked(
+            session.session_id, cmd, timeout=timeout, caller_uid=uid
+        )
         return f"exit_code={rc}\nstdout:\n{stdout}\nstderr:\n{stderr}"
     except Exception as exc:
         return f"Execution failed: {exc}"

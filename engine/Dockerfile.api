@@ -38,6 +38,7 @@ WORKDIR /app
 
 COPY --from=builder /build/.venv /build/.venv
 COPY --from=builder /build/alembic.ini /app/alembic.ini
+COPY authz_service /app/authz_service
 
 RUN chown -R agenthexcore:agenthexcore /build /app
 
