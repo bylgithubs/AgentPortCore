@@ -349,9 +349,13 @@ class _FakeSpice:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.closed = False
+        self.rels_by_type: dict[str, list[dict]] = {}
 
     async def write_relationships(self, writes=None, deletes=None):
         self.calls.append((writes or [], deletes or []))
+
+    async def read_relationships(self, resource_type, resource_id=None, subject_type=None, subject_id=None, **kwargs):
+        return list(self.rels_by_type.get(resource_type, []))
 
     async def aclose(self):
         self.closed = True
@@ -374,7 +378,7 @@ async def test_user_sync_disabled_in_default_mode(monkeypatch):
     monkeypatch.setattr(us, "SpiceDBClient", lambda *a, **k: fake)
     monkeypatch.setattr(us, "_invalidate_sdk_cache", lambda: None)
     await us.sync_user_tenant_membership("u1", "t1", "owner")
-    await us.remove_user_tenant_membership("u1", "t1")
+    await us.purge_user_relationships("u1")
     assert fake.calls == []
     assert fake.closed is False
 
@@ -411,20 +415,32 @@ async def test_user_sync_role_change_idempotent_in_shadow(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_user_sync_remove_deletes_all_relations(monkeypatch):
+async def test_user_sync_purge_deletes_all_relationships(monkeypatch):
+    """7.3.10: 禁用/删除清理该用户在全部资源类型上的关系 (含各资源 owner/member)."""
     fake = _FakeSpice()
+    fake.rels_by_type = {
+        "tenant": [{"resource": {"objectType": "tenant", "objectId": "t1"}, "relation": "member",
+                    "subject": {"object": {"objectType": "user", "objectId": "u9"}}}],
+        "kb": [{"resource": {"objectType": "kb", "objectId": "k1"}, "relation": "owner",
+                "subject": {"object": {"objectType": "user", "objectId": "u9"}}}],
+    }
     monkeypatch.setattr(us, "get_settings", lambda: _us_settings(impl="authz_service"))
     monkeypatch.setattr(us, "SpiceDBClient", lambda *a, **k: fake)
     monkeypatch.setattr(us, "_invalidate_sdk_cache", lambda: None)
-    await us.remove_user_tenant_membership("u9", "t1")
+    await us.purge_user_relationships("u9")
     writes, deletes = fake.calls[0]
     assert writes == []
-    assert {d["relationship"]["relation"] for d in deletes} == {"owner", "member", "viewer"}
+    assert len(deletes) == 2
+    assert {d["relationship"]["relation"] for d in deletes} == {"member", "owner"}
+    assert {d["relationship"]["resource"]["objectType"] for d in deletes} == {"tenant", "kb"}
 
 
 @pytest.mark.asyncio
 async def test_user_sync_failure_is_swallowed(monkeypatch):
     class _Boom:
+        async def read_relationships(self, *a, **kw):
+            return []
+
         async def write_relationships(self, **kw):
             raise RuntimeError("spicedb down")
 
@@ -435,7 +451,7 @@ async def test_user_sync_failure_is_swallowed(monkeypatch):
     monkeypatch.setattr(us, "SpiceDBClient", lambda *a, **k: _Boom())
     monkeypatch.setattr(us, "_invalidate_sdk_cache", lambda: None)
     await us.sync_user_tenant_membership("u1", "t1", "owner")
-    await us.remove_user_tenant_membership("u1", "t1")
+    await us.purge_user_relationships("u1")
 
 
 # ── 权限审计接入 (7.9: authorize 拒绝/grant/revoke 分层归因) ────
@@ -530,3 +546,128 @@ async def test_pg_adapter_records_deny_with_layer(monkeypatch):
     assert layers["kb"] == "rebac"
     assert layers["system"] == "rbac"
     assert layers["tenant"] == "rbac"
+
+
+# ── 7.17.3 高安全动作绕过本地缓存直查 ─────────────────────────
+@pytest.mark.asyncio
+async def test_adapter_bypass_actions_skip_cache_on_delete():
+    client = _FakeClient(payload={"allow": True})
+    ad = AuthzServiceAdapter("http://x", client=client, bypass_actions=["delete"])
+    assert await ad.authorize("kb", "kb1", "u1", action="delete") is True
+    assert await ad.authorize("kb", "kb1", "u1", action="delete") is True
+    assert len(client.post_calls) == 2  # delete 不命中缓存, 每次直查上游
+
+
+@pytest.mark.asyncio
+async def test_adapter_bypass_actions_still_caches_normal_read():
+    client = _FakeClient(payload={"allow": True})
+    ad = AuthzServiceAdapter("http://x", client=client, bypass_actions=["delete"])
+    assert await ad.authorize("kb", "kb1", "u1", action="read") is True
+    assert await ad.authorize("kb", "kb1", "u1", action="read") is True
+    assert len(client.post_calls) == 1  # read 走缓存, 第二次不打上游
+
+
+# ── 7.18 Agent 身份与委托授权上下文透传 ───────────────────────
+@pytest.mark.asyncio
+async def test_adapter_delegation_propagates_acting_agent_id():
+    from agentportcore.engine.infrastructure.authz.delegation import (
+        clear_delegation,
+        delegation_context,
+    )
+
+    client = _FakeClient(payload={"allow": True})
+    ad = AuthzServiceAdapter("http://x", client=client, cache_enabled=False)
+    try:
+        with delegation_context("user-1", "agent-inst-9"):
+            assert await ad.authorize("kb", "kb1", "user-1", action="invoke") is True
+            await ad.filter_readable("kb", ["kb1"], "user-1")
+    finally:
+        clear_delegation()
+    assert client.post_calls[0][0] == "/v1/authz/check"
+    assert client.post_calls[0][1]["acting_agent_id"] == "agent-inst-9"
+    assert client.post_calls[0][1]["uid"] == "user-1"
+    assert client.post_calls[1][0] == "/v1/authz/bulk_check"
+    assert client.post_calls[1][1]["acting_agent_id"] == "agent-inst-9"
+
+
+@pytest.mark.asyncio
+async def test_adapter_delegation_absent_sends_empty_acting_agent():
+    client = _FakeClient(payload={"allow": True})
+    ad = AuthzServiceAdapter("http://x", client=client, cache_enabled=False)
+    assert await ad.authorize("kb", "kb1", "u1") is True
+    assert client.post_calls[0][1]["acting_agent_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_adapter_delegation_incomplete_context_does_not_set():
+    """委托上下文缺一时走普通 user 校验 (fail-close 语义, 不设置 acting_agent)."""
+    from agentportcore.engine.infrastructure.authz.delegation import (
+        clear_delegation,
+        delegation_context,
+        get_delegation,
+    )
+
+    try:
+        with delegation_context("", "agent-1"):
+            assert get_delegation() == (None, None)
+        with delegation_context("u1", ""):
+            assert get_delegation() == (None, None)
+    finally:
+        clear_delegation()
+
+
+@pytest.mark.asyncio
+async def test_adapter_cache_key_isolates_by_acting_agent():
+    """不同 acting_agent 的同一资源判定缓存条目隔离, 结果不得串扰 (7.18)."""
+    from agentportcore.engine.infrastructure.authz.delegation import (
+        clear_delegation,
+        delegation_context,
+    )
+
+    client = _FakeClient(payload={"allow": True})
+    ad = AuthzServiceAdapter("http://x", client=client)
+    try:
+        with delegation_context("u1", "agent-A"):
+            await ad.authorize("kb", "kb1", "u1")
+        with delegation_context("u1", "agent-B"):
+            await ad.authorize("kb", "kb1", "u1")
+    finally:
+        clear_delegation()
+    assert len(client.post_calls) == 2  # 两个 agent 各自缓存 miss, 独立条目
+
+
+# ── 7.17.4 grant/revoke 广播跨实例缓存失效 ───────────────────
+@pytest.mark.asyncio
+async def test_adapter_grant_and_revoke_publish_invalidation(monkeypatch):
+    import agentportcore.engine.infrastructure.authz.authz_service_adapter as ad_mod
+
+    published = []
+
+    async def _fake_publish():
+        published.append(1)
+
+    monkeypatch.setattr(ad_mod, "publish_authz_cache_invalidation", _fake_publish)
+    client = _FakeClient(payload={})
+    ad = AuthzServiceAdapter("http://x", client=client)
+    await ad.grant("kb", "kb1", "user", "u1", "owner", tenant_id="t1")
+    await ad.revoke("kb", "kb1", "user", "u1")
+    assert published == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_user_sync_invalidates_and_publishes(monkeypatch):
+    """用户身份同步后清本地缓存并广播跨实例失效 (7.17.4)."""
+    published = []
+
+    async def _fake_publish():
+        published.append(1)
+
+    import agentportcore.engine.infrastructure.authz.cache_invalidation as ci
+
+    monkeypatch.setattr(ci, "publish_authz_cache_invalidation", _fake_publish)
+    fake = _FakeSpice()
+    monkeypatch.setattr(us, "get_settings", lambda: _us_settings(impl="authz_service"))
+    monkeypatch.setattr(us, "SpiceDBClient", lambda *a, **k: fake)
+    await us.sync_user_tenant_membership("u1", "t1", "owner")
+    await us.purge_user_relationships("u1")
+    assert published == [1, 1]

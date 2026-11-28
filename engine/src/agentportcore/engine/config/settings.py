@@ -90,9 +90,25 @@ class Settings(BaseSettings):
     )
 
     # ── App / Server ──────────────────────────────────────────────────
-    app_env: Literal["dev", "local", "test", "prod"] = Field(
+    app_env: Literal["dev", "local", "test", "staging", "prod"] = Field(
         default="dev",
-        description="运行环境: dev/local/test 允许调试降级开关; prod 下安全弱配置将拒绝启动",
+        description="运行环境: dev/local/test/staging 允许调试降级开关; prod 下安全弱配置将拒绝启动",
+    )
+    # ── 开发环境降级开关 (仅 dev/local/test/staging 生效, prod 强制忽略并拒绝启动, 7.20) ──
+    dev_fail_open: bool = Field(
+        default=False,
+        description="开发态 fail-open 降级: 授权上游异常/SpiceDB 不可达时降级放行并告警. "
+        "仅 dev/local/test/staging 生效; prod 下强制 false, 显式开启将拒绝启动 (7.7.6 / 7.20.2)",
+    )
+    dev_preset_accounts: bool = Field(
+        default=True,
+        description="开发态预置账号 (admin123/admin123, user123/user123). "
+        "仅 dev/local/test/staging 生效; prod 下不创建, 且启动时检测遗留弱口令账号将告警 (7.20.3)",
+    )
+    dev_skip_production_assertions: bool = Field(
+        default=False,
+        description="开发态跳过 prod 启动安全断言 (仅用于本地调试 prod 配置). "
+        "真正的 prod 环境 (APP_ENV=prod) 下此开关被忽略 (7.20.5)",
     )
     app_host: str = Field(default="0.0.0.0")
     app_port: int = Field(default=5050)
@@ -1129,6 +1145,12 @@ class Settings(BaseSettings):
     authz_cache_enabled: bool = Field(default=True)
     authz_cache_ttl_seconds: int = Field(default=60)
     authz_cache_max_size: int = Field(default=10000)
+    authz_cache_bypass_actions: list[str] = Field(
+        default_factory=lambda: ["delete", "share", "manage"],
+        description="高安全动作绕过本地缓存直查 authz-service (7.17.3), 避免缓存窗口内越权",
+    )
+    # authz-service 启动时执行 PG -> SpiceDB 全量回填 (7.16.2 / 13.3.2), 幂等可重入; 失败仅告警不阻塞启动
+    authz_service_startup_full_sync: bool = Field(default=True)
     # 权限变更后 token 实时吊销 (Redis 黑名单 jti + 按 uid 吊销时间戳, 7.8.9)
     authz_token_revocation_enabled: bool = Field(
         default=True,

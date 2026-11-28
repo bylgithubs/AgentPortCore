@@ -431,6 +431,7 @@ def _build_authz_service_adapter() -> Any:
     s = get_settings()
     shadow = _build_postgres_adapter() if s.authz_service_shadow_enabled else None
     cache = TTLCache(max_size=s.authz_cache_max_size, ttl_seconds=s.authz_cache_ttl_seconds)
+    fail_open = s.app_env != "prod" and getattr(s, "dev_fail_open", False)
     return AuthzServiceAdapter(
         base_url=s.authz_service_base_url,
         token=s.authz_service_token,
@@ -439,6 +440,8 @@ def _build_authz_service_adapter() -> Any:
         cache_enabled=s.authz_cache_enabled,
         shadow_adapter=shadow,
         abac_mode=s.authz_service_abac_mode,
+        fail_open=fail_open,
+        bypass_actions=getattr(s, "authz_cache_bypass_actions", None),
     )
 
 

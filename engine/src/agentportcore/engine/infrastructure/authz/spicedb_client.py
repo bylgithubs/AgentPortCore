@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 
 from .errors import AuthzUpstreamError
+from .schema import from_spicedb_type, to_spicedb_type
 
 PERMISSION_HAS = "PERMISSIONSHIP_HAS_PERMISSION"
 PERMISSION_NO = "PERMISSIONSHIP_NO_PERMISSION"
@@ -20,6 +21,38 @@ def _subject(obj_type: str, obj_id: str) -> dict[str, Any]:
 
 def _consistency(fully: bool) -> dict[str, bool]:
     return {"fullyConsistent": True} if fully else {"minimizeLatency": True}
+
+
+def _map_egress(obj: Any) -> Any:
+    """递归把发往 SpiceDB 的请求体中的领域类型名转为 SpiceDB 类型名."""
+    if isinstance(obj, dict):
+        return {
+            k: (
+                to_spicedb_type(v)
+                if k in ("objectType", "resourceType", "subjectType") and isinstance(v, str)
+                else _map_egress(v)
+            )
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_map_egress(x) for x in obj]
+    return obj
+
+
+def _map_ingress(obj: Any) -> Any:
+    """递归把从 SpiceDB 读回的类型名还原为领域类型名."""
+    if isinstance(obj, dict):
+        return {
+            k: (
+                from_spicedb_type(v)
+                if k in ("objectType", "resourceType", "subjectType") and isinstance(v, str)
+                else _map_ingress(v)
+            )
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_map_ingress(x) for x in obj]
+    return obj
 
 
 class SpiceDBClient:
@@ -73,7 +106,7 @@ class SpiceDBClient:
             "subject": _subject(subject_type, subject_id),
             "consistency": _consistency(fully_consistent),
         }
-        data = await self._post("/v1/permissions/check", body)
+        data = await self._post("/v1/permissions/check", _map_egress(body))
         return data.get("permissionship", PERMISSION_NO)
 
     async def bulk_check(
@@ -83,7 +116,7 @@ class SpiceDBClient:
         fully_consistent: bool = False,
     ) -> list[dict[str, Any]]:
         body = {"items": items, "consistency": _consistency(fully_consistent)}
-        data = await self._post("/v1/permissions/bulkcheck", body)
+        data = await self._post("/v1/permissions/bulkcheck", _map_egress(body))
         return data.get("pairs", []) or []
 
     async def write_relationships(
@@ -91,14 +124,14 @@ class SpiceDBClient:
         writes: list[dict[str, Any]] | None = None,
         deletes: list[dict[str, Any]] | None = None,
     ) -> None:
-        body: dict[str, Any] = {}
-        if writes:
-            body["writes"] = writes
-        if deletes:
-            body["deletes"] = deletes
-        if not body:
+        updates: list[dict[str, Any]] = []
+        for item in writes or []:
+            updates.append({"operation": "OPERATION_TOUCH", **item})
+        for item in deletes or []:
+            updates.append({"operation": "OPERATION_DELETE", **item})
+        if not updates:
             return
-        await self._post("/v1/relationships/write", body)
+        await self._post("/v1/relationships/write", _map_egress({"updates": updates}))
 
     async def read_relationships(
         self,
@@ -106,22 +139,24 @@ class SpiceDBClient:
         resource_id: str | None = None,
         subject_type: str | None = None,
         subject_id: str | None = None,
+        *,
+        fully_consistent: bool = False,
     ) -> list[dict[str, Any]]:
-        resource_filter: dict[str, Any] = {"resourceType": resource_type}
+        rel_filter: dict[str, Any] = {"resourceType": resource_type}
         if resource_id is not None:
-            resource_filter["optionalResourceId"] = str(resource_id)
-        body: dict[str, Any] = {
-            "resourceFilter": resource_filter,
-            "consistency": {"minimizeLatency": True},
-        }
+            rel_filter["optionalResourceId"] = str(resource_id)
         if subject_type:
             subj_filter: dict[str, Any] = {"subjectType": subject_type}
             if subject_id is not None:
                 subj_filter["optionalSubjectId"] = str(subject_id)
-            body["optionalSubjectsFilter"] = subj_filter
+            rel_filter["optionalSubjectsFilter"] = subj_filter
+        body: dict[str, Any] = {
+            "relationshipFilter": rel_filter,
+            "consistency": _consistency(fully_consistent),
+        }
         try:
             resp = await self._client.post(
-                "/v1/relationships/read", json=body, headers=self._headers
+                "/v1/relationships/read", json=_map_egress(body), headers=self._headers
             )
         except httpx.HTTPError as exc:
             raise AuthzUpstreamError(f"spicedb read failed: {exc}") from exc
@@ -138,9 +173,9 @@ class SpiceDBClient:
                 parsed = json.loads(line)
             except ValueError:
                 continue
-            rel = parsed.get("relationship")
+            rel = (parsed.get("result") or {}).get("relationship")
             if rel:
-                results.append(rel)
+                results.append(_map_ingress(rel))
         return results
 
     async def write_schema(self, schema: str) -> None:

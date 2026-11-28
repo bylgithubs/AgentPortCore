@@ -9,6 +9,16 @@ from loguru import logger
 
 
 async def init_default_users() -> None:
+    from agentportcore.engine.config.settings import get_settings
+
+    settings = get_settings()
+    if settings.app_env == "prod":
+        logger.info("[init-users] prod 环境跳过预置账号创建 (7.20.3)")
+        return
+    if not getattr(settings, "dev_preset_accounts", True):
+        logger.info("[init-users] dev_preset_accounts=false, 跳过预置账号创建 (7.20.3)")
+        return
+
     from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
     from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 

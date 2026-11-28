@@ -4,7 +4,14 @@ from .authz_service_adapter import AuthzServiceAdapter
 from .cache import TTLCache
 from .errors import AuthzError, AuthzShadowMismatch, AuthzUpstreamError
 from .opa_client import OPAClient
-from .schema import OPA_POLICY, RESOURCE_TYPES, SPICEDB_SCHEMA, role_permissions
+from .schema import (
+    OPA_POLICY,
+    RESOURCE_TYPES,
+    SPICEDB_RESOURCE_TYPES,
+    SPICEDB_SCHEMA,
+    build_relationship,
+    role_permissions,
+)
 from .risk_profile import (
     RISK_ELEVATED,
     RISK_HIGH,
@@ -21,6 +28,7 @@ from .spicedb_client import SpiceDBClient
 __all__ = [
     "OPA_POLICY",
     "RESOURCE_TYPES",
+    "SPICEDB_RESOURCE_TYPES",
     "SPICEDB_SCHEMA",
     "AuthzError",
     "AuthzServiceAdapter",

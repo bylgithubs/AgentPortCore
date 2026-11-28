@@ -59,6 +59,8 @@ def record_authz_deny(
     tenant_id: str = "",
     layer: str = "rebac",
     reason: str = "",
+    delegator_uid: str = "",
+    acting_agent_id: str = "",
 ) -> None:
     def _do() -> None:
         _audit().log(
@@ -71,6 +73,8 @@ def record_authz_deny(
                 "action": action,
                 "tenant_id": tenant_id,
                 "reason": reason,
+                "delegator_uid": delegator_uid,
+                "acting_agent_id": acting_agent_id,
             },
             is_security_event=True,
         )
@@ -85,7 +89,11 @@ def record_authz_deny(
         action=action,
         result="deny",
         layer=layer,
-        metadata={"reason": reason},
+        metadata={
+            "reason": reason,
+            "delegator_uid": delegator_uid,
+            "acting_agent_id": acting_agent_id,
+        },
     )
 
     # 7.4.7: 授权失败计入滑动窗口, 命中阈值升级 risk_level, 驱动 ABAC 收紧

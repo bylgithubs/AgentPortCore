@@ -65,6 +65,13 @@ async def execute_run(run_id: str) -> None:
     ):
         _run_id_token = _current_run_id.set(run_id)
         _langfuse_token = enter_langfuse_run_trace(run_id)
+        # 7.18 委托授权: 四层门通过后建立 delegator_uid + acting_agent_id 绑定上下文
+        from agentportcore.engine.infrastructure.authz.delegation import (
+            current_acting_agent_id,
+            current_delegator_uid,
+        )
+        _delegator_token = None
+        _agent_token = None
         try:
             ctx = lease_manager.create_run_context(run_id)
             _run_start = time.time()
@@ -104,6 +111,12 @@ async def execute_run(run_id: str) -> None:
                 )
                 await event_bus.publish(run_id, "run_failed", {"error": "Security violation"})
                 return
+
+            # 7.18 委托授权: 四层门通过后建立 delegator_uid + acting_agent_id 绑定,
+            # 后续 MCP/沙箱/资源访问经 ContextVar 自动透传, 端口签名不变 (业务零改动)
+            if run.instance_id:
+                _delegator_token = current_delegator_uid.set(run.uid)
+                _agent_token = current_acting_agent_id.set(str(run.instance_id))
 
             checkpoint_thread_id = run.checkpoint_thread_id or (
                 str(run.conversation_thread_id) if run.conversation_thread_id else None
@@ -345,6 +358,11 @@ async def execute_run(run_id: str) -> None:
             await ctx.close()
             _current_run_id.reset(_run_id_token)
             reset_langfuse_run_trace(_langfuse_token)
+            # 7.18 清理委托上下文, 避免泄漏到后续请求 (ContextVar 必须 reset)
+            if _delegator_token is not None:
+                current_delegator_uid.reset(_delegator_token)
+            if _agent_token is not None:
+                current_acting_agent_id.reset(_agent_token)
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:

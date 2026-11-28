@@ -77,6 +77,14 @@ async def lifespan(app: FastAPI):
     try:
         await _write_schema()
         await _push_opa_policy()
+        if getattr(s, "authz_service_startup_full_sync", True):
+            try:
+                from .sync import full_sync_to_spicedb
+
+                stats = await full_sync_to_spicedb()
+                logger.info(f"[authz] startup full sync done: {stats}")
+            except Exception as exc:
+                logger.warning(f"[authz] startup full sync failed (non-fatal): {exc}")
     except Exception as exc:
         logger.warning(f"[authz] startup provisioning skipped: {exc}")
     yield
@@ -99,6 +107,7 @@ def create_app() -> FastAPI:
             body["resource_type"], body["resource_id"], body["uid"], body["action"],
             tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
             abac_mode=body.get("abac_mode", ""),
+            acting_agent_id=body.get("acting_agent_id", ""),
         )
 
     @app.post("/v1/authz/bulk_check", dependencies=[auth])
@@ -107,6 +116,7 @@ def create_app() -> FastAPI:
             body["resource_type"], body["resource_ids"], body["uid"], body["action"],
             tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
             abac_mode=body.get("abac_mode", ""),
+            acting_agent_id=body.get("acting_agent_id", ""),
         )
 
     @app.post("/v1/authz/system_check", dependencies=[auth])

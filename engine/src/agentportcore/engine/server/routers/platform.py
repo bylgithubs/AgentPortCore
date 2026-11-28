@@ -806,7 +806,7 @@ async def set_user_active(
 ):
     from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
     from agentportcore.engine.infrastructure.authz.user_sync import (
-        remove_user_tenant_membership,
+        purge_user_relationships,
         sync_user_tenant_membership,
     )
 
@@ -817,7 +817,8 @@ async def set_user_active(
     if is_active:
         await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
     else:
-        await remove_user_tenant_membership(user.uid, user.tenant_id)
+        # 禁用 → 清理该用户在 SpiceDB 的全部关系 tuple (含各资源 owner/member) (7.3.10)
+        await purge_user_relationships(user.uid)
         # 禁用 → 吊销该 uid 已签发 token (7.8.9)
         await revoke_user_tokens(user.uid)
     return UserResponse.model_validate(user)
@@ -827,18 +828,18 @@ async def set_user_active(
 async def delete_user(uid: str, _=Depends(require_system_action("user:manage"))):
     from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
     from agentportcore.engine.infrastructure.authz.user_sync import (
-        remove_user_tenant_membership,
+        purge_user_relationships,
     )
 
     repo = UserRepository()
     user = await repo.get_by_uid(uid)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    tenant_id = user.tenant_id
     ok = await repo.soft_delete(uid)
     if not ok:
         raise HTTPException(status_code=404, detail="User not found")
-    await remove_user_tenant_membership(uid, tenant_id)
+    # 删除 → 清理该用户在 SpiceDB 的全部关系 tuple (含各资源 owner/member) (7.3.10)
+    await purge_user_relationships(uid)
     # 删除 → 吊销该 uid 已签发 token (7.8.9)
     await revoke_user_tokens(uid)
     return JSONResponse(content={"deleted": True, "uid": uid})

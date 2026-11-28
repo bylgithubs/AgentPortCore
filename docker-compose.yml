@@ -445,23 +445,45 @@ services:
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+  spicedb-db-init:
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
+    environment:
+      PGPASSWORD: agentportcore
+    command:
+    - sh
+    - -c
+    - "until pg_isready -h postgres -U agentportcore >/dev/null 2>&1; do sleep 1; done; psql -h postgres -U agentportcore -d postgres -Atc \"SELECT 1 FROM pg_database WHERE datname='spicedb'\" | grep -q 1 || psql -h postgres -U agentportcore -d postgres -c 'CREATE DATABASE spicedb OWNER agentportcore'"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  spicedb-migrate:
+    image: authzed/spicedb:v1.57.1
+    command:
+    - migrate
+    - head
+    - --datastore-engine=postgres
+    - --datastore-conn-uri=postgres://agentportcore:agentportcore@postgres:5432/spicedb?sslmode=disable
+    depends_on:
+      spicedb-db-init:
+        condition: service_completed_successfully
+    restart: "no"
   spicedb:
-    image: authzed/spicedb:latest
+    image: authzed/spicedb:v1.57.1
     command:
     - serve
     - --grpc-preshared-key=${SPICEDB_PRESHARED_KEY:-spicedb-dev-key}
     - --http-enabled
     - --http-addr=0.0.0.0:8443
-    - --datastore-engine=memory
+    - --datastore-engine=postgres
+    - --datastore-conn-uri=postgres://agentportcore:agentportcore@postgres:5432/spicedb?sslmode=disable
     ports:
     - 8443:8443
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - wget -qO- http://localhost:8443/health/ready || exit 1
-      interval: 5s
-      timeout: 5s
-      retries: 10
+    depends_on:
+      spicedb-migrate:
+        condition: service_completed_successfully
+    # spicedb 官方 latest 为 distroless 镜像, 无 /bin/sh 与 wget, 无法执行容器内 healthcheck;
+    # 就绪由 spicedb-migrate 一次性服务 (service_completed_successfully) 把门, 依赖方用 service_started + 自身重试兜底
     restart: unless-stopped
   opa:
     image: openpolicyagent/opa:latest
@@ -501,7 +523,7 @@ services:
       postgres:
         condition: service_healthy
       spicedb:
-        condition: service_healthy
+        condition: service_started
       opa:
         condition: service_started
     restart: unless-stopped

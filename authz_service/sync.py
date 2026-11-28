@@ -3,18 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.infrastructure.authz.schema import build_relationship
 from agentportcore.engine.infrastructure.authz.spicedb_client import SpiceDBClient
 from loguru import logger
-
-
-def _rel(rt: str, rid: str, relation: str, st: str, sid: str) -> dict[str, Any]:
-    return {
-        "relationship": {
-            "resource": {"objectType": rt, "objectId": str(rid)},
-            "relation": relation,
-            "subject": {"object": {"objectType": st, "objectId": str(sid)}},
-        }
-    }
 
 
 async def _batch_write(client: SpiceDBClient, rels: list[dict[str, Any]], batch_size: int = 500) -> int:
@@ -59,7 +50,7 @@ async def full_sync_to_spicedb() -> dict[str, int]:
                 if not tenant_id:
                     continue
                 relation = "owner" if role == "owner" else ("viewer" if role == "viewer" else "member")
-                rels.append(_rel("tenant", tenant_id, relation, "user", uid))
+                rels.append(build_relationship("tenant", tenant_id, relation, "user", uid))
             stats["tenant_memberships"] = await _batch_write(client, rels)
 
             rels = []
@@ -73,7 +64,7 @@ async def full_sync_to_spicedb() -> dict[str, int]:
                 )
             )
             for rt, rid, role, st, sid in perms.all():
-                rels.append(_rel(rt, rid, role, st, sid))
+                rels.append(build_relationship(rt, rid, role, st, sid))
             stats["resource_grants"] = await _batch_write(client, rels)
 
             rels = []
@@ -81,7 +72,9 @@ async def full_sync_to_spicedb() -> dict[str, int]:
                 select(Department.id, Department.parent_id).where(Department.parent_id.is_not(None))
             )
             for dept_id, parent_id in depts.all():
-                rels.append(_rel("department", dept_id, "parent", "department", parent_id))
+                rels.append(
+                    build_relationship("department", dept_id, "parent", "department", parent_id, subject_relation="")
+                )
             stats["department_edges"] = await _batch_write(client, rels)
     finally:
         await client.aclose()

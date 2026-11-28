@@ -8,6 +8,8 @@ from loguru import logger
 
 from .audit import reason_to_layer, record_authz_deny, record_authz_grant, record_authz_revoke
 from .cache import TTLCache
+from .cache_invalidation import publish_authz_cache_invalidation, subscribe_authz_cache_invalidation
+from .delegation import get_delegation
 from .errors import AuthzUpstreamError
 
 
@@ -30,6 +32,8 @@ class AuthzServiceAdapter(ACLPort):
         cache_enabled: bool = True,
         shadow_adapter: Any = None,
         abac_mode: str = "off",
+        fail_open: bool = False,
+        bypass_actions: list[str] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
@@ -39,10 +43,28 @@ class AuthzServiceAdapter(ACLPort):
         self._cache_enabled = cache_enabled
         self._shadow = shadow_adapter
         self._abac_mode = abac_mode
+        self._fail_open = fail_open
+        self._bypass_actions = set(bypass_actions or [])
+        self._sub_started = False
 
     async def aclose(self) -> None:
         if self._owned:
             await self._client.aclose()
+
+    @property
+    def cache(self) -> TTLCache:
+        """暴露底层缓存供 user_sync 等外部模块失效 (7.17.4)."""
+        return self._cache
+
+    async def _ensure_cache_subscription(self) -> None:
+        """懒启动跨实例缓存失效订阅 (7.17.4), 首次异步调用触发, 幂等."""
+        if self._sub_started:
+            return
+        self._sub_started = True
+        try:
+            await subscribe_authz_cache_invalidation(self._cache)
+        except Exception as exc:
+            logger.debug(f"[authz] start cache subscription failed (no multi-instance invalidation): {exc}")
 
     # ── 内部 HTTP ──────────────────────────────────────────────
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -81,11 +103,17 @@ class AuthzServiceAdapter(ACLPort):
         tenant_id: str = "",
         department_id: str = "",
     ) -> bool:
+        await self._ensure_cache_subscription()
+        # 7.18 委托上下文: acting_agent_id 存在时走 Agent 两步校验 (uid 即 delegator_uid)
+        _, acting_agent_id = get_delegation()
+        acting_agent_id = acting_agent_id or ""
+        # 7.17.3: 高安全动作绕过本地缓存直查, 避免缓存窗口内越权
+        bypass_cache = action in self._bypass_actions
         key = self._cache_key(
             "chk", rt=resource_type, rid=resource_id, uid=uid, act=action,
-            tid=tenant_id, did=department_id,
+            tid=tenant_id, did=department_id, ag=acting_agent_id,
         )
-        if self._cache_enabled:
+        if self._cache_enabled and not bypass_cache:
             try:
                 cached = self._cache.get(key)
             except Exception as exc:
@@ -101,6 +129,7 @@ class AuthzServiceAdapter(ACLPort):
             "tenant_id": tenant_id,
             "department_id": department_id,
             "abac_mode": self._abac_mode,
+            "acting_agent_id": acting_agent_id,
         }
         reason = ""
         try:
@@ -109,11 +138,21 @@ class AuthzServiceAdapter(ACLPort):
             if not allowed:
                 reason = data.get("reason", "")
         except AuthzUpstreamError as exc:
+            if self._fail_open:
+                logger.warning(f"[authz] authorize fail-open degraded (dev, 7.7.6): {exc}")
+                record_authz_deny(
+                    resource_type=resource_type, resource_id=resource_id, uid=uid,
+                    action=action, tenant_id=tenant_id, layer="infra",
+                    reason="fail_open_degraded",
+                    delegator_uid=uid, acting_agent_id=acting_agent_id,
+                )
+                return True
             logger.error(f"[authz] authorize fail-close: {exc}")
             record_authz_deny(
                 resource_type=resource_type, resource_id=resource_id, uid=uid,
                 action=action, tenant_id=tenant_id, layer="infra",
                 reason="authz_service_unavailable",
+                delegator_uid=uid, acting_agent_id=acting_agent_id,
             )
             return False
         if not allowed:
@@ -121,8 +160,9 @@ class AuthzServiceAdapter(ACLPort):
                 resource_type=resource_type, resource_id=resource_id, uid=uid,
                 action=action, tenant_id=tenant_id,
                 layer=reason_to_layer(reason), reason=reason,
+                delegator_uid=uid, acting_agent_id=acting_agent_id,
             )
-        if self._cache_enabled:
+        if self._cache_enabled and not bypass_cache:
             try:
                 self._cache.set(key, allowed)
             except Exception as exc:
@@ -141,8 +181,12 @@ class AuthzServiceAdapter(ACLPort):
         department_id: str = "",
         action: str = "read",
     ) -> list[str]:
+        await self._ensure_cache_subscription()
         if not resource_ids:
             return []
+        # 7.18 委托上下文透传: acting_agent_id 存在时 bulk_check 走 Agent 两步校验
+        _, acting_agent_id = get_delegation()
+        acting_agent_id = acting_agent_id or ""
         body = {
             "resource_type": resource_type,
             "resource_ids": resource_ids,
@@ -151,11 +195,15 @@ class AuthzServiceAdapter(ACLPort):
             "tenant_id": tenant_id,
             "department_id": department_id,
             "abac_mode": self._abac_mode,
+            "acting_agent_id": acting_agent_id,
         }
         try:
             data = await self._post("/v1/authz/bulk_check", body)
             allowed = list(data.get("allowed", []) or [])
         except AuthzUpstreamError as exc:
+            if self._fail_open:
+                logger.warning(f"[authz] filter_readable fail-open degraded (dev, 7.7.6): {exc}")
+                return list(resource_ids)
             logger.error(f"[authz] filter_readable fail-close: {exc}")
             return []
         if self._shadow is not None:
@@ -200,6 +248,7 @@ class AuthzServiceAdapter(ACLPort):
             role=role, tenant_id=tenant_id,
         )
         self._cache.clear()
+        await publish_authz_cache_invalidation()
 
     async def revoke(
         self,
@@ -230,6 +279,7 @@ class AuthzServiceAdapter(ACLPort):
             subject_type=subject_type, subject_id=subject_id,
         )
         self._cache.clear()
+        await publish_authz_cache_invalidation()
 
     async def list_permissions(self, resource_type: str, resource_id: str) -> list[dict]:
         try:
@@ -264,6 +314,9 @@ class AuthzServiceAdapter(ACLPort):
             data = await self._post("/v1/authz/system_check", {"uid": uid, "action": action})
             return bool(data.get("allow", False))
         except AuthzUpstreamError as exc:
+            if self._fail_open:
+                logger.warning(f"[authz] check_system_action fail-open degraded (dev, 7.7.6): {exc}")
+                return True
             logger.error(f"[authz] check_system_action fail-close: {exc}")
             return False
 

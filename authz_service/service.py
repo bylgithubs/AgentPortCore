@@ -5,6 +5,7 @@ from typing import Any
 from agentportcore.engine.domain.value_objects.roles import is_at_least, system_action_allowed
 from agentportcore.engine.infrastructure.authz.errors import AuthzUpstreamError
 from agentportcore.engine.infrastructure.authz.opa_client import OPAClient
+from agentportcore.engine.infrastructure.authz.schema import build_relationship
 from agentportcore.engine.infrastructure.authz.spicedb_client import PERMISSION_HAS, SpiceDBClient
 from loguru import logger
 
@@ -14,32 +15,6 @@ from .user_resolver import UserIdentity, UserResolver
 _SCHEMA_RESOURCE_TYPES = {
     "kb", "project", "agent_instance", "tool", "skill", "sandbox", "mcp", "minio",
 }
-
-
-def _relationship(rt: str, rid: str, relation: str, st: str, sid: str) -> dict[str, Any]:
-    return {
-        "relationship": {
-            "resource": {"objectType": rt, "objectId": str(rid)},
-            "relation": relation,
-            "subject": {"object": {"objectType": st, "objectId": str(sid)}},
-        }
-    }
-
-
-def _relationship_filter(
-    rt: str, rid: str, relation: str, st: str, sid: str
-) -> dict[str, Any]:
-    return {
-        "relationshipFilter": {
-            "resourceType": rt,
-            "optionalResourceId": str(rid),
-            "relation": relation,
-            "optionalSubjectFilter": {
-                "subjectType": st,
-                "optionalSubjectId": str(sid),
-            },
-        }
-    }
 
 
 class AuthzService:
@@ -85,6 +60,9 @@ class AuthzService:
         resource_id: str,
         action: str,
         abac_mode: str,
+        *,
+        delegator_uid: str = "",
+        acting_agent_id: str = "",
     ) -> dict[str, Any]:
         mode = abac_mode or self._default_abac_mode
         if mode == "off":
@@ -105,6 +83,10 @@ class AuthzService:
                 "classification": "standard",
             },
             "action": f"{resource_type}:{action}",
+            "context": {
+                "delegator_uid": delegator_uid,
+                "acting_agent_id": acting_agent_id,
+            },
             "env": {"mode": mode},
         }
         try:
@@ -133,10 +115,18 @@ class AuthzService:
         tenant_id: str = "",
         department_id: str = "",
         abac_mode: str = "",
+        acting_agent_id: str = "",
     ) -> dict[str, Any]:
         identity = await self._resolve(uid)
         if not identity or not identity.is_active:
             return {"allow": False, "reason": "unknown_user"}
+
+        # 7.18 委托模式: acting_agent_id 存在时, uid 即 delegator_uid, 执行两步 ReBAC 校验
+        if acting_agent_id:
+            return await self._check_with_delegation(
+                resource_type, resource_id, uid, action, acting_agent_id,
+                identity, tenant_id, abac_mode,
+            )
 
         if resource_type == "system":
             allowed = system_action_allowed(action, identity.role)
@@ -165,6 +155,62 @@ class AuthzService:
             allowed, identity, resource_type, resource_id, action, abac_mode
         )
 
+    async def _check_with_delegation(
+        self,
+        resource_type: str,
+        resource_id: str,
+        delegator_uid: str,
+        action: str,
+        acting_agent_id: str,
+        identity: UserIdentity,
+        tenant_id: str,
+        abac_mode: str,
+    ) -> dict[str, Any]:
+        """7.18 委托两步校验:
+        第一步 delegator_uid 对 agent_instance 有 invoke;
+        第二步 agent_instance 对目标资源有 action; 均通过后叠加 ABAC (subject=delegator).
+        任一上游异常 fail-close.
+        """
+        if resource_type == "system":
+            allowed = system_action_allowed(action, identity.role)
+            return await self._apply_abac(
+                allowed, identity, resource_type, resource_id, action, abac_mode,
+                delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+            )
+        if resource_type == "tenant":
+            allowed = self._authorize_tenant(identity, resource_id, action)
+            return await self._apply_abac(
+                allowed, identity, resource_type, resource_id, action, abac_mode,
+                delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+            )
+        if resource_type not in _SCHEMA_RESOURCE_TYPES:
+            logger.warning(f"[authz] unknown resource_type, fail-close: {resource_type}")
+            return {"allow": False, "reason": "unknown_resource_type"}
+
+        try:
+            # 第一步: 用户能 invoke 这个 Agent
+            step1 = await self._spicedb.check(
+                "agent_instance", acting_agent_id, "invoke", "user", delegator_uid
+            )
+            if step1 != PERMISSION_HAS:
+                logger.warning(
+                    f"[authz] delegation step1 deny: delegator={delegator_uid} "
+                    f"agent={acting_agent_id} resource={resource_type}:{resource_id}"
+                )
+                return {"allow": False, "reason": "agent_delegation_denied"}
+            # 第二步: Agent 被授权访问目标资源 (7.3.4 agent 主体关系)
+            step2 = await self._spicedb.check(
+                resource_type, resource_id, action, "agent_instance", acting_agent_id
+            )
+            allowed = step2 == PERMISSION_HAS
+        except AuthzUpstreamError as exc:
+            logger.error(f"[authz] spicedb delegation check fail-close: {exc}")
+            return {"allow": False, "reason": "spicedb_unavailable"}
+        return await self._apply_abac(
+            allowed, identity, resource_type, resource_id, action, abac_mode,
+            delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+        )
+
     async def bulk_check(
         self,
         resource_type: str,
@@ -175,12 +221,14 @@ class AuthzService:
         tenant_id: str = "",
         department_id: str = "",
         abac_mode: str = "",
+        acting_agent_id: str = "",
     ) -> dict[str, Any]:
         allowed: list[str] = []
         for rid in resource_ids:
             r = await self.check(
                 resource_type, rid, uid, action,
                 tenant_id=tenant_id, department_id=department_id, abac_mode=abac_mode,
+                acting_agent_id=acting_agent_id,
             )
             if r.get("allow"):
                 allowed.append(rid)
@@ -195,7 +243,7 @@ class AuthzService:
         subject_id: str,
         role: str,
     ) -> None:
-        rel = _relationship(resource_type, resource_id, role, subject_type, subject_id)
+        rel = build_relationship(resource_type, resource_id, role, subject_type, subject_id)
         await self._spicedb.write_relationships(writes=[rel])
 
     async def revoke(
@@ -205,11 +253,11 @@ class AuthzService:
         subject_type: str,
         subject_id: str,
     ) -> None:
-        filters = [
-            _relationship_filter(resource_type, resource_id, r, subject_type, subject_id)
+        deletes = [
+            build_relationship(resource_type, resource_id, r, subject_type, subject_id)
             for r in ("owner", "member", "viewer")
         ]
-        await self._spicedb.write_relationships(deletes=filters)
+        await self._spicedb.write_relationships(deletes=deletes)
 
     # ── 查询 ───────────────────────────────────────────────────
     async def list_permissions(self, resource_type: str, resource_id: str) -> list[dict]:

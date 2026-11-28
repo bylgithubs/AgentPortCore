@@ -50,11 +50,10 @@ def _assert_schema_isolation(settings) -> None:
 _DEFAULT_JWT_SECRET = "change-me-in-production-please-use-a-long-random-string"
 
 
-def _assert_production_security(settings) -> None:
-    """prod 环境安全弱配置拒绝启动 (7.10 / 7.20): 禁止默认 jwt_secret, 必须配置主密钥。"""
-    if settings.app_env != "prod":
-        return
+def _collect_security_findings(settings) -> tuple[list[str], list[str]]:
+    """收集安全配置差距, 返回 (fatal, warnings). (7.10 / 7.20)."""
     fatal: list[str] = []
+    warnings: list[str] = []
     if not settings.jwt_secret or settings.jwt_secret == _DEFAULT_JWT_SECRET:
         fatal.append("jwt_secret 使用了默认占位值, prod 必须通过 AGENTPORTCORE_JWT_SECRET 覆盖")
     if not settings.secret_master_key:
@@ -76,12 +75,119 @@ def _assert_production_security(settings) -> None:
         fatal.append("dev_fixed_token 在 prod 环境不允许配置 (7.8.6)")
     if not settings.mcp_server_auth_required:
         fatal.append("mcp_server_auth_required 在 prod 环境不允许关闭 (7.8.5/7.8.8, MCP 端点禁止裸奔)")
-    if fatal:
+    # 7.20.2 dev_fail_open 仅非 prod 生效
+    if getattr(settings, "dev_fail_open", False):
+        fatal.append("dev_fail_open 在 prod 环境不允许开启, 授权异常必须 fail-close (7.7.6/7.20.2)")
+    # 7.20.5 prod 强制走独立授权服务
+    adapter_impl = getattr(settings, "permission_adapter_impl", "postgres")
+    if adapter_impl != "authz_service":
+        fatal.append(
+            f"permission_adapter_impl={adapter_impl!r} 在 prod 必须为 'authz_service' "
+            "(独立授权服务 SpiceDB+OPA, 7.20.5)"
+        )
+    # 7.16.4 ABAC prod 建议 enforce
+    abac_mode = getattr(settings, "authz_service_abac_mode", "off")
+    if abac_mode != "enforce":
+        warnings.append(
+            f"authz_service_abac_mode={abac_mode!r}, prod 建议设为 'enforce' (7.16.4)"
+        )
+    # CORS
+    cors = getattr(settings, "cors_origins", "*")
+    if cors.strip() == "*":
+        warnings.append("cors_origins='*' 通配, prod 应配置具体域名并开启 cors_strict_production (7.20.5)")
+    return fatal, warnings
+
+
+def _assert_production_security(settings) -> None:
+    """prod 环境安全弱配置拒绝启动 (7.10 / 7.20).
+
+    - prod: fatal → 拒绝启动; warnings → 告警.
+    - 非 prod: fatal/warnings 均只告警不退出, 让开发者提前看到 prod 风险;
+      dev_skip_production_assertions=True 可静默跳过 (仅非 prod 生效).
+    """
+    is_prod = settings.app_env == "prod"
+    skip = bool(getattr(settings, "dev_skip_production_assertions", False))
+    if is_prod and skip:
+        logger.warning("dev_skip_production_assertions 在 APP_ENV=prod 下被忽略 (7.20.5)")
+        skip = False
+    if skip:
+        return
+    fatal, warnings = _collect_security_findings(settings)
+    for w in warnings:
+        logger.warning(f"[security-config] {w}")
+    if not fatal:
+        return
+    if is_prod:
         msg = "生产环境安全校验失败, 拒绝启动:\n  - " + "\n  - ".join(fatal)
         logger.critical(msg)
         import sys
 
         sys.exit(msg)
+    logger.warning(
+        "检测到 prod 安全配置差距 (当前非 prod 环境, 仅告警不退出):\n  - " + "\n  - ".join(fatal)
+    )
+
+
+def _log_security_config_summary(settings) -> None:
+    """启动时打印安全配置摘要 (7.20.5.3), prod 强制项不满足时醒目提示."""
+    is_prod = settings.app_env == "prod"
+    tag = "PROD" if is_prod else settings.app_env.upper()
+
+    def _row(name: str, value: object, warn: str = "") -> str:
+        return f"[{tag}] {name}={value}" + (f"  ⚠ {warn}" if warn else "")
+
+    lines = [
+        _row("app_env", settings.app_env),
+        _row(
+            "permission_adapter_impl", settings.permission_adapter_impl,
+            "prod 必须 authz_service" if is_prod and settings.permission_adapter_impl != "authz_service" else "",
+        ),
+        _row(
+            "authz_service_abac_mode", settings.authz_service_abac_mode,
+            "prod 建议 enforce" if is_prod and settings.authz_service_abac_mode != "enforce" else "",
+        ),
+        _row("authz_service_shadow_enabled", settings.authz_service_shadow_enabled),
+        _row("authz_cache_enabled", settings.authz_cache_enabled),
+        _row("authz_token_revocation_enabled", settings.authz_token_revocation_enabled),
+        _row("authz_risk_detection_enabled", settings.authz_risk_detection_enabled),
+        _row("mcp_server_auth_required", settings.mcp_server_auth_required),
+        _row(
+            "dev_fail_open", settings.dev_fail_open,
+            "仅非 prod 生效" if settings.dev_fail_open else "",
+        ),
+        _row("dev_preset_accounts", settings.dev_preset_accounts),
+        _row("dev_skip_mfa", settings.dev_skip_mfa),
+        _row("dev_fixed_token", "<set>" if settings.dev_fixed_token else ""),
+        _row("cors_origins", settings.cors_origins),
+        _row("schema_isolation_enabled", settings.schema_isolation_enabled),
+        _row("tenant_mode", settings.tenant_mode),
+        _row("rls_policies_auto_create", settings.rls_policies_auto_create),
+    ]
+    logger.info("===== Security Config Summary (7.20.5.3) =====\n  " + "\n  ".join(lines))
+
+
+async def _warn_legacy_weak_accounts(settings) -> None:
+    """prod 启动时检测遗留弱口令预置账号并告警 (7.20.3)."""
+    if settings.app_env != "prod":
+        return
+    try:
+        from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
+        from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
+
+        repo = UserRepository()
+        auth_service = get_auth_service()
+        suspects = [("admin123", "admin123"), ("user123", "user123")]
+        found: list[str] = []
+        for username, weak_pwd in suspects:
+            user = await repo.get_by_username(username, "global")
+            if user and auth_service.verify_password(weak_pwd, user.password_hash):
+                found.append(username)
+        if found:
+            logger.critical(
+                f"[security] prod 检测到遗留弱口令预置账号: {found}, 请立即修改或删除 (7.20.3)"
+            )
+    except Exception as exc:
+        logger.debug(f"_warn_legacy_weak_accounts skipped: {exc}")
 
 
 @asynccontextmanager
@@ -89,6 +195,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _assert_schema_isolation(settings)
     _assert_production_security(settings)
+    _log_security_config_summary(settings)
     try:
         from agentportcore.engine.domain.dynamic.ports.port_schema_contract import check_port_schema_alignment
 
@@ -109,6 +216,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database()
     except Exception as exc:
         logger.warning(f"init_database failed (no Postgres?): {exc}")
+    await _warn_legacy_weak_accounts(settings)
     if settings.rls_policies_auto_create:
         try:
             from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import (
