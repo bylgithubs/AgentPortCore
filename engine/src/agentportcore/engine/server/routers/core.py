@@ -1203,7 +1203,7 @@ async def plan_memory_stats():
         pm = get_plan_memory()
         if pm is None:
             return {"enabled": False, "stats": {}}
-        return {"enabled": True, "stats": pm.stats()}
+        return {"enabled": True, "stats": await pm.stats()}
     except Exception as exc:
         return {"enabled": False, "error": str(exc)}
 

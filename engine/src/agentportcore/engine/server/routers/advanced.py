@@ -810,7 +810,7 @@ async def get_plan_memory_stats() -> dict[str, Any]:
                     "enable_plan_memory": settings.enable_plan_memory,
                 },
             }
-        return {"enabled": True, "stats": pm.stats()}
+        return {"enabled": True, "stats": await pm.stats()}
     except Exception as exc:
         return {"enabled": False, "error": str(exc)}
 

@@ -191,6 +191,48 @@ frontend-build: ## 构建所有前端
 	cd frontend && $(PNPM) build
 
 # ═══════════════════════════════════════════════════════════════════════
+#  四-B、静态启动（固定端口，便于 IDE / 终端直接复制调试）
+#  ───────────────────────────────────────────────────────────────────────
+#  与上方 backend-* / frontend-* 的动态变量方式并存，互不影响。
+#  这里全部写死端口与 module:app，可直接复制到终端或 IDE Run Configuration：
+#
+#    后端:
+#      uvicorn authz_service.main:app                       --host 0.0.0.0 --port 5052 --reload
+#      uvicorn agentportcore.engine.server.main:app         --host 0.0.0.0 --port 5050 --reload
+#      uvicorn agentportcore.engine.worker.main:app         --host 0.0.0.0 --port 5051 --reload
+#      uvicorn agentportcore.apps.product_a.server.main:app --host 0.0.0.0 --port 5060 --reload
+#    前端 (端口固定在各 vite.config.ts):
+#      pnpm --filter product-a dev          # 5173
+#      pnpm --filter admin-console dev      # 5174
+#      pnpm --filter product-b dev          # 5175
+#      pnpm exec vite --config dev-gateway.vite.config.ts   # 5180
+# ═══════════════════════════════════════════════════════════════════════
+run-authz: ## [静态] authz-service 固定端口 5052 (module:app 形式)
+	$(UVICORN) authz_service.main:app --host 0.0.0.0 --port 5052 --reload
+
+run-api: ## [静态] Engine API 固定端口 5050
+	$(UVICORN) agentportcore.engine.server.main:app --host 0.0.0.0 --port 5050 --reload
+
+run-worker: ## [静态] Engine Worker 固定端口 5051
+	DATABASE_URL="postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore" \
+	$(UVICORN) agentportcore.engine.worker.main:app --host 0.0.0.0 --port 5051 --reload
+
+run-producta: ## [静态] Product A BFF 固定端口 5060
+	$(UVICORN) agentportcore.apps.product_a.server.main:app --host 0.0.0.0 --port 5060 --reload
+
+run-fe-producta: ## [静态] product-a 前端 固定端口 5173
+	cd frontend && $(PNPM) --filter product-a dev
+
+run-fe-admin: ## [静态] admin-console 前端 固定端口 5174
+	cd frontend && $(PNPM) --filter admin-console dev
+
+run-fe-productb: ## [静态] product-b 前端 固定端口 5175
+	cd frontend && $(PNPM) --filter product-b dev
+
+run-fe-gateway: ## [静态] 前端合并网关 固定端口 5180
+	cd frontend && $(PNPM) dev:gateway
+
+# ═══════════════════════════════════════════════════════════════════════
 #  五、一键开发
 # ═══════════════════════════════════════════════════════════════════════
 dev: backend-all frontend-gateway ## 一键全栈: 后端 4 进程 (含 authz-service) + 前端网关
