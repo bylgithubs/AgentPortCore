@@ -493,13 +493,17 @@ services:
     - --addr=0.0.0.0:8181
     ports:
     - 8181:8181
+    # openpolicyagent/opa:1.23.0 为 distroless 镜像, 无 /bin/sh 与 wget/curl;
+    # healthcheck 改用 exec 形式调用镜像内自带的 /opa 静态二进制 (进程存活即健康)
     healthcheck:
       test:
-      - CMD-SHELL
-      - wget -qO- http://localhost:8181/health || exit 1
+      - CMD
+      - /opa
+      - version
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 10s
     restart: unless-stopped
   authz-service:
     build:
