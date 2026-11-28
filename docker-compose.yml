@@ -53,6 +53,7 @@ services:
       AGENTPORTCORE_SCHEDULER_MODE: distributed
       AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
       AGENTPORTCORE_WORKER_ID: api-1
+      AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -65,6 +66,8 @@ services:
       migration-runner:
         condition: service_completed_successfully
       minio:
+        condition: service_healthy
+      authz-service:
         condition: service_healthy
     healthcheck:
       test:
@@ -89,6 +92,7 @@ services:
       AGENTPORTCORE_SCHEDULER_MODE: distributed
       AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
       AGENTPORTCORE_WORKER_ID: worker-1
+      AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -101,6 +105,8 @@ services:
       agentportcore-api:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      authz-service:
         condition: service_healthy
     ports:
     - 5051-5053:5051
@@ -530,6 +536,14 @@ services:
         condition: service_started
       opa:
         condition: service_started
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -f http://localhost:5052/healthz || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
     restart: unless-stopped
 volumes:
   pgdata: null

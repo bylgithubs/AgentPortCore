@@ -94,11 +94,11 @@ export const engineApi = {
   getAgent: (slug: string) =>
     engineClient.get<AgentInfo>(`/v1/agents/${slug}`).then(r => r.data),
 
-  listVisibleInstances: (tenantId: string, userId: string, departmentId: string) =>
+  listVisibleInstances: (tenantId: string, userId: string, groupId: string) =>
     engineClient.post<AgentConfigInstance[]>('/v1/agent-configs/list-visible', {
       tenant_id: tenantId,
       user_id: userId,
-      department_id: departmentId,
+      group_ids: [groupId],
     }).then(r => r.data),
 
   createInstance: (payload: {
@@ -106,7 +106,7 @@ export const engineApi = {
     tenant_id: string
     owner_user_id: string
     config_overrides?: Record<string, any>
-    share_scope?: 'private' | 'department' | 'tenant' | 'public'
+    share_scope?: 'private' | 'group' | 'tenant' | 'public'
     is_subagent?: boolean
   }) =>
     engineClient.post<AgentConfigInstance>('/v1/agent-configs', payload).then(r => r.data),
@@ -128,7 +128,7 @@ export const engineApi = {
 
   updateInstance: (instanceId: string, payload: {
     config_overrides?: Record<string, any>
-    share_scope?: 'private' | 'department' | 'tenant' | 'public'
+    share_scope?: 'private' | 'group' | 'tenant' | 'public'
     expected_version?: string
   }) =>
     engineClient.put<{ instance_id: string; version: string }>(`/v1/agent-configs/${instanceId}`, payload).then(r => r.data),

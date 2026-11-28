@@ -329,7 +329,7 @@ class Group(Base):
 class GroupMember(Base):
     """组成员表 — user↔group 多对多映射 (SCIM 同步的成员关系落库于此).
 
-    是 group 授权链路的数据源: 用户属于哪些组, 由该表决定 (替代原 department 死代码).
+    是 group 授权链路的数据源: 用户属于哪些组, 由该表决定 (早期共享概念无数据源, 已统一为 group).
     """
 
     __tablename__ = "group_members"

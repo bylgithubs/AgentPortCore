@@ -281,7 +281,7 @@ async function loadInstances() {
     const instances = await engineApi.listVisibleInstances(
       'default-tenant',
       uid.value,
-      'default-dept',
+      'default-group',
     )
     availableInstances.value = instances.filter((i) => !i.is_subagent)
   } catch {

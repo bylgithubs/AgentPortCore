@@ -32,13 +32,13 @@ const skeletons = ref<AgentInfo[]>([])
 const loading = ref(false)
 const tenantId = ref('default-tenant')
 const userId = ref('default-user')
-const departmentId = ref('default-dept')
+const groupId = ref('default-group')
 const showCreateDialog = ref(false)
 const createForm = ref({
   manifest_slug: 'ChatbotAgent',
   tenant_id: 'default-tenant',
   owner_user_id: 'default-user',
-  share_scope: 'private' as 'private' | 'department' | 'tenant' | 'public',
+  share_scope: 'private' as 'private' | 'group' | 'tenant' | 'public',
   config_overrides: '{}',
 })
 
@@ -46,7 +46,7 @@ const showEditDialog = ref(false)
 const editingId = ref<string | null>(null)
 const editForm = ref({
   manifest_slug: '',
-  share_scope: 'private' as 'private' | 'department' | 'tenant' | 'public',
+  share_scope: 'private' as 'private' | 'group' | 'tenant' | 'public',
   config_overrides: '{}',
 })
 const editLoading = ref(false)
@@ -57,12 +57,12 @@ async function loadInstances() {
     instances.value = await engineApi.listVisibleInstances(
       tenantId.value,
       userId.value,
-      departmentId.value,
+      groupId.value,
     )
   } catch {
     instances.value = [
       { instance_id: 'inst_001', manifest_slug: 'ResearchAgent', manifest_name: '研究 Agent', version: '1.2.0', description: '研究任务专用实例', is_default: true, is_owner: true, share_scope: 'tenant', is_subagent: false, supported_plan_levels: ['sequential', 'plan_execute'], can_orchestrate: true, exposes_as_tool: false },
-      { instance_id: 'inst_002', manifest_slug: 'CodeGenAgent', manifest_name: '代码生成 Agent', version: '2.0.1', description: '代码生成实例，可作为工具被调用', is_default: false, is_owner: true, share_scope: 'department', is_subagent: false, supported_plan_levels: ['direct', 'sequential'], can_orchestrate: false, exposes_as_tool: true },
+      { instance_id: 'inst_002', manifest_slug: 'CodeGenAgent', manifest_name: '代码生成 Agent', version: '2.0.1', description: '代码生成实例，可作为工具被调用', is_default: false, is_owner: true, share_scope: 'group', is_subagent: false, supported_plan_levels: ['direct', 'sequential'], can_orchestrate: false, exposes_as_tool: true },
       { instance_id: 'inst_003', manifest_slug: 'ChatbotAgent', manifest_name: '对话 Agent', version: '1.0.0', description: '通用对话实例', is_default: false, is_owner: true, share_scope: 'private', is_subagent: false, supported_plan_levels: ['direct'], can_orchestrate: false, exposes_as_tool: false },
     ]
   } finally {
@@ -105,7 +105,7 @@ async function handleEdit(row: AgentConfigInstance) {
   try {
     const detail = await engineApi.getInstance(row.instance_id)
     editForm.value.config_overrides = JSON.stringify(detail.config_overrides || {}, null, 2)
-    editForm.value.share_scope = detail.share_scope as 'private' | 'department' | 'tenant' | 'public'
+    editForm.value.share_scope = detail.share_scope as 'private' | 'group' | 'tenant' | 'public'
   } catch (err) {
     console.error('Load instance detail failed:', err)
   }
@@ -162,7 +162,7 @@ onMounted(() => {
           <div>
             <el-input v-model="tenantId" size="small" style="width: 140px; margin-right: 8px" placeholder="tenant_id" />
             <el-input v-model="userId" size="small" style="width: 140px; margin-right: 8px" placeholder="user_id" />
-            <el-input v-model="departmentId" size="small" style="width: 140px; margin-right: 8px" placeholder="dept_id" />
+            <el-input v-model="groupId" size="small" style="width: 140px; margin-right: 8px" placeholder="group_id" />
             <el-button size="small" type="primary" @click="showCreateDialog = true">+ {{ $t('knowledge.createInstance') }}</el-button>
             <el-button size="small" @click="loadInstances" :loading="loading">{{ $t('common.refresh') }}</el-button>
           </div>
@@ -248,7 +248,7 @@ onMounted(() => {
         <el-form-item :label="$t('agent.sharedScope')">
           <el-select v-model="createForm.share_scope">
             <el-option :label="$t('agent.privateOnly')" value="private" />
-            <el-option :label="$t('agent.deptShared')" value="department" />
+            <el-option :label="$t('agent.groupShared')" value="group" />
             <el-option :label="$t('agent.tenantShared')" value="tenant" />
             <el-option :label="$t('agent.publicLabel')" value="public" />
           </el-select>
@@ -271,7 +271,7 @@ onMounted(() => {
         <el-form-item :label="$t('agent.sharedScope')">
           <el-select v-model="editForm.share_scope">
             <el-option :label="$t('agent.privateOnly')" value="private" />
-            <el-option :label="$t('agent.deptShared')" value="department" />
+            <el-option :label="$t('agent.groupShared')" value="group" />
             <el-option :label="$t('agent.tenantShared')" value="tenant" />
             <el-option :label="$t('agent.publicLabel')" value="public" />
           </el-select>

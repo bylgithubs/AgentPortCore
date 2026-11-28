@@ -21,7 +21,7 @@ async def _seed_default_instances() -> None:
 
     DEFAULT_TENANT = "default-tenant"
     DEFAULT_USER = "default-user"
-    DEFAULT_DEPT = "default-dept"
+    DEFAULT_GROUP_IDS: list[str] = []
 
     seed_specs = [
         {
@@ -64,7 +64,7 @@ async def _seed_default_instances() -> None:
 
     try:
         svc = get_agent_config_service()
-        existing = await svc.list_visible(DEFAULT_TENANT, DEFAULT_USER, DEFAULT_DEPT)
+        existing = await svc.list_visible(DEFAULT_TENANT, DEFAULT_USER, DEFAULT_GROUP_IDS)
         existing_slugs = {
             getattr(i, "manifest_slug", None)
             for i in existing

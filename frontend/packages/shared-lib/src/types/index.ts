@@ -75,7 +75,7 @@ export interface AgentConfigInstance {
   icon_url?: string | null
   is_default: boolean
   is_owner: boolean
-  share_scope: 'private' | 'department' | 'tenant' | 'public'
+  share_scope: 'private' | 'group' | 'tenant' | 'public'
   is_subagent: boolean
   capabilities?: string[]
   supported_plan_levels?: string[]
@@ -87,7 +87,7 @@ export interface AgentConfigInstance {
 export interface VisibleInstancesRequest {
   tenant_id: string
   user_id: string
-  department_id: string
+  group_ids: string[]
 }
 
 export interface AgentInfo {

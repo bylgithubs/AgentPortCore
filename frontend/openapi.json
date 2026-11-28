@@ -60,6 +60,797 @@
         }
       }
     },
+    "/v1/auth/send-code": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Send Code",
+        "operationId": "send_code_v1_auth_send_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendCodeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Register",
+        "operationId": "register_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MfaChallengeResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthResponse"
+                    }
+                  ],
+                  "title": "Response Login V1 Auth Login Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/reset-password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reset Password",
+        "operationId": "reset_password_v1_auth_reset_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Refresh Token",
+        "operationId": "refresh_token_v1_auth_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "description": "7.8.9 登出: 吊销当前 access token (jti 黑名单); 可选吊销 refresh / 全部设备.\n\n- 当前 access token 的 jti 写入 Redis 黑名单 (TTL = 剩余有效期, 到期自清理).\n- 传入 refresh_token 时一并吊销其 jti.\n- all_devices=True 时写入 revoked_before 时间戳, 使该用户全部已签发 token 失效.",
+        "operationId": "logout_v1_auth_logout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_logout_v1_auth_logout_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Logout V1 Auth Logout Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Me",
+        "operationId": "get_me_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/mfa/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Status",
+        "description": "7.8.1 查询当前用户 MFA 激活状态.",
+        "operationId": "mfa_status_v1_auth_mfa_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaStatusResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/mfa/enroll": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Enroll",
+        "description": "7.8.1 开始绑定 TOTP: 生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.",
+        "operationId": "mfa_enroll_v1_auth_mfa_enroll_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaEnrollResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/mfa/activate": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Activate",
+        "description": "7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA.",
+        "operationId": "mfa_activate_v1_auth_mfa_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MfaActivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/mfa/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Verify",
+        "description": "7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码换取正式访问令牌.",
+        "operationId": "mfa_verify_v1_auth_mfa_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MfaVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/mfa/disable": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Disable",
+        "description": "7.8.1 关闭 MFA: 需校验当前 TOTP 验证码, 通过后清除密钥并停用.",
+        "operationId": "mfa_disable_v1_auth_mfa_disable_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MfaActivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/sso/{provider}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sso Login",
+        "description": "7.8.1 发起 OIDC/OAuth2 授权码流, 302 重定向到 IdP.",
+        "operationId": "sso_login_v1_auth_sso__provider__get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/sso/{provider}/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sso Callback",
+        "description": "7.8.1 SSO 回调: 校验 state → 换 token → upsert 用户 → 签发 JWT.",
+        "operationId": "sso_callback_v1_auth_sso__provider__callback_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/passkey/register/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Register Begin",
+        "description": "7.8.7 已登录用户发起 Passkey 注册 (WebAuthn attestation).",
+        "operationId": "passkey_register_begin_v1_auth_passkey_register_begin_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyOptionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/passkey/register/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Register Finish",
+        "operationId": "passkey_register_finish_v1_auth_passkey_register_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegisterFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCredentialsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/passkey/credentials": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey List Credentials",
+        "operationId": "passkey_list_credentials_v1_auth_passkey_credentials_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCredentialsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/passkey/login/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Login Begin",
+        "description": "7.8.7 Passkey 登录: 按用户名查凭证并生成 assertion options.",
+        "operationId": "passkey_login_begin_v1_auth_passkey_login_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLoginBeginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyOptionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/passkey/login/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Passkey Login Finish",
+        "operationId": "passkey_login_finish_v1_auth_passkey_login_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLoginFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/agents": {
       "get": {
         "tags": [
@@ -465,6 +1256,22 @@
             }
           },
           {
+            "name": "thread_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -728,9 +1535,8 @@
         "tags": [
           "core"
         ],
-        "summary": "Replay Run Events",
-        "description": "回放 Run 的事件流（replay / debug 用）.\n\n数据源: PgPersistentEventBus (run_events 表) 或 MemoryEventBus (内存历史)",
-        "operationId": "replay_run_events_v1_runs__run_id__events_get",
+        "summary": "Stream Run Events",
+        "operationId": "stream_run_events_v1_runs__run_id__events_get",
         "parameters": [
           {
             "name": "run_id",
@@ -742,43 +1548,23 @@
             }
           },
           {
-            "name": "from_seq",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "From Seq"
-            }
-          },
-          {
-            "name": "event_type",
+            "name": "resume_from_seq",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Event Type"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 5000,
-              "minimum": 1,
-              "default": 500,
-              "title": "Limit"
-            }
+              "description": "断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
+              "title": "Resume From Seq"
+            },
+            "description": "断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）"
           }
         ],
         "responses": {
@@ -871,6 +1657,107 @@
                 "schema": {
                   "$ref": "#/components/schemas/ListMessagesResponse"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{thread_id}/messages/{message_id}": {
+      "delete": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Delete Thread Message",
+        "operationId": "delete_thread_message_v1_threads__thread_id__messages__message_id__delete",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{thread_id}/rollback": {
+      "post": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Rollback Thread",
+        "operationId": "rollback_thread_v1_threads__thread_id__rollback_post",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -1450,8 +2337,13 @@
           "core"
         ],
         "summary": "Execute Sandbox Command",
-        "description": "执行 sandbox 命令。命令输出通过已订阅的 SSE events stream 实时推送。",
+        "description": "执行 sandbox 命令。命令输出通过已订阅的 SSE events stream 实时推送。\n\n7.12: execute 增加调用方所有权校验, 仅会话 owner (或被授权者) 可执行.",
         "operationId": "execute_sandbox_command_v1_sandbox_sessions__session_id__execute_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -1786,6 +2678,86 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/events/replay": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Replay Run Events",
+        "description": "回放 Run 的事件流（replay / debug 用）.\n\n数据源: PgPersistentEventBus (run_events 表) 或 MemoryEventBus (内存历史)",
+        "operationId": "replay_run_events_v1_runs__run_id__events_replay_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "from_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "From Seq"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
             }
           }
         ],
@@ -2189,29 +3161,6 @@
         }
       }
     },
-    "/v1/orchestrator/info": {
-      "get": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Orchestrator Info",
-        "operationId": "orchestrator_info_v1_orchestrator_info_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Orchestrator Info V1 Orchestrator Info Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/orchestrator/assess": {
       "post": {
         "tags": [
@@ -2237,307 +3186,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/ComplexityAssessmentResponse"
                 }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/orchestrator/run": {
-      "post": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Orchestrator Run",
-        "operationId": "orchestrator_run_v1_orchestrator_run_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OrchestratorRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrchestratorRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/orchestrator/run/stream": {
-      "post": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Orchestrator Run Stream",
-        "operationId": "orchestrator_run_stream_v1_orchestrator_run_stream_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OrchestratorRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/supervisor/loop": {
-      "post": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Supervisor Loop Compat",
-        "operationId": "supervisor_loop_compat_v1_supervisor_loop_post",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OrchestratorRunRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrchestratorRunResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Supervisor Loop Compat Get",
-        "operationId": "supervisor_loop_compat_get_v1_supervisor_loop_get",
-        "parameters": [
-          {
-            "name": "query",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Query"
-            }
-          },
-          {
-            "name": "thread_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Thread Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/supervisor/loop/stream": {
-      "post": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Supervisor Loop Stream Compat",
-        "operationId": "supervisor_loop_stream_compat_v1_supervisor_loop_stream_post",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OrchestratorRunRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "orchestrator"
-        ],
-        "summary": "Supervisor Loop Stream Compat Get",
-        "operationId": "supervisor_loop_stream_compat_get_v1_supervisor_loop_stream_get",
-        "parameters": [
-          {
-            "name": "query",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Query"
-            }
-          },
-          {
-            "name": "run_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Run Id"
-            }
-          },
-          {
-            "name": "thread_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Thread Id"
-            }
-          },
-          {
-            "name": "max_iterations",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 5,
-              "title": "Max Iterations"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           },
@@ -2817,6 +3465,123 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Set Default Instance V1 Agent Configs  Instance Id  Set Default Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/{instance_id}/share": {
+      "post": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Share Instance",
+        "description": "通过统一权限模型授权 agent_instance 访问.",
+        "operationId": "share_instance_v1_agent_configs__instance_id__share_post",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Share Instance V1 Agent Configs  Instance Id  Share Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent-configs/{instance_id}/share/{subject_type}/{subject_id}": {
+      "delete": {
+        "tags": [
+          "agent-config-instance"
+        ],
+        "summary": "Unshare Instance",
+        "operationId": "unshare_instance_v1_agent_configs__instance_id__share__subject_type___subject_id__delete",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subject Type"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subject Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Unshare Instance V1 Agent Configs  Instance Id  Share  Subject Type   Subject Id  Delete"
                 }
               }
             }
@@ -4633,6 +5398,70 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Graph Extract V1 Knowledge Graph Extract Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/knowledge/kbs/{kb_id}/acl-check": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Check Kb Acl",
+        "operationId": "check_kb_acl_v1_knowledge_kbs__kb_id__acl_check_get",
+        "parameters": [
+          {
+            "name": "kb_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kb Id"
+            }
+          },
+          {
+            "name": "capability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "read",
+              "title": "Capability"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default-user",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Check Kb Acl V1 Knowledge Kbs  Kb Id  Acl Check Get"
                 }
               }
             }
@@ -7045,6 +7874,62 @@
         }
       }
     },
+    "/v1/flows/{flow_id}/publish": {
+      "post": {
+        "tags": [
+          "flows"
+        ],
+        "summary": "Publish Flow",
+        "operationId": "publish_flow_v1_flows__flow_id__publish_post",
+        "parameters": [
+          {
+            "name": "flow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Flow Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/flows/{flow_id}/run": {
       "post": {
         "tags": [
@@ -7241,12 +8126,40 @@
         ],
         "summary": "Checkpoint Stats",
         "operationId": "checkpoint_stats_v1_checkpoints_stats_get",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -8423,7 +9336,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/admin/metrics/snapshot": {
@@ -8442,7 +9360,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/config": {
@@ -8461,7 +9384,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/parallel-groups": {
@@ -8480,7 +9408,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/parallel-groups/{group_id}": {
@@ -8490,6 +9423,11 @@
         ],
         "summary": "Update Parallel Group",
         "operationId": "update_parallel_group_v1_parallel_groups__group_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "group_id",
@@ -8551,7 +9489,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/agent-prompts/{prompt_id}": {
@@ -8561,6 +9504,11 @@
         ],
         "summary": "Update Agent Prompt",
         "operationId": "update_agent_prompt_v1_agent_prompts__prompt_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "prompt_id",
@@ -8642,7 +9590,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/scheduler/leases/reconcile": {
@@ -8661,7 +9614,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/audit/events": {
@@ -8671,6 +9629,11 @@
         ],
         "summary": "Audit Events",
         "operationId": "audit_events_v1_audit_events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "actor_id",
@@ -8760,6 +9723,11 @@
         ],
         "summary": "Audit Security Events",
         "operationId": "audit_security_events_v1_audit_security_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -8769,6 +9737,253 @@
               "type": "integer",
               "default": 50,
               "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/audit/logs": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Audit Logs Query",
+        "description": "7.9 审计日志落库查询 (分层归因), 受 audit:view 保护; 仅追加写, 无 update/delete.",
+        "operationId": "audit_logs_query_v1_audit_logs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "rbac|rebac|abac|infra",
+              "title": "Layer"
+            },
+            "description": "rbac|rebac|abac|infra"
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenants/{tenant_id}/api-key/rotate": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Rotate Tenant Api Key",
+        "description": "7.10 轮换 tenant api_key: 新 key 写入 secondary 槽, 旧 key 过渡期内仍有效 (双 key).",
+        "operationId": "rotate_tenant_api_key_v1_tenants__tenant_id__api_key_rotate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tenants/{tenant_id}/api-key/promote": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Promote Tenant Api Key",
+        "description": "7.10 提升 secondary 为 primary 并清空 secondary, 旧 key 立即失效.",
+        "operationId": "promote_tenant_api_key_v1_tenants__tenant_id__api_key_promote_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Id"
             }
           }
         ],
@@ -8810,7 +10025,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/tokens/runs/{run_id}": {
@@ -9161,7 +10381,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/skills/{skill_id}": {
@@ -9171,6 +10396,11 @@
         ],
         "summary": "Toggle Skill",
         "operationId": "toggle_skill_v1_skills__skill_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "skill_id",
@@ -9221,6 +10451,11 @@
         ],
         "summary": "Unregister Skill",
         "operationId": "unregister_skill_v1_skills__skill_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "skill_id",
@@ -9339,7 +10574,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/manifests/{agent_id}": {
@@ -9399,6 +10639,11 @@
         ],
         "summary": "Create Webhook Subscription",
         "operationId": "create_webhook_subscription_v1_webhooks_subscriptions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -9485,6 +10730,11 @@
         ],
         "summary": "Delete Webhook Subscription",
         "operationId": "delete_webhook_subscription_v1_webhooks_subscriptions__sub_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "sub_id",
@@ -9553,6 +10803,284 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "List Tenant Users",
+        "operationId": "list_tenant_users_v1_admin_users_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "租户 ID",
+              "title": "Tenant Id"
+            },
+            "description": "租户 ID"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserResponse"
+                  },
+                  "title": "Response List Tenant Users V1 Admin Users Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{uid}": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Get User Detail",
+        "operationId": "get_user_detail_v1_admin_users__uid__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Delete User",
+        "operationId": "delete_user_v1_admin_users__uid__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{uid}/role": {
+      "patch": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Update User Role",
+        "operationId": "update_user_role_v1_admin_users__uid__role_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{uid}/active": {
+      "patch": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Set User Active",
+        "operationId": "set_user_active_v1_admin_users__uid__active_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "is_active",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean",
+              "title": "Is Active"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
               }
             }
           },
@@ -12378,7 +13906,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/mcp/tools": {
@@ -12739,6 +14272,231 @@
           }
         }
       }
+    },
+    "/v3/dag/canvas/{run_id}": {
+      "get": {
+        "tags": [
+          "frontend-v3"
+        ],
+        "summary": "Get Dag Canvas",
+        "description": "Phase 31: DagCanvas —— 返回 DAG 拓扑 + 实时节点状态 (G6 驱动).\n\n数据源: Phase 28 OTel Span data + Phase 27 ReflectionDatabase + event_bus.",
+        "operationId": "get_dag_canvas_v3_dag_canvas__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dag Canvas V3 Dag Canvas  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v3/supervisor/timeline/{run_id}": {
+      "get": {
+        "tags": [
+          "frontend-v3"
+        ],
+        "summary": "Get Supervisor Timeline",
+        "description": "Phase 31: SupervisorTimeline —— Supervisor 决策时间线.\n\n数据: event_bus + Phase 28 Supervisor Span attributes.",
+        "operationId": "get_supervisor_timeline_v3_supervisor_timeline__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Supervisor Timeline V3 Supervisor Timeline  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v3/plan/diff/{run_id}": {
+      "get": {
+        "tags": [
+          "frontend-v3"
+        ],
+        "summary": "Get Plan Diff",
+        "description": "Phase 31: PlanDiff —— Plan 版本对比 + Patch 可视化.\n\n数据: Phase 30 DagPlanPatchApplicatorV2 审计日志 + PlanCompiler 产物.",
+        "operationId": "get_plan_diff_v3_plan_diff__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Plan Diff V3 Plan Diff  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v3/wave/gantt/{run_id}": {
+      "get": {
+        "tags": [
+          "frontend-v3"
+        ],
+        "summary": "Get Wave Gantt",
+        "description": "Phase 31: WaveGantt —— Wave 执行甘特图 + 关键路径高亮.",
+        "operationId": "get_wave_gantt_v3_wave_gantt__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Wave Gantt V3 Wave Gantt  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v3/reflection/insights/{run_id}": {
+      "get": {
+        "tags": [
+          "frontend-v3"
+        ],
+        "summary": "Get Reflection Insights",
+        "description": "Phase 31: ReflectionInsights —— Phase 29 CognitiveReflection 洞察列表.\n\n数据: Phase 27 ReflectionDatabase (PlanMemoryStore) 持久化的洞察.",
+        "operationId": "get_reflection_insights_v3_reflection_insights__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Reflection Insights V3 Reflection Insights  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12768,6 +14526,21 @@
           "total_kbs": {
             "type": "integer",
             "title": "Total Kbs",
+            "default": 0
+          },
+          "total_threads": {
+            "type": "integer",
+            "title": "Total Threads",
+            "default": 0
+          },
+          "plans_created": {
+            "type": "integer",
+            "title": "Plans Created",
+            "default": 0
+          },
+          "total_instances": {
+            "type": "integer",
+            "title": "Total Instances",
             "default": 0
           },
           "graph_stats": {
@@ -13083,6 +14856,39 @@
         ],
         "title": "AgentRegistrationResponse"
       },
+      "AuthResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "Access Token 过期秒数"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "refresh_token",
+          "expires_in",
+          "user"
+        ],
+        "title": "AuthResponse"
+      },
       "BatchReplanRequest": {
         "properties": {
           "run_id": {
@@ -13156,6 +14962,22 @@
           "run_id"
         ],
         "title": "BatchReplanResponse"
+      },
+      "Body_logout_v1_auth_logout_post": {
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token",
+            "default": ""
+          },
+          "all_devices": {
+            "type": "boolean",
+            "title": "All Devices",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "Body_logout_v1_auth_logout_post"
       },
       "Body_upload_file_v1_knowledge_kbs__kb_id__upload_post": {
         "properties": {
@@ -13385,6 +15207,11 @@
             "type": "number",
             "title": "Created At",
             "default": 0.0
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "default": true
           }
         },
         "type": "object",
@@ -13670,26 +15497,6 @@
             "type": "object",
             "title": "Config Overrides"
           },
-          "share_scope": {
-            "type": "string",
-            "title": "Share Scope",
-            "description": "private/department/tenant/public",
-            "default": "private"
-          },
-          "share_allowed_users": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Share Allowed Users"
-          },
-          "share_allowed_depts": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Share Allowed Depts"
-          },
           "is_subagent": {
             "type": "boolean",
             "title": "Is Subagent",
@@ -13874,6 +15681,17 @@
             "type": "boolean",
             "title": "Created",
             "default": true
+          },
+          "user_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Message Id"
           }
         },
         "type": "object",
@@ -14538,7 +16356,14 @@
               "code",
               "condition",
               "parallel",
-              "loop"
+              "loop",
+              "plan",
+              "security_gate",
+              "approval",
+              "execute",
+              "sla",
+              "closure",
+              "subflow"
             ],
             "title": "Node Type"
           },
@@ -14598,6 +16423,31 @@
             ],
             "title": "Max Iterations"
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "outer",
+              "kernel"
+            ],
+            "title": "Scope",
+            "default": "kernel"
+          },
+          "is_guardian": {
+            "type": "boolean",
+            "title": "Is Guardian",
+            "default": false
+          },
+          "subflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subflow Id"
+          },
           "metadata": {
             "additionalProperties": true,
             "type": "object",
@@ -14650,6 +16500,17 @@
             "type": "string",
             "title": "Flow Id"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "success": {
             "type": "boolean",
             "title": "Success"
@@ -14686,6 +16547,14 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Final Output"
+          },
+          "node_results": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Node Results"
           }
         },
         "type": "object",
@@ -15040,6 +16909,16 @@
             "minLength": 1,
             "title": "Grantee Uid"
           },
+          "subject_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "group",
+              "tenant"
+            ],
+            "title": "Subject Type",
+            "default": "user"
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -15067,6 +16946,10 @@
             "type": "string",
             "title": "Grantee Uid"
           },
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type"
+          },
           "role": {
             "type": "string",
             "title": "Role"
@@ -15080,6 +16963,7 @@
         "required": [
           "kb_id",
           "grantee_uid",
+          "subject_type",
           "role",
           "created_at"
         ],
@@ -16118,6 +18002,90 @@
         ],
         "title": "ListRunsByThreadResponse"
       },
+      "LoginRequest": {
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "title": "Identifier",
+            "description": "用户名/手机号/邮箱"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "密码 (密码登录时必填)"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "验证码 (验证码登录时必填)"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id",
+            "description": "租户ID；多租户模式下必填，单租户模式下使用默认 global"
+          },
+          "mfa_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfa Code",
+            "description": "MFA TOTP 验证码 (登录第二步或一步完成时提交)"
+          },
+          "mfa_challenge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfa Challenge",
+            "description": "MFA 挑战令牌 (登录第二步提交, 由 /auth/login 第一步返回)"
+          },
+          "client": {
+            "type": "string",
+            "title": "Client",
+            "description": "客户端类型: console=控制台, product-a/product-b/...=各产品端",
+            "default": "console"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identifier"
+        ],
+        "title": "LoginRequest"
+      },
       "McpToolSchema": {
         "properties": {
           "tool_id": {
@@ -16160,6 +18128,187 @@
         ],
         "title": "McpToolSchema"
       },
+      "MeResponse": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Id"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "username",
+          "email",
+          "tenant_id",
+          "role",
+          "is_active",
+          "created_at"
+        ],
+        "title": "MeResponse"
+      },
+      "MfaActivateRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 6,
+            "title": "Code",
+            "description": "当前 TOTP 验证码, 用于确认绑定并激活 MFA"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "MfaActivateRequest"
+      },
+      "MfaChallengeResponse": {
+        "properties": {
+          "mfa_required": {
+            "type": "boolean",
+            "title": "Mfa Required",
+            "default": true
+          },
+          "mfa_challenge": {
+            "type": "string",
+            "title": "Mfa Challenge",
+            "description": "5 分钟有效的 MFA 挑战令牌, 用于第二步换取正式 token"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "挑战令牌过期秒数",
+            "default": 300
+          }
+        },
+        "type": "object",
+        "required": [
+          "mfa_challenge"
+        ],
+        "title": "MfaChallengeResponse"
+      },
+      "MfaEnrollResponse": {
+        "properties": {
+          "secret": {
+            "type": "string",
+            "title": "Secret",
+            "description": "TOTP 共享密钥 (base32), 仅本次返回明文, 请立即扫码绑定"
+          },
+          "otpauth_uri": {
+            "type": "string",
+            "title": "Otpauth Uri",
+            "description": "otpauth:// 扫码 URI"
+          }
+        },
+        "type": "object",
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "title": "MfaEnrollResponse"
+      },
+      "MfaStatusResponse": {
+        "properties": {
+          "mfa_enabled": {
+            "type": "boolean",
+            "title": "Mfa Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mfa_enabled"
+        ],
+        "title": "MfaStatusResponse"
+      },
+      "MfaVerifyRequest": {
+        "properties": {
+          "mfa_challenge": {
+            "type": "string",
+            "title": "Mfa Challenge",
+            "description": "/auth/login 第一步返回的 MFA 挑战令牌"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 6,
+            "title": "Code",
+            "description": "当前 TOTP 验证码"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mfa_challenge",
+          "code"
+        ],
+        "title": "MfaVerifyRequest"
+      },
       "ObjectStoreStatus": {
         "properties": {
           "configured": {
@@ -16181,153 +18330,98 @@
         "type": "object",
         "title": "ObjectStoreStatus"
       },
-      "OrchestratorRunRequest": {
+      "PasskeyCredentialsResponse": {
         "properties": {
-          "query": {
-            "type": "string",
-            "maxLength": 5000,
-            "minLength": 1,
-            "title": "Query",
-            "description": "用户原始问题"
-          },
-          "thread_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thread Id",
-            "description": "可选 — 线程ID, 不传自动生成"
-          },
-          "conversation_history": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conversation History",
-            "description": "可选 — 历史对话"
-          }
-        },
-        "type": "object",
-        "required": [
-          "query"
-        ],
-        "title": "OrchestratorRunRequest"
-      },
-      "OrchestratorRunResponse": {
-        "properties": {
-          "trace_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trace Id"
-          },
-          "thread_id": {
-            "type": "string",
-            "title": "Thread Id"
-          },
-          "final_answer": {
-            "type": "string",
-            "title": "Final Answer"
-          },
-          "execution_mode": {
-            "type": "string",
-            "enum": [
-              "direct_run",
-              "simple_plan",
-              "full_plan",
-              "deep_nested",
-              "unknown"
-            ],
-            "title": "Execution Mode"
-          },
-          "complexity_level": {
-            "type": "string",
-            "enum": [
-              "L1",
-              "L2",
-              "L3",
-              "L4"
-            ],
-            "title": "Complexity Level"
-          },
-          "evaluation_score": {
-            "type": "number",
-            "title": "Evaluation Score"
-          },
-          "iteration": {
-            "type": "integer",
-            "title": "Iteration"
-          },
-          "plan": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plan"
-          },
-          "task_results": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Task Results"
-          },
-          "nested_results": {
+          "credentials": {
             "items": {
               "additionalProperties": true,
               "type": "object"
             },
             "type": "array",
-            "title": "Nested Results"
-          },
-          "total_tasks": {
-            "type": "integer",
-            "title": "Total Tasks",
-            "default": 0
-          },
-          "success_count": {
-            "type": "integer",
-            "title": "Success Count",
-            "default": 0
-          },
-          "agent_calls": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Agent Calls"
+            "title": "Credentials"
           }
         },
         "type": "object",
         "required": [
-          "thread_id",
-          "final_answer",
-          "execution_mode",
-          "complexity_level",
-          "evaluation_score",
-          "iteration"
+          "credentials"
         ],
-        "title": "OrchestratorRunResponse"
+        "title": "PasskeyCredentialsResponse"
+      },
+      "PasskeyLoginBeginRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "title": "PasskeyLoginBeginRequest"
+      },
+      "PasskeyLoginFinishRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "credential": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Credential"
+          },
+          "challenge_token": {
+            "type": "string",
+            "title": "Challenge Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "credential",
+          "challenge_token"
+        ],
+        "title": "PasskeyLoginFinishRequest"
+      },
+      "PasskeyOptionsResponse": {
+        "properties": {
+          "options": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Options"
+          },
+          "challenge_token": {
+            "type": "string",
+            "title": "Challenge Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "options",
+          "challenge_token"
+        ],
+        "title": "PasskeyOptionsResponse",
+        "description": "7.8.7 WebAuthn options + 服务端签名的 challenge token."
+      },
+      "PasskeyRegisterFinishRequest": {
+        "properties": {
+          "credential": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Credential"
+          },
+          "challenge_token": {
+            "type": "string",
+            "title": "Challenge Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "credential",
+          "challenge_token"
+        ],
+        "title": "PasskeyRegisterFinishRequest"
       },
       "PlanDetailResponse": {
         "properties": {
@@ -16799,6 +18893,76 @@
         "type": "object",
         "title": "RateLimitSchema"
       },
+      "RefreshTokenRequest": {
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token",
+            "description": "刷新令牌"
+          }
+        },
+        "type": "object",
+        "required": [
+          "refresh_token"
+        ],
+        "title": "RefreshTokenRequest"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Username",
+            "description": "用户名"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "手机号或邮箱 (注册凭证)"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 4,
+            "title": "Code",
+            "description": "验证码"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Password",
+            "description": "密码"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id",
+            "description": "租户ID；多租户模式下必填，单租户模式下使用默认 global"
+          },
+          "client": {
+            "type": "string",
+            "title": "Client",
+            "description": "客户端类型: console=控制台, product-a/product-b/...=各产品端",
+            "default": "console"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "target",
+          "code",
+          "password"
+        ],
+        "title": "RegisterRequest"
+      },
       "RegisteredTool": {
         "properties": {
           "tool_id": {
@@ -16850,6 +19014,53 @@
           "tool_id"
         ],
         "title": "RegisteredTool"
+      },
+      "ResetPasswordRequest": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "手机号或邮箱"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 4,
+            "title": "Code",
+            "description": "验证码"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "New Password",
+            "description": "新密码"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "client": {
+            "type": "string",
+            "title": "Client",
+            "description": "客户端类型: console=控制台, product-a/product-b/...=各产品端",
+            "default": "console"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "code",
+          "new_password"
+        ],
+        "title": "ResetPasswordRequest"
       },
       "RollbackRequest": {
         "properties": {
@@ -17395,6 +19606,94 @@
         "type": "object",
         "title": "SecurityHealthResponse"
       },
+      "SendCodeRequest": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "手机号或邮箱"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose",
+            "description": "用途: register / login / reset_password"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "client": {
+            "type": "string",
+            "title": "Client",
+            "description": "客户端类型: console=控制台, product-a/product-b/...=各产品端",
+            "default": "console"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "purpose"
+        ],
+        "title": "SendCodeRequest"
+      },
+      "SendCodeResponse": {
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "title": "Sent",
+            "default": true
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "验证码过期秒数"
+          },
+          "resend_after": {
+            "type": "integer",
+            "title": "Resend After",
+            "description": "重发间隔秒数"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_in",
+          "resend_after"
+        ],
+        "title": "SendCodeResponse"
+      },
+      "ShareRequest": {
+        "properties": {
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type",
+            "description": "user/group/tenant",
+            "default": "user"
+          },
+          "subject_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Subject Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "description": "owner/editor/viewer",
+            "default": "viewer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subject_id"
+        ],
+        "title": "ShareRequest"
+      },
       "SharedContextResponse": {
         "properties": {
           "run_id": {
@@ -17877,45 +20176,6 @@
             ],
             "title": "Config Overrides"
           },
-          "share_scope": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Share Scope"
-          },
-          "share_allowed_users": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Share Allowed Users"
-          },
-          "share_allowed_depts": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Share Allowed Depts"
-          },
           "expected_version": {
             "anyOf": [
               {
@@ -17931,6 +20191,91 @@
         },
         "type": "object",
         "title": "UpdateConfigInstanceRequest"
+      },
+      "UserResponse": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Id"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "username",
+          "email",
+          "tenant_id",
+          "role",
+          "is_active",
+          "created_at"
+        ],
+        "title": "UserResponse"
       },
       "ValidationError": {
         "properties": {
@@ -17982,10 +20327,13 @@
             "type": "string",
             "title": "User Id"
           },
-          "department_id": {
-            "type": "string",
-            "title": "Department Id",
-            "default": ""
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Group Ids",
+            "description": "用户所属组 ID 列表 (SCIM 同步自 group_members)"
           }
         },
         "type": "object",
@@ -18075,6 +20423,12 @@
           "run_id"
         ],
         "title": "WaveProgressResponse"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   }
