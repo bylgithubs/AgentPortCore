@@ -4,12 +4,14 @@
 #
 #  入口快速导航:
 #    make init             一键初始化（backend + frontend + postgres + migrate）
-#    make dev              一键全栈启动（api + worker + frontend-gateway）
-#    make backend-all      仅后端 3 进程
+#    make dev              一键全栈启动（authz + api + worker + frontend-gateway）
+#    make backend-all      仅后端 4 进程 (authz-service 前置健康等待)
+#    make backend-authz    仅独立启动 authz-service (port 5052)
 #    make dc-up            Docker Compose 一键拉起全栈
 #    make test             全量 pytest
 #
 #  后端服务:
+#    authz      port 5052  authz_service.app:create_app (uvicorn --factory, 引擎权限链路前置依赖)
 #    api        port 5050  agentportcore.engine.server.main:app (uvicorn)
 #    worker     port 5051  agentportcore.engine.worker.main (独立进程)
 #    product-a  port 5060  agentportcore.apps.product_a.server.main:app
@@ -26,6 +28,7 @@ RESET     := \033[0m
 API_PORT       := 5050
 WORKER_PORT    := 5051
 PRODUCTA_PORT  := 5060
+AUTHZ_PORT     := 5052
 FRONTEND_PORT  := 5180
 PG_PORT        := 5432
 
@@ -121,22 +124,37 @@ backend-producta: ## Product A BFF (port $(PRODUCTA_PORT))
 	$(UVICORN) agentportcore.apps.product_a.server.main:app \
 		--host 0.0.0.0 --port $(PRODUCTA_PORT) --reload
 
-backend-all: ## 后台并行启动 api + worker + producta
+backend-authz: ## authz-service 独立授权服务 (port $(AUTHZ_PORT), SpiceDB + OPA)
+	$(UVICORN) authz_service.app:create_app \
+		--factory --host 0.0.0.0 --port $(AUTHZ_PORT) --reload
+
+backend-all: ## 后台并行启动 authz-service + api + worker + producta
+	@echo "$(CYAN)▶ 后台启动 authz-service ...$(RESET)"
+	@$(UVICORN) authz_service.app:create_app --factory \
+		--host 0.0.0.0 --port $(AUTHZ_PORT) --reload >/tmp/agentport-authz.log 2>&1 &
+	@echo "$(CYAN)▶ 等待 authz-service 健康 (SpiceDB schema + OPA policy + PG 全量同步, 最多 60s) ...$(RESET)"
+	@for i in $$(seq 1 60); do \
+		if curl -sf http://localhost:$(AUTHZ_PORT)/healthz >/dev/null 2>&1; then \
+			echo "$(GREEN)  ✔ authz-service ready (took $${i}s)$(RESET)"; break; fi; \
+		sleep 1; \
+	done
 	@echo "$(CYAN)▶ 后台启动 Engine API ...$(RESET)"
 	@$(UVICORN) agentportcore.engine.server.main:app \
-		--host 0.0.0.0 --port $(API_PORT) --reload &
+		--host 0.0.0.0 --port $(API_PORT) --reload >/tmp/agentport-api.log 2>&1 &
 	@echo "$(CYAN)▶ 后台启动 Engine Worker ...$(RESET)"
 	@DATABASE_URL="postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore" \
-		$(PYTHON) -m agentportcore.engine.worker.main &
+		$(PYTHON) -m agentportcore.engine.worker.main >/tmp/agentport-worker.log 2>&1 &
 	@echo "$(CYAN)▶ 后台启动 Product A ...$(RESET)"
 	@$(UVICORN) agentportcore.apps.product_a.server.main:app \
-		--host 0.0.0.0 --port $(PRODUCTA_PORT) --reload &
-	@echo "$(GREEN)✔ 后端 3 进程已后台启动$(RESET)"
-	@echo "   api         -> http://localhost:$(API_PORT)/docs"
-	@echo "   worker      -> http://localhost:$(WORKER_PORT)/health"
-	@echo "   product-a   -> http://localhost:$(PRODUCTA_PORT)/health"
+		--host 0.0.0.0 --port $(PRODUCTA_PORT) --reload >/tmp/agentport-producta.log 2>&1 &
+	@echo "$(GREEN)✔ 后端 4 进程已后台启动 (authz-service 已就绪)$(RESET)"
+	@echo "   authz       -> http://localhost:$(AUTHZ_PORT)/healthz   (log /tmp/agentport-authz.log)"
+	@echo "   api         -> http://localhost:$(API_PORT)/docs        (log /tmp/agentport-api.log)"
+	@echo "   worker      -> http://localhost:$(WORKER_PORT)/health   (log /tmp/agentport-worker.log)"
+	@echo "   product-a   -> http://localhost:$(PRODUCTA_PORT)/health (log /tmp/agentport-producta.log)"
 
 backend-kill: ## 停止所有后端进程
+	-@pkill -f "authz_service.app" 2>/dev/null || true
 	-@pkill -f "uvicorn.*agentportcore" 2>/dev/null || true
 	-@pkill -f "agentportcore.engine.worker" 2>/dev/null || true
 	-@pkill -f "agentportcore.mcp_ecosystem" 2>/dev/null || true
@@ -175,12 +193,13 @@ frontend-build: ## 构建所有前端
 # ═══════════════════════════════════════════════════════════════════════
 #  五、一键开发
 # ═══════════════════════════════════════════════════════════════════════
-dev: backend-all frontend-gateway ## 一键全栈: 后端 3 进程 + 前端网关
+dev: backend-all frontend-gateway ## 一键全栈: 后端 4 进程 (含 authz-service) + 前端网关
 	@echo ""
 	@echo "$(GREEN)══════════════════════════════════════════════$(RESET)"
 	@echo "$(GREEN)  AgentHexCore 本地开发环境已启动$(RESET)"
 	@echo "$(GREEN)══════════════════════════════════════════════$(RESET)"
 	@echo "  前端 (单入口)  -> http://localhost:$(FRONTEND_PORT)"
+	@echo "  authz-service  -> http://localhost:$(AUTHZ_PORT)/healthz"
 	@echo "  Engine API     -> http://localhost:$(API_PORT)/docs"
 	@echo "  Engine Worker  -> http://localhost:$(WORKER_PORT)"
 	@echo "  Product A      -> http://localhost:$(PRODUCTA_PORT)/health"

@@ -82,7 +82,6 @@ ALLOWED_ADAPTER_STABLE_REEXPORTS = {
     "Verdict",
     "run_verifier",
     "agent_market",
-    "tenant_resolver",
 }
 
 ALLOWED_ADAPTER_DYNAMIC_REEXPORTS = {

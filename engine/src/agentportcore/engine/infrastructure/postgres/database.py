@@ -67,7 +67,9 @@ async def _apply_rls_context(session: "AsyncSession", uid: str | None) -> None:
                 get_tenant_schema,
             )
             schema = get_tenant_schema(tenant_id)
-            await session.execute(text(f'SET LOCAL search_path TO "{schema}", public'))
+            await session.execute(
+                text(f'SET LOCAL search_path TO "{schema}", agentportcore, public')
+            )
     if user_id is not None:
         await session.execute(
             text("SELECT set_config('app.current_user', :uid, false)"), {"uid": str(user_id)}

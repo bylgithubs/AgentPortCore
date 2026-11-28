@@ -163,6 +163,7 @@ class PostgresRunRepository(RunRepositoryPort):
                 project_id=getattr(model, "project_id", None),
                 conversation_thread_id=(str(model.conversation_thread_id) if model.conversation_thread_id else None),
                 agent_slug=getattr(model, "agent_slug", "") or "",
+                instance_id=getattr(model, "instance_id", None),
                 status=RunStatus(model.status) if getattr(model, "status", None) else RunStatus.QUEUED,
                 run_type=RunType(model.run_type) if getattr(model, "run_type", None) else RunType.CHAT,
                 owner_worker_id=getattr(model, "owner_worker_id", None),

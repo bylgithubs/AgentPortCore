@@ -17,6 +17,7 @@ class Run:
     project_id: str | None = None
     conversation_thread_id: str | None = None
     agent_slug: str = ""
+    instance_id: str | None = None
     status: RunStatus = RunStatus.QUEUED
     run_type: RunType = RunType.CHAT
     owner_worker_id: str | None = None
