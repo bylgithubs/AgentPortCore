@@ -328,7 +328,7 @@ async def record_security_event(
 
 
 async def abac_risk_gate(
-    *, uid: str, action: str, resource_type: str = "", tenant_id: str = ""
+    *, uid: str, action: str, resource_type: str = "", tenant_id: str = "", mode: str | None = None
 ) -> bool:
     """ABAC 收紧门 (7.4.7): 须在 ReBAC 通过后调用.
 
@@ -336,10 +336,12 @@ async def abac_risk_gate(
     - risk=low: 放行
     - elevated/high + 命中敏感动作: log_only 仅记审计放行, enforce 拒绝
     风险画像不可读 → 视为 low 放行, 避免基础设施故障锁死全站.
+
+    mode 显式传入时优先 (authz-service 按请求 mode 收紧), 否则取全局配置.
     """
     cfg = _cfg()
-    mode = "off" if cfg is None else cfg.authz_service_abac_mode
-    if mode == "off":
+    effective = mode if mode is not None else ("off" if cfg is None else cfg.authz_service_abac_mode)
+    if effective == "off":
         return True
     level = await get_risk_level(uid, tenant_id=tenant_id)
     if level == RISK_LOW:
@@ -351,4 +353,4 @@ async def abac_risk_gate(
         "authz.abac_tighten", "user", uid, level,
         reason=f"restricted_action:{action}", tenant_id=tenant_id,
     )
-    return mode != "enforce"
+    return effective != "enforce"

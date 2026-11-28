@@ -7,16 +7,30 @@ _LAYER_BY_REASON: dict[str, str] = {
     "unknown_user": "rbac",
     "unknown_resource_type": "rbac",
     "rebac_denied": "rebac",
+    "agent_delegation_denied": "rebac",
     "spicedb_unavailable": "infra",
     "abac_denied": "abac",
+    "abac_risk_tighten": "abac",
     "opa_unavailable": "abac",
     "opa_unavailable_log_only": "abac",
 }
 
 
 def reason_to_layer(reason: str | None) -> str:
-    """把 authz-service 的 reason 映射到归因层 rbac|rebac|abac|infra."""
-    return _LAYER_BY_REASON.get((reason or "").strip(), "rebac")
+    """把 authz-service 的 reason 映射到归因层 rbac|rebac|abac|infra.
+
+    OPA 策略可返回自定义 reason, 统一以 ``abac_`` 前缀标识 (见 schema.OPA_POLICY),
+    故前缀兜底到 abac, 避免新增策略时漏配映射被错误归因到默认层 rebac (7.9).
+    """
+    r = (reason or "").strip()
+    if not r:
+        return "rebac"
+    layer = _LAYER_BY_REASON.get(r)
+    if layer:
+        return layer
+    if r.startswith("abac_"):
+        return "abac"
+    return "rebac"
 
 
 def _audit() -> Any:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
@@ -33,11 +34,30 @@ from agentportcore.engine.server.schemas.auth_schemas import (
     PasskeyOptionsResponse,
     PasskeyRegisterFinishRequest,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_logout_bearer = HTTPBearer(auto_error=False)
+
+
+async def _blacklist_token_string(auth_service, token: str, *, expected_type: str | None = None) -> None:
+    payload = auth_service.decode_token(token)
+    if not payload:
+        return
+    if expected_type and payload.get("type") != expected_type:
+        return
+    jti = payload.get("jti")
+    exp = payload.get("exp")
+    if not jti or not isinstance(exp, (int, float)):
+        return
+    from agentportcore.engine.infrastructure.authz.token_revocation import blacklist_jti
+
+    ttl = max(1, int(exp - time.time()))
+    await blacklist_jti(jti, ttl_seconds=ttl)
 
 
 def _resolve_tenant_id(tenant_id: str | None) -> str:
@@ -324,6 +344,35 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
         expires_in=auth_service.access_expire_seconds,
         user=UserResponse.model_validate(user),
     )
+
+
+@router.post("/logout")
+async def logout(
+    current_user=Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_logout_bearer),
+    refresh_token: str = Body(default=""),
+    all_devices: bool = Body(default=False),
+) -> dict[str, bool]:
+    """7.8.9 登出: 吊销当前 access token (jti 黑名单); 可选吊销 refresh / 全部设备.
+
+    - 当前 access token 的 jti 写入 Redis 黑名单 (TTL = 剩余有效期, 到期自清理).
+    - 传入 refresh_token 时一并吊销其 jti.
+    - all_devices=True 时写入 revoked_before 时间戳, 使该用户全部已签发 token 失效.
+    """
+    auth_service = get_auth_service()
+    if credentials is not None and credentials.credentials:
+        await _blacklist_token_string(
+            auth_service, credentials.credentials, expected_type="access"
+        )
+    if refresh_token:
+        await _blacklist_token_string(
+            auth_service, refresh_token, expected_type="refresh"
+        )
+    if all_devices:
+        from agentportcore.engine.infrastructure.authz.token_revocation import revoke_user_tokens
+
+        await revoke_user_tokens(current_user.uid)
+    return {"revoked": True}
 
 
 @router.get("/me", response_model=MeResponse)

@@ -15,12 +15,11 @@ def _obj(obj_type: str, obj_id: str) -> dict[str, str]:
     return {"objectType": obj_type, "objectId": str(obj_id)}
 
 
-def _subject(obj_type: str, obj_id: str) -> dict[str, Any]:
-    return {"object": _obj(obj_type, obj_id)}
-
-
-def _consistency(fully: bool) -> dict[str, bool]:
-    return {"fullyConsistent": True} if fully else {"minimizeLatency": True}
+def _subject(obj_type: str, obj_id: str, optional_relation: str = "") -> dict[str, Any]:
+    subj: dict[str, Any] = {"object": _obj(obj_type, obj_id)}
+    if optional_relation:
+        subj["optionalRelation"] = optional_relation
+    return subj
 
 
 def _map_egress(obj: Any) -> Any:
@@ -73,10 +72,19 @@ class SpiceDBClient:
         self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._owned = client is None
+        # 最近一次写操作返回的 ZedToken, 用于 at-least-as-fresh 读一致性 (写后读可见)
+        self._last_zookie: str | None = None
 
     async def aclose(self) -> None:
         if self._owned:
             await self._client.aclose()
+
+    def _consistency(self, fully: bool) -> dict[str, Any]:
+        if fully:
+            return {"fullyConsistent": True}
+        if self._last_zookie:
+            return {"atLeastAsFresh": {"token": self._last_zookie}}
+        return {"minimizeLatency": True}
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -98,13 +106,14 @@ class SpiceDBClient:
         subject_type: str,
         subject_id: str,
         *,
+        subject_relation: str = "",
         fully_consistent: bool = False,
     ) -> str:
         body = {
             "resource": _obj(resource_type, resource_id),
             "permission": permission,
-            "subject": _subject(subject_type, subject_id),
-            "consistency": _consistency(fully_consistent),
+            "subject": _subject(subject_type, subject_id, subject_relation),
+            "consistency": self._consistency(fully_consistent),
         }
         data = await self._post("/v1/permissions/check", _map_egress(body))
         return data.get("permissionship", PERMISSION_NO)
@@ -115,7 +124,7 @@ class SpiceDBClient:
         *,
         fully_consistent: bool = False,
     ) -> list[dict[str, Any]]:
-        body = {"items": items, "consistency": _consistency(fully_consistent)}
+        body = {"items": items, "consistency": self._consistency(fully_consistent)}
         data = await self._post("/v1/permissions/bulkcheck", _map_egress(body))
         return data.get("pairs", []) or []
 
@@ -131,7 +140,10 @@ class SpiceDBClient:
             updates.append({"operation": "OPERATION_DELETE", **item})
         if not updates:
             return
-        await self._post("/v1/relationships/write", _map_egress({"updates": updates}))
+        resp = await self._post("/v1/relationships/write", _map_egress({"updates": updates}))
+        token = (resp.get("writtenAt") or {}).get("token")
+        if token:
+            self._last_zookie = token
 
     async def read_relationships(
         self,
@@ -152,7 +164,7 @@ class SpiceDBClient:
             rel_filter["optionalSubjectsFilter"] = subj_filter
         body: dict[str, Any] = {
             "relationshipFilter": rel_filter,
-            "consistency": _consistency(fully_consistent),
+            "consistency": self._consistency(fully_consistent),
         }
         try:
             resp = await self._client.post(

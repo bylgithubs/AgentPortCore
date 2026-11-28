@@ -69,12 +69,28 @@ class AuthzService:
             return {"allow": allow, "reason": ""}
         if not allow:
             return {"allow": False, "reason": "rebac_denied"}
+        # 7.4.7: 风险画像收紧门在 authz-service 内闭环 (切流后 engine 侧不重复叠加)
+        risk_level = "low"
+        try:
+            from agentportcore.engine.infrastructure.authz.risk_profile import (
+                abac_risk_gate,
+                get_risk_level,
+            )
+
+            risk_level = await get_risk_level(identity.uid, tenant_id=identity.tenant_id)
+            if not await abac_risk_gate(
+                uid=identity.uid, action=action, resource_type=resource_type,
+                tenant_id=identity.tenant_id, mode=mode,
+            ):
+                return {"allow": False, "reason": "abac_risk_tighten"}
+        except Exception as exc:
+            logger.debug(f"[authz] risk gate skipped (degrade low): {exc}")
         input_data = {
             "subject": {
                 "uid": identity.uid,
                 "role": identity.role,
                 "tenant_id": identity.tenant_id,
-                "risk_level": "normal",
+                "risk_level": risk_level,
                 "mfa_verified": True,
             },
             "resource": {
@@ -151,9 +167,57 @@ class AuthzService:
         except AuthzUpstreamError as exc:
             logger.error(f"[authz] spicedb check fail-close: {exc}")
             return {"allow": False, "reason": "spicedb_unavailable"}
+        # 7.14.1 部门递归: SpiceDB 无 user↔department member 边 (AppUser 无 department_id),
+        # 故按请求 department_id 展开祖先链, 逐个校验资源是否授予 department#inherited_member,
+        # 与 PostgresPermissionAdapter 行为对齐; 信任请求声明的 department_id (同 PG 适配器).
+        if not allowed and department_id:
+            allowed = await self._check_department_ancestors(
+                resource_type, resource_id, action, department_id, tenant_id
+            )
         return await self._apply_abac(
             allowed, identity, resource_type, resource_id, action, abac_mode
         )
+
+    async def _check_department_ancestors(
+        self,
+        resource_type: str,
+        resource_id: str,
+        action: str,
+        department_id: str,
+        tenant_id: str,
+    ) -> bool:
+        """7.14.1 部门祖先链校验: 资源授予任一祖先部门的 inherited_member 即放行.
+
+        与 PostgresPermissionAdapter._resolve_user_roles 的部门分支行为对齐.
+        祖先解析或 SpiceDB 异常均 fail-close (不静默放行).
+        """
+        dept_ids = await self._department_ancestor_ids(department_id, tenant_id)
+        for did in dept_ids:
+            ship = await self._spicedb.check(
+                resource_type, resource_id, action, "department", did,
+                subject_relation="inherited_member",
+            )
+            if ship == PERMISSION_HAS:
+                return True
+        return False
+
+    @staticmethod
+    async def _department_ancestor_ids(department_id: str, tenant_id: str) -> list[str]:
+        if not department_id:
+            return []
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            PostgresPermissionAdapter,
+        )
+
+        try:
+            async with db_manager.read_session() as db:
+                return await PostgresPermissionAdapter._resolve_department_ancestor_ids(
+                    db, department_id, tenant_id
+                )
+        except Exception as exc:
+            logger.debug(f"[authz] department ancestor resolve skipped: {exc}")
+            return []
 
     async def _check_with_delegation(
         self,

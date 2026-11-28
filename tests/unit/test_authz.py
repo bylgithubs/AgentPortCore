@@ -344,6 +344,91 @@ async def test_service_bulk_check():
     assert set(r["allowed"]) == {"kb1", "kb2", "kb3"}
 
 
+# ── 7.14.1 部门递归授权 (祖先链 inherited_member) ──────────────
+class _DeptAwareSpice:
+    """按 subject_type 区分 user/department 的假 SpiceDB."""
+
+    def __init__(self, user_allow: bool = False, dept_allow: bool = True) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+        self._user_allow = user_allow
+        self._dept_allow = dept_allow
+
+    async def check(self, resource_type, resource_id, action, subject_type, subject_id, **kw):
+        self.calls.append((subject_type, subject_id, kw.get("subject_relation", "")))
+        if subject_type == "department":
+            return PERMISSION_HAS if self._dept_allow else PERMISSION_NO
+        return PERMISSION_HAS if self._user_allow else PERMISSION_NO
+
+
+@pytest.mark.asyncio
+async def test_service_department_ancestor_allows_when_user_denied(monkeypatch):
+    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+    svc = AuthzService(spice, _FakeOPA(), _resolver)
+
+    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+        return ["d2", "d1"]
+
+    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+
+    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    assert r["allow"] is True
+    assert ("user", "member", "") in spice.calls
+    # 部门校验必须以 inherited_member 为 optionalRelation
+    assert any(c[0] == "department" and c[2] == "inherited_member" for c in spice.calls)
+
+
+@pytest.mark.asyncio
+async def test_service_department_ancestor_empty_denies(monkeypatch):
+    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+    svc = AuthzService(spice, _FakeOPA(), _resolver)
+
+    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+        return []
+
+    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+
+    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    assert r["allow"] is False
+    assert not any(c[0] == "department" for c in spice.calls)
+
+
+@pytest.mark.asyncio
+async def test_service_no_department_check_when_user_allowed(monkeypatch):
+    spice = _DeptAwareSpice(user_allow=True, dept_allow=True)
+    svc = AuthzService(spice, _FakeOPA(), _resolver)
+
+    called = {"hit": False}
+
+    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+        called["hit"] = True
+        return ["d1"]
+
+    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+
+    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    assert r["allow"] is True
+    assert called["hit"] is False  # user 已放行, 短路不查部门
+    assert spice.calls == [("user", "member", "")]
+
+
+@pytest.mark.asyncio
+async def test_service_no_department_without_department_id(monkeypatch):
+    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+    svc = AuthzService(spice, _FakeOPA(), _resolver)
+
+    called = {"hit": False}
+
+    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+        called["hit"] = True
+        return ["d1"]
+
+    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+
+    r = await svc.check("kb", "kb1", "member", "read")
+    assert r["allow"] is False
+    assert called["hit"] is False  # 未传 department_id 不触发祖先解析
+
+
 # ── 用户身份增量同步 (7.3.10) ─────────────────────────────────
 class _FakeSpice:
     def __init__(self) -> None:
@@ -461,11 +546,17 @@ def test_audit_reason_to_layer_mapping():
     assert reason_to_layer("unknown_user") == "rbac"
     assert reason_to_layer("unknown_resource_type") == "rbac"
     assert reason_to_layer("rebac_denied") == "rebac"
+    assert reason_to_layer("agent_delegation_denied") == "rebac"
     assert reason_to_layer("abac_denied") == "abac"
+    assert reason_to_layer("abac_risk_tighten") == "abac"
     assert reason_to_layer("opa_unavailable") == "abac"
     assert reason_to_layer("spicedb_unavailable") == "infra"
+    # OPA 自定义 reason 统一以 abac_ 前缀, 前缀兜底到 abac (避免漏配映射被错误归为 rebac)
+    assert reason_to_layer("abac_high_risk_sandbox") == "abac"
+    assert reason_to_layer("abac_custom_policy_xyz") == "abac"
     assert reason_to_layer(None) == "rebac"
     assert reason_to_layer("") == "rebac"
+    assert reason_to_layer("anything_else") == "rebac"
 
 
 def test_audit_record_functions_swallow_audit_failure(monkeypatch):
