@@ -13,7 +13,7 @@ class InMemoryPermissionAdapter(ACLPort):
     """零依赖内存 ReBAC 适配器 (dev/local 启动 + 契约测试, 7.5.2).
 
     行为与 PostgresPermissionAdapter 对齐 (直接授权 + 角色→动作矩阵),
-    不含 project→kb 继承 / 部门递归 (简化实现, 仅用于无外部依赖场景).
+    不含 project→kb 继承 / 组祖先链递归 (简化实现, 仅用于无外部依赖场景).
     """
 
     def __init__(self) -> None:
@@ -41,20 +41,21 @@ class InMemoryPermissionAdapter(ACLPort):
 
     async def authorize(
         self, resource_type: str, resource_id: str, uid: str, *,
-        action: str = "read", tenant_id: str = "", department_id: str = "",
+        action: str = "read", tenant_id: str = "", group_ids: list[str] | None = None,
     ) -> bool:
         if resource_type == "system":
             return await self.check_system_action(uid, action)
         roles: set[str] = set()
+        group_id_set = set(group_ids or [])
         for (rt, rid, st, sid), role in self._grants.items():
             if rt == resource_type and rid == resource_id:
-                if (st == "user" and sid == uid) or (st == "tenant" and tenant_id and sid == tenant_id) or (st == "department" and department_id and sid == department_id):
+                if (st == "user" and sid == uid) or (st == "tenant" and tenant_id and sid == tenant_id) or (st == "group" and group_id_set and sid in group_id_set):
                     roles.add(role)
         return any(_role_allows(resource_type, r, action) for r in roles)
 
     async def filter_readable(
         self, resource_type: str, resource_ids: list[str], uid: str, *,
-        tenant_id: str = "", department_id: str = "", action: str = "read",
+        tenant_id: str = "", group_ids: list[str] | None = None, action: str = "read",
     ) -> list[str]:
         if not resource_ids:
             return []
@@ -62,7 +63,7 @@ class InMemoryPermissionAdapter(ACLPort):
         for rid in resource_ids:
             if await self.authorize(
                 resource_type, rid, uid, action=action,
-                tenant_id=tenant_id, department_id=department_id,
+                tenant_id=tenant_id, group_ids=group_ids,
             ):
                 allowed.add(rid)
         return [rid for rid in resource_ids if rid in allowed]

@@ -94,6 +94,7 @@ class KnowledgeBaseService:
     ) -> list[KnowledgeBase]:
         from agentportcore.engine.infrastructure.postgres.models import AppUser
         from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            PostgresPermissionAdapter,
             get_permission_adapter,
         )
 
@@ -117,8 +118,14 @@ class KnowledgeBaseService:
             shared_ids: set[str] = set()
             if candidate_ids:
                 adapter = get_permission_adapter()
+                try:
+                    user_group_ids = await PostgresPermissionAdapter.resolve_user_group_ids(uid, user_tenant)
+                except Exception:
+                    user_group_ids = []
                 shared_ids = set(
-                    await adapter.filter_readable("kb", candidate_ids, uid, tenant_id=user_tenant)
+                    await adapter.filter_readable(
+                        "kb", candidate_ids, uid, tenant_id=user_tenant, group_ids=user_group_ids
+                    )
                 )
             readable = owner_kb_ids | shared_ids
             return [kb_model_to_domain(m) for m in all_kbs if str(m.id) in readable]

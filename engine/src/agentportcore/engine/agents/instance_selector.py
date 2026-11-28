@@ -30,16 +30,16 @@ class InstanceCandidate:
 
 
 def _scope_priority(scope: str) -> float:
-    return {"private": 0.0, "department": 0.3, "tenant": 0.6, "public": 0.9}.get(scope, 0.9)
+    return {"private": 0.0, "group": 0.3, "tenant": 0.6, "public": 0.9}.get(scope, 0.9)
 
 
 async def _derive_scopes(
     instance_ids: list[str],
     *,
     tenant_id: str,
-    department_id: str,
+    group_ids: list[str] | None = None,
 ) -> dict[str, str]:
-    """批量推导每个 agent_instance 的可见范围 (private/department/tenant).
+    """批量推导每个 agent_instance 的可见范围 (private/group/tenant).
 
     授权记录统一通过 PermissionPort 读取, 不再直连 ResourcePermission 表 (7.5.4).
     """
@@ -50,6 +50,7 @@ async def _derive_scopes(
     )
 
     adapter = get_permission_adapter()
+    group_id_set = set(group_ids or [])
     scopes: dict[str, str] = {iid: "private" for iid in instance_ids}
     for iid in instance_ids:
         for perm in await adapter.list_permissions("agent_instance", iid):
@@ -58,11 +59,11 @@ async def _derive_scopes(
             if stype == "tenant" and sid == tenant_id:
                 scopes[iid] = "tenant"
             elif (
-                stype == "department"
-                and sid == department_id
+                stype == "group"
+                and sid in group_id_set
                 and scopes[iid] != "tenant"
             ):
-                scopes[iid] = "department"
+                scopes[iid] = "group"
     return scopes
 
 
@@ -71,7 +72,7 @@ async def select_best_instances_for_agents(
     *,
     uid: str,
     tenant_id: str = "default",
-    department_id: str = "default",
+    group_ids: list[str] | None = None,
 ) -> dict[str, InstanceCandidate]:
     """对每个骨架 slug 选择最优的 AgentConfigInstance (Layer B).
 
@@ -96,7 +97,7 @@ async def select_best_instances_for_agents(
         all_visible = await instance_port.list_visible(
             tenant_id=tenant_id,
             user_id=uid,
-            department_id=department_id,
+            group_ids=group_ids,
         )
     except Exception as exc:
         logger.debug(f"[Layer B] instance list_visible failed: {exc}, using empty fallback")
@@ -106,7 +107,7 @@ async def select_best_instances_for_agents(
 
     all_ids = [str(i.instance_id) for i in all_visible if i.instance_id]
     try:
-        scope_map = await _derive_scopes(all_ids, tenant_id=tenant_id, department_id=department_id)
+        scope_map = await _derive_scopes(all_ids, tenant_id=tenant_id, group_ids=group_ids)
     except Exception as exc:
         logger.debug(f"[Layer B] scope derivation failed: {exc}, defaulting to private")
         scope_map = {iid: "private" for iid in all_ids}

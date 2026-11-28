@@ -15,7 +15,7 @@ SPICEDB_RESOURCE_TYPES: frozenset[str] = frozenset(
     t for t in RESOURCE_TYPES if t != "system"
 )
 
-SUBJECT_TYPES: frozenset[str] = frozenset({"user", "department", "tenant", "agent"})
+SUBJECT_TYPES: frozenset[str] = frozenset({"user", "group", "tenant", "agent"})
 
 # 领域资源类型 → SpiceDB 对象类型名映射.
 # SpiceDB (authzed/spicedb latest) 强制类型名匹配 `[a-z][a-z0-9_]{1,62}[a-z0-9]`, 即 ≥3 字符,
@@ -35,11 +35,11 @@ def from_spicedb_type(name: str) -> str:
 
 
 # subject_type → SpiceDB subject 必须携带的 optionalRelation (与 SPICEDB_SCHEMA 对齐).
-# 资源关系声明为 `user | department#inherited_member | tenant#member`, 故 tenant/department
+# 资源关系声明为 `user | group#inherited_member | tenant#member`, 故 tenant/group
 # 作为 subject 时必须带对应关系, 否则 SpiceDB 拒绝写入 (HTTP 400); user/agent 直接引用不带关系.
 _SUBJECT_OPTIONAL_RELATION: dict[str, str] = {
     "tenant": "member",
-    "department": "inherited_member",
+    "group": "inherited_member",
 }
 
 
@@ -54,13 +54,13 @@ def build_relationship(
 ) -> dict[str, Any]:
     """构造 v1 标准关系字典 (外层带 relationship 包裹), subject 自动补 optionalRelation.
 
-    供 full_sync / grant / revoke 等所有写入路径共用, 保证 tenant/department subject
-    符合 Schema 声明 (tenant#member / department#inherited_member), 避免写入被拒.
+    供 full_sync / grant / revoke 等所有写入路径共用, 保证 tenant/group subject
+    符合 Schema 声明 (tenant#member / group#inherited_member), 避免写入被拒.
     类型名映射 (kb→knowledge_base) 由 spicedb_client._map_egress 在发往 SpiceDB 前完成.
 
     subject_relation:
-      None → 按 subject_type 自动推断 (tenant→member, department→inherited_member);
-      ""   → 显式不带 optionalRelation (如 department#parent 结构边, 其 subject 为裸 department);
+      None → 按 subject_type 自动推断 (tenant→member, group→inherited_member);
+      ""   → 显式不带 optionalRelation (如 group#parent 结构边, 其 subject 为裸 group);
       其他 → 强制指定该关系.
     """
     subject: dict[str, Any] = {"object": {"objectType": subject_type, "objectId": str(subject_id)}}
@@ -120,8 +120,8 @@ def role_permissions(resource_type: str, role: str) -> frozenset[str]:
 SPICEDB_SCHEMA = """
 definition user {}
 
-definition department {
-    relation parent: department
+definition group {
+    relation parent: group
     relation member: user
     permission inherited_member = member + parent->inherited_member
 }
@@ -130,14 +130,14 @@ definition tenant {
     relation owner: user
     relation member: user
     relation viewer: user
-    relation department: department
+    relation group: group
     permission is_member = owner + member + viewer
 }
 
 definition project {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
-    relation viewer: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
+    relation viewer: user | group#inherited_member | tenant#member
     relation tenant: tenant
     permission read = owner + member + viewer
     permission write = owner + member
@@ -147,9 +147,9 @@ definition project {
 }
 
 definition knowledge_base {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
-    relation viewer: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
+    relation viewer: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation project: project
     relation tenant: tenant
@@ -161,9 +161,9 @@ definition knowledge_base {
 }
 
 definition agent_instance {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
-    relation viewer: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
+    relation viewer: user | group#inherited_member | tenant#member
     relation invoker: user
     relation bound_tool: tool
     relation bound_skill: skill
@@ -179,8 +179,8 @@ definition agent_instance {
 }
 
 definition tool {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation project: project
     relation tenant: tenant
@@ -190,8 +190,8 @@ definition tool {
 }
 
 definition skill {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation project: project
     relation tenant: tenant
@@ -201,8 +201,8 @@ definition skill {
 }
 
 definition sandbox {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation tenant: tenant
     permission execute = owner + member + agent
@@ -210,8 +210,8 @@ definition sandbox {
 }
 
 definition mcp {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation tenant: tenant
     permission invoke = owner + member + agent
@@ -219,9 +219,9 @@ definition mcp {
 }
 
 definition minio {
-    relation owner: user | department#inherited_member | tenant#member
-    relation member: user | department#inherited_member | tenant#member
-    relation viewer: user | department#inherited_member | tenant#member
+    relation owner: user | group#inherited_member | tenant#member
+    relation member: user | group#inherited_member | tenant#member
+    relation viewer: user | group#inherited_member | tenant#member
     relation agent: agent_instance
     relation project: project
     relation tenant: tenant

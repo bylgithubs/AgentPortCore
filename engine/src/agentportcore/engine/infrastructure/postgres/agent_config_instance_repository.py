@@ -157,10 +157,10 @@ class PostgresAgentConfigInstanceRepo:
         self,
         tenant_id: str,
         user_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> list[AgentConfigInstance]:
         if not self._db_available and self._auto_fallback:
-            return self._fallback.list_visible(tenant_id, user_id, department_id)
+            return self._fallback.list_visible(tenant_id, user_id, group_ids)
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentConfigInstance as DBModel
         from sqlalchemy import select
@@ -183,7 +183,7 @@ class PostgresAgentConfigInstanceRepo:
                 user_id,
                 action="read",
                 tenant_id=tenant_id,
-                department_id=department_id,
+                group_ids=group_ids,
             ):
                 visible.append(inst)
         return visible

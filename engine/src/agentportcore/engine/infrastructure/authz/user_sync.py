@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from agentportcore.engine.config.settings import get_settings
@@ -85,6 +86,70 @@ async def sync_user_tenant_membership(uid: str, tenant_id: str | None, role: str
         logger.warning(f"[authz] sync user tenant membership failed (user:{uid}): {exc}")
     finally:
         await client.aclose()
+
+
+async def sync_user_group_membership(
+    uid: str, tenant_id: str | None, group_external_ids: list[str] | None
+) -> None:
+    """SSO/SCIM groups claim → 落库 groups / group_members (PG 事实源).
+
+    是 group 授权链路的数据源入口: 用户属于哪些组由 group_members 决定, 鉴权入口
+    (knowledge_auth / list_kbs) 再经 PostgresPermissionAdapter.resolve_user_group_ids
+    读取并展开祖先链完成递归授权. 若 IdP 不下发 groups claim 则静默跳过 (不破坏
+    已存在的 SCIM 同步数据); 组移除由 SCIM DELETE 流程处理, 此处只做增量幂等写入.
+    失败仅告警不影响登录主流程.
+    """
+    if not uid or not tenant_id:
+        return
+    identifiers = [g for g in (group_external_ids or []) if isinstance(g, str) and g]
+    if not identifiers:
+        return
+    from sqlalchemy import select
+    from sqlalchemy.dialects.postgresql import insert
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group, GroupMember
+
+    try:
+        async with db_manager.session(uid=uid) as db:
+            for ext in identifiers:
+                row = (
+                    await db.execute(
+                        select(Group.id).where(
+                            Group.tenant_id == tenant_id,
+                            Group.external_id == ext,
+                            ~Group.is_deleted,
+                        )
+                    )
+                ).first()
+                if row:
+                    group_id = row[0]
+                else:
+                    group_id = uuid.uuid4().hex
+                    db.add(
+                        Group(
+                            id=group_id,
+                            tenant_id=tenant_id,
+                            name=ext[:256],
+                            external_id=ext,
+                            is_deleted=False,
+                        )
+                    )
+                await db.execute(
+                    insert(GroupMember)
+                    .values(
+                        id=uuid.uuid4().hex,
+                        group_id=group_id,
+                        uid=uid,
+                        tenant_id=tenant_id,
+                    )
+                    .on_conflict_do_nothing(index_elements=["group_id", "uid"])
+                )
+        logger.debug(
+            f"[authz] synced user group membership: user:{uid} -> {len(identifiers)} groups"
+        )
+    except Exception as exc:
+        logger.warning(f"[authz] sync user group membership failed (user:{uid}): {exc}")
 
 
 async def purge_user_relationships(uid: str) -> None:

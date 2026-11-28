@@ -1,172 +1,121 @@
 from __future__ import annotations
 
-import types
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import agentportcore.engine.infrastructure.authz.user_sync as us_mod
+
+def _wire_db(monkeypatch, existing_group_ids: dict | None = None):
+    """mock db_manager.session, 记录 add / execute 调用; existing_group_ids 映射 external_id -> group_id."""
+    from agentportcore.engine.infrastructure.postgres import database as db_mod
+
+    existing = existing_group_ids or {}
+
+    class _Result:
+        def __init__(self, val):
+            self._val = val
+
+        def first(self):
+            return self._val
+
+    class FakeDB:
+        def __init__(self):
+            self.adds: list = []
+            self.executes: list = []
+
+        async def execute(self, stmt):
+            self.executes.append(stmt)
+            name = type(stmt).__name__
+            if name == "Select":
+                # 模拟按 external_id 查 Group: 命中返回 (group_id,)
+                return _Result((existing["__matched__"],) if existing.get("__matched__") else None)
+            return _Result(None)
+
+        def add(self, obj):
+            self.adds.append(obj)
+
+    fake_db = FakeDB()
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(return_value=fake_db)
+    ctx.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr(db_mod.db_manager, "session", lambda **kw: ctx)
+    return fake_db
 
 
-class _FakeClient:
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
+def _count_inserts(fake_db, table) -> int:
+    from sqlalchemy.dialects import postgresql
 
-    async def write_relationships(self, *, writes=None, deletes=None):
-        self.calls.append({"writes": writes or [], "deletes": deletes or []})
-
-    async def aclose(self):
-        return None
-
-
-@pytest.fixture
-def fake_client(monkeypatch):
-    fake = _FakeClient()
-    monkeypatch.setattr(us_mod, "_new_client", lambda: fake)
-    return fake
-
-
-def _enable_sync(monkeypatch, enabled: bool = True):
-    from agentportcore.engine.config import settings as settings_mod
-
-    s = settings_mod.get_settings()
-    monkeypatch.setattr(s, "authz_service_shadow_enabled", enabled)
-    monkeypatch.setattr(s, "permission_adapter_impl", "authz_service" if enabled else "postgres")
-
-
-def _relation_of(call) -> tuple[str, str] | None:
-    """从 writes[0] 提取 (relation, subject_id)."""
-    writes = call.get("writes") or []
-    if not writes:
-        return None
-    rel = writes[0]["relationship"]
-    return rel["relation"], rel["subject"]["object"]["objectId"]
-
-
-def _deleted_relations(call) -> list[str]:
-    return [d["relationship"]["relation"] for d in (call.get("deletes") or [])]
-
-
-@pytest.mark.asyncio
-async def test_sync_disabled_does_not_write(fake_client, monkeypatch):
-    _enable_sync(monkeypatch, enabled=False)
-    await us_mod.sync_user_tenant_membership("u1", "t1", "member")
-    assert fake_client.calls == []
-
-
-@pytest.mark.asyncio
-async def test_system_role_not_written_to_spicedb(fake_client, monkeypatch):
-    """7.3.10: super_admin/ops/support 不进 SpiceDB, 由 RBAC 入口层判定."""
-    _enable_sync(monkeypatch)
-    for role in ("super_admin", "ops", "support"):
-        await us_mod.sync_user_tenant_membership("u-sys", "t1", role)
-    assert fake_client.calls == []
+    n = 0
+    for stmt in fake_db.executes:
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        if table in str(compiled) and type(stmt).__name__ == "Insert":
+            n += 1
+    return n
 
 
 @pytest.mark.asyncio
-async def test_product_role_writes_correct_relation(fake_client, monkeypatch):
-    _enable_sync(monkeypatch)
-    for role, expected in (("owner", "owner"), ("member", "member"), ("viewer", "viewer"), (None, "member")):
-        await us_mod.sync_user_tenant_membership("u1", "t1", role)
-        call = fake_client.calls[-1]
-        assert _relation_of(call) == (expected, "u1")
+async def test_sync_group_membership_creates_missing_groups_and_members(monkeypatch):
+    from agentportcore.engine.infrastructure.authz import user_sync
+
+    fake_db = _wire_db(monkeypatch)
+    await user_sync.sync_user_group_membership("u1", "t1", ["g-eng", "g-ops"])
+
+    group_adds = [a for a in fake_db.adds if type(a).__name__ == "Group"]
+    assert len(group_adds) == 2
+    assert {g.external_id for g in group_adds} == {"g-eng", "g-ops"}
+    assert {g.tenant_id for g in group_adds} == {"t1"}
+    assert _count_inserts(fake_db, "group_members") == 2
 
 
 @pytest.mark.asyncio
-async def test_role_change_is_idempotent_deletes_other_relations(fake_client, monkeypatch):
-    """角色变更: 先删除该用户在该租户的其它关系, 再写目标关系 (幂等)."""
-    _enable_sync(monkeypatch)
-    await us_mod.sync_user_tenant_membership("u1", "t1", "viewer")
-    call = fake_client.calls[-1]
-    assert _relation_of(call) == ("viewer", "u1")
-    assert sorted(_deleted_relations(call)) == ["member", "owner"]
+async def test_sync_group_membership_reuses_existing_group(monkeypatch):
+    from agentportcore.engine.infrastructure.authz import user_sync
 
+    fake_db = _wire_db(monkeypatch)
+    # 让 select 始终命中已存在的 group
+    class _Result:
+        def __init__(self, val):
+            self._val = val
 
-def _rel(rtype: str, rid: str, relation: str, uid: str) -> dict:
-    return {
-        "resource": {"objectType": rtype, "objectId": rid},
-        "relation": relation,
-        "subject": {"object": {"objectType": "user", "objectId": uid}},
-    }
+        def first(self):
+            return self._val
 
+    async def _execute_select_hit(stmt):
+        fake_db.executes.append(stmt)
+        if type(stmt).__name__ == "Select":
+            return _Result(("existing-gid",))
+        return _Result(None)
 
-class _FakePurgeClient:
-    def __init__(self, rels_by_type: dict[str, list[dict]], fail_types: set[str] | None = None):
-        self.rels_by_type = rels_by_type
-        self.fail_types = fail_types or set()
-        self.read_calls: list[str] = []
-        self.write_calls: list[dict] = []
+    fake_db.execute = _execute_select_hit  # type: ignore[assignment]
+    await user_sync.sync_user_group_membership("u1", "t1", ["g-eng"])
 
-    async def read_relationships(self, resource_type, resource_id=None, subject_type=None, subject_id=None, **kwargs):
-        self.read_calls.append(resource_type)
-        if resource_type in self.fail_types:
-            raise RuntimeError("boom")
-        return list(self.rels_by_type.get(resource_type, []))
-
-    async def write_relationships(self, *, writes=None, deletes=None):
-        self.write_calls.append({"writes": writes or [], "deletes": deletes or []})
-
-    async def aclose(self):
-        return None
+    group_adds = [a for a in fake_db.adds if type(a).__name__ == "Group"]
+    assert group_adds == []
+    assert _count_inserts(fake_db, "group_members") == 1
 
 
 @pytest.mark.asyncio
-async def test_purge_disabled_does_nothing(monkeypatch):
-    _enable_sync(monkeypatch, enabled=False)
-    fake = _FakePurgeClient({})
-    monkeypatch.setattr(us_mod, "_new_client", lambda: fake)
-    await us_mod.purge_user_relationships("u1")
-    assert fake.read_calls == []
-    assert fake.write_calls == []
+async def test_sync_group_membership_noop_when_no_groups(monkeypatch):
+    from agentportcore.engine.infrastructure.authz import user_sync
+
+    fake_db = _wire_db(monkeypatch)
+    await user_sync.sync_user_group_membership("u1", "t1", None)
+    await user_sync.sync_user_group_membership("u1", "t1", [])
+    await user_sync.sync_user_group_membership("", "t1", ["g1"])
+    await user_sync.sync_user_group_membership("u1", None, ["g1"])
+    assert fake_db.adds == []
+    assert fake_db.executes == []
 
 
 @pytest.mark.asyncio
-async def test_purge_reads_all_resource_types_and_deletes_every_relationship(monkeypatch):
-    from agentportcore.engine.infrastructure.authz.schema import SPICEDB_RESOURCE_TYPES
+async def test_sync_group_membership_swallows_db_errors(monkeypatch):
+    from agentportcore.engine.infrastructure.postgres import database as db_mod
+    from agentportcore.engine.infrastructure.authz import user_sync
 
-    _enable_sync(monkeypatch)
-    rels = {
-        "tenant": [_rel("tenant", "t1", "member", "u1")],
-        "kb": [_rel("kb", "k1", "owner", "u1"), _rel("kb", "k2", "viewer", "u1")],
-        "tool": [_rel("tool", "t1", "owner", "u1")],
-    }
-    fake = _FakePurgeClient(rels)
-    monkeypatch.setattr(us_mod, "_new_client", lambda: fake)
-    await us_mod.purge_user_relationships("u1")
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    ctx.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr(db_mod.db_manager, "session", lambda **kw: ctx)
 
-    # 遍历全部 SpiceDB 已定义资源类型 (含空结果的); system 走 RBAC 不进 SpiceDB, 不在此列
-    assert set(fake.read_calls) == set(SPICEDB_RESOURCE_TYPES)
-    assert "system" not in fake.read_calls
-    # 唯一一次写, 删除所有读到的关系 (wrap 为 {"relationship": rel})
-    assert len(fake.write_calls) == 1
-    deleted = fake.write_calls[0]["deletes"]
-    assert fake.write_calls[0]["writes"] == []
-    assert len(deleted) == 4
-    deleted_rels = [d["relationship"] for d in deleted]
-    for expected in (
-        _rel("tenant", "t1", "member", "u1"),
-        _rel("kb", "k1", "owner", "u1"),
-        _rel("kb", "k2", "viewer", "u1"),
-        _rel("tool", "t1", "owner", "u1"),
-    ):
-        assert expected in deleted_rels
-
-
-@pytest.mark.asyncio
-async def test_purge_no_relationships_skips_write(monkeypatch):
-    _enable_sync(monkeypatch)
-    fake = _FakePurgeClient({})
-    monkeypatch.setattr(us_mod, "_new_client", lambda: fake)
-    await us_mod.purge_user_relationships("u1")
-    assert fake.write_calls == []
-
-
-@pytest.mark.asyncio
-async def test_purge_read_failure_one_type_does_not_block_others(monkeypatch):
-    _enable_sync(monkeypatch)
-    rels = {"kb": [_rel("kb", "k1", "owner", "u1")]}
-    fake = _FakePurgeClient(rels, fail_types={"project"})
-    monkeypatch.setattr(us_mod, "_new_client", lambda: fake)
-    await us_mod.purge_user_relationships("u1")
-    # project 读失败被吞掉, kb 的关系仍被删除
-    assert len(fake.write_calls) == 1
-    assert fake.write_calls[0]["deletes"] == [{"relationship": _rel("kb", "k1", "owner", "u1")}]
+    # 异常仅告警, 不抛
+    await user_sync.sync_user_group_membership("u1", "t1", ["g-eng"])

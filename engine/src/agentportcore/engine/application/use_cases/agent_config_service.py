@@ -76,9 +76,9 @@ class AgentConfigService:
         self,
         tenant_id: str,
         user_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> list[Any]:
-        return await self._instance_port.list_visible(tenant_id, user_id, department_id)
+        return await self._instance_port.list_visible(tenant_id, user_id, group_ids)
 
     async def update_instance(
         self,

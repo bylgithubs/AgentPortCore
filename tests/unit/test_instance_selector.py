@@ -25,31 +25,31 @@ class TestDeriveScopesPortRouting:
         _mock_adapter(monkeypatch, {"i1": [{"subject_type": "tenant", "subject_id": "t1"}]})
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes(["i1"], tenant_id="t1", department_id="d1")
+        scopes = await _derive_scopes(["i1"], tenant_id="t1", group_ids=["d1"])
         assert scopes == {"i1": "tenant"}
 
     @pytest.mark.asyncio
-    async def test_department_grant_yields_department_scope(self, monkeypatch):
-        _mock_adapter(monkeypatch, {"i1": [{"subject_type": "department", "subject_id": "d1"}]})
+    async def test_group_grant_yields_group_scope(self, monkeypatch):
+        _mock_adapter(monkeypatch, {"i1": [{"subject_type": "group", "subject_id": "d1"}]})
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes(["i1"], tenant_id="t1", department_id="d1")
-        assert scopes == {"i1": "department"}
+        scopes = await _derive_scopes(["i1"], tenant_id="t1", group_ids=["d1"])
+        assert scopes == {"i1": "group"}
 
     @pytest.mark.asyncio
-    async def test_tenant_takes_precedence_over_department(self, monkeypatch):
+    async def test_tenant_takes_precedence_over_group(self, monkeypatch):
         _mock_adapter(
             monkeypatch,
             {
                 "i1": [
-                    {"subject_type": "department", "subject_id": "d1"},
+                    {"subject_type": "group", "subject_id": "d1"},
                     {"subject_type": "tenant", "subject_id": "t1"},
                 ]
             },
         )
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes(["i1"], tenant_id="t1", department_id="d1")
+        scopes = await _derive_scopes(["i1"], tenant_id="t1", group_ids=["d1"])
         assert scopes == {"i1": "tenant"}
 
     @pytest.mark.asyncio
@@ -58,14 +58,14 @@ class TestDeriveScopesPortRouting:
             monkeypatch,
             {
                 "i1": [
-                    {"subject_type": "department", "subject_id": "other-dept"},
+                    {"subject_type": "group", "subject_id": "other-group"},
                     {"subject_type": "tenant", "subject_id": "other-tenant"},
                 ]
             },
         )
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes(["i1"], tenant_id="t1", department_id="d1")
+        scopes = await _derive_scopes(["i1"], tenant_id="t1", group_ids=["d1"])
         assert scopes == {"i1": "private"}
 
     @pytest.mark.asyncio
@@ -73,7 +73,7 @@ class TestDeriveScopesPortRouting:
         _mock_adapter(monkeypatch, {"i1": []})
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes(["i1"], tenant_id="t1", department_id="d1")
+        scopes = await _derive_scopes(["i1"], tenant_id="t1", group_ids=["d1"])
         assert scopes == {"i1": "private"}
 
     @pytest.mark.asyncio
@@ -81,6 +81,6 @@ class TestDeriveScopesPortRouting:
         adapter = _mock_adapter(monkeypatch, {})
         from agentportcore.engine.agents.instance_selector import _derive_scopes
 
-        scopes = await _derive_scopes([], tenant_id="t1", department_id="d1")
+        scopes = await _derive_scopes([], tenant_id="t1", group_ids=["d1"])
         assert scopes == {}
         adapter.list_permissions.assert_not_called()

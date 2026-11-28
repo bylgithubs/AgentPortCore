@@ -129,7 +129,7 @@ class AuthzService:
         action: str,
         *,
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
         abac_mode: str = "",
         acting_agent_id: str = "",
     ) -> dict[str, Any]:
@@ -167,34 +167,36 @@ class AuthzService:
         except AuthzUpstreamError as exc:
             logger.error(f"[authz] spicedb check fail-close: {exc}")
             return {"allow": False, "reason": "spicedb_unavailable"}
-        # 7.14.1 部门递归: SpiceDB 无 user↔department member 边 (AppUser 无 department_id),
-        # 故按请求 department_id 展开祖先链, 逐个校验资源是否授予 department#inherited_member,
-        # 与 PostgresPermissionAdapter 行为对齐; 信任请求声明的 department_id (同 PG 适配器).
-        if not allowed and department_id:
-            allowed = await self._check_department_ancestors(
-                resource_type, resource_id, action, department_id, tenant_id
+        # 组递归: 用户所属 group (group_ids) 展开祖先链, 逐个校验资源是否授予
+        # group#inherited_member, 与 PostgresPermissionAdapter 行为对齐.
+        # group_ids 数据源自 group_members (SCIM 同步), 由鉴权入口解析后传入.
+        if not allowed and group_ids:
+            allowed = await self._check_group_ancestors(
+                resource_type, resource_id, action, group_ids, tenant_id
             )
         return await self._apply_abac(
             allowed, identity, resource_type, resource_id, action, abac_mode
         )
 
-    async def _check_department_ancestors(
+    async def _check_group_ancestors(
         self,
         resource_type: str,
         resource_id: str,
         action: str,
-        department_id: str,
+        group_ids: list[str],
         tenant_id: str,
     ) -> bool:
-        """7.14.1 部门祖先链校验: 资源授予任一祖先部门的 inherited_member 即放行.
+        """组祖先链校验: 资源授予任一祖先组的 inherited_member 即放行.
 
-        与 PostgresPermissionAdapter._resolve_user_roles 的部门分支行为对齐.
+        与 PostgresPermissionAdapter._resolve_user_roles 的组分支行为对齐.
         祖先解析或 SpiceDB 异常均 fail-close (不静默放行).
         """
-        dept_ids = await self._department_ancestor_ids(department_id, tenant_id)
-        for did in dept_ids:
+        ancestor_ids: list[str] = []
+        for gid in group_ids:
+            ancestor_ids.extend(await self._group_ancestor_ids(gid, tenant_id))
+        for gid in dict.fromkeys(ancestor_ids):
             ship = await self._spicedb.check(
-                resource_type, resource_id, action, "department", did,
+                resource_type, resource_id, action, "group", gid,
                 subject_relation="inherited_member",
             )
             if ship == PERMISSION_HAS:
@@ -202,8 +204,8 @@ class AuthzService:
         return False
 
     @staticmethod
-    async def _department_ancestor_ids(department_id: str, tenant_id: str) -> list[str]:
-        if not department_id:
+    async def _group_ancestor_ids(group_id: str, tenant_id: str) -> list[str]:
+        if not group_id:
             return []
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.permission_adapter import (
@@ -212,11 +214,11 @@ class AuthzService:
 
         try:
             async with db_manager.read_session() as db:
-                return await PostgresPermissionAdapter._resolve_department_ancestor_ids(
-                    db, department_id, tenant_id
+                return await PostgresPermissionAdapter._resolve_group_ancestor_ids(
+                    db, group_id, tenant_id
                 )
         except Exception as exc:
-            logger.debug(f"[authz] department ancestor resolve skipped: {exc}")
+            logger.debug(f"[authz] group ancestor resolve skipped: {exc}")
             return []
 
     async def _check_with_delegation(
@@ -283,7 +285,7 @@ class AuthzService:
         action: str,
         *,
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
         abac_mode: str = "",
         acting_agent_id: str = "",
     ) -> dict[str, Any]:
@@ -291,7 +293,7 @@ class AuthzService:
         for rid in resource_ids:
             r = await self.check(
                 resource_type, rid, uid, action,
-                tenant_id=tenant_id, department_id=department_id, abac_mode=abac_mode,
+                tenant_id=tenant_id, group_ids=group_ids, abac_mode=abac_mode,
                 acting_agent_id=acting_agent_id,
             )
             if r.get("allow"):

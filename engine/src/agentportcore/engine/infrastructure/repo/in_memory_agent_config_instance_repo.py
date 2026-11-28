@@ -21,13 +21,13 @@ class InMemoryAgentConfigInstanceRepo:
         self,
         tenant_id: str,
         user_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> list[AgentConfigInstance]:
         return [
             inst
             for inst in self._store.values()
             if inst.tenant_id == tenant_id
-            and inst.check_visible(user_id, department_id, tenant_id)
+            and inst.check_visible(user_id, group_ids, tenant_id)
         ]
 
     async def create(
@@ -65,9 +65,9 @@ class InMemoryAgentConfigInstanceRepo:
         self,
         tenant_id: str,
         user_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> list[AgentConfigInstance]:
-        return self._visible_filter(tenant_id, user_id, department_id)
+        return self._visible_filter(tenant_id, user_id, group_ids)
 
     async def update_config(
         self,

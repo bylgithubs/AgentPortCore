@@ -425,9 +425,28 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             slugs = [decision.primary_agent] + (decision.sub_agents or [])
             slugs = list(dict.fromkeys(s for s in slugs if s))
             if slugs:
+                _sel_uid = req.uid or "default-user"
+                _sel_tenant_id = ""
+                try:
+                    from agentportcore.engine.server.middleware import get_current_tenant
+
+                    _sel_tenant_id = getattr(get_current_tenant(), "tenant_id", "") or ""
+                except Exception:
+                    _sel_tenant_id = ""
+                _sel_group_ids: list[str] = []
+                try:
+                    from agentportcore.engine.server.deps.knowledge_auth import (
+                        _resolve_user_group_ids,
+                    )
+
+                    _sel_group_ids = await _resolve_user_group_ids(_sel_uid, _sel_tenant_id)
+                except Exception:
+                    _sel_group_ids = []
                 instance_candidates_map = await select_best_instances_for_agents(
                     slugs,
-                    uid=req.uid or "default-user",
+                    uid=_sel_uid,
+                    tenant_id=_sel_tenant_id,
+                    group_ids=_sel_group_ids,
                 )
                 decision.instance_candidates = {
                     k: v.to_dict() for k, v in instance_candidates_map.items()

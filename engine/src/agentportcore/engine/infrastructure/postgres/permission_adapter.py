@@ -17,12 +17,13 @@ from agentportcore.engine.infrastructure.authz.schema import RESOURCE_TYPES, rol
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     AppUser,
-    Department,
+    Group,
+    GroupMember,
     KnowledgeBase,
     ResourcePermission,
 )
 
-SUBJECT_TYPES = frozenset({"user", "department", "tenant"})
+SUBJECT_TYPES = frozenset({"user", "group", "tenant"})
 
 
 def _role_allows(resource_type: str, role: str, action: str) -> bool:
@@ -33,7 +34,7 @@ class PostgresPermissionAdapter(ACLPort):
     """基于 resource_permissions 表的统一 ReBAC 适配器.
 
     替代旧的 KnowledgeBaseACL + SharePolicy 两套模型.
-    支持 user/department/tenant 主体, 以及 project→kb 权限继承.
+    支持 user/group/tenant 主体, 以及 project→kb 权限继承.
     """
 
     async def get_user_resource_access(
@@ -55,6 +56,25 @@ class PostgresPermissionAdapter(ACLPort):
             rows = (await db.execute(direct_stmt)).fetchall()
             return [ResourceAccess(resource_type=resource_type, resource_id=r[0], role=r[1] or "viewer") for r in rows]
 
+    @staticmethod
+    async def resolve_user_group_ids(uid: str, tenant_id: str) -> list[str]:
+        """查询用户直属的组 ID 列表 (数据源自 group_members, 由 SCIM 同步写入).
+
+        供鉴权入口 (knowledge_auth 等) 调用, 将结果作为 group_ids 传入 authorize/filter_readable.
+        嵌套祖先组由 _resolve_group_ancestor_ids 在适配器内部展开, 此处只返回直属组.
+        """
+        from sqlalchemy import select
+
+        if not uid:
+            return []
+        async with db_manager.read_session() as db:
+            rows = await db.execute(
+                select(GroupMember.group_id).where(
+                    GroupMember.uid == uid, GroupMember.tenant_id == tenant_id
+                )
+            )
+            return [r[0] for r in rows.fetchall() if r[0]]
+
     async def _resolve_user_roles(
         self,
         resource_type: str,
@@ -62,9 +82,9 @@ class PostgresPermissionAdapter(ACLPort):
         uid: str,
         *,
         tenant_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> set[str]:
-        """解析用户对资源的所有角色 (含直接授权 / 部门 / 租户 / project 继承)."""
+        """解析用户对资源的所有角色 (含直接授权 / 组 / 租户 / project 继承)."""
         from sqlalchemy import select
 
         if resource_type not in RESOURCE_TYPES:
@@ -76,13 +96,14 @@ class PostgresPermissionAdapter(ACLPort):
             subject_filters = [
                 (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
             ]
-            if department_id:
-                dept_ids = await self._resolve_department_ancestor_ids(db, department_id, tenant_id)
-                if dept_ids:
-                    subject_filters.append(
-                        (ResourcePermission.subject_type == "department")
-                        & (ResourcePermission.subject_id.in_(dept_ids))
-                    )
+            ancestor_group_ids: list[str] = []
+            for gid in (group_ids or []):
+                ancestor_group_ids.extend(await self._resolve_group_ancestor_ids(db, gid, tenant_id))
+            if ancestor_group_ids:
+                subject_filters.append(
+                    (ResourcePermission.subject_type == "group")
+                    & (ResourcePermission.subject_id.in_(list(dict.fromkeys(ancestor_group_ids))))
+                )
             if tenant_id:
                 subject_filters.append(
                     (ResourcePermission.subject_type == "tenant")
@@ -122,25 +143,25 @@ class PostgresPermissionAdapter(ACLPort):
         return row[0] if row and row[0] is not None else None
 
     @staticmethod
-    async def _resolve_department_ancestor_ids(db, department_id: str, tenant_id: str) -> list[str]:
-        """解析部门及其祖先链 (含自身), 用于部门授权递归匹配.
+    async def _resolve_group_ancestor_ids(db, group_id: str, tenant_id: str) -> list[str]:
+        """解析组及其祖先链 (含自身), 用于组授权递归匹配.
 
-        替代非递归的精确匹配: 授予父部门权限时, 子部门成员应继承可见.
+        替代非递归的精确匹配: 授予父组权限时, 子组成员应继承可见.
         带环检测避免脏数据导致死循环.
         """
         from sqlalchemy import select
 
         ids: list[str] = []
         seen: set[str] = set()
-        current: str | None = department_id
+        current: str | None = group_id
         while current and current not in seen:
             seen.add(current)
             ids.append(current)
             row = await db.execute(
-                select(Department.parent_id).where(
-                    Department.id == current,
-                    Department.tenant_id == tenant_id,
-                    ~Department.is_deleted,
+                select(Group.parent_id).where(
+                    Group.id == current,
+                    Group.tenant_id == tenant_id,
+                    ~Group.is_deleted,
                 )
             )
             current = row.scalar_one_or_none()
@@ -168,11 +189,11 @@ class PostgresPermissionAdapter(ACLPort):
         *,
         action: str = "read",
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
     ) -> bool:
         allowed = await self._authorize_impl(
             resource_type, resource_id, uid,
-            action=action, tenant_id=tenant_id, department_id=department_id,
+            action=action, tenant_id=tenant_id, group_ids=group_ids,
         )
         abac_blocked = False
         if allowed:
@@ -205,7 +226,7 @@ class PostgresPermissionAdapter(ACLPort):
         *,
         action: str = "read",
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
     ) -> bool:
         if resource_type == "system":
             return await self.check_system_action(uid, action)
@@ -213,7 +234,7 @@ class PostgresPermissionAdapter(ACLPort):
             return await self._authorize_tenant(uid, resource_id, action, tenant_id=tenant_id)
 
         roles = await self._resolve_user_roles(
-            resource_type, resource_id, uid, tenant_id=tenant_id, department_id=department_id
+            resource_type, resource_id, uid, tenant_id=tenant_id, group_ids=group_ids
         )
         if not roles:
             return False
@@ -247,7 +268,7 @@ class PostgresPermissionAdapter(ACLPort):
         uid: str,
         *,
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
         action: str = "read",
     ) -> list[str]:
         if not resource_ids:
@@ -259,13 +280,14 @@ class PostgresPermissionAdapter(ACLPort):
             subject_filters = [
                 (ResourcePermission.subject_type == "user") & (ResourcePermission.subject_id == uid)
             ]
-            if department_id:
-                dept_ids = await self._resolve_department_ancestor_ids(db, department_id, tenant_id)
-                if dept_ids:
-                    subject_filters.append(
-                        (ResourcePermission.subject_type == "department")
-                        & (ResourcePermission.subject_id.in_(dept_ids))
-                    )
+            ancestor_group_ids: list[str] = []
+            for gid in (group_ids or []):
+                ancestor_group_ids.extend(await self._resolve_group_ancestor_ids(db, gid, tenant_id))
+            if ancestor_group_ids:
+                subject_filters.append(
+                    (ResourcePermission.subject_type == "group")
+                    & (ResourcePermission.subject_id.in_(list(dict.fromkeys(ancestor_group_ids))))
+                )
             if tenant_id:
                 subject_filters.append(
                     (ResourcePermission.subject_type == "tenant")

@@ -541,9 +541,13 @@ async def sso_callback(
     await repo.update_sso_identity(
         user.uid, {"provider": provider, "sub": sub, "email": email, "name": identity.get("name")}
     )
-    from agentportcore.engine.infrastructure.authz.user_sync import sync_user_tenant_membership
+    from agentportcore.engine.infrastructure.authz.user_sync import (
+        sync_user_group_membership,
+        sync_user_tenant_membership,
+    )
 
     await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
+    await sync_user_group_membership(user.uid, user.tenant_id, identity.get("groups"))
     auth_service = get_auth_service()
     access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
     refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)

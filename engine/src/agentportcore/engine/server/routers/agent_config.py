@@ -28,11 +28,11 @@ class UpdateConfigInstanceRequest(BaseModel):
 class VisibleListRequest(BaseModel):
     tenant_id: str
     user_id: str
-    department_id: str = ""
+    group_ids: list[str] = Field(default_factory=list, description="用户所属组 ID 列表 (SCIM 同步自 group_members)")
 
 
 class ShareRequest(BaseModel):
-    subject_type: str = Field("user", description="user/department/tenant")
+    subject_type: str = Field("user", description="user/group/tenant")
     subject_id: str = Field(..., min_length=1)
     role: str = Field("viewer", description="owner/editor/viewer")
 
@@ -82,7 +82,7 @@ async def get_config_instance(instance_id: str) -> dict[str, Any]:
 
 @router.post("/agent-configs/list-visible")
 async def list_visible(req: VisibleListRequest) -> list[dict[str, Any]]:
-    instances = await _svc().list_visible(req.tenant_id, req.user_id, req.department_id)
+    instances = await _svc().list_visible(req.tenant_id, req.user_id, req.group_ids)
 
     instances = [i for i in instances if not getattr(i, "is_subagent", False)]
 

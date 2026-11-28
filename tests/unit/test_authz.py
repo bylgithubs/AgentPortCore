@@ -69,13 +69,13 @@ async def test_memory_adapter_role_matrix():
 
 
 @pytest.mark.asyncio
-async def test_memory_adapter_tenant_and_department_subject():
+async def test_memory_adapter_tenant_and_group_subject():
     ad = InMemoryPermissionAdapter()
     await ad.grant("kb", "kb1", "tenant", "t1", "member", tenant_id="t1")
-    await ad.grant("kb", "kb2", "department", "d1", "viewer", tenant_id="t1")
+    await ad.grant("kb", "kb2", "group", "d1", "viewer", tenant_id="t1")
     assert await ad.authorize("kb", "kb1", "u9", action="read", tenant_id="t1") is True
     assert await ad.authorize("kb", "kb1", "u9", action="read", tenant_id="t2") is False
-    assert await ad.authorize("kb", "kb2", "u9", action="read", department_id="d1") is True
+    assert await ad.authorize("kb", "kb2", "u9", action="read", group_ids=["d1"]) is True
 
 
 @pytest.mark.asyncio
@@ -344,89 +344,89 @@ async def test_service_bulk_check():
     assert set(r["allowed"]) == {"kb1", "kb2", "kb3"}
 
 
-# ── 7.14.1 部门递归授权 (祖先链 inherited_member) ──────────────
-class _DeptAwareSpice:
-    """按 subject_type 区分 user/department 的假 SpiceDB."""
+# ── 7.14.1 组递归授权 (祖先链 inherited_member) ──────────────
+class _GroupAwareSpice:
+    """按 subject_type 区分 user/group 的假 SpiceDB."""
 
-    def __init__(self, user_allow: bool = False, dept_allow: bool = True) -> None:
+    def __init__(self, user_allow: bool = False, group_allow: bool = True) -> None:
         self.calls: list[tuple[str, str, str]] = []
         self._user_allow = user_allow
-        self._dept_allow = dept_allow
+        self._group_allow = group_allow
 
     async def check(self, resource_type, resource_id, action, subject_type, subject_id, **kw):
         self.calls.append((subject_type, subject_id, kw.get("subject_relation", "")))
-        if subject_type == "department":
-            return PERMISSION_HAS if self._dept_allow else PERMISSION_NO
+        if subject_type == "group":
+            return PERMISSION_HAS if self._group_allow else PERMISSION_NO
         return PERMISSION_HAS if self._user_allow else PERMISSION_NO
 
 
 @pytest.mark.asyncio
-async def test_service_department_ancestor_allows_when_user_denied(monkeypatch):
-    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+async def test_service_group_ancestor_allows_when_user_denied(monkeypatch):
+    spice = _GroupAwareSpice(user_allow=False, group_allow=True)
     svc = AuthzService(spice, _FakeOPA(), _resolver)
 
-    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+    async def _ancestors(group_ids: list[str], tenant_id: str) -> list[str]:
         return ["d2", "d1"]
 
-    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+    monkeypatch.setattr(AuthzService, "_group_ancestor_ids", staticmethod(_ancestors))
 
-    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    r = await svc.check("kb", "kb1", "member", "read", group_ids=["d1"])
     assert r["allow"] is True
     assert ("user", "member", "") in spice.calls
-    # 部门校验必须以 inherited_member 为 optionalRelation
-    assert any(c[0] == "department" and c[2] == "inherited_member" for c in spice.calls)
+    # 组校验必须以 inherited_member 为 optionalRelation
+    assert any(c[0] == "group" and c[2] == "inherited_member" for c in spice.calls)
 
 
 @pytest.mark.asyncio
-async def test_service_department_ancestor_empty_denies(monkeypatch):
-    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+async def test_service_group_ancestor_empty_denies(monkeypatch):
+    spice = _GroupAwareSpice(user_allow=False, group_allow=True)
     svc = AuthzService(spice, _FakeOPA(), _resolver)
 
-    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+    async def _ancestors(group_ids: list[str], tenant_id: str) -> list[str]:
         return []
 
-    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+    monkeypatch.setattr(AuthzService, "_group_ancestor_ids", staticmethod(_ancestors))
 
-    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    r = await svc.check("kb", "kb1", "member", "read", group_ids=["d1"])
     assert r["allow"] is False
-    assert not any(c[0] == "department" for c in spice.calls)
+    assert not any(c[0] == "group" for c in spice.calls)
 
 
 @pytest.mark.asyncio
-async def test_service_no_department_check_when_user_allowed(monkeypatch):
-    spice = _DeptAwareSpice(user_allow=True, dept_allow=True)
+async def test_service_no_group_check_when_user_allowed(monkeypatch):
+    spice = _GroupAwareSpice(user_allow=True, group_allow=True)
     svc = AuthzService(spice, _FakeOPA(), _resolver)
 
     called = {"hit": False}
 
-    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+    async def _ancestors(group_ids: list[str], tenant_id: str) -> list[str]:
         called["hit"] = True
         return ["d1"]
 
-    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+    monkeypatch.setattr(AuthzService, "_group_ancestor_ids", staticmethod(_ancestors))
 
-    r = await svc.check("kb", "kb1", "member", "read", department_id="d1")
+    r = await svc.check("kb", "kb1", "member", "read", group_ids=["d1"])
     assert r["allow"] is True
-    assert called["hit"] is False  # user 已放行, 短路不查部门
+    assert called["hit"] is False  # user 已放行, 短路不查组
     assert spice.calls == [("user", "member", "")]
 
 
 @pytest.mark.asyncio
-async def test_service_no_department_without_department_id(monkeypatch):
-    spice = _DeptAwareSpice(user_allow=False, dept_allow=True)
+async def test_service_no_group_without_group_ids(monkeypatch):
+    spice = _GroupAwareSpice(user_allow=False, group_allow=True)
     svc = AuthzService(spice, _FakeOPA(), _resolver)
 
     called = {"hit": False}
 
-    async def _ancestors(department_id: str, tenant_id: str) -> list[str]:
+    async def _ancestors(group_ids: list[str], tenant_id: str) -> list[str]:
         called["hit"] = True
         return ["d1"]
 
-    monkeypatch.setattr(AuthzService, "_department_ancestor_ids", staticmethod(_ancestors))
+    monkeypatch.setattr(AuthzService, "_group_ancestor_ids", staticmethod(_ancestors))
 
     r = await svc.check("kb", "kb1", "member", "read")
     assert r["allow"] is False
-    assert called["hit"] is False  # 未传 department_id 不触发祖先解析
+    assert called["hit"] is False  # 未传 group_ids 不触发祖先解析
 
 
 # ── 用户身份增量同步 (7.3.10) ─────────────────────────────────

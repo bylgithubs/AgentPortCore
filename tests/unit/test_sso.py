@@ -103,6 +103,40 @@ async def test_exchange_from_id_token(svc, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_exchange_from_id_token_includes_groups_claim(svc, monkeypatch):
+    settings = get_settings()
+    id_token = jwt.encode(
+        {"sub": "sub-1", "email": "a@b.com", "name": "Alice", "groups": ["g-eng", "g-eng", "g-ops"]},
+        settings.jwt_secret,
+        algorithm=settings.jwt_algorithm,
+    )
+    monkeypatch.setattr(svc, "_endpoints", AsyncMock(return_value=(None, "https://idp/token", None)))
+    monkeypatch.setattr(svc, "get_provider", lambda name: _cfg(userinfo_url=None))
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def fetch_token(self, token_url, code=None, redirect_uri=None):
+            return {"access_token": "atk", "id_token": id_token}
+
+    import agentportcore.engine.domain.stable.services.sso_service as sso_mod
+
+    monkeypatch.setattr(sso_mod, "AsyncOAuth2Client", FakeClient)
+    identity = await svc.exchange("okta", "https://api/cb", "code")
+    assert identity["groups"] == ["g-eng", "g-ops"]
+
+
+def test_normalize_groups_handles_strings_and_dicts(svc):
+    raw = ["g1", {"id": "g2"}, {"value": "g3"}, {"externalId": "g4"}, {"displayName": "g5"}, "", None]
+    assert SsoService._normalize_groups(raw) == ["g1", "g2", "g3", "g4", "g5"]
+    assert SsoService._normalize_groups(None) == []
+    assert SsoService._normalize_groups("g1") == []
+    # 去重保序
+    assert SsoService._normalize_groups(["a", "b", "a"]) == ["a", "b"]
+
+
+@pytest.mark.asyncio
 async def test_exchange_missing_sub_raises(svc, monkeypatch):
     monkeypatch.setattr(svc, "_endpoints", AsyncMock(return_value=(None, "https://idp/token", None)))
     monkeypatch.setattr(svc, "get_provider", lambda name: _cfg(userinfo_url=None))

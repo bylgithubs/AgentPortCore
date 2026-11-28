@@ -324,7 +324,7 @@ class TestAgentConfigAPI:
         })
 
         resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": mine, "department_id": "",
+            "tenant_id": tenant, "user_id": mine, "group_ids": [],
         })
         assert resp.status_code == 200
         slugs = {i["manifest_slug"] for i in resp.json()}
@@ -332,7 +332,7 @@ class TestAgentConfigAPI:
 
         stranger = self._uniq_user()
         resp2 = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": stranger, "department_id": "",
+            "tenant_id": tenant, "user_id": stranger, "group_ids": [],
         })
         assert resp2.status_code == 200
         slugs2 = {i["manifest_slug"] for i in resp2.json()}
@@ -351,7 +351,7 @@ class TestAgentConfigAPI:
 
         same_tenant_stranger = self._uniq_user()
         resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": same_tenant_stranger, "department_id": "",
+            "tenant_id": tenant, "user_id": same_tenant_stranger, "group_ids": [],
         })
         assert resp.status_code == 200
         assert slug in {i["manifest_slug"] for i in resp.json()}
@@ -369,50 +369,50 @@ class TestAgentConfigAPI:
         })
 
         resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant_b, "user_id": self._uniq_user(), "department_id": "",
+            "tenant_id": tenant_b, "user_id": self._uniq_user(), "group_ids": [],
         })
         assert resp.status_code == 200
         assert slug not in {i["manifest_slug"] for i in resp.json()}
 
-    def test_share_department_visible_to_member(self, api_client):
+    def test_share_group_visible_to_member(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
-        dept_a = _uniq("dept-a")
-        dept_b = _uniq("dept-b")
-        slug = _uniq("dept-vis")
+        group_a = _uniq("group-a")
+        group_b = _uniq("group-b")
+        slug = _uniq("group-vis")
 
         inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
         }).json()["instance_id"]
         api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
-            "subject_type": "department", "subject_id": dept_a, "role": "viewer",
+            "subject_type": "group", "subject_id": group_a, "role": "viewer",
         })
 
         member_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": self._uniq_user(), "department_id": dept_a,
+            "tenant_id": tenant, "user_id": self._uniq_user(), "group_ids": [group_a],
         })
         assert slug in {i["manifest_slug"] for i in member_resp.json()}
 
         outsider_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": self._uniq_user(), "department_id": dept_b,
+            "tenant_id": tenant, "user_id": self._uniq_user(), "group_ids": [group_b],
         })
         assert slug not in {i["manifest_slug"] for i in outsider_resp.json()}
 
-    def test_share_department_requires_nonempty_department_id(self, api_client):
+    def test_share_group_requires_nonempty_group_ids(self, api_client):
         tenant = self._uniq_user()
         owner = self._uniq_user()
-        dept = _uniq("dept-empty")
-        slug = _uniq("dept-emp")
+        group = _uniq("group-empty")
+        slug = _uniq("group-emp")
 
         inst_id = api_client.post("/v1/agent-configs", json={
             "manifest_slug": slug, "tenant_id": tenant, "owner_user_id": owner,
         }).json()["instance_id"]
         api_client.post(f"/v1/agent-configs/{inst_id}/share", json={
-            "subject_type": "department", "subject_id": dept, "role": "viewer",
+            "subject_type": "group", "subject_id": group, "role": "viewer",
         })
 
         empty_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": self._uniq_user(), "department_id": "",
+            "tenant_id": tenant, "user_id": self._uniq_user(), "group_ids": [],
         })
         assert slug not in {i["manifest_slug"] for i in empty_resp.json()}
 
@@ -431,17 +431,17 @@ class TestAgentConfigAPI:
         })
 
         owner_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": owner, "department_id": "",
+            "tenant_id": tenant, "user_id": owner, "group_ids": [],
         })
         assert slug in {i["manifest_slug"] for i in owner_resp.json()}
 
         allowed_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": allowed, "department_id": "",
+            "tenant_id": tenant, "user_id": allowed, "group_ids": [],
         })
         assert slug in {i["manifest_slug"] for i in allowed_resp.json()}
 
         stranger_resp = api_client.post("/v1/agent-configs/list-visible", json={
-            "tenant_id": tenant, "user_id": stranger, "department_id": "",
+            "tenant_id": tenant, "user_id": stranger, "group_ids": [],
         })
         assert slug not in {i["manifest_slug"] for i in stranger_resp.json()}
 

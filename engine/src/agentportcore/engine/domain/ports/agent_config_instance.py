@@ -33,7 +33,7 @@ class AgentConfigInstancePort(Protocol):
         self,
         tenant_id: str,
         user_id: str,
-        department_id: str,
+        group_ids: list[str] | None = None,
     ) -> list[AgentConfigInstance]: ...
 
     async def update_config(

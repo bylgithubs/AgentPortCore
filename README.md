@@ -1080,12 +1080,12 @@ POST   /v1/agent-configs                         # 创建实例
 GET    /v1/agent-configs/{instance_id}           # 取单个
 PUT    /v1/agent-configs/{instance_id}           # 更新 (OCC: expected_version 不匹配 → 409)
 DELETE /v1/agent-configs/{instance_id}           # 删除
-POST   /v1/agent-configs/list-visible            # ACL 过滤 (tenant_id + user_id + department_id)
+POST   /v1/agent-configs/list-visible            # ACL 过滤 (tenant_id + user_id + group_ids)
 PUT    /v1/agent-configs/{instance_id}/set-default   # 租户级默认实例
 POST   /v1/agent-configs/{instance_id}/resolve-context  # 合并 manifest overrides → 最终上下文
 ```
 
-**ShareScope 四种可见性**: `private` (仅 owner + allowed_users), `department` (department_id 必须匹配 allowed_depts 且非空), `tenant` (同租户所有用户), `public` (跨租户所有用户可见)。
+**ShareScope 四种可见性**: `private` (仅 owner), `group` (共享给指定组, 数据源自 `group_members`, 由 SCIM 同步写入, 适配器内部展开祖先链递归继承), `tenant` (同租户所有用户), `public` (跨租户所有用户可见); 可见性统一经 PermissionPort (`adapter.authorize`) 判定, 不再直连资源表。
 
 ## 开发约定
 

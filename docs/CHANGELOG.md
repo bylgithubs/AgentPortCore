@@ -8,6 +8,14 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🔧 重构：权限体系 department → group 对齐（SCIM 优先，打通主鉴权递归链路）
+
+- **群体共享维度统一为 Group（对齐企业 IdP 标准）**：清除全部 `department` / `department_id` 死代码（数据模型、Alembic 迁移 v45、SpiceDB Schema、PG 适配器、authz-service、HTTP 接口、内存适配器、ACL 端口、知识授权请求 schema、instance_selector / agent_config 可见性全链路），可见性 scope 由 `private/department/tenant/public` 收敛为 `private/group/tenant/public`。
+- **主鉴权路径递归授权真正生效**：此前 `knowledge_auth` 缺少「用户→组」映射数据源导致组递归形同虚设；新增 `PostgresPermissionAdapter.resolve_user_group_ids` 读取 `group_members`（SCIM 数据汇），`require_kb_access` / `filter_kbs_by_access` / `batch_check_kb_access` 及 `kb_service.list_kbs`、run 路径 `select_best_instances_for_agents` 全量传入 `group_ids`，适配器内部 `_resolve_group_ancestor_ids` 展开祖先链（带环检测）完成递归继承；无数据源时 fail-close 跳过，不静默放行。
+- **SSO 打通 group claim → 数据汇**：`SsoService` 归一化 OIDC `groups` claim（支持字符串 / `{id,value,externalId,displayName}` 对象，去重保序），SSO 回调经新增 `user_sync.sync_user_group_membership` 幂等写入 `groups` / `group_members`（PG 为事实源，`on_conflict_do_nothing` 幂等，失败仅告警不阻断登录），端到端闭环：IdP groups claim → group_members → 递归授权。
+- **测试**：`test_sso.py` 新增 groups claim 解析与归一化用例；新增 `tests/unit/test_user_sync.py` 覆盖组同步的创建 / 复用已存在组 / 空入参 no-op / DB 异常兜底；同步更新 `test_instance_selector.py` / `test_authz.py` / `test_port_api_e2e.py` / `test_knowledge_acl.py` 对齐 group 新 API；全量 `tests/unit` 1024 passed / 78 skipped / 0 failed。
+- **文档**：`README.md` / `docs/ARCHITECTURE.md` 修正 department 残留描述；历史迁移脚本 v34 / v45 属不可变迁移历史，仅保留必要引用。
+
 ### ✨ 新增：Langfuse 评测体系生产闭环（专项 scorer / self-hosted / HITL / 漂移检测）
 
 - **专项 scorer 择优替换（同一 slug 不并存）**：`safety` 维度改由 **PyRIT** `SelfAskGeneralTrueFalseScorer` 单样本判定，`rag_quality` 改由 **Ragas**（faithfulness / answer_relevancy / context_precision / context_recall 加权均值）评分；两者注册顺序晚于通用 LLM-judge 以覆盖同 slug，专项依赖（`evaluation[all]` 中 `pyrit>=1.2.1` / `ragas>=0.4`）不可用时自动降级到同口径 LLM-judge，绝不阻断主流程。

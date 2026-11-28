@@ -105,7 +105,7 @@ def create_app() -> FastAPI:
     async def check(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, Any]:
         return await svc.check(
             body["resource_type"], body["resource_id"], body["uid"], body["action"],
-            tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
+            tenant_id=body.get("tenant_id", ""), group_ids=body.get("group_ids"),
             abac_mode=body.get("abac_mode", ""),
             acting_agent_id=body.get("acting_agent_id", ""),
         )
@@ -114,7 +114,7 @@ def create_app() -> FastAPI:
     async def bulk_check(body: dict[str, Any], svc: AuthzService = Depends(_get_service)) -> dict[str, Any]:
         return await svc.bulk_check(
             body["resource_type"], body["resource_ids"], body["uid"], body["action"],
-            tenant_id=body.get("tenant_id", ""), department_id=body.get("department_id", ""),
+            tenant_id=body.get("tenant_id", ""), group_ids=body.get("group_ids"),
             abac_mode=body.get("abac_mode", ""),
             acting_agent_id=body.get("acting_agent_id", ""),
         )

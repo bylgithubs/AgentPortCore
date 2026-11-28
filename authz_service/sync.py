@@ -23,14 +23,16 @@ async def full_sync_to_spicedb() -> dict[str, int]:
     同步内容:
       1. users(tenant_id, role) → tenant#owner/member/viewer@user
       2. resource_permissions → <resource>#role@subject
-      3. departments(parent_id) → department#parent@department
-         (department#member@user 因 AppUser 无 department_id 字段暂不同步,
-          部门授权仍由 PG 适配器祖先链兜底; 待 users.department_id 迁移后补齐)
+      3. groups(parent_id) → group#parent@group
+      4. group_members(uid, group_id) → group#member@user
+         (group_members 由 SCIM 同步写入, 是 group 授权链路的数据源;
+          有此边后 group#inherited_member 递归在 SpiceDB 侧直接生效)
     """
     from agentportcore.engine.infrastructure.postgres.database import db_manager
     from agentportcore.engine.infrastructure.postgres.models import (
         AppUser,
-        Department,
+        Group,
+        GroupMember,
         ResourcePermission,
     )
     from sqlalchemy import select
@@ -39,7 +41,12 @@ async def full_sync_to_spicedb() -> dict[str, int]:
     client = SpiceDBClient(
         s.spicedb_http_url, token=s.spicedb_token, timeout=s.authz_service_timeout_seconds
     )
-    stats = {"tenant_memberships": 0, "resource_grants": 0, "department_edges": 0}
+    stats = {
+        "tenant_memberships": 0,
+        "resource_grants": 0,
+        "group_parent_edges": 0,
+        "group_members": 0,
+    }
     try:
         rels: list[dict[str, Any]] = []
         async with db_manager.read_session() as db:
@@ -68,14 +75,22 @@ async def full_sync_to_spicedb() -> dict[str, int]:
             stats["resource_grants"] = await _batch_write(client, rels)
 
             rels = []
-            depts = await db.execute(
-                select(Department.id, Department.parent_id).where(Department.parent_id.is_not(None))
+            groups = await db.execute(
+                select(Group.id, Group.parent_id).where(Group.parent_id.is_not(None))
             )
-            for dept_id, parent_id in depts.all():
+            for group_id, parent_id in groups.all():
                 rels.append(
-                    build_relationship("department", dept_id, "parent", "department", parent_id, subject_relation="")
+                    build_relationship("group", group_id, "parent", "group", parent_id, subject_relation="")
                 )
-            stats["department_edges"] = await _batch_write(client, rels)
+            stats["group_parent_edges"] = await _batch_write(client, rels)
+
+            rels = []
+            members = await db.execute(
+                select(GroupMember.group_id, GroupMember.uid)
+            )
+            for group_id, uid in members.all():
+                rels.append(build_relationship("group", group_id, "member", "user", uid))
+            stats["group_members"] = await _batch_write(client, rels)
     finally:
         await client.aclose()
 

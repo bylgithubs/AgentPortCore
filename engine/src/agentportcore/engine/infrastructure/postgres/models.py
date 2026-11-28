@@ -303,20 +303,47 @@ class KnowledgeChunk(Base):
     )
 
 
-class Department(Base):
-    """部门表 — 为 resource_permissions 的 department 主体提供实体支撑."""
+class Group(Base):
+    """组表 — 为 resource_permissions 的 group 主体提供实体支撑 (对齐企业 IdP SCIM Group).
 
-    __tablename__ = "departments"
+    支持 parent_id 嵌套 (对应 SpiceDB group#parent 递归继承), 数据由 SCIM 同步写入.
+    """
+
+    __tablename__ = "groups"
 
     id = Column(String(64), primary_key=True)
     tenant_id = Column(String(64), index=True, nullable=False)
     name = Column(String(256), nullable=False)
     parent_id = Column(String(64), nullable=True, index=True)
+    external_id = Column(String(256), nullable=True, index=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
-    __table_args__ = (Index("ix_departments_tenant_deleted", "tenant_id", "is_deleted"),)
+    __table_args__ = (
+        Index("ix_groups_tenant_deleted", "tenant_id", "is_deleted"),
+        Index("ix_groups_tenant_external", "tenant_id", "external_id"),
+    )
+
+
+class GroupMember(Base):
+    """组成员表 — user↔group 多对多映射 (SCIM 同步的成员关系落库于此).
+
+    是 group 授权链路的数据源: 用户属于哪些组, 由该表决定 (替代原 department 死代码).
+    """
+
+    __tablename__ = "group_members"
+
+    id = Column(String(64), primary_key=True)
+    group_id = Column(String(64), nullable=False, index=True)
+    uid = Column(String(64), nullable=False, index=True)
+    tenant_id = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "uid", name="uq_group_members_group_uid"),
+        Index("ix_group_members_uid_tenant", "uid", "tenant_id"),
+    )
 
 
 class ResourcePermission(Base):

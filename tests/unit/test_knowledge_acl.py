@@ -107,7 +107,7 @@ class TestKnowledgeAuth:
         assert "kb5" not in result
 
         adapter.filter_readable.assert_called_once_with(
-            "kb", ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", action="read", tenant_id=""
+            "kb", ["kb1", "kb2", "kb3", "kb4", "kb5"], "u1", action="read", tenant_id="", group_ids=[]
         )
 
     @pytest.mark.asyncio
@@ -259,7 +259,7 @@ class TestListKbsPortRouting:
 
         assert set(result) == {"kb-owner", "kb-shared"}
         adapter.filter_readable.assert_called_once_with(
-            "kb", ["kb-shared", "kb-hidden"], "u1", tenant_id="t1"
+            "kb", ["kb-shared", "kb-hidden"], "u1", tenant_id="t1", group_ids=[]
         )
 
     @pytest.mark.asyncio

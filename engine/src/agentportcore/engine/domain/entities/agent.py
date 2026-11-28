@@ -377,7 +377,7 @@ class AgentConfigInstance:
             )
         return errors
 
-    def check_visible(self, user_id: str, dept_id: str, tenant_id: str) -> bool:
+    def check_visible(self, user_id: str, group_ids: list[str] | None, tenant_id: str) -> bool:
         return self.owner_user_id == user_id
 
     def bump_version(self) -> None:

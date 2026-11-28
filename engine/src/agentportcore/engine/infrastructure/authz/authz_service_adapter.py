@@ -101,7 +101,7 @@ class AuthzServiceAdapter(ACLPort):
         *,
         action: str = "read",
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
     ) -> bool:
         await self._ensure_cache_subscription()
         # 7.18 委托上下文: acting_agent_id 存在时走 Agent 两步校验 (uid 即 delegator_uid)
@@ -111,7 +111,7 @@ class AuthzServiceAdapter(ACLPort):
         bypass_cache = action in self._bypass_actions
         key = self._cache_key(
             "chk", rt=resource_type, rid=resource_id, uid=uid, act=action,
-            tid=tenant_id, did=department_id, ag=acting_agent_id,
+            tid=tenant_id, gids=",".join(sorted(group_ids or [])), ag=acting_agent_id,
         )
         if self._cache_enabled and not bypass_cache:
             try:
@@ -127,7 +127,7 @@ class AuthzServiceAdapter(ACLPort):
             "uid": uid,
             "action": action,
             "tenant_id": tenant_id,
-            "department_id": department_id,
+            "group_ids": group_ids,
             "abac_mode": self._abac_mode,
             "acting_agent_id": acting_agent_id,
         }
@@ -178,7 +178,7 @@ class AuthzServiceAdapter(ACLPort):
         uid: str,
         *,
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
         action: str = "read",
     ) -> list[str]:
         await self._ensure_cache_subscription()
@@ -193,7 +193,7 @@ class AuthzServiceAdapter(ACLPort):
             "uid": uid,
             "action": action,
             "tenant_id": tenant_id,
-            "department_id": department_id,
+            "group_ids": group_ids,
             "abac_mode": self._abac_mode,
             "acting_agent_id": acting_agent_id,
         }
@@ -327,7 +327,7 @@ class AuthzServiceAdapter(ACLPort):
                 pg = await self._shadow.authorize(
                     body["resource_type"], body["resource_id"], body["uid"],
                     action=body["action"], tenant_id=body["tenant_id"],
-                    department_id=body["department_id"],
+                    group_ids=body["group_ids"],
                 )
                 if bool(pg) != bool(authz_result):
                     logger.warning(
@@ -336,7 +336,7 @@ class AuthzServiceAdapter(ACLPort):
             elif op == "filter_readable":
                 pg = await self._shadow.filter_readable(
                     body["resource_type"], body["resource_ids"], body["uid"],
-                    tenant_id=body["tenant_id"], department_id=body["department_id"],
+                    tenant_id=body["tenant_id"], group_ids=body["group_ids"],
                     action=body["action"],
                 )
                 if set(pg) != set(authz_result):

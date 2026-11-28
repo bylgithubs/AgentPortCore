@@ -30,7 +30,8 @@ class PermissionPort(Protocol):
     """统一资源权限端口 (ReBAC).
 
     替代旧 ACLPort — 同时支持知识库、AgentConfigInstance 等所有资源类型,
-    并支持 user/department/tenant 三种主体与 project→kb 权限继承.
+    并支持 user/group/tenant 三种主体与 project→kb 权限继承.
+    group_ids 为用户所属组列表 (含嵌套祖先组由适配器内部展开), 数据源自 group_members (SCIM 同步).
     """
 
     async def get_user_resource_access(
@@ -51,7 +52,7 @@ class PermissionPort(Protocol):
         *,
         action: str = "read",
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
     ) -> bool:
         """判断用户能否对资源执行指定操作."""
         ...
@@ -63,7 +64,7 @@ class PermissionPort(Protocol):
         uid: str,
         *,
         tenant_id: str = "",
-        department_id: str = "",
+        group_ids: list[str] | None = None,
         action: str = "read",
     ) -> list[str]:
         """从一批资源 ID 中过滤出用户可读的子集."""

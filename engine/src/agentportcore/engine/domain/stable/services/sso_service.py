@@ -131,6 +131,34 @@ class SsoService:
         return identity
 
     @staticmethod
+    def _normalize_groups(raw: Any) -> list[str]:
+        """归一化 OIDC/SCIM groups claim 为字符串标识列表.
+
+        企业 IdP (Entra ID/Okta) 的 groups claim 通常为组 ID 字符串列表, 部分配置
+        下发对象列表 ({id/displayName/value}); 此处统一抽取字符串标识, 作为
+        group_members 的 external_id 数据汇来源.
+        """
+        if not isinstance(raw, list):
+            return []
+        result: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                if item:
+                    result.append(item)
+            elif isinstance(item, dict):
+                gid = item.get("id") or item.get("value") or item.get("externalId") or item.get("displayName")
+                if isinstance(gid, str) and gid:
+                    result.append(gid)
+        # 去重保序
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for g in result:
+            if g not in seen:
+                seen.add(g)
+                deduped.append(g)
+        return deduped
+
+    @staticmethod
     def _identity_from_id_token(id_token: str | None) -> dict[str, Any]:
         if not id_token:
             return {}
@@ -142,14 +170,19 @@ class SsoService:
             "sub": claims.get("sub"),
             "email": claims.get("email"),
             "name": claims.get("name") or claims.get("preferred_username"),
+            "groups": SsoService._normalize_groups(claims.get("groups")),
         }
 
     @staticmethod
     def _normalize_identity(info: dict, fallback: dict) -> dict[str, Any]:
+        groups = SsoService._normalize_groups(info.get("groups"))
+        if not groups:
+            groups = fallback.get("groups") or []
         return {
             "sub": info.get("sub") or fallback.get("sub"),
             "email": info.get("email") or fallback.get("email"),
             "name": info.get("name") or info.get("preferred_username") or fallback.get("name"),
+            "groups": groups,
         }
 
 
