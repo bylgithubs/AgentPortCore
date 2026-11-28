@@ -762,3 +762,96 @@ async def test_user_sync_invalidates_and_publishes(monkeypatch):
     await us.sync_user_tenant_membership("u1", "t1", "owner")
     await us.purge_user_relationships("u1")
     assert published == [1, 1]
+
+# ── P2 验证观测: ABAC 动态属性全链路透传 (mfa_verified / classification) ──
+class _CapturingOPA:
+    def __init__(self, allow: bool = True) -> None:
+        self._allow = allow
+        self.inputs: list = []
+
+    async def evaluate(self, data):
+        self.inputs.append(data)
+        return {"allow": self._allow, "reason": "ok"}
+
+
+def _patch_risk_profile(monkeypatch, classification: str = "confidential"):
+    import agentportcore.engine.infrastructure.authz.risk_profile as rp
+
+    async def _fake_cls(resource_type, resource_id):
+        return classification
+
+    async def _fake_risk(*a, **k):
+        return "low"
+
+    async def _fake_gate(*a, **k):
+        return True
+
+    monkeypatch.setattr(rp, "get_resource_classification", _fake_cls)
+    monkeypatch.setattr(rp, "get_risk_level", _fake_risk)
+    monkeypatch.setattr(rp, "abac_risk_gate", _fake_gate)
+
+
+@pytest.mark.asyncio
+async def test_service_abac_input_carries_mfa_verified_and_real_classification(monkeypatch):
+    _patch_risk_profile(monkeypatch, classification="confidential")
+    opa = _CapturingOPA(allow=True)
+    svc = AuthzService(_FakeSpiceDB(has=True), opa, _resolver)
+
+    r = await svc.check("kb", "kb1", "member", "write", abac_mode="enforce", mfa_verified=True)
+    assert r["allow"] is True
+    last = opa.inputs[-1]
+    assert last["subject"]["mfa_verified"] is True
+    assert last["resource"]["classification"] == "confidential"  # 真实取值, 非硬编码 standard
+
+    await svc.check("kb", "kb1", "member", "write", abac_mode="enforce", mfa_verified=False)
+    assert opa.inputs[-1]["subject"]["mfa_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_service_delegation_carries_mfa_verified_to_abac(monkeypatch):
+    _patch_risk_profile(monkeypatch, classification="internal")
+    opa = _CapturingOPA(allow=True)
+    svc = AuthzService(_FakeSpiceDB(has=True), opa, _resolver)
+    r = await svc.check(
+        "kb", "kb1", "member", "read",
+        abac_mode="enforce", acting_agent_id="agent1", mfa_verified=True,
+    )
+    assert r["allow"] is True
+    assert opa.inputs, "委托路径应评估 OPA"
+    assert opa.inputs[-1]["subject"]["mfa_verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_adapter_authorize_propagates_mfa_verified_and_isolates_cache():
+    from agentportcore.engine.infrastructure.authz.delegation import current_mfa_verified
+
+    class _PathAwareClient(_FakeClient):
+        async def post(self, path, json=None, headers=None):
+            self.post_calls.append((path, json))
+            if path.endswith("/bulk_check"):
+                return _FakeResp(payload={"allowed": ["kb1"]})
+            return _FakeResp(payload={"allow": True})
+
+    client = _PathAwareClient()
+    ad = AuthzServiceAdapter("http://x", client=client)
+
+    token = current_mfa_verified.set(True)
+    try:
+        assert await ad.authorize("kb", "kb1", "u1") is True
+        assert client.post_calls[-1][1]["mfa_verified"] is True
+    finally:
+        current_mfa_verified.reset(token)
+
+    # 切换 MFA 状态后缓存键应隔离, 再次打上游
+    token2 = current_mfa_verified.set(False)
+    try:
+        assert await ad.authorize("kb", "kb1", "u1") is True
+        assert client.post_calls[-1][1]["mfa_verified"] is False
+        # filter_readable 同样透传
+        assert await ad.filter_readable("kb", ["kb1"], "u1") == ["kb1"]
+        assert client.post_calls[-1][1]["mfa_verified"] is False
+    finally:
+        current_mfa_verified.reset(token2)
+
+    # authorize 两次 (True/False) + filter_readable 一次 = 3 次上游调用, 无缓存串扰
+    assert len(client.post_calls) == 3

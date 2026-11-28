@@ -248,11 +248,13 @@ async def login(req: LoginRequest, request: Request) -> MfaChallengeResponse | A
 
         await repo.update_last_login(user.id)
 
+        mfa_verified = bool(user.mfa_enabled)
         access_token = auth_service.create_access_token(
-            uid=user.uid, tenant_id=user.tenant_id, role=user.role
+            uid=user.uid, tenant_id=user.tenant_id, role=user.role,
+            mfa_verified=mfa_verified,
         )
         refresh_token = auth_service.create_refresh_token(
-            uid=user.uid, tenant_id=user.tenant_id
+            uid=user.uid, tenant_id=user.tenant_id, mfa_verified=mfa_verified,
         )
         record_login(
             identifier=req.identifier, tenant_id=tenant_id, success=True,
@@ -336,7 +338,8 @@ async def refresh_token(req: RefreshTokenRequest) -> AuthResponse:
         )
 
     access_token = auth_service.create_access_token(
-        uid=user.uid, tenant_id=user.tenant_id, role=user.role
+        uid=user.uid, tenant_id=user.tenant_id, role=user.role,
+        mfa_verified=bool(payload.get("mfa_verified", False)),
     )
     return AuthResponse(
         access_token=access_token,
@@ -443,8 +446,8 @@ async def mfa_verify(req: MfaVerifyRequest, request: Request) -> AuthResponse:
         )
     await repo.update_last_login(user.id)
     auth_service = get_auth_service()
-    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
-    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)
+    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role, mfa_verified=True)
+    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id, mfa_verified=True)
     record_login(identifier=user.username, tenant_id=user.tenant_id, success=True, uid=user.uid, client_ip=client_ip)
     return AuthResponse(
         access_token=access_token,
@@ -653,8 +656,8 @@ async def passkey_login_finish(
 
     await sync_user_tenant_membership(user.uid, user.tenant_id, user.role)
     auth_service = get_auth_service()
-    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role)
-    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id)
+    access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role, mfa_verified=True)
+    refresh_token = auth_service.create_refresh_token(uid=user.uid, tenant_id=user.tenant_id, mfa_verified=True)
     return AuthResponse(
         access_token=access_token,
         refresh_token=refresh_token,

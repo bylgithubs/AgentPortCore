@@ -9,6 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from agentportcore.engine.domain.value_objects.roles import is_at_least
+from agentportcore.engine.infrastructure.authz.delegation import set_mfa_verified
 from agentportcore.engine.infrastructure.postgres.models import AppUser
 from agentportcore.engine.infrastructure.postgres.permission_adapter import (
     get_permission_adapter,
@@ -66,6 +67,7 @@ async def get_current_user(
             detail="令牌无效或已过期",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    set_mfa_verified(bool(payload.get("mfa_verified", False)))
 
     from agentportcore.engine.infrastructure.authz.token_revocation import is_token_revoked
 
@@ -110,6 +112,7 @@ async def get_optional_current_user(
     payload = auth_service.decode_token(token)
     if payload is None or payload.get("type") != "access":
         return None
+    set_mfa_verified(bool(payload.get("mfa_verified", False)))
     from agentportcore.engine.infrastructure.authz.token_revocation import is_token_revoked
 
     if await is_token_revoked(payload):

@@ -100,5 +100,5 @@ def test_collect_security_findings_returns_fatal_and_warnings():
         )
     )
     assert any("permission_adapter_impl" in f for f in fatal)
-    assert any("abac_mode" in w for w in warnings)
+    assert any("abac_mode" in f for f in fatal)
     assert any("cors" in w for w in warnings)

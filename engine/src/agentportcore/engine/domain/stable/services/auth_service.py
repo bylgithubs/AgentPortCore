@@ -65,7 +65,9 @@ class AuthService:
             logger.exception("密码验证异常")
             return False
 
-    def create_access_token(self, *, uid: str, tenant_id: str, role: str) -> str:
+    def create_access_token(
+        self, *, uid: str, tenant_id: str, role: str, mfa_verified: bool = False
+    ) -> str:
         now = time.time()
         expire = now + self._access_expire_minutes * 60
         payload: dict[str, Any] = {
@@ -73,6 +75,7 @@ class AuthService:
             "tenant_id": tenant_id,
             "role": role,
             "type": "access",
+            "mfa_verified": bool(mfa_verified),
             "jti": uuid.uuid4().hex,
             "iat": now,
             "exp": expire,
@@ -81,13 +84,16 @@ class AuthService:
         headers = {"kid": kid} if kid else None
         return jwt.encode(payload, secret, algorithm=self._jwt_algorithm, headers=headers)
 
-    def create_refresh_token(self, *, uid: str, tenant_id: str) -> str:
+    def create_refresh_token(
+        self, *, uid: str, tenant_id: str, mfa_verified: bool = False
+    ) -> str:
         now = time.time()
         expire = now + self._refresh_expire_days * 86400
         payload: dict[str, Any] = {
             "sub": uid,
             "tenant_id": tenant_id,
             "type": "refresh",
+            "mfa_verified": bool(mfa_verified),
             "jti": uuid.uuid4().hex,
             "iat": now,
             "exp": expire,

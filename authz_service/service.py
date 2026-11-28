@@ -63,6 +63,7 @@ class AuthzService:
         *,
         delegator_uid: str = "",
         acting_agent_id: str = "",
+        mfa_verified: bool = False,
     ) -> dict[str, Any]:
         mode = abac_mode or self._default_abac_mode
         if mode == "off":
@@ -85,18 +86,27 @@ class AuthzService:
                 return {"allow": False, "reason": "abac_risk_tighten"}
         except Exception as exc:
             logger.debug(f"[authz] risk gate skipped (degrade low): {exc}")
+        classification = "internal"
+        try:
+            from agentportcore.engine.infrastructure.authz.risk_profile import (
+                get_resource_classification,
+            )
+
+            classification = await get_resource_classification(resource_type, resource_id)
+        except Exception as exc:
+            logger.debug(f"[authz] classification lookup skipped (degrade internal): {exc}")
         input_data = {
             "subject": {
                 "uid": identity.uid,
                 "role": identity.role,
                 "tenant_id": identity.tenant_id,
                 "risk_level": risk_level,
-                "mfa_verified": True,
+                "mfa_verified": bool(mfa_verified),
             },
             "resource": {
                 "type": resource_type,
                 "id": resource_id,
-                "classification": "standard",
+                "classification": classification,
             },
             "action": f"{resource_type}:{action}",
             "context": {
@@ -132,6 +142,7 @@ class AuthzService:
         group_ids: list[str] | None = None,
         abac_mode: str = "",
         acting_agent_id: str = "",
+        mfa_verified: bool = False,
     ) -> dict[str, Any]:
         identity = await self._resolve(uid)
         if not identity or not identity.is_active:
@@ -141,18 +152,20 @@ class AuthzService:
         if acting_agent_id:
             return await self._check_with_delegation(
                 resource_type, resource_id, uid, action, acting_agent_id,
-                identity, tenant_id, abac_mode,
+                identity, tenant_id, abac_mode, mfa_verified=mfa_verified,
             )
 
         if resource_type == "system":
             allowed = system_action_allowed(action, identity.role)
             return await self._apply_abac(
-                allowed, identity, resource_type, resource_id, action, abac_mode
+                allowed, identity, resource_type, resource_id, action, abac_mode,
+                mfa_verified=mfa_verified,
             )
         if resource_type == "tenant":
             allowed = self._authorize_tenant(identity, resource_id, action)
             return await self._apply_abac(
-                allowed, identity, resource_type, resource_id, action, abac_mode
+                allowed, identity, resource_type, resource_id, action, abac_mode,
+                mfa_verified=mfa_verified,
             )
 
         if resource_type not in _SCHEMA_RESOURCE_TYPES:
@@ -175,7 +188,8 @@ class AuthzService:
                 resource_type, resource_id, action, group_ids, tenant_id
             )
         return await self._apply_abac(
-            allowed, identity, resource_type, resource_id, action, abac_mode
+            allowed, identity, resource_type, resource_id, action, abac_mode,
+            mfa_verified=mfa_verified,
         )
 
     async def _check_group_ancestors(
@@ -231,6 +245,7 @@ class AuthzService:
         identity: UserIdentity,
         tenant_id: str,
         abac_mode: str,
+        mfa_verified: bool = False,
     ) -> dict[str, Any]:
         """7.18 委托两步校验:
         第一步 delegator_uid 对 agent_instance 有 invoke;
@@ -242,12 +257,14 @@ class AuthzService:
             return await self._apply_abac(
                 allowed, identity, resource_type, resource_id, action, abac_mode,
                 delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+                mfa_verified=mfa_verified,
             )
         if resource_type == "tenant":
             allowed = self._authorize_tenant(identity, resource_id, action)
             return await self._apply_abac(
                 allowed, identity, resource_type, resource_id, action, abac_mode,
                 delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+                mfa_verified=mfa_verified,
             )
         if resource_type not in _SCHEMA_RESOURCE_TYPES:
             logger.warning(f"[authz] unknown resource_type, fail-close: {resource_type}")
@@ -275,6 +292,7 @@ class AuthzService:
         return await self._apply_abac(
             allowed, identity, resource_type, resource_id, action, abac_mode,
             delegator_uid=delegator_uid, acting_agent_id=acting_agent_id,
+            mfa_verified=mfa_verified,
         )
 
     async def bulk_check(
@@ -288,13 +306,14 @@ class AuthzService:
         group_ids: list[str] | None = None,
         abac_mode: str = "",
         acting_agent_id: str = "",
+        mfa_verified: bool = False,
     ) -> dict[str, Any]:
         allowed: list[str] = []
         for rid in resource_ids:
             r = await self.check(
                 resource_type, rid, uid, action,
                 tenant_id=tenant_id, group_ids=group_ids, abac_mode=abac_mode,
-                acting_agent_id=acting_agent_id,
+                acting_agent_id=acting_agent_id, mfa_verified=mfa_verified,
             )
             if r.get("allow"):
                 allowed.append(rid)

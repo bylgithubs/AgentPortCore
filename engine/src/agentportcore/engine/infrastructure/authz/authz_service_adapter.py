@@ -9,7 +9,7 @@ from loguru import logger
 from .audit import reason_to_layer, record_authz_deny, record_authz_grant, record_authz_revoke
 from .cache import TTLCache
 from .cache_invalidation import publish_authz_cache_invalidation, subscribe_authz_cache_invalidation
-from .delegation import get_delegation
+from .delegation import get_delegation, get_mfa_verified
 from .errors import AuthzUpstreamError
 
 
@@ -107,11 +107,13 @@ class AuthzServiceAdapter(ACLPort):
         # 7.18 委托上下文: acting_agent_id 存在时走 Agent 两步校验 (uid 即 delegator_uid)
         _, acting_agent_id = get_delegation()
         acting_agent_id = acting_agent_id or ""
+        mfa_verified = get_mfa_verified()
         # 7.17.3: 高安全动作绕过本地缓存直查, 避免缓存窗口内越权
         bypass_cache = action in self._bypass_actions
         key = self._cache_key(
             "chk", rt=resource_type, rid=resource_id, uid=uid, act=action,
             tid=tenant_id, gids=",".join(sorted(group_ids or [])), ag=acting_agent_id,
+            mf=mfa_verified,
         )
         if self._cache_enabled and not bypass_cache:
             try:
@@ -130,6 +132,7 @@ class AuthzServiceAdapter(ACLPort):
             "group_ids": group_ids,
             "abac_mode": self._abac_mode,
             "acting_agent_id": acting_agent_id,
+            "mfa_verified": mfa_verified,
         }
         reason = ""
         try:
@@ -187,6 +190,7 @@ class AuthzServiceAdapter(ACLPort):
         # 7.18 委托上下文透传: acting_agent_id 存在时 bulk_check 走 Agent 两步校验
         _, acting_agent_id = get_delegation()
         acting_agent_id = acting_agent_id or ""
+        mfa_verified = get_mfa_verified()
         body = {
             "resource_type": resource_type,
             "resource_ids": resource_ids,
@@ -196,6 +200,7 @@ class AuthzServiceAdapter(ACLPort):
             "group_ids": group_ids,
             "abac_mode": self._abac_mode,
             "acting_agent_id": acting_agent_id,
+            "mfa_verified": mfa_verified,
         }
         try:
             data = await self._post("/v1/authz/bulk_check", body)

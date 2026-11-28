@@ -8,10 +8,21 @@ from typing import Iterator
 # 通过 ContextVar 传递, PermissionPort 签名不变 (业务零改动); 任一缺失则走普通 user 校验 (fail-close 语义)
 current_delegator_uid: ContextVar[str | None] = ContextVar("authz_delegator_uid", default=None)
 current_acting_agent_id: ContextVar[str | None] = ContextVar("authz_acting_agent_id", default=None)
+# 7.4 ABAC 动态属性: 当前会话是否已完成 MFA 校验, 由鉴权入口 (deps/auth) 从 token 写入,
+# SDK 适配器读取后透传给 authz-service, 驱动 OPA mcp:write 等强因子策略.
+current_mfa_verified: ContextVar[bool] = ContextVar("authz_mfa_verified", default=False)
 
 
 def get_delegation() -> tuple[str | None, str | None]:
     return current_delegator_uid.get(), current_acting_agent_id.get()
+
+
+def get_mfa_verified() -> bool:
+    return bool(current_mfa_verified.get())
+
+
+def set_mfa_verified(verified: bool) -> None:
+    current_mfa_verified.set(bool(verified))
 
 
 def has_delegation() -> bool:

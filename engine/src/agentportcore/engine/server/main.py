@@ -93,11 +93,11 @@ def _collect_security_findings(settings) -> tuple[list[str], list[str]]:
             f"permission_adapter_impl={adapter_impl!r} 在 prod 必须为 'authz_service' "
             "(独立授权服务 SpiceDB+OPA, 7.20.5)"
         )
-    # 7.16.4 ABAC prod 建议 enforce
+    # 7.16.4 ABAC prod 必须 enforce (动态约束链路不可降级/关闭)
     abac_mode = getattr(settings, "authz_service_abac_mode", "off")
     if abac_mode != "enforce":
-        warnings.append(
-            f"authz_service_abac_mode={abac_mode!r}, prod 建议设为 'enforce' (7.16.4)"
+        fatal.append(
+            f"authz_service_abac_mode={abac_mode!r}, prod 必须设为 'enforce' (7.16.4 ABAC 动态约束链路不可关闭)"
         )
     # CORS
     cors = getattr(settings, "cors_origins", "*")

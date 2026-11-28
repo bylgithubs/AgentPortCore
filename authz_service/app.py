@@ -108,6 +108,7 @@ def create_app() -> FastAPI:
             tenant_id=body.get("tenant_id", ""), group_ids=body.get("group_ids"),
             abac_mode=body.get("abac_mode", ""),
             acting_agent_id=body.get("acting_agent_id", ""),
+            mfa_verified=bool(body.get("mfa_verified", False)),
         )
 
     @app.post("/v1/authz/bulk_check", dependencies=[auth])
@@ -117,6 +118,7 @@ def create_app() -> FastAPI:
             tenant_id=body.get("tenant_id", ""), group_ids=body.get("group_ids"),
             abac_mode=body.get("abac_mode", ""),
             acting_agent_id=body.get("acting_agent_id", ""),
+            mfa_verified=bool(body.get("mfa_verified", False)),
         )
 
     @app.post("/v1/authz/system_check", dependencies=[auth])
