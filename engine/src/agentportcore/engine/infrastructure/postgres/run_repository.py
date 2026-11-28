@@ -185,6 +185,7 @@ class PostgresRunRepository(RunRepositoryPort):
                 created_at=getattr(model, "created_at", None),
                 started_at=getattr(model, "started_at", None),
                 completed_at=getattr(model, "finished_at", None),
+                token_usage=getattr(model, "token_usage", None) or {},
             )
         except Exception:
             return Run(

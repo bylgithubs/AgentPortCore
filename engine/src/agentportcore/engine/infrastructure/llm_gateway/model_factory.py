@@ -31,6 +31,8 @@ def _instantiate_provider(provider_type: str, model: str, temperature: float, co
         "model": model,
         "temperature": temperature,
     }
+    if model_provider == "openai":
+        kwargs["stream_usage"] = True
 
     base_url = config.get("base_url") if hasattr(config, "get") else None
     if not base_url and provider_type in _PROVIDER_DEFAULT_BASE_URL:

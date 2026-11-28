@@ -21,6 +21,7 @@ class LeaseManagerPort(Protocol):
         *,
         error_type: str | None = None,
         error_message: str | None = None,
+        token_usage: dict | None = None,
         output_preview: str | None = None,
     ) -> None: ...
 

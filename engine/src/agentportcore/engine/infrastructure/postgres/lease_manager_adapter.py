@@ -33,6 +33,7 @@ class PostgresLeaseManager(LeaseManagerPort):
         *,
         error_type: str | None = None,
         error_message: str | None = None,
+        token_usage: dict | None = None,
         output_preview: str | None = None,
     ) -> None:
         from agentportcore.engine.infrastructure.postgres.lease_manager import mark_run_terminal as _mark
@@ -42,6 +43,7 @@ class PostgresLeaseManager(LeaseManagerPort):
             status,
             error_type=error_type,
             error_message=error_message,
+            token_usage=token_usage,
             output_preview=output_preview,
             worker_id=self._worker_id,
         )

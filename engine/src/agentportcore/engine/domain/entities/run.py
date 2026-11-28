@@ -42,6 +42,7 @@ class Run:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     completed_at: datetime | None = None
+    token_usage: dict[str, Any] = field(default_factory=dict)
 
     @property
     def attempt_count(self) -> int:

@@ -18,6 +18,11 @@ from agentportcore.engine.application.use_cases.agent_stream import (
     run_dag_node,
     stream_agent_with_cancel,
 )
+from agentportcore.engine.application.use_cases.agent_stream_service import (
+    reset_token_usage_accumulation,
+    snapshot_token_usage,
+    start_token_usage_accumulation,
+)
 from agentportcore.engine.application.use_cases.dag_exec import execute_dag_with_replan
 from agentportcore.engine.application.use_cases.dag_plan import (
     build_plan_from_query,
@@ -72,6 +77,8 @@ async def execute_run(run_id: str) -> None:
         )
         _delegator_token = None
         _agent_token = None
+        _token_acc_token: Any = None
+        _token_acc: dict | None = None
         try:
             ctx = lease_manager.create_run_context(run_id)
             _run_start = time.time()
@@ -126,6 +133,8 @@ async def execute_run(run_id: str) -> None:
                 await run_repository.update_checkpoint_thread_id(run_id, checkpoint_thread_id)
 
             await event_bus.publish(run_id, "run_started", {"run_type": str(run.run_type)})
+
+            _token_acc_token, _token_acc = start_token_usage_accumulation()
 
             agent_start_step = await step_tracer.create_step(
                 run_id,
@@ -269,6 +278,7 @@ async def execute_run(run_id: str) -> None:
                     run_id,
                     "completed",
                     output_preview=final_output[:500],
+                    token_usage=snapshot_token_usage(_token_acc),
                 )
                 await event_bus.publish(
                     run_id,
@@ -322,6 +332,7 @@ async def execute_run(run_id: str) -> None:
                 "failed",
                 error_type=type(exc).__name__,
                 error_message=str(exc)[:2000],
+                token_usage=snapshot_token_usage(_token_acc),
             )
             failed_step = await step_tracer.create_step(
                 run_id,
@@ -363,6 +374,8 @@ async def execute_run(run_id: str) -> None:
                 current_delegator_uid.reset(_delegator_token)
             if _agent_token is not None:
                 current_acting_agent_id.reset(_agent_token)
+            if _token_acc_token is not None:
+                reset_token_usage_accumulation(_token_acc_token)
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from contextvars import ContextVar
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,31 @@ class AgentEventType(str, Enum):
     CUSTOM = "custom"
     ASSISTANT_MESSAGE = "assistant_message"
     DAG_NODE_DONE = "dag_node_done"
+
+
+_run_token_usage_acc: ContextVar[dict | None] = ContextVar("run_token_usage_acc", default=None)
+
+
+def start_token_usage_accumulation() -> tuple[Any, dict]:
+    acc = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "calls": 0}
+    token = _run_token_usage_acc.set(acc)
+    return token, acc
+
+
+def reset_token_usage_accumulation(token: Any) -> None:
+    with contextlib.suppress(Exception):
+        _run_token_usage_acc.reset(token)
+
+
+def snapshot_token_usage(acc: dict | None) -> dict | None:
+    if not acc or not acc.get("calls"):
+        return None
+    return {
+        "input_tokens": acc["input_tokens"],
+        "output_tokens": acc["output_tokens"],
+        "total_tokens": acc["total_tokens"],
+        "calls": acc["calls"],
+    }
 
 
 def _json_safe(obj: Any) -> Any:
@@ -524,6 +550,13 @@ class AgentStreamService:
                         _text = AgentStreamService._extract_content_text(output.content)
                         if _text:
                             full_content = _text
+                        _acc = _run_token_usage_acc.get()
+                        if _acc is not None:
+                            _usage = getattr(output, "usage_metadata", None) or {}
+                            _acc["input_tokens"] += int(_usage.get("input_tokens") or 0)
+                            _acc["output_tokens"] += int(_usage.get("output_tokens") or 0)
+                            _acc["total_tokens"] += int(_usage.get("total_tokens") or 0)
+                            _acc["calls"] = _acc.get("calls", 0) + 1
 
                 elif emit_chain_end and method == "on_chain_end" and event_name == "LangGraph":
                     output = data.get("output") if isinstance(data, dict) else None
