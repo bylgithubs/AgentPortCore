@@ -809,3 +809,36 @@ export const authApi = {
 
   me: () => engineClient.get<AuthUser>('/v1/auth/me').then(r => r.data),
 }
+
+export interface ListUsersParams {
+  tenant_id: string
+  limit?: number
+  offset?: number
+}
+
+export const adminApi = {
+  listUsers: (params: ListUsersParams) =>
+    engineClient
+      .get<AuthUser[]>('/v1/admin/users', {
+        params: { tenant_id: params.tenant_id, limit: params.limit ?? 100, offset: params.offset ?? 0 },
+      })
+      .then(r => r.data),
+
+  getUser: (uid: string) =>
+    engineClient.get<AuthUser>(`/v1/admin/users/${encodeURIComponent(uid)}`).then(r => r.data),
+
+  updateUserRole: (uid: string, role: string) =>
+    engineClient
+      .patch<AuthUser>(`/v1/admin/users/${encodeURIComponent(uid)}/role`, undefined, { params: { role } })
+      .then(r => r.data),
+
+  setUserActive: (uid: string, isActive: boolean) =>
+    engineClient
+      .patch<AuthUser>(`/v1/admin/users/${encodeURIComponent(uid)}/active`, undefined, {
+        params: { is_active: isActive },
+      })
+      .then(r => r.data),
+
+  deleteUser: (uid: string) =>
+    engineClient.delete<void>(`/v1/admin/users/${encodeURIComponent(uid)}`).then(r => r.data),
+}

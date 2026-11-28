@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 
 SubjectType = Literal["user", "group", "tenant", "agent"]
 ResourceRole = Literal["owner", "member", "viewer"]
+AbacMode = Literal["off", "log_only", "enforce"]
+RiskLevel = Literal["low", "elevated", "high"]
+Classification = Literal["public", "internal", "confidential", "restricted"]
 
 
 class RoleMeta(BaseModel):
@@ -94,3 +97,83 @@ class CheckResponse(BaseModel):
     uid: str
     allow: bool
     reason: str = ""
+
+
+class GroupMeta(BaseModel):
+    """用户组元数据 (数据源: groups 表).
+
+    组可由 SSO/SCIM 同步写入, 也可由控制台手动 CRUD (便于测试与本地管理);
+    作为 ReBAC 授权的 group 主体可选列表.
+    """
+
+    id: str
+    name: str
+    tenant_id: str
+    parent_id: str | None = None
+    external_id: str | None = None
+    member_count: int = 0
+
+
+class GroupMemberRecord(BaseModel):
+    uid: str
+    username: str
+    tenant_id: str
+
+
+# ── 用户组 CRUD ────────────────────────────────────────────────
+class GroupCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    tenant_id: str = Field(default="", description="为空时取当前用户租户")
+    parent_id: str | None = Field(default=None, description="父组 ID, 为空表示顶级组")
+
+
+class GroupUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    parent_id: str | None = Field(default=None, description="父组 ID; 传空字符串 '' 表示清空父组")
+
+
+class GroupMemberAdd(BaseModel):
+    uid: str = Field(..., min_length=1)
+
+
+# ── ABAC 动态约束管理 ──────────────────────────────────────────
+class AbacPolicyResponse(BaseModel):
+    id: str
+    raw: str
+    source: Literal["opa", "builtin"] = "opa"
+
+
+class AbacPolicyUpdate(BaseModel):
+    policy: str = Field(..., min_length=1, description="完整 rego 策略文本 (package agentportcore.authz)")
+
+
+class AbacModeResponse(BaseModel):
+    mode: AbacMode
+    default_mode: str = ""
+    applied: bool = True
+
+
+class AbacModeUpdate(BaseModel):
+    mode: AbacMode
+
+
+class RiskProfileRecord(BaseModel):
+    subject_type: str
+    subject_id: str
+    tenant_id: str
+    risk_level: str
+    reason: str = ""
+    updated_at: str = ""
+
+
+class RiskProfileUpsert(BaseModel):
+    risk_level: RiskLevel
+    reason: str = Field(default="manual_adjust", description="手动调整原因")
+    subject_type: str = Field(default="user")
+    tenant_id: str = Field(default="")
+
+
+class ClassificationUpdate(BaseModel):
+    resource_type: Literal["kb", "project"]
+    resource_id: str = Field(..., min_length=1)
+    classification: Classification

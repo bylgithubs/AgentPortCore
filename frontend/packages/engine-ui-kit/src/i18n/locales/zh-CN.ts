@@ -433,6 +433,8 @@ export default {
     waveGantt: '波次甘特图',
     reflectionInsights: '反思洞察',
     permissionMgmt: '权限管理',
+    userMgmt: '用户与角色',
+    groupMgmt: '用户组',
   },
   productB: {
     title: 'Product B · 数据分析助手',

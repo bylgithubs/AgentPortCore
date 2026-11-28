@@ -1,19 +1,55 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   extractErrorMessage,
   iamApi,
+  type AbacMode,
+  type AbacPolicyResponse,
+  type Classification,
   type GrantRequest,
+  type IamGroupMemberRecord,
+  type IamGroupMeta,
   type PermissionRecord,
+  type RiskLevel,
+  type RiskProfileRecord,
   type UserAccessRecord,
 } from '@agentportcore/shared-lib'
+import { useAuthStore } from '../stores/auth'
 import { usePermissionStore } from '../stores/permission'
 
+const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
 onMounted(() => {
   permissionStore.load()
+  loadGroups()
 })
+
+// ── 用户组 (ReBAC group 主体可选列表) ─────────────────────
+const groups = ref<IamGroupMeta[]>([])
+const groupLoading = ref(false)
+const groupMembers = ref<Record<string, IamGroupMemberRecord[]>>({})
+
+async function loadGroups() {
+  groupLoading.value = true
+  try {
+    groups.value = await iamApi.listGroups(authStore.tenantId)
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    groupLoading.value = false
+  }
+}
+
+async function onGroupExpand(row: IamGroupMeta, expanded: boolean) {
+  if (expanded && !groupMembers.value[row.id]) {
+    try {
+      groupMembers.value[row.id] = await iamApi.listGroupMembers(row.id)
+    } catch (e) {
+      ElMessage.error(extractErrorMessage(e))
+    }
+  }
+}
 
 const activeTab = ref('matrix')
 
@@ -146,6 +182,307 @@ async function doCheck() {
     ElMessage.error(extractErrorMessage(e))
   } finally {
     checkLoading.value = false
+  }
+}
+
+// ── Tab 4 扩展: 用户组 CRUD ─────────────────────────────────
+const canManageUser = computed(() => permissionStore.canManage?.() ?? false)
+
+const groupDialogVisible = ref(false)
+const groupDialogMode = ref<'create' | 'edit'>('create')
+const groupForm = ref<{ name: string; parent_id: string }>({ name: '', parent_id: '' })
+const groupDialogLoading = ref(false)
+const editingGroupId = ref('')
+
+function openCreateGroup() {
+  groupDialogMode.value = 'create'
+  groupForm.value = { name: '', parent_id: '' }
+  editingGroupId.value = ''
+  groupDialogVisible.value = true
+}
+
+function openEditGroup(row: IamGroupMeta) {
+  groupDialogMode.value = 'edit'
+  editingGroupId.value = row.id
+  groupForm.value = { name: row.name, parent_id: row.parent_id ?? '' }
+  groupDialogVisible.value = true
+}
+
+async function submitGroup() {
+  if (!groupForm.value.name.trim()) {
+    ElMessage.warning('请填写组名')
+    return
+  }
+  groupDialogLoading.value = true
+  try {
+    if (groupDialogMode.value === 'create') {
+      await iamApi.createGroup({
+        name: groupForm.value.name.trim(),
+        parent_id: groupForm.value.parent_id || null,
+      })
+      ElMessage.success('创建成功')
+    } else {
+      await iamApi.updateGroup(editingGroupId.value, {
+        name: groupForm.value.name.trim(),
+        parent_id: groupForm.value.parent_id || null,
+      })
+      ElMessage.success('更新成功')
+    }
+    groupDialogVisible.value = false
+    await loadGroups()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    groupDialogLoading.value = false
+  }
+}
+
+async function removeGroup(row: IamGroupMeta) {
+  try {
+    await ElMessageBox.confirm(`确认删除用户组「${row.name}」(${row.id})？成员关系将一并清除。`, '删除确认', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await iamApi.deleteGroup(row.id)
+    ElMessage.success('已删除')
+    delete groupMembers.value[row.id]
+    await loadGroups()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  }
+}
+
+// 成员管理
+const memberDialogVisible = ref(false)
+const memberDialogGroupId = ref('')
+const memberDialogGroupName = ref('')
+const memberUidInput = ref('')
+const memberDialogLoading = ref(false)
+
+function openAddMember(row: IamGroupMeta) {
+  memberDialogGroupId.value = row.id
+  memberDialogGroupName.value = row.name
+  memberUidInput.value = ''
+  memberDialogVisible.value = true
+}
+
+async function submitAddMember() {
+  if (!memberUidInput.value.trim()) {
+    ElMessage.warning('请填写用户 UID')
+    return
+  }
+  memberDialogLoading.value = true
+  try {
+    await iamApi.addGroupMember(memberDialogGroupId.value, { uid: memberUidInput.value.trim() })
+    ElMessage.success('已添加成员')
+    memberDialogVisible.value = false
+    // 刷新该组成员缓存
+    delete groupMembers.value[memberDialogGroupId.value]
+    await loadGroups()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    memberDialogLoading.value = false
+  }
+}
+
+async function removeMember(groupId: string, uid: string) {
+  try {
+    await iamApi.removeGroupMember(groupId, uid)
+    ElMessage.success('已移除成员')
+    delete groupMembers.value[groupId]
+    await loadGroups()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  }
+}
+
+// ── Tab 5: ABAC 动态约束管理 ─────────────────────────────────
+const abacPolicy = ref<AbacPolicyResponse | null>(null)
+const abacPolicyText = ref('')
+const abacPolicyLoading = ref(false)
+const abacPolicySaving = ref(false)
+
+const abacMode = ref<AbacMode>('off')
+const abacDefaultMode = ref('')
+const abacModeLoading = ref(false)
+const abacModeOptions: { label: string; value: AbacMode; desc: string }[] = [
+  { label: '关闭 (off)', value: 'off', desc: '不执行 ABAC 约束' },
+  { label: '仅日志 (log_only)', value: 'log_only', desc: '评估但不拦截, 仅记录审计' },
+  { label: '强制 (enforce)', value: 'enforce', desc: '评估并拦截, 写操作 fail-close' },
+]
+
+const riskProfiles = ref<RiskProfileRecord[]>([])
+const riskProfilesLoading = ref(false)
+const riskDialogVisible = ref(false)
+const riskForm = ref<{ subject_type: string; subject_id: string; risk_level: RiskLevel; reason: string }>({
+  subject_type: 'user',
+  subject_id: '',
+  risk_level: 'low',
+  reason: 'manual_adjust',
+})
+const riskDialogLoading = ref(false)
+const riskLevelOptions: RiskLevel[] = ['low', 'elevated', 'high']
+
+const classificationForm = ref<{
+  resource_type: 'kb' | 'project'
+  resource_id: string
+  classification: Classification
+}>({ resource_type: 'kb', resource_id: '', classification: 'internal' })
+const classificationSaving = ref(false)
+const classificationOptions: Classification[] = ['public', 'internal', 'confidential', 'restricted']
+
+watch(activeTab, (v) => {
+  if (v === 'abac') {
+    loadAbacAll()
+  }
+})
+
+async function loadAbacAll() {
+  await Promise.all([loadAbacPolicy(), loadAbacMode(), loadRiskProfiles()])
+}
+
+async function loadAbacPolicy() {
+  abacPolicyLoading.value = true
+  try {
+    const p = await iamApi.getAbacPolicy()
+    abacPolicy.value = p
+    abacPolicyText.value = p.raw
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    abacPolicyLoading.value = false
+  }
+}
+
+async function saveAbacPolicy() {
+  if (!abacPolicyText.value.trim()) {
+    ElMessage.warning('策略内容不能为空')
+    return
+  }
+  abacPolicySaving.value = true
+  try {
+    await iamApi.updateAbacPolicy(abacPolicyText.value)
+    ElMessage.success('策略已推送 OPA, 热生效')
+    await loadAbacPolicy()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    abacPolicySaving.value = false
+  }
+}
+
+async function reloadBuiltinPolicy() {
+  try {
+    await ElMessageBox.confirm('将用引擎内置默认 rego 策略覆盖 OPA 当前策略, 确认？', '恢复默认策略', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  abacPolicySaving.value = true
+  try {
+    const p = await iamApi.reloadAbacPolicy()
+    abacPolicy.value = p
+    abacPolicyText.value = p.raw
+    ElMessage.success('已恢复内置策略')
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    abacPolicySaving.value = false
+  }
+}
+
+async function loadAbacMode() {
+  abacModeLoading.value = true
+  try {
+    const r = await iamApi.getAbacMode()
+    abacMode.value = r.mode
+    abacDefaultMode.value = r.default_mode
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    abacModeLoading.value = false
+  }
+}
+
+async function changeAbacMode() {
+  try {
+    const r = await iamApi.setAbacMode(abacMode.value)
+    ElMessage.success(`ABAC 模式已切换为 ${r.mode}`)
+    abacDefaultMode.value = r.default_mode
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+    await loadAbacMode()
+  }
+}
+
+async function loadRiskProfiles() {
+  riskProfilesLoading.value = true
+  try {
+    riskProfiles.value = await iamApi.listRiskProfiles()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    riskProfilesLoading.value = false
+  }
+}
+
+function openRiskDialog(rec?: RiskProfileRecord) {
+  if (rec) {
+    riskForm.value = {
+      subject_type: rec.subject_type,
+      subject_id: rec.subject_id,
+      risk_level: (rec.risk_level as RiskLevel) || 'low',
+      reason: rec.reason || 'manual_adjust',
+    }
+  } else {
+    riskForm.value = { subject_type: 'user', subject_id: '', risk_level: 'low', reason: 'manual_adjust' }
+  }
+  riskDialogVisible.value = true
+}
+
+async function submitRiskProfile() {
+  if (!riskForm.value.subject_id.trim()) {
+    ElMessage.warning('请填写主体 ID')
+    return
+  }
+  riskDialogLoading.value = true
+  try {
+    await iamApi.upsertRiskProfile(riskForm.value.subject_type, riskForm.value.subject_id.trim(), {
+      risk_level: riskForm.value.risk_level,
+      reason: riskForm.value.reason || 'manual_adjust',
+    })
+    ElMessage.success('风险画像已更新')
+    riskDialogVisible.value = false
+    await loadRiskProfiles()
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    riskDialogLoading.value = false
+  }
+}
+
+async function saveClassification() {
+  if (!classificationForm.value.resource_id.trim()) {
+    ElMessage.warning('请填写资源 ID')
+    return
+  }
+  classificationSaving.value = true
+  try {
+    await iamApi.setResourceClassification({
+      resource_type: classificationForm.value.resource_type,
+      resource_id: classificationForm.value.resource_id.trim(),
+      classification: classificationForm.value.classification,
+    })
+    ElMessage.success('资源密级已更新')
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    classificationSaving.value = false
   }
 }
 </script>
@@ -286,7 +623,20 @@ async function doCheck() {
               </el-select>
             </el-form-item>
             <el-form-item label="主体 ID">
-              <el-input v-model="grantForm.subject_id" placeholder="用户 UID / 组 ID" style="width: 220px" clearable />
+              <el-select
+                v-if="grantForm.subject_type === 'group'"
+                v-model="grantForm.subject_id"
+                placeholder="选择用户组"
+                style="width: 260px"
+                filterable
+                clearable
+              >
+                <el-option v-for="g in groups" :key="g.id" :label="`${g.name} (${g.id})`" :value="g.id">
+                  <span>{{ g.name }}</span>
+                  <span class="muted" style="float: right">{{ g.member_count }} 人</span>
+                </el-option>
+              </el-select>
+              <el-input v-else v-model="grantForm.subject_id" placeholder="用户 UID / 组 ID" style="width: 220px" clearable />
             </el-form-item>
             <el-form-item label="角色">
               <el-select v-model="grantForm.role" style="width: 140px">
@@ -360,7 +710,309 @@ async function doCheck() {
           </div>
         </el-card>
       </el-tab-pane>
+
+      <!-- Tab 4: 用户组 (ReBAC group 主体) -->
+      <el-tab-pane label="用户组 (ReBAC 主体)" name="groups">
+        <el-card shadow="never" class="perm-card">
+          <template #header>
+            <div class="group-card-header">
+              <span>用户组列表</span>
+              <div>
+                <el-button
+                  v-if="canManageUser"
+                  size="small"
+                  type="primary"
+                  @click="openCreateGroup"
+                >
+                  新建组
+                </el-button>
+                <el-button size="small" :loading="groupLoading" @click="loadGroups">刷新</el-button>
+              </div>
+            </div>
+          </template>
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            class="perm-alert"
+            title="用户组可由 SSO/SCIM 同步写入，也可在本页手动 CRUD (便于测试)；组写入后自动同步 SpiceDB 结构边，可在「资源授权管理」中将资源角色授予整个组。"
+          />
+          <el-table
+            :data="groups"
+            v-loading="groupLoading"
+            size="small"
+            border
+            row-key="id"
+            class="perm-table"
+            @expand-change="onGroupExpand"
+          >
+            <el-table-column type="expand" width="50">
+              <template #default="{ row }">
+                <div class="group-members">
+                  <div class="group-members-toolbar">
+                    <span class="muted">直属成员</span>
+                    <el-button
+                      v-if="canManageUser"
+                      size="small"
+                      type="primary"
+                      link
+                      @click="openAddMember(row)"
+                    >
+                      + 添加成员
+                    </el-button>
+                  </div>
+                  <template v-if="groupMembers[row.id]">
+                    <el-tag
+                      v-for="m in groupMembers[row.id]"
+                      :key="m.uid"
+                      size="small"
+                      effect="plain"
+                      class="role-tag"
+                      closable
+                      :disable-transitions="true"
+                      @close="removeMember(row.id, m.uid)"
+                    >
+                      {{ m.username }} ({{ m.uid }})
+                    </el-tag>
+                    <span v-if="!groupMembers[row.id].length" class="muted">暂无直属成员</span>
+                  </template>
+                  <span v-else class="muted">展开行加载成员…</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="name" label="组名" min-width="180" />
+            <el-table-column prop="id" label="组 ID" min-width="180" />
+            <el-table-column prop="tenant_id" label="租户" width="120" />
+            <el-table-column prop="member_count" label="直属成员" width="100" />
+            <el-table-column prop="parent_id" label="父组" width="160">
+              <template #default="{ row }">
+                <span class="muted">{{ row.parent_id || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="external_id" label="外部 ID">
+              <template #default="{ row }">
+                <span class="muted">{{ row.external_id || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="canManageUser" label="操作" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" @click="openEditGroup(row)">编辑</el-button>
+                <el-button size="small" link type="danger" @click="removeGroup(row)">删除</el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <span class="muted">暂无用户组 (SSO/SCIM 未同步或当前租户无组数据)</span>
+            </template>
+          </el-table>
+        </el-card>
+      </el-tab-pane>
+
+      <!-- Tab 5: ABAC 动态约束管理 -->
+      <el-tab-pane label="ABAC 约束管理" name="abac">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          class="perm-alert"
+          title="ABAC 约束基于 OPA rego 策略动态执行。修改策略 / 模式 / 风险画像 / 资源密级后热生效，无需重启。需 system:manage 权限。"
+        />
+        <el-row :gutter="16">
+          <el-col :span="24">
+            <el-card shadow="never" class="perm-card">
+              <template #header>
+                <div class="abac-card-header">
+                  <span>① ABAC 运行模式</span>
+                  <el-button size="small" :loading="abacModeLoading" @click="loadAbacMode">刷新</el-button>
+                </div>
+              </template>
+              <el-radio-group v-model="abacMode" @change="changeAbacMode">
+                <el-radio v-for="opt in abacModeOptions" :key="opt.value" :value="opt.value" border>
+                  <div class="abac-mode-item">
+                    <strong>{{ opt.label }}</strong>
+                    <span class="muted">{{ opt.desc }}</span>
+                  </div>
+                </el-radio>
+              </el-radio-group>
+              <div class="muted" style="margin-top: 8px">
+                启动默认模式: {{ abacDefaultMode || '-' }} (上方为运行时切换值, 重启后回到默认)
+              </div>
+            </el-card>
+          </el-col>
+          <el-col :span="24">
+            <el-card shadow="never" class="perm-card">
+              <template #header>
+                <div class="abac-card-header">
+                  <span>② Rego 策略 (OPA 当前生效, package agentportcore.authz)</span>
+                  <div>
+                    <el-button size="small" :loading="abacPolicySaving" @click="reloadBuiltinPolicy">
+                      恢复内置策略
+                    </el-button>
+                    <el-button size="small" type="primary" :loading="abacPolicySaving" @click="saveAbacPolicy">
+                      推送 OPA (热生效)
+                    </el-button>
+                    <el-button size="small" :loading="abacPolicyLoading" @click="loadAbacPolicy">刷新</el-button>
+                  </div>
+                </div>
+              </template>
+              <el-input
+                v-model="abacPolicyText"
+                type="textarea"
+                :rows="16"
+                v-loading="abacPolicyLoading"
+                placeholder="加载中…"
+                style="font-family: monospace"
+              />
+            </el-card>
+          </el-col>
+          <el-col :span="12">
+            <el-card shadow="never" class="perm-card">
+              <template #header>
+                <div class="abac-card-header">
+                  <span>③ 主体风险画像 (ABAC 主体属性)</span>
+                  <div>
+                    <el-button size="small" type="primary" @click="openRiskDialog()">新增 / 调整</el-button>
+                    <el-button size="small" :loading="riskProfilesLoading" @click="loadRiskProfiles">刷新</el-button>
+                  </div>
+                </div>
+              </template>
+              <el-table
+                :data="riskProfiles"
+                v-loading="riskProfilesLoading"
+                size="small"
+                border
+                class="perm-table"
+              >
+                <el-table-column prop="subject_type" label="主体类型" width="100" />
+                <el-table-column prop="subject_id" label="主体 ID" min-width="150" />
+                <el-table-column label="风险等级" width="100">
+                  <template #default="{ row }">
+                    <el-tag
+                      :type="
+                        row.risk_level === 'high'
+                          ? 'danger'
+                          : row.risk_level === 'elevated'
+                            ? 'warning'
+                            : 'info'
+                      "
+                      size="small"
+                    >
+                      {{ row.risk_level }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="reason" label="原因" min-width="120" />
+                <el-table-column label="操作" width="70">
+                  <template #default="{ row }">
+                    <el-button size="small" link type="primary" @click="openRiskDialog(row)">调整</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty><span class="muted">暂无风险画像数据</span></template>
+              </el-table>
+            </el-card>
+          </el-col>
+          <el-col :span="12">
+            <el-card shadow="never" class="perm-card">
+              <template #header><span>④ 资源密级 (ABAC 资源属性)</span></template>
+              <el-form label-width="90px" size="small" class="query-form">
+                <el-form-item label="资源类型">
+                  <el-select v-model="classificationForm.resource_type" style="width: 100%">
+                    <el-option label="知识库 (kb)" value="kb" />
+                    <el-option label="项目 (project)" value="project" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="资源 ID">
+                  <el-input v-model="classificationForm.resource_id" placeholder="kb_xxx / project id" />
+                </el-form-item>
+                <el-form-item label="密级">
+                  <el-select v-model="classificationForm.classification" style="width: 100%">
+                    <el-option v-for="c in classificationOptions" :key="c" :label="c" :value="c" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item>
+                  <el-button type="primary" :loading="classificationSaving" @click="saveClassification">
+                    设置密级
+                  </el-button>
+                  <span class="muted" style="margin-left: 8px">
+                    restricted 仅特定角色可读写; confidential 收紧普通写动作
+                  </span>
+                </el-form-item>
+              </el-form>
+            </el-card>
+          </el-col>
+        </el-row>
+      </el-tab-pane>
     </el-tabs>
+
+    <!-- 用户组 新建/编辑 对话框 -->
+    <el-dialog
+      v-model="groupDialogVisible"
+      :title="groupDialogMode === 'create' ? '新建用户组' : '编辑用户组'"
+      width="460px"
+    >
+      <el-form label-width="80px" size="small">
+        <el-form-item label="组名" required>
+          <el-input v-model="groupForm.name" placeholder="如: 数据分析组" />
+        </el-form-item>
+        <el-form-item label="父组">
+          <el-select v-model="groupForm.parent_id" filterable clearable placeholder="留空为顶级组" style="width: 100%">
+            <el-option
+              v-for="g in groups.filter((g) => g.id !== editingGroupId)"
+              :key="g.id"
+              :label="`${g.name} (${g.id})`"
+              :value="g.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="groupDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="groupDialogLoading" @click="submitGroup">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 添加组成员 对话框 -->
+    <el-dialog
+      v-model="memberDialogVisible"
+      :title="`添加成员到「${memberDialogGroupName}」`"
+      width="420px"
+    >
+      <el-form label-width="80px" size="small">
+        <el-form-item label="用户 UID" required>
+          <el-input v-model="memberUidInput" placeholder="如: user123" @keyup.enter="submitAddMember" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="memberDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="memberDialogLoading" @click="submitAddMember">添加</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 主体风险画像 对话框 -->
+    <el-dialog v-model="riskDialogVisible" title="调整主体风险画像" width="440px">
+      <el-form label-width="90px" size="small">
+        <el-form-item label="主体类型">
+          <el-select v-model="riskForm.subject_type" style="width: 100%">
+            <el-option label="user" value="user" />
+            <el-option label="agent" value="agent" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="主体 ID" required>
+          <el-input v-model="riskForm.subject_id" placeholder="用户 UID / agent id" />
+        </el-form-item>
+        <el-form-item label="风险等级" required>
+          <el-radio-group v-model="riskForm.risk_level">
+            <el-radio v-for="l in riskLevelOptions" :key="l" :value="l">{{ l }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="原因">
+          <el-input v-model="riskForm.reason" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="riskDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="riskDialogLoading" @click="submitRiskProfile">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -404,5 +1056,29 @@ async function doCheck() {
 }
 .perm-alert {
   margin-bottom: 16px;
+}
+.group-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.group-members {
+  padding: 8px 12px;
+}
+.group-members-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.abac-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.abac-mode-item {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.4;
 }
 </style>

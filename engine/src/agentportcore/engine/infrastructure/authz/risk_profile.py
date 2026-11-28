@@ -458,3 +458,27 @@ async def abac_risk_gate(
                 return False
 
     return True
+
+
+async def set_risk_level(
+    subject_id: str,
+    level: str,
+    *,
+    reason: str = "manual_adjust",
+    tenant_id: str = "",
+    subject_type: str = "user",
+) -> str:
+    """手动设置主体 risk_level (可升可降, 覆盖当前值), 供控制台/测试使用.
+
+    写 Redis 热数据 + PG 持久化 + 审计, 立即可被 get_risk_level 读取.
+    escalate_risk 仅升不降, 此函数用于任意级别覆盖 (含降级到 low).
+    """
+    if level not in RISK_LEVELS or not subject_id:
+        return RISK_LOW
+    r = await _redis()
+    await _set_profile(
+        r, subject_type, subject_id, level,
+        reason=reason, tenant_id=tenant_id, last_event_at=time.time(),
+        audit_action="authz.risk_manual",
+    )
+    return level

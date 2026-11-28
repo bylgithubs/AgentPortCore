@@ -8,6 +8,13 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### ✨ 新增：用户组 CRUD 与 ABAC 约束动态管理（手动测试可视化）
+
+- **用户组完整 CRUD**：此前组生命周期约定由 SSO/SCIM 同步写入，`/v1/iam/groups` 仅提供只读查询；现新增 `POST /groups`、`PATCH /groups/{group_id}`、`DELETE /groups/{group_id}`、`POST /groups/{group_id}/members`、`DELETE /groups/{group_id}/members/{uid}`，写入 PG `groups` / `group_members` 后由现有同步逻辑自动维护 SpiceDB `group#parent` / `group#member` 关系边，组递归授权立即生效；统一使用 `require_system_action("user:manage")` 权限门控。修复 `GroupMember` 插入未显式生成 `id` 导致的非空约束违反（对齐 `user_sync.py` 的 `uuid.uuid4().hex` 约定）。
+- **ABAC 约束动态管理**：此前 ABAC rego 策略硬编码在代码中，现提供运行时热管理接口 `GET /abac/policy`、`PUT /abac/policy`、`POST /abac/policy/reload`、`GET /abac/mode`、`PATCH /abac/mode`（off / log_only / enforce）、`GET /abac/risk-profiles`、`PUT /abac/risk-profiles/{subject_type}/{subject_id}`、`PUT /abac/classification`；策略经 OPA 原生 `PUT /v1/policies` 推送热生效，风险画像双写 Redis 热数据 + PG 持久化，资源密级复用现有 `KnowledgeBase.classification` 字段，无需重启服务。
+- **前端可视化**：`shared-lib/src/api/iam.ts` 补齐全部类型与 API 方法；管理台 `PermissionManagement.vue` 扩展「用户组」Tab（新建 / 编辑 / 删除 / 成员增删）与新增「ABAC 约束管理」Tab（运行模式切换、Rego 策略在线编辑推送、主体风险画像调整、资源密级设置），切 Tab 懒加载，`system:manage` 权限控制操作入口。
+- **端到端验证**：以 super_admin 登录后对全部新增接口做了 17 步 e2e 闭环测试（组 CRUD + 成员、ABAC 模式切换与策略读取、风险画像升降级、密级错误处理），全部通过并完成数据清理。
+
 ### 🔧 重构：权限体系 department → group 对齐（SCIM 优先，打通主鉴权递归链路）
 
 - **群体共享维度统一为 Group（对齐企业 IdP 标准）**：清除全部 `department` / `department_id` 死代码（数据模型、Alembic 迁移 v45、SpiceDB Schema、PG 适配器、authz-service、HTTP 接口、内存适配器、ACL 端口、知识授权请求 schema、instance_selector / agent_config 可见性全链路），可见性 scope 由 `private/department/tenant/public` 收敛为 `private/group/tenant/public`。

@@ -112,6 +112,9 @@ watch(
         <el-menu-item index="/admin/permissions" v-if="permissionStore.canSystemAction('system:view')">
           <el-icon><Lock /></el-icon><span>{{ $t('admin.permissionMgmt') }}</span>
         </el-menu-item>
+        <el-menu-item index="/admin/users" v-if="permissionStore.canSystemAction('user:view')">
+          <el-icon><User /></el-icon><span>{{ $t('admin.userMgmt') }}</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

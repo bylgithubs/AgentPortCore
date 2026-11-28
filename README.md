@@ -1085,7 +1085,7 @@ PUT    /v1/agent-configs/{instance_id}/set-default   # 租户级默认实例
 POST   /v1/agent-configs/{instance_id}/resolve-context  # 合并 manifest overrides → 最终上下文
 ```
 
-**ShareScope 四种可见性**: `private` (仅 owner), `group` (共享给指定组, 数据源自 `group_members`, 由 SCIM 同步写入, 适配器内部展开祖先链递归继承), `tenant` (同租户所有用户), `public` (跨租户所有用户可见); 可见性统一经 PermissionPort (`adapter.authorize`) 判定, 不再直连资源表。
+**ShareScope 四种可见性**: `private` (仅 owner), `group` (共享给指定组, 数据源自 `group_members`, 由 SCIM 同步或管理台 `/v1/iam/groups` CRUD 写入, 适配器内部展开祖先链递归继承), `tenant` (同租户所有用户), `public` (跨租户所有用户可见); 可见性统一经 PermissionPort (`adapter.authorize`) 判定, 不再直连资源表。ABAC 约束 (OPA rego 策略 / 运行模式 / 主体风险画像 / 资源密级) 可经 `/v1/iam/abac/*` 接口与管理台「ABAC 约束管理」Tab 运行时热管理，无需重启。
 
 ## 开发约定
 

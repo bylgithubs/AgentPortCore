@@ -433,6 +433,8 @@ export default {
     waveGantt: 'Wave Gantt',
     reflectionInsights: 'Reflection Insights',
     permissionMgmt: 'Permission Management',
+    userMgmt: 'Users & Roles',
+    groupMgmt: 'Groups',
   },
   productB: {
     title: 'Product B · Data Analysis Assistant',

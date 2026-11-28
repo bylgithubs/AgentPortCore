@@ -88,6 +88,78 @@ export interface CheckResponse {
   reason: string
 }
 
+export interface IamGroupMeta {
+  id: string
+  name: string
+  tenant_id: string
+  parent_id: string | null
+  external_id: string | null
+  member_count: number
+}
+
+export interface IamGroupMemberRecord {
+  uid: string
+  username: string
+  tenant_id: string
+}
+
+export interface IamGroupCreate {
+  name: string
+  tenant_id?: string
+  parent_id?: string | null
+}
+
+export interface IamGroupUpdate {
+  name?: string
+  parent_id?: string | null
+}
+
+export interface IamGroupMemberAdd {
+  uid: string
+}
+
+export type AbacMode = 'off' | 'log_only' | 'enforce'
+export type RiskLevel = 'low' | 'elevated' | 'high'
+export type Classification = 'public' | 'internal' | 'confidential' | 'restricted'
+
+export interface AbacPolicyResponse {
+  id: string
+  raw: string
+  source: 'opa' | 'builtin'
+}
+
+export interface AbacPolicyUpdate {
+  policy: string
+}
+
+export interface AbacModeResponse {
+  mode: AbacMode
+  default_mode: string
+  applied: boolean
+}
+
+export interface RiskProfileRecord {
+  subject_type: string
+  subject_id: string
+  tenant_id: string
+  risk_level: string
+  reason: string
+  updated_at: string
+}
+
+export interface RiskProfileUpsert {
+  risk_level: RiskLevel
+  reason?: string
+  subject_type?: string
+  tenant_id?: string
+}
+
+export interface ClassificationUpdate {
+  resource_type: 'kb' | 'project'
+  resource_id: string
+  classification: Classification
+}
+
 export const iamApi = {
   getMeta: () => engineClient.get<IamMetaResponse>('/v1/iam/meta').then((r) => r.data),
   getMyPermissions: () =>
@@ -110,4 +182,60 @@ export const iamApi = {
       .then((r) => r.data),
   check: (req: CheckRequest) =>
     engineClient.post<CheckResponse>('/v1/iam/check', req).then((r) => r.data),
+  listGroups: (tenantId?: string) =>
+    engineClient
+      .get<IamGroupMeta[]>('/v1/iam/groups', { params: tenantId ? { tenant_id: tenantId } : {} })
+      .then((r) => r.data),
+  listGroupMembers: (groupId: string) =>
+    engineClient
+      .get<IamGroupMemberRecord[]>(`/v1/iam/groups/${encodeURIComponent(groupId)}/members`)
+      .then((r) => r.data),
+  createGroup: (req: IamGroupCreate) =>
+    engineClient.post<IamGroupMeta>('/v1/iam/groups', req).then((r) => r.data),
+  updateGroup: (groupId: string, req: IamGroupUpdate) =>
+    engineClient
+      .patch<IamGroupMeta>(`/v1/iam/groups/${encodeURIComponent(groupId)}`, req)
+      .then((r) => r.data),
+  deleteGroup: (groupId: string) =>
+    engineClient
+      .delete<{ deleted: boolean; id: string }>(`/v1/iam/groups/${encodeURIComponent(groupId)}`)
+      .then((r) => r.data),
+  addGroupMember: (groupId: string, req: IamGroupMemberAdd) =>
+    engineClient
+      .post<IamGroupMemberRecord>(
+        `/v1/iam/groups/${encodeURIComponent(groupId)}/members`,
+        req,
+      )
+      .then((r) => r.data),
+  removeGroupMember: (groupId: string, uid: string) =>
+    engineClient
+      .delete<{ removed: boolean }>(
+        `/v1/iam/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(uid)}`,
+      )
+      .then((r) => r.data),
+  getAbacPolicy: () =>
+    engineClient.get<AbacPolicyResponse>('/v1/iam/abac/policy').then((r) => r.data),
+  updateAbacPolicy: (policy: string) =>
+    engineClient
+      .put<AbacPolicyResponse>('/v1/iam/abac/policy', { policy })
+      .then((r) => r.data),
+  reloadAbacPolicy: () =>
+    engineClient.post<AbacPolicyResponse>('/v1/iam/abac/policy/reload').then((r) => r.data),
+  getAbacMode: () =>
+    engineClient.get<AbacModeResponse>('/v1/iam/abac/mode').then((r) => r.data),
+  setAbacMode: (mode: AbacMode) =>
+    engineClient.patch<AbacModeResponse>('/v1/iam/abac/mode', { mode }).then((r) => r.data),
+  listRiskProfiles: () =>
+    engineClient.get<RiskProfileRecord[]>('/v1/iam/abac/risk-profiles').then((r) => r.data),
+  upsertRiskProfile: (subjectType: string, subjectId: string, req: RiskProfileUpsert) =>
+    engineClient
+      .put<RiskProfileRecord>(
+        `/v1/iam/abac/risk-profiles/${encodeURIComponent(subjectType)}/${encodeURIComponent(
+          subjectId,
+        )}`,
+        req,
+      )
+      .then((r) => r.data),
+  setResourceClassification: (req: ClassificationUpdate) =>
+    engineClient.put<{ ok: boolean }>('/v1/iam/abac/classification', req).then((r) => r.data),
 }

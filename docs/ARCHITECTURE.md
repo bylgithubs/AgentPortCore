@@ -748,7 +748,7 @@ class TaskPlan(BaseModel):
 | `ExecutionMode` | `domain/entities/execution_mode.py` | 五模式枚举: ISOLATED / COLLABORATIVE / FEDERATED / HANDOFF / CONDITIONAL |
 | `ExecutionModeConfig` | 同上 | 每种模式的默认约束(工具策略/并行度/sandbox 需求等) |
 | `BaseContext` | `domain/entities/context.py` | 骨架配置 Schema, configurable() 装饰器支持 UI 驱动表单 |
-| 共享可见性 (ShareScope) | `agents/instance_selector.py` (`_scope_priority`) + `infrastructure/postgres/permission_adapter.py` | AgentConfigInstance 可见范围, scope=private/group/tenant/public; group 主体数据源自 `group_members` (SCIM 同步), 适配器内部展开祖先链递归继承, 可见性统一经 PermissionPort 判定 (原 `domain/entities/share.py` 与 department 维度已下线) |
+| 共享可见性 (ShareScope) | `agents/instance_selector.py` (`_scope_priority`) + `infrastructure/postgres/permission_adapter.py` | AgentConfigInstance 可见范围, scope=private/group/tenant/public; group 主体数据源自 `group_members` (SCIM 同步或管理台 `/v1/iam/groups` CRUD 写入, 后者写 PG 后自动同步 SpiceDB 关系边), 适配器内部展开祖先链递归继承, 可见性统一经 PermissionPort 判定 (原 `domain/entities/share.py` 与 department 维度已下线); ABAC 约束经 `/v1/iam/abac/*` 接口运行时热管理 (OPA rego 策略 / off·log_only·enforce 模式 / 主体风险画像 / 资源密级) |
 | `AgentConfigInstance` | `domain/entities/agent.py` | 骨架+配置覆盖+权限 = 用户级实例. 一个骨架派生多实例 |
 
 ### 增强现有 Entities

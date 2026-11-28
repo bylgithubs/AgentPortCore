@@ -7500,7 +7500,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/multimodal/objects": {
@@ -7510,6 +7515,11 @@
         ],
         "summary": "List Objects",
         "operationId": "list_objects_v1_multimodal_objects_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "prefix",
@@ -7519,6 +7529,26 @@
               "type": "string",
               "default": "",
               "title": "Prefix"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Folder"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Uid"
             }
           }
         ],
@@ -7558,6 +7588,11 @@
         ],
         "summary": "Get Object",
         "operationId": "get_object_v1_multimodal_object__key__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "key",
@@ -7566,6 +7601,16 @@
             "schema": {
               "type": "string",
               "title": "Key"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Uid"
             }
           }
         ],
@@ -7596,6 +7641,11 @@
         ],
         "summary": "Delete Object",
         "operationId": "delete_object_v1_multimodal_object__key__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "key",
@@ -7604,6 +7654,16 @@
             "schema": {
               "type": "string",
               "title": "Key"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Uid"
             }
           }
         ],
@@ -11080,6 +11140,417 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/meta": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Iam Meta",
+        "operationId": "iam_meta_v1_iam_meta_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IamMetaResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/me/permissions": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "My Permissions",
+        "operationId": "my_permissions_v1_iam_me_permissions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPermissionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/permissions": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "List Permissions",
+        "operationId": "list_permissions_v1_iam_permissions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Resource Type"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Resource Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Grant Permission",
+        "operationId": "grant_permission_v1_iam_permissions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Revoke Permission",
+        "operationId": "revoke_permission_v1_iam_permissions_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Revoke Permission V1 Iam Permissions Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/users/{uid}/access": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "User Resource Access",
+        "operationId": "user_resource_access_v1_iam_users__uid__access_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Resource Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserAccessRecord"
+                  },
+                  "title": "Response User Resource Access V1 Iam Users  Uid  Access Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/check": {
+      "post": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Check Permission",
+        "operationId": "check_permission_v1_iam_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/groups": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "List Groups",
+        "description": "\u5217\u51fa\u7528\u6237\u7ec4 (\u6570\u636e\u6e90 groups \u8868, \u7531 SCIM/SSO \u540c\u6b65\u5199\u5165).\n\n\u4ec5\u53ea\u8bfb\u5c55\u793a: \u7ec4\u751f\u547d\u5468\u671f\u7531 IdP \u7ba1\u7406, \u63a7\u5236\u53f0\u4e0d\u63d0\u4f9b\u7ec4 CRUD.\nmember_count \u4e3a\u8be5\u7ec4\u76f4\u5c5e\u6210\u5458\u6570 (group_members \u8868).",
+        "operationId": "list_groups_v1_iam_groups_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "\u79df\u6237 ID, \u4e3a\u7a7a\u65f6\u53d6\u5f53\u524d\u7528\u6237\u79df\u6237",
+              "default": "",
+              "title": "Tenant Id"
+            },
+            "description": "\u79df\u6237 ID, \u4e3a\u7a7a\u65f6\u53d6\u5f53\u524d\u7528\u6237\u79df\u6237"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupMeta"
+                  },
+                  "title": "Response List Groups V1 Iam Groups Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/groups/{group_id}/members": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "List Group Members",
+        "description": "\u5217\u51fa\u6307\u5b9a\u7528\u6237\u7ec4\u7684\u76f4\u5c5e\u6210\u5458 (\u6570\u636e\u6e90 group_members \u8868).",
+        "operationId": "list_group_members_v1_iam_groups__group_id__members_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupMemberRecord"
+                  },
+                  "title": "Response List Group Members V1 Iam Groups  Group Id  Members Get"
                 }
               }
             }
@@ -15036,6 +15507,16 @@
             "type": "string",
             "title": "Prefix",
             "default": "uploads"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": ""
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "default": ""
           }
         },
         "type": "object",
@@ -15171,6 +15652,73 @@
           "plan_id"
         ],
         "title": "CausalGraphResponse"
+      },
+      "CheckRequest": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "default": "read"
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "description": "\u4e3a\u7a7a\u65f6\u6821\u9a8c\u5f53\u524d\u7528\u6237",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id"
+        ],
+        "title": "CheckRequest"
+      },
+      "CheckResponse": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "allow": {
+            "type": "boolean",
+            "title": "Allow"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "action",
+          "uid",
+          "allow"
+        ],
+        "title": "CheckResponse"
       },
       "CheckpointDeltaResponse": {
         "properties": {
@@ -16564,6 +17112,56 @@
         ],
         "title": "FlowRunResponse"
       },
+      "GrantRequest": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "subject_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "group",
+              "tenant",
+              "agent"
+            ],
+            "title": "Subject Type"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "member",
+              "viewer"
+            ],
+            "title": "Role"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id",
+            "description": "\u8d44\u6e90\u6240\u5c5e\u79df\u6237, \u4e3a\u7a7a\u65f6\u53d6\u5f53\u524d\u7528\u6237\u79df\u6237",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "subject_type",
+          "subject_id",
+          "role"
+        ],
+        "title": "GrantRequest"
+      },
       "GraphIngestRequest": {
         "properties": {
           "uid": {
@@ -16749,6 +17347,80 @@
         ],
         "title": "GraphTraverseResponse"
       },
+      "GroupMemberRecord": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "username",
+          "tenant_id"
+        ],
+        "title": "GroupMemberRecord"
+      },
+      "GroupMeta": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "member_count": {
+            "type": "integer",
+            "title": "Member Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "tenant_id"
+        ],
+        "title": "GroupMeta",
+        "description": "\u7528\u6237\u7ec4\u5143\u6570\u636e (\u6570\u636e\u6e90: groups \u8868, \u7531 SCIM/SSO \u540c\u6b65\u5199\u5165).\n\n\u4f5c\u4e3a ReBAC \u6388\u6743\u7684 group \u4e3b\u4f53\u53ef\u9009\u5217\u8868, \u4ec5\u53ea\u8bfb\u5c55\u793a, \u4e0d\u63d0\u4f9b CRUD (\u7ec4\u751f\u547d\u5468\u671f\u7531 IdP \u7ba1\u7406)."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -16902,6 +17574,65 @@
         ],
         "title": "HumanReviewResolveRequest"
       },
+      "IamMetaResponse": {
+        "properties": {
+          "system_roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleMeta"
+            },
+            "type": "array",
+            "title": "System Roles"
+          },
+          "product_roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleMeta"
+            },
+            "type": "array",
+            "title": "Product Roles"
+          },
+          "system_actions": {
+            "items": {
+              "$ref": "#/components/schemas/SystemActionMeta"
+            },
+            "type": "array",
+            "title": "System Actions"
+          },
+          "resource_types": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceTypeMeta"
+            },
+            "type": "array",
+            "title": "Resource Types"
+          },
+          "subject_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subject Types"
+          },
+          "resource_role_permissions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Resource Role Permissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "system_roles",
+          "product_roles",
+          "system_actions",
+          "resource_types",
+          "subject_types",
+          "resource_role_permissions"
+        ],
+        "title": "IamMetaResponse"
+      },
       "KnowledgeACLGrantRequest": {
         "properties": {
           "grantee_uid": {
@@ -17044,6 +17775,17 @@
             ],
             "title": "Project Id"
           },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "restricted"
+            ],
+            "title": "Classification",
+            "default": "internal"
+          },
           "chunk_size": {
             "type": "integer",
             "maximum": 4096.0,
@@ -17171,6 +17913,11 @@
             ],
             "title": "Project Id"
           },
+          "classification": {
+            "type": "string",
+            "title": "Classification",
+            "default": "internal"
+          },
           "chunk_size": {
             "type": "integer",
             "title": "Chunk Size"
@@ -17284,6 +18031,23 @@
               }
             ],
             "title": "Description"
+          },
+          "classification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "public",
+                  "internal",
+                  "confidential",
+                  "restricted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification"
           },
           "chunk_size": {
             "anyOf": [
@@ -18309,6 +19073,32 @@
         ],
         "title": "MfaVerifyRequest"
       },
+      "MyPermissionsResponse": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "system_actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "System Actions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "role",
+          "system_actions"
+        ],
+        "title": "MyPermissionsResponse"
+      },
       "ObjectStoreStatus": {
         "properties": {
           "configured": {
@@ -18422,6 +19212,70 @@
           "challenge_token"
         ],
         "title": "PasskeyRegisterFinishRequest"
+      },
+      "PermissionListResponse": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRecord"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "items"
+        ],
+        "title": "PermissionListResponse"
+      },
+      "PermissionRecord": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "subject_type",
+          "subject_id",
+          "role"
+        ],
+        "title": "PermissionRecord"
       },
       "PlanDetailResponse": {
         "properties": {
@@ -19061,6 +19915,107 @@
           "new_password"
         ],
         "title": "ResetPasswordRequest"
+      },
+      "ResourceTypeMeta": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "managed_by": {
+            "type": "string",
+            "enum": [
+              "rebac",
+              "rbac"
+            ],
+            "title": "Managed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "label",
+          "roles",
+          "managed_by"
+        ],
+        "title": "ResourceTypeMeta"
+      },
+      "RevokeRequest": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "subject_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "group",
+              "tenant",
+              "agent"
+            ],
+            "title": "Subject Type"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "subject_type",
+          "subject_id"
+        ],
+        "title": "RevokeRequest"
+      },
+      "RoleMeta": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "system",
+              "product"
+            ],
+            "title": "Scope"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "rank",
+          "scope",
+          "label"
+        ],
+        "title": "RoleMeta"
       },
       "RollbackRequest": {
         "properties": {
@@ -19849,6 +20804,32 @@
         ],
         "title": "SwarmStatusResponse"
       },
+      "SystemActionMeta": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "roles",
+          "description"
+        ],
+        "title": "SystemActionMeta"
+      },
       "ToolRegisterRequest": {
         "properties": {
           "tool_id": {
@@ -20191,6 +21172,29 @@
         },
         "type": "object",
         "title": "UpdateConfigInstanceRequest"
+      },
+      "UserAccessRecord": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "role"
+        ],
+        "title": "UserAccessRecord"
       },
       "UserResponse": {
         "properties": {

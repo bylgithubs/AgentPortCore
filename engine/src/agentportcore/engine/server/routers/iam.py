@@ -2,11 +2,14 @@
 
 复用现有 PermissionPort (AuthzServiceAdapter / PostgresPermissionAdapter) 与
 roles.py 中的角色 / 系统动作矩阵, 为前端控制台提供权限元数据查询、
-资源授权 (grant/revoke)、权限校验等统一入口. 不新增任何基础设施.
+资源授权 (grant/revoke)、权限校验、用户组 CRUD、ABAC 动态约束管理等统一入口.
 """
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from loguru import logger
 
 from agentportcore.engine.domain.value_objects.roles import (
     PRODUCT_ROLES,
@@ -23,15 +26,27 @@ from agentportcore.engine.infrastructure.postgres.permission_adapter import (
 )
 from agentportcore.engine.server.deps.auth import get_current_user, require_system_action
 from agentportcore.engine.server.schemas.iam_schemas import (
+    AbacModeResponse,
+    AbacModeUpdate,
+    AbacPolicyResponse,
+    AbacPolicyUpdate,
     CheckRequest,
     CheckResponse,
+    ClassificationUpdate,
     GrantRequest,
+    GroupCreate,
+    GroupMemberAdd,
+    GroupMemberRecord,
+    GroupMeta,
+    GroupUpdate,
     IamMetaResponse,
     MyPermissionsResponse,
     PermissionListResponse,
     PermissionRecord,
     ResourceTypeMeta,
     RevokeRequest,
+    RiskProfileRecord,
+    RiskProfileUpsert,
     RoleMeta,
     SystemActionMeta,
     UserAccessRecord,
@@ -264,3 +279,505 @@ async def check_permission(
         allow=allow,
         reason="" if allow else "rebac_denied",
     )
+
+
+@router.get("/groups", response_model=list[GroupMeta])
+async def list_groups(
+    tenant_id: str = Query("", description="租户 ID, 为空时取当前用户租户"),
+    _: AppUser = Depends(require_system_action("system:view")),
+) -> list[GroupMeta]:
+    """列出用户组 (数据源 groups 表, 由 SCIM/SSO 同步写入).
+
+    仅只读展示: 组生命周期由 IdP 管理, 控制台不提供组 CRUD.
+    member_count 为该组直属成员数 (group_members 表).
+    """
+    from sqlalchemy import func, select
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group, GroupMember
+
+    scope_tenant = tenant_id or _.tenant_id
+    if not scope_tenant:
+        return []
+    async with db_manager.read_session() as db:
+        member_subq = (
+            select(GroupMember.group_id, func.count(GroupMember.uid).label("cnt"))
+            .where(GroupMember.tenant_id == scope_tenant)
+            .group_by(GroupMember.group_id)
+            .subquery()
+        )
+        stmt = (
+            select(
+                Group.id,
+                Group.name,
+                Group.tenant_id,
+                Group.parent_id,
+                Group.external_id,
+                func.coalesce(member_subq.c.cnt, 0),
+            )
+            .select_from(Group)
+            .outerjoin(member_subq, member_subq.c.group_id == Group.id)
+            .where(Group.tenant_id == scope_tenant, Group.is_deleted.is_(False))
+            .order_by(Group.name)
+        )
+        rows = await db.execute(stmt)
+        return [
+            GroupMeta(
+                id=r[0],
+                name=r[1],
+                tenant_id=r[2],
+                parent_id=r[3],
+                external_id=r[4],
+                member_count=int(r[5] or 0),
+            )
+            for r in rows.all()
+        ]
+
+
+@router.get("/groups/{group_id}/members", response_model=list[GroupMemberRecord])
+async def list_group_members(
+    group_id: str,
+    _: AppUser = Depends(require_system_action("system:view")),
+) -> list[GroupMemberRecord]:
+    """列出指定用户组的直属成员 (数据源 group_members 表)."""
+    from sqlalchemy import select
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AppUser, GroupMember
+
+    async with db_manager.read_session() as db:
+        stmt = (
+            select(AppUser.uid, AppUser.username, AppUser.tenant_id)
+            .select_from(GroupMember)
+            .join(AppUser, AppUser.uid == GroupMember.uid)
+            .where(GroupMember.group_id == group_id)
+            .order_by(AppUser.username)
+        )
+        rows = await db.execute(stmt)
+        return [
+            GroupMemberRecord(uid=r[0], username=r[1], tenant_id=r[2])
+            for r in rows.all()
+        ]
+
+
+# ──────────────────────────────────────────────────────────────
+# 内部辅助: SpiceDB 组结构边增量同步 / OPA 策略读写 (容错不阻塞主流程)
+# ──────────────────────────────────────────────────────────────
+async def _spicedb_sync_relationship(rel: dict, *, delete: bool = False) -> None:
+    """增量写/删一条 SpiceDB 关系. 与 full_sync 行为对齐, 异常仅告警不阻塞 PG."""
+    try:
+        from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.authz.spicedb_client import SpiceDBClient
+
+        s = get_settings()
+        client = SpiceDBClient(s.spicedb_http_url, token=s.spicedb_token, timeout=5.0)
+        try:
+            if delete:
+                await client.write_relationships(deletes=[rel])
+            else:
+                await client.write_relationships(writes=[rel])
+        finally:
+            await client.aclose()
+    except Exception as exc:
+        logger.warning(f"[iam] spicedb sync skipped (delete={delete}): {exc}")
+
+
+def _invalidate_authz_cache() -> None:
+    """授权变更后清空本地权限缓存, 避免旧决策命中."""
+    try:
+        adapter = get_permission_adapter()
+        cache = getattr(adapter, "_cache", None)
+        if cache is not None:
+            cache.clear()
+    except Exception:
+        pass
+
+
+def _opa_base_url() -> str:
+    from agentportcore.engine.config.settings import get_settings
+
+    return get_settings().opa_url.rstrip("/")
+
+
+async def _opa_get_policy_raw() -> str:
+    import httpx
+
+    async with httpx.AsyncClient(timeout=5.0) as c:
+        resp = await c.get(f"{_opa_base_url()}/v1/policies/agentportcore.authz")
+    if resp.status_code == 404:
+        return ""
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"OPA 读取策略失败 HTTP {resp.status_code}: {resp.text[:200]}",
+        )
+    return (resp.json().get("result") or {}).get("raw", "")
+
+
+async def _opa_put_policy_raw(policy: str) -> None:
+    import httpx
+
+    async with httpx.AsyncClient(timeout=5.0) as c:
+        resp = await c.put(
+            f"{_opa_base_url()}/v1/policies/agentportcore.authz",
+            content=policy,
+            headers={"Content-Type": "text/plain"},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"OPA 策略校验失败: {resp.text[:500]}",
+        )
+
+
+# ── 用户组 CRUD ────────────────────────────────────────────────
+@router.post("/groups", response_model=GroupMeta)
+async def create_group(
+    req: GroupCreate,
+    user: AppUser = Depends(require_system_action("user:manage")),
+) -> GroupMeta:
+    """创建用户组. 写 PG 后同步 SpiceDB group#parent 结构边 (便于 ReBAC 组授权立即生效)."""
+    from sqlalchemy import select
+
+    from agentportcore.engine.infrastructure.authz.schema import build_relationship
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group
+
+    tenant_id = req.tenant_id or user.tenant_id
+    if not tenant_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少租户信息")
+    parent_id = req.parent_id or None
+    group_id = f"grp_{secrets.token_hex(6)}"
+    async with db_manager.session() as db:
+        if parent_id:
+            prow = await db.execute(
+                select(Group).where(Group.id == parent_id, Group.is_deleted.is_(False))
+            )
+            if prow.scalar_one_or_none() is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="父组不存在")
+            if parent_id == group_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能将自身设为父组")
+        db.add(Group(id=group_id, tenant_id=tenant_id, name=req.name, parent_id=parent_id))
+        await db.commit()
+    if parent_id:
+        await _spicedb_sync_relationship(
+            build_relationship("group", group_id, "parent", "group", parent_id, subject_relation="")
+        )
+    return GroupMeta(
+        id=group_id, name=req.name, tenant_id=tenant_id, parent_id=parent_id, member_count=0
+    )
+
+
+@router.patch("/groups/{group_id}", response_model=GroupMeta)
+async def update_group(
+    group_id: str,
+    req: GroupUpdate,
+    _: AppUser = Depends(require_system_action("user:manage")),
+) -> GroupMeta:
+    """更新组名 / 父组. 改父组时同步增删 SpiceDB group#parent 边."""
+    from sqlalchemy import select
+
+    from agentportcore.engine.infrastructure.authz.schema import build_relationship
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group
+
+    async with db_manager.session() as db:
+        row = await db.execute(
+            select(Group).where(Group.id == group_id, Group.is_deleted.is_(False))
+        )
+        g = row.scalar_one_or_none()
+        if g is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="组不存在")
+        old_parent = g.parent_id
+        if req.name is not None:
+            g.name = req.name
+        if req.parent_id is not None:
+            new_parent = req.parent_id or None
+            if new_parent == group_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不能将自身设为父组")
+            if new_parent:
+                prow = await db.execute(
+                    select(Group).where(Group.id == new_parent, Group.is_deleted.is_(False))
+                )
+                if prow.scalar_one_or_none() is None:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="父组不存在")
+            g.parent_id = new_parent
+        await db.commit()
+        # 读回最新值 (含 member_count 不便在此聚合, 置 0 由前端刷新)
+        row = await db.execute(select(Group).where(Group.id == group_id))
+        g = row.scalar_one()
+        new_parent = g.parent_id
+    if old_parent != new_parent:
+        if old_parent:
+            await _spicedb_sync_relationship(
+                build_relationship("group", group_id, "parent", "group", old_parent, subject_relation=""),
+                delete=True,
+            )
+        if new_parent:
+            await _spicedb_sync_relationship(
+                build_relationship("group", group_id, "parent", "group", new_parent, subject_relation="")
+            )
+    _invalidate_authz_cache()
+    return GroupMeta(
+        id=g.id, name=g.name, tenant_id=g.tenant_id, parent_id=g.parent_id,
+        external_id=g.external_id, member_count=0,
+    )
+
+
+@router.delete("/groups/{group_id}")
+async def delete_group(
+    group_id: str,
+    _: AppUser = Depends(require_system_action("user:manage")),
+) -> dict[str, object]:
+    """软删除组 + 清成员 + 清 SpiceDB 组结构边."""
+    from sqlalchemy import delete, select, update
+
+    from agentportcore.engine.infrastructure.authz.schema import build_relationship
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group, GroupMember
+
+    async with db_manager.session() as db:
+        row = await db.execute(
+            select(Group).where(Group.id == group_id, Group.is_deleted.is_(False))
+        )
+        g = row.scalar_one_or_none()
+        if g is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="组不存在")
+        mrows = await db.execute(select(GroupMember.uid).where(GroupMember.group_id == group_id))
+        member_uids = [r[0] for r in mrows.all()]
+        await db.execute(update(Group).where(Group.id == group_id).values(is_deleted=True))
+        await db.execute(delete(GroupMember).where(GroupMember.group_id == group_id))
+        await db.commit()
+        parent_id = g.parent_id
+    for uid in member_uids:
+        await _spicedb_sync_relationship(
+            build_relationship("group", group_id, "member", "user", uid), delete=True
+        )
+    if parent_id:
+        await _spicedb_sync_relationship(
+            build_relationship("group", group_id, "parent", "group", parent_id, subject_relation=""),
+            delete=True,
+        )
+    _invalidate_authz_cache()
+    return {"deleted": True, "id": group_id}
+
+
+@router.post("/groups/{group_id}/members", response_model=GroupMemberRecord)
+async def add_group_member(
+    group_id: str,
+    req: GroupMemberAdd,
+    _: AppUser = Depends(require_system_action("user:manage")),
+) -> GroupMemberRecord:
+    """添加组成员. 写 PG group_members 后同步 SpiceDB group#member 边."""
+    from sqlalchemy import select
+
+    from agentportcore.engine.infrastructure.authz.schema import build_relationship
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AppUser, Group, GroupMember
+
+    async with db_manager.session() as db:
+        grow = await db.execute(
+            select(Group).where(Group.id == group_id, Group.is_deleted.is_(False))
+        )
+        if grow.scalar_one_or_none() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="组不存在")
+        urow = await db.execute(select(AppUser).where(AppUser.uid == req.uid))
+        u = urow.scalar_one_or_none()
+        if u is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+        exist = await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id, GroupMember.uid == req.uid
+            )
+        )
+        if exist.scalar_one_or_none() is None:
+            import uuid
+
+            db.add(
+                GroupMember(
+                    id=uuid.uuid4().hex,
+                    group_id=group_id,
+                    uid=req.uid,
+                    tenant_id=u.tenant_id or "global",
+                )
+            )
+            await db.commit()
+        member = GroupMemberRecord(uid=u.uid, username=u.username, tenant_id=u.tenant_id or "global")
+    await _spicedb_sync_relationship(build_relationship("group", group_id, "member", "user", req.uid))
+    _invalidate_authz_cache()
+    return member
+
+
+@router.delete("/groups/{group_id}/members/{uid}")
+async def remove_group_member(
+    group_id: str,
+    uid: str,
+    _: AppUser = Depends(require_system_action("user:manage")),
+) -> dict[str, object]:
+    """移除组成员 + 同步删 SpiceDB group#member 边."""
+    from sqlalchemy import delete, select
+
+    from agentportcore.engine.infrastructure.authz.schema import build_relationship
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import Group, GroupMember
+
+    async with db_manager.session() as db:
+        grow = await db.execute(
+            select(Group).where(Group.id == group_id, Group.is_deleted.is_(False))
+        )
+        if grow.scalar_one_or_none() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="组不存在")
+        await db.execute(
+            delete(GroupMember).where(GroupMember.group_id == group_id, GroupMember.uid == uid)
+        )
+        await db.commit()
+    await _spicedb_sync_relationship(
+        build_relationship("group", group_id, "member", "user", uid), delete=True
+    )
+    _invalidate_authz_cache()
+    return {"removed": True, "group_id": group_id, "uid": uid}
+
+
+# ── ABAC 动态约束管理 ──────────────────────────────────────────
+@router.get("/abac/policy", response_model=AbacPolicyResponse)
+async def get_abac_policy(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> AbacPolicyResponse:
+    """获取 OPA 当前生效的 rego 策略文本."""
+    raw = await _opa_get_policy_raw()
+    return AbacPolicyResponse(id="agentportcore.authz", raw=raw, source="opa")
+
+
+@router.put("/abac/policy", response_model=AbacPolicyResponse)
+async def update_abac_policy(
+    req: AbacPolicyUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> AbacPolicyResponse:
+    """推送新 rego 策略到 OPA, 热生效 (无需重启)."""
+    await _opa_put_policy_raw(req.policy)
+    logger.info(f"[iam] ABAC policy updated by {user.uid}")
+    return AbacPolicyResponse(id="agentportcore.authz", raw=req.policy, source="opa")
+
+
+@router.post("/abac/policy/reload", response_model=AbacPolicyResponse)
+async def reload_abac_policy(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> AbacPolicyResponse:
+    """用引擎内置 OPA_POLICY (schema.py) 覆盖 OPA, 恢复默认策略."""
+    from agentportcore.engine.infrastructure.authz.schema import OPA_POLICY
+
+    await _opa_put_policy_raw(OPA_POLICY)
+    return AbacPolicyResponse(id="agentportcore.authz", raw=OPA_POLICY, source="builtin")
+
+
+@router.get("/abac/mode", response_model=AbacModeResponse)
+async def get_abac_mode(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> AbacModeResponse:
+    """获取当前 ABAC 运行模式 (off/log_only/enforce)."""
+    adapter = get_permission_adapter()
+    mode = getattr(adapter, "_abac_mode", "off")
+    try:
+        from agentportcore.engine.config.settings import get_settings
+
+        default_mode = get_settings().authz_service_abac_mode
+    except Exception:
+        default_mode = ""
+    return AbacModeResponse(mode=mode, default_mode=default_mode)
+
+
+@router.patch("/abac/mode", response_model=AbacModeResponse)
+async def set_abac_mode(
+    req: AbacModeUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> AbacModeResponse:
+    """动态切换 ABAC 运行模式, 立即生效 (无需重启)."""
+    adapter = get_permission_adapter()
+    if hasattr(adapter, "_abac_mode"):
+        adapter._abac_mode = req.mode
+    _invalidate_authz_cache()
+    logger.info(f"[iam] ABAC mode switched to '{req.mode}' by {user.uid}")
+    return AbacModeResponse(mode=req.mode, default_mode=req.mode, applied=True)
+
+
+@router.get("/abac/risk-profiles", response_model=list[RiskProfileRecord])
+async def list_risk_profiles(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> list[RiskProfileRecord]:
+    """列出主体风险画像 (ABAC 主体属性供给)."""
+    from sqlalchemy import select
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import RiskProfile
+
+    async with db_manager.read_session() as db:
+        rows = await db.execute(select(RiskProfile).order_by(RiskProfile.updated_at.desc()))
+        out: list[RiskProfileRecord] = []
+        for r in rows.scalars().all():
+            out.append(
+                RiskProfileRecord(
+                    subject_type=r.subject_type,
+                    subject_id=r.subject_id,
+                    tenant_id=r.tenant_id,
+                    risk_level=r.risk_level,
+                    reason=r.reason or "",
+                    updated_at=r.updated_at.isoformat() if r.updated_at else "",
+                )
+            )
+        return out
+
+
+@router.put("/abac/risk-profiles/{subject_type}/{subject_id}", response_model=RiskProfileRecord)
+async def upsert_risk_profile(
+    subject_type: str,
+    subject_id: str,
+    req: RiskProfileUpsert,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> RiskProfileRecord:
+    """手动设置主体 risk_level (可升可降), 便于测试 ABAC 风险收紧."""
+    from agentportcore.engine.infrastructure.authz.risk_profile import set_risk_level
+
+    tenant_id = req.tenant_id or user.tenant_id or "global"
+    level = await set_risk_level(
+        subject_id, req.risk_level, reason=req.reason, tenant_id=tenant_id, subject_type=subject_type
+    )
+    return RiskProfileRecord(
+        subject_type=subject_type, subject_id=subject_id, tenant_id=tenant_id,
+        risk_level=level, reason=req.reason,
+    )
+
+
+@router.put("/abac/classification")
+async def set_resource_classification(
+    req: ClassificationUpdate,
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> dict[str, object]:
+    """设置资源密级 (kb/project), 驱动 ABAC 数据策略收紧."""
+    from sqlalchemy import update
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import KnowledgeBase, Project
+
+    async with db_manager.session() as db:
+        if req.resource_type == "kb":
+            res = await db.execute(
+                update(KnowledgeBase)
+                .where(KnowledgeBase.id == req.resource_id)
+                .values(classification=req.classification)
+            )
+        else:
+            res = await db.execute(
+                update(Project)
+                .where(Project.id == req.resource_id)
+                .values(classification=req.classification)
+            )
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="资源不存在")
+        await db.commit()
+    _invalidate_authz_cache()
+    return {
+        "ok": True,
+        "resource_type": req.resource_type,
+        "resource_id": req.resource_id,
+        "classification": req.classification,
+    }
