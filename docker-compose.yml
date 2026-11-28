@@ -486,7 +486,7 @@ services:
     # 就绪由 spicedb-migrate 一次性服务 (service_completed_successfully) 把门, 依赖方用 service_started + 自身重试兜底
     restart: unless-stopped
   opa:
-    image: openpolicyagent/opa:latest
+    image: openpolicyagent/opa:1.23.0
     command:
     - run
     - --server
