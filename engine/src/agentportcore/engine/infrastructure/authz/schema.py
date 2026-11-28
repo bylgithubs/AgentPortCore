@@ -173,6 +173,8 @@ definition agent_instance {
     permission invoke = owner + member + invoker
     permission use_tool = invoke + bound_tool->invoke
     permission use_skill = invoke + bound_skill->invoke
+    permission delete = owner
+    permission share = owner
     permission manage = owner
 }
 
@@ -231,30 +233,33 @@ definition minio {
 """
 
 # ── OPA Rego 策略 (7.4, ABAC 动态约束; 默认全放行, 由策略叠加约束) ──
+# 使用 rego.v1 语法: OPA 1.x 默认 rego.v1, 规则体必须带 `if` 关键字, 声明赋值用 `:=`
 OPA_POLICY = """
 package agentportcore.authz
 
-default allow = true
+import rego.v1
 
-allow = false {
+default allow := true
+
+allow := false if {
     input.action == "sandbox:execute"
     input.subject.risk_level == "high"
 }
 
-allow = false {
+allow := false if {
     input.action == "mcp:write"
     input.subject.mfa_verified != true
     input.resource.classification == "confidential"
 }
 
-allow = false {
+allow := false if {
     input.action == "kb:download"
     input.resource.classification == "restricted"
     input.subject.role != "super_admin"
     input.subject.role != "ops"
 }
 
-reason = "abac_high_risk_sandbox" {
+reason := "abac_high_risk_sandbox" if {
     input.action == "sandbox:execute"
     input.subject.risk_level == "high"
 }
