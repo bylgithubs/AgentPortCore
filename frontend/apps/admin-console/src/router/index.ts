@@ -6,6 +6,7 @@ const Runs = () => import('../views/Runs.vue')
 const Agents = () => import('../views/Agents.vue')
 const AgentInstances = () => import('../views/AgentInstances.vue')
 const Metrics = () => import('../views/Metrics.vue')
+const PermissionManagement = () => import('../views/PermissionManagement.vue')
 const Plans = () => import('../views/Plans.vue')
 const KnowledgeBases = () => import('../views/KnowledgeBases.vue')
 const MultimodalResources = () => import('../views/MultimodalResources.vue')
@@ -40,6 +41,7 @@ const router = createRouter({
     { path: '/admin/knowledge', name: 'KnowledgeBases', component: KnowledgeBases, meta: { title: 'admin.knowledgeMgmt' } },
     { path: '/admin/multimodal', name: 'MultimodalResources', component: MultimodalResources, meta: { title: 'admin.multimodalResource' } },
     { path: '/admin/metrics', name: 'Metrics', component: Metrics, meta: { title: 'admin.metrics' } },
+    { path: '/admin/permissions', name: 'PermissionManagement', component: PermissionManagement, meta: { title: 'admin.permissionMgmt' } },
     { path: '/admin/dynamic', name: 'DynamicOrchestration', component: DynamicOrchestration, meta: { title: 'admin.dynamicOrchestration' } },
     { path: '/admin/federation-circuit', name: 'FederationCircuit', component: FederationCircuitDashboard, meta: { title: 'admin.federationCircuit' } },
     { path: '/admin/causal-graph', name: 'CausalGraph', component: CausalGraphCanvas, meta: { title: 'admin.causalGraph' } },

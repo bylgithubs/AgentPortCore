@@ -1,22 +1,36 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from './stores/auth'
+import { usePermissionStore } from './stores/permission'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const permissionStore = usePermissionStore()
 const { t } = useAppI18n()
 const currentTitle = computed(() => t((route.meta.title as string) || 'admin.engineStatus'))
 const isPublic = computed(() => route.meta.public === true)
 
 function handleLogout() {
   authStore.logout()
+  permissionStore.reset()
   ElMessage.success('已退出登录')
   router.replace('/admin/login')
 }
+
+onMounted(() => {
+  if (authStore.isLoggedIn) permissionStore.load()
+})
+watch(
+  () => authStore.isLoggedIn,
+  (v) => {
+    if (v) permissionStore.load()
+    else permissionStore.reset()
+  },
+)
 </script>
 
 <template>
@@ -94,6 +108,9 @@ function handleLogout() {
         </el-menu-item>
         <el-menu-item index="/admin/reflection-insights">
           <el-icon><ChatDotRound /></el-icon><span>{{ $t('admin.reflectionInsights') }}</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/permissions" v-if="permissionStore.canSystemAction('system:view')">
+          <el-icon><Lock /></el-icon><span>{{ $t('admin.permissionMgmt') }}</span>
         </el-menu-item>
       </el-menu>
     </el-aside>

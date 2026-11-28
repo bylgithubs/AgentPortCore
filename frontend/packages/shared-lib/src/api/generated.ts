@@ -3490,6 +3490,93 @@ export interface paths {
         patch: operations["set_user_active_v1_admin_users__uid__active_patch"];
         trace?: never;
     };
+    "/v1/iam/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Iam Meta */
+        get: operations["iam_meta_v1_iam_meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/me/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Permissions */
+        get: operations["my_permissions_v1_iam_me_permissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Permissions */
+        get: operations["list_permissions_v1_iam_permissions_get"];
+        put?: never;
+        /** Grant Permission */
+        post: operations["grant_permission_v1_iam_permissions_post"];
+        /** Revoke Permission */
+        delete: operations["revoke_permission_v1_iam_permissions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/users/{uid}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** User Resource Access */
+        get: operations["user_resource_access_v1_iam_users__uid__access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Permission */
+        post: operations["check_permission_v1_iam_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memory/status": {
         parameters: {
             query?: never;
@@ -5482,6 +5569,16 @@ export interface components {
              * @default uploads
              */
             prefix: string;
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /**
+             * Uid
+             * @default
+             */
+            uid: string;
         };
         /** Body_upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post */
         Body_upload_files_batch_v1_knowledge_kbs__kb_id__upload_batch_post: {
@@ -5539,6 +5636,42 @@ export interface components {
             }[];
             /** Warnings */
             warnings?: string[];
+        };
+        /** CheckRequest */
+        CheckRequest: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /**
+             * Action
+             * @default read
+             */
+            action: string;
+            /**
+             * Uid
+             * @description 为空时校验当前用户
+             * @default
+             */
+            uid: string;
+        };
+        /** CheckResponse */
+        CheckResponse: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Action */
+            action: string;
+            /** Uid */
+            uid: string;
+            /** Allow */
+            allow: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** CheckpointDeltaResponse */
         CheckpointDeltaResponse: {
@@ -6147,6 +6280,31 @@ export interface components {
                 };
             };
         };
+        /** GrantRequest */
+        GrantRequest: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /**
+             * Subject Type
+             * @enum {string}
+             */
+            subject_type: "user" | "group" | "tenant" | "agent";
+            /** Subject Id */
+            subject_id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member" | "viewer";
+            /**
+             * Tenant Id
+             * @description 资源所属租户, 为空时取当前用户租户
+             * @default
+             */
+            tenant_id: string;
+        };
         /** GraphIngestRequest */
         GraphIngestRequest: {
             /**
@@ -6313,6 +6471,23 @@ export interface components {
             /** Reviewer */
             reviewer?: string | null;
         };
+        /** IamMetaResponse */
+        IamMetaResponse: {
+            /** System Roles */
+            system_roles: components["schemas"]["RoleMeta"][];
+            /** Product Roles */
+            product_roles: components["schemas"]["RoleMeta"][];
+            /** System Actions */
+            system_actions: components["schemas"]["SystemActionMeta"][];
+            /** Resource Types */
+            resource_types: components["schemas"]["ResourceTypeMeta"][];
+            /** Subject Types */
+            subject_types: string[];
+            /** Resource Role Permissions */
+            resource_role_permissions: {
+                [key: string]: string[];
+            };
+        };
         /** KnowledgeACLGrantRequest */
         KnowledgeACLGrantRequest: {
             /** Grantee Uid */
@@ -6375,6 +6550,12 @@ export interface components {
             description?: string | null;
             /** Project Id */
             project_id?: number | null;
+            /**
+             * Classification
+             * @default internal
+             * @enum {string}
+             */
+            classification: "public" | "internal" | "confidential" | "restricted";
             /**
              * Chunk Size
              * @default 512
@@ -6453,6 +6634,11 @@ export interface components {
             description?: string | null;
             /** Project Id */
             project_id?: number | null;
+            /**
+             * Classification
+             * @default internal
+             */
+            classification: string;
             /** Chunk Size */
             chunk_size: number;
             /** Chunk Overlap */
@@ -6495,6 +6681,8 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
+            /** Classification */
+            classification?: ("public" | "internal" | "confidential" | "restricted") | null;
             /** Chunk Size */
             chunk_size?: number | null;
             /** Chunk Overlap */
@@ -6859,6 +7047,15 @@ export interface components {
              */
             code: string;
         };
+        /** MyPermissionsResponse */
+        MyPermissionsResponse: {
+            /** Uid */
+            uid: string;
+            /** Role */
+            role: string;
+            /** System Actions */
+            system_actions: string[];
+        };
         /** ObjectStoreStatus */
         ObjectStoreStatus: {
             /**
@@ -6920,6 +7117,33 @@ export interface components {
             };
             /** Challenge Token */
             challenge_token: string;
+        };
+        /** PermissionListResponse */
+        PermissionListResponse: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Items */
+            items: components["schemas"]["PermissionRecord"][];
+        };
+        /** PermissionRecord */
+        PermissionRecord: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Subject Type */
+            subject_type: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Role */
+            role: string;
+            /**
+             * Created At
+             * @default
+             */
+            created_at: string;
         };
         /** PlanDetailResponse */
         PlanDetailResponse: {
@@ -7180,6 +7404,48 @@ export interface components {
              * @default console
              */
             client: string;
+        };
+        /** ResourceTypeMeta */
+        ResourceTypeMeta: {
+            /** Type */
+            type: string;
+            /** Label */
+            label: string;
+            /** Roles */
+            roles: string[];
+            /**
+             * Managed By
+             * @enum {string}
+             */
+            managed_by: "rebac" | "rbac";
+        };
+        /** RevokeRequest */
+        RevokeRequest: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /**
+             * Subject Type
+             * @enum {string}
+             */
+            subject_type: "user" | "group" | "tenant" | "agent";
+            /** Subject Id */
+            subject_id: string;
+        };
+        /** RoleMeta */
+        RoleMeta: {
+            /** Name */
+            name: string;
+            /** Rank */
+            rank: number;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "system" | "product";
+            /** Label */
+            label: string;
         };
         /** RollbackRequest */
         RollbackRequest: {
@@ -7479,6 +7745,15 @@ export interface components {
             /** Started At */
             started_at?: string | null;
         };
+        /** SystemActionMeta */
+        SystemActionMeta: {
+            /** Action */
+            action: string;
+            /** Roles */
+            roles: string[];
+            /** Description */
+            description: string;
+        };
         /** ToolRegisterRequest */
         ToolRegisterRequest: {
             /** Tool Id */
@@ -7620,6 +7895,15 @@ export interface components {
              * @description 乐观锁版本校验: 与 AgentConfigInstance.version 一致时才允许更新
              */
             expected_version?: string | null;
+        };
+        /** UserAccessRecord */
+        UserAccessRecord: {
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Role */
+            role: string;
         };
         /** UserResponse */
         UserResponse: {
@@ -12592,6 +12876,8 @@ export interface operations {
         parameters: {
             query?: {
                 prefix?: string;
+                folder?: string;
+                uid?: string;
             };
             header?: never;
             path?: never;
@@ -12623,7 +12909,9 @@ export interface operations {
     };
     get_object_v1_multimodal_object__key__get: {
         parameters: {
-            query?: never;
+            query?: {
+                uid?: string;
+            };
             header?: never;
             path: {
                 key: string;
@@ -12654,7 +12942,9 @@ export interface operations {
     };
     delete_object_v1_multimodal_object__key__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                uid?: string;
+            };
             header?: never;
             path: {
                 key: string;
@@ -14956,6 +15246,212 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    iam_meta_v1_iam_meta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IamMetaResponse"];
+                };
+            };
+        };
+    };
+    my_permissions_v1_iam_me_permissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPermissionsResponse"];
+                };
+            };
+        };
+    };
+    list_permissions_v1_iam_permissions_get: {
+        parameters: {
+            query: {
+                resource_type: string;
+                resource_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_permission_v1_iam_permissions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_permission_v1_iam_permissions_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_resource_access_v1_iam_users__uid__access_get: {
+        parameters: {
+            query: {
+                resource_type: string;
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAccessRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_permission_v1_iam_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResponse"];
                 };
             };
             /** @description Validation Error */

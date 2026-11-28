@@ -5,6 +5,7 @@ from .auth import router as auth_router
 from .core import router as core_router
 from .dag_canvas import router as dag_canvas_router
 from .flows import router as flows_router
+from .iam import router as iam_router
 from .knowledge import router as knowledge_router
 from .multimodal import router as multimodal_router
 from .observability import router as observability_router
@@ -25,6 +26,7 @@ API_ROUTERS = [
     multimodal_router,
     flows_router,
     platform_router,
+    iam_router,
     observability_router,
     advanced_router,
     supervisor_router,

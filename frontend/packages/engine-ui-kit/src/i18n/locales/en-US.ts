@@ -432,6 +432,7 @@ export default {
     planDiff: 'Plan Diff',
     waveGantt: 'Wave Gantt',
     reflectionInsights: 'Reflection Insights',
+    permissionMgmt: 'Permission Management',
   },
   productB: {
     title: 'Product B · Data Analysis Assistant',
