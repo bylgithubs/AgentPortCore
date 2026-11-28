@@ -27,6 +27,7 @@ class KnowledgeBaseSpec:
     name: str
     description: str | None = None
     project_id: int | None = None
+    classification: str = "internal"
     chunk_size: int = 512
     chunk_overlap: int = 64
     chunking_strategy: str = "recursive"
@@ -49,6 +50,7 @@ class KnowledgeBase:
     name: str
     description: str | None = None
     project_id: int | None = None
+    classification: str = "internal"
     chunk_size: int = 512
     chunk_overlap: int = 64
     chunking_strategy: str = "recursive"

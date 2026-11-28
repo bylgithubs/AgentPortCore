@@ -58,6 +58,14 @@ def _collect_security_findings(settings) -> tuple[list[str], list[str]]:
         fatal.append("jwt_secret 使用了默认占位值, prod 必须通过 AGENTPORTCORE_JWT_SECRET 覆盖")
     if not settings.secret_master_key:
         fatal.append("secret_master_key 未配置, prod 必须设置 AGENTPORTCORE_SECRET_MASTER_KEY (Fernet 主密钥)")
+    # 7.6 TDE 兜底: paradeDB:pg18 无 pg_tde, 敏感列依赖 pgcrypto app.key; prod 必须可解析
+    try:
+        from agentportcore.engine.infrastructure.secret_manager import get_pg_app_key
+
+        if not get_pg_app_key():
+            fatal.append("pgcrypto app.key 不可用 (无 PG_APP_KEY 且无 secret_master_key), prod 拒绝启动 (7.6)")
+    except Exception as exc:
+        fatal.append(f"pgcrypto app.key 解析失败: {exc} (7.6)")
     from agentportcore.engine.infrastructure.secret_manager import _ADAPTERS, is_prod as _is_prod_env
     impl = getattr(settings, "secret_manager_impl", "local") or "local"
     if impl not in _ADAPTERS:

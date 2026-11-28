@@ -6,12 +6,20 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.infrastructure.multimodal.image_processor import ImageProcessor
+from agentportcore.engine.server.deps.auth import get_optional_current_user
+from agentportcore.engine.server.deps.object_auth import (
+    filter_minio_prefixes,
+    grant_minio_owner,
+    minio_resource_id,
+    prefix_chain,
+    require_minio_key_access,
+)
 
 router = APIRouter(prefix="/multimodal", tags=["multimodal"])
 
@@ -115,14 +123,34 @@ def _mime_to_category(mime: str) -> str:
     return "file"
 
 
+def _effective_uid(uid_param: str, current_user: Any) -> str:
+    """解析实际操作人 uid: 显式 uid 参数优先 (前端契约), 缺省回退到 Bearer token 解析的真实 uid.
+
+    两者皆无 => 返回空串, 由调用方 fail-close (401). 永不回退到 'default-user' 放行.
+    """
+    if uid_param and uid_param != "default-user":
+        return uid_param
+    cu_uid = getattr(current_user, "uid", None) if current_user is not None else None
+    if cu_uid:
+        return str(cu_uid)
+    return ""
+
+
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
     compress: bool = Form(True),
     generate_thumbnail: bool = Form(False),
     prefix: str = Form("uploads"),
+    folder: str = Form(""),
+    uid: str = Form(""),
+    current_user: Any = Depends(get_optional_current_user),
 ):
     s = get_settings()
+    actor = _effective_uid(uid, current_user)
+    if not actor:
+        raise HTTPException(status_code=401, detail="authentication required")
+    target_folder = (folder or prefix or "uploads").strip("/")
     raw = await file.read()
     if len(raw) > _UPLOAD_MAX_BYTES:
         raise HTTPException(
@@ -171,7 +199,7 @@ async def upload_file(
     store = get_multimodal_store()
     public_base = s.multimodal_minio_public_base
 
-    upload_dir = f"{s.multimodal_minio_upload_dir}/{prefix}" if s.multimodal_minio_upload_dir else prefix
+    upload_dir = f"{s.multimodal_minio_upload_dir}/{target_folder}" if s.multimodal_minio_upload_dir else target_folder
 
     stored_bytes = raw
     stored_format = None
@@ -200,6 +228,7 @@ async def upload_file(
 
     key = _gen_key(ext, prefix=upload_dir)
     await store.put(key, stored_bytes)
+    await grant_minio_owner(s.multimodal_minio_bucket, upload_dir, actor)
 
     if category == "image" and generate_thumbnail:
         try:
@@ -228,21 +257,49 @@ async def upload_file(
 
 
 @router.get("/objects")
-async def list_objects(prefix: str = "") -> list[dict[str, Any]]:
-    from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store, build_public_url
+async def list_objects(
+    prefix: str = Query(""),
+    folder: str = Query(""),
+    uid: str = Query(""),
+    current_user: Any = Depends(get_optional_current_user),
+) -> list[dict[str, Any]]:
+    from agentportcore.engine.infrastructure.multimodal.storage import build_public_url, get_multimodal_store
 
+    actor = _effective_uid(uid, current_user)
+    if not actor:
+        raise HTTPException(status_code=401, detail="authentication required")
     store = get_multimodal_store()
-    items = await store.list(prefix=prefix)
+    bucket = get_settings().multimodal_minio_bucket
+    items = await store.list(prefix=(folder or prefix))
+
+    all_prefixes: set[str] = {""}
     for it in items:
-        it["url"] = build_public_url(it["key"])
-        it["public_url"] = it["url"]
-    return items
+        all_prefixes.update(prefix_chain(it.get("key", "")))
+    allowed = await filter_minio_prefixes(bucket, sorted(all_prefixes), actor)
+
+    visible: list[dict[str, Any]] = []
+    for it in items:
+        chain = prefix_chain(it.get("key", "")) or [""]
+        if any(minio_resource_id(bucket, p) in allowed for p in chain):
+            it["url"] = build_public_url(it["key"])
+            it["public_url"] = it["url"]
+            visible.append(it)
+    return visible
 
 
 @router.get("/object/{key:path}")
-async def get_object(key: str):
+async def get_object(
+    key: str,
+    uid: str = Query(""),
+    current_user: Any = Depends(get_optional_current_user),
+):
     from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store
 
+    actor = _effective_uid(uid, current_user)
+    if not actor:
+        raise HTTPException(status_code=401, detail="authentication required")
+    bucket = get_settings().multimodal_minio_bucket
+    await require_minio_key_access(bucket, key, actor, capability="read")
     store = get_multimodal_store()
     data = await store.get(key)
     if data is None:
@@ -251,9 +308,18 @@ async def get_object(key: str):
 
 
 @router.delete("/object/{key:path}")
-async def delete_object(key: str):
+async def delete_object(
+    key: str,
+    uid: str = Query(""),
+    current_user: Any = Depends(get_optional_current_user),
+):
     from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store
 
+    actor = _effective_uid(uid, current_user)
+    if not actor:
+        raise HTTPException(status_code=401, detail="authentication required")
+    bucket = get_settings().multimodal_minio_bucket
+    await require_minio_key_access(bucket, key, actor, capability="write")
     store = get_multimodal_store()
     exists = await store.exists(key)
     if not exists:

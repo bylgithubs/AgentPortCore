@@ -1306,6 +1306,11 @@ class Settings(BaseSettings):
         default=30,
         description="Debounce window (ms) for combining sandbox command output chunks before publishing SSE events.",
     )
+    sandbox_network_disabled: bool = Field(
+        default=True,
+        description="Docker 沙箱容器默认禁网 (--network none): 阻断容器出网/横向访问, 防止逃逸后数据外传。"
+        "仅在确需出网 (如 pip 安装依赖) 的 dev 场景显式置 false; prod 保持默认禁网。",
+    )
 
     # ── Evaluation ─────────────────────────────────────────────────────
     eval_l1_enabled: bool = Field(default=True)

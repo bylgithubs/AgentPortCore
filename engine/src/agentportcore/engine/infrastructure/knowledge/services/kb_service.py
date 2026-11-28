@@ -44,6 +44,7 @@ class KnowledgeBaseService:
                 name=spec.name,
                 description=spec.description,
                 project_id=spec.project_id,
+                classification=spec.classification or "internal",
                 chunk_size=spec.chunk_size,
                 chunk_overlap=spec.chunk_overlap,
                 chunking_strategy=spec.chunking_strategy,
@@ -142,6 +143,7 @@ class KnowledgeBaseService:
         allowed_fields = {
             "name",
             "description",
+            "classification",
             "chunk_size",
             "chunk_overlap",
             "chunking_strategy",
@@ -156,6 +158,11 @@ class KnowledgeBaseService:
             "max_chunks",
             "extra_metadata",
         }
+
+        from agentportcore.engine.infrastructure.authz.risk_profile import CLASSIFICATIONS
+        if "classification" in patch:
+            value = patch["classification"]
+            patch["classification"] = value if value in CLASSIFICATIONS else "internal"
 
         triggered_reindex = False
         old_embedding_model: str | None = None

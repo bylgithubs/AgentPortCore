@@ -222,6 +222,22 @@ class AgentFactory:
 
         skills = await self._resolve_skills(user_input, complexity, all_cfg)
 
+        # P0-b: skill 调用收敛到统一授权端口 — 按当前用户过滤可调用的 skill
+        if skills and uid:
+            try:
+                from agentportcore.engine.infrastructure.authz.skill_authz import (
+                    filter_authorized_skills,
+                )
+
+                _tenant = (
+                    all_cfg.get("tenant_id")
+                    or (all_cfg.get("multi_tenant") or {}).get("default_tenant_id")
+                    or "global"
+                )
+                skills = await filter_authorized_skills(skills, uid, _tenant)
+            except Exception as exc:
+                logger.warning(f"[AgentFactory] skill authz filter skipped: {exc}")
+
         logger.info(
             f"[AgentFactory] create_deep_agent: complexity={complexity}, "
             f"model={model_tier}, middleware={len(middleware_chain)}, "

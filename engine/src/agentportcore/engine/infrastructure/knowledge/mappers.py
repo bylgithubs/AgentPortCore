@@ -22,6 +22,7 @@ def kb_model_to_domain(m: KBModel) -> KnowledgeBase:
         name=m.name,
         description=m.description,
         project_id=m.project_id,
+        classification=getattr(m, "classification", None) or "internal",
         chunk_size=m.chunk_size or 512,
         chunk_overlap=m.chunk_overlap or 64,
         chunking_strategy=m.chunking_strategy or "recursive",

@@ -57,6 +57,7 @@ class Project(Base):
     tenant_id = Column(String(64), index=True, nullable=False, default="global", server_default="global")
     name = Column(String(256), nullable=False)
     description = Column(Text, nullable=True)
+    classification = Column(String(32), nullable=False, default="internal", server_default="internal")
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
@@ -183,6 +184,7 @@ class KnowledgeBase(Base):
 
     name = Column(String(256), nullable=False)
     description = Column(Text, nullable=True)
+    classification = Column(String(32), nullable=False, default="internal", server_default="internal")
 
     chunk_size = Column(Integer, default=512)
     chunk_overlap = Column(Integer, default=64)

@@ -327,15 +327,94 @@ async def record_security_event(
         )
 
 
+# 资源密级 (7.4.6 ABAC 属性供给): 低 → 高, 驱动数据策略收紧
+CLASSIFICATIONS = ("public", "internal", "confidential", "restricted")
+_CLASSIFICATION_INDEX = {c: i for i, c in enumerate(CLASSIFICATIONS)}
+
+# restricted 资源仅系统角色可访问 (7.4: 高密级检索要求审计/合规角色)
+_RESTRICTED_ALLOWED_ROLES = frozenset({"super_admin", "ops", "support"})
+# confidential 及以上: 写类型动作 / 下载原文禁止 (7.4 数据策略)
+_CONFIDENTIAL_WRITE_ACTIONS = frozenset({"write", "delete", "manage", "share", "download"})
+
+
+def classification_index(value: str | None) -> int:
+    return _CLASSIFICATION_INDEX.get((value or "internal").lower(), 1)
+
+
+async def get_resource_classification(resource_type: str, resource_id: str) -> str:
+    """供给 resource.classification 属性 (7.4.6).
+
+    kb 优先取自身密级, 为 internal 时回退其归属 project 的密级 (project→kb 继承);
+    project 取自身; 其余资源 / 查询失败 → 默认 internal (不改变现有行为).
+    """
+    if not resource_id or resource_type not in ("kb", "project"):
+        return "internal"
+    try:
+        from sqlalchemy import select
+
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.models import KnowledgeBase, Project
+
+        async with db_manager.read_session() as db:
+            if resource_type == "kb":
+                row = await db.execute(
+                    select(KnowledgeBase.classification, KnowledgeBase.project_id).where(
+                        KnowledgeBase.id == resource_id
+                    )
+                )
+                kb_row = row.first()
+                if kb_row is None:
+                    return "internal"
+                cls, project_id = kb_row
+                if cls and cls != "internal":
+                    return cls
+                if project_id:
+                    prow = await db.execute(
+                        select(Project.classification).where(Project.id == project_id)
+                    )
+                    pcls = prow.scalar_one_or_none()
+                    if pcls:
+                        return pcls
+                return cls or "internal"
+            row = await db.execute(select(Project.classification).where(Project.id == resource_id))
+            return row.scalar_one_or_none() or "internal"
+    except Exception as exc:
+        logger.debug(f"[abac] classification lookup failed ({resource_type}:{resource_id}): {exc}")
+        return "internal"
+
+
+async def _user_system_role(uid: str) -> str:
+    if not uid:
+        return ""
+    try:
+        from sqlalchemy import select
+
+        from agentportcore.engine.infrastructure.postgres.database import db_manager
+        from agentportcore.engine.infrastructure.postgres.models import AppUser
+
+        async with db_manager.read_session() as db:
+            row = await db.execute(select(AppUser.role).where(AppUser.uid == uid))
+            return row.scalar_one_or_none() or ""
+    except Exception as exc:
+        logger.debug(f"[abac] user role lookup failed ({uid}): {exc}")
+        return ""
+
+
 async def abac_risk_gate(
-    *, uid: str, action: str, resource_type: str = "", tenant_id: str = "", mode: str | None = None
+    *,
+    uid: str,
+    action: str,
+    resource_type: str = "",
+    resource_id: str = "",
+    tenant_id: str = "",
+    mode: str | None = None,
 ) -> bool:
-    """ABAC 收紧门 (7.4.7): 须在 ReBAC 通过后调用.
+    """ABAC 收紧门 (7.4.6 / 7.4.7): 须在 ReBAC 通过后调用.
 
     - mode=off: 直接放行 (默认, 零行为变更)
-    - risk=low: 放行
-    - elevated/high + 命中敏感动作: log_only 仅记审计放行, enforce 拒绝
-    风险画像不可读 → 视为 low 放行, 避免基础设施故障锁死全站.
+    - 主体风险等级 elevated/high + 命中敏感动作: log_only 仅记审计放行, enforce 拒绝
+    - 资源密级 restricted → 仅系统角色; confidential → 禁止写/下载: 同 mode 语义
+    风险画像 / 密级属性不可读 → 视为 low/internal 放行, 避免基础设施故障锁死全站.
 
     mode 显式传入时优先 (authz-service 按请求 mode 收紧), 否则取全局配置.
     """
@@ -343,14 +422,39 @@ async def abac_risk_gate(
     effective = mode if mode is not None else ("off" if cfg is None else cfg.authz_service_abac_mode)
     if effective == "off":
         return True
+
     level = await get_risk_level(uid, tenant_id=tenant_id)
-    if level == RISK_LOW:
-        return True
-    restricted = _HIGH_RESTRICTED_ACTIONS if level == RISK_HIGH else _ELEVATED_RESTRICTED_ACTIONS
-    if action not in restricted:
-        return True
-    _audit(
-        "authz.abac_tighten", "user", uid, level,
-        reason=f"restricted_action:{action}", tenant_id=tenant_id,
-    )
-    return effective != "enforce"
+
+    # 7.4.7 主体风险收紧
+    if level != RISK_LOW:
+        restricted = _HIGH_RESTRICTED_ACTIONS if level == RISK_HIGH else _ELEVATED_RESTRICTED_ACTIONS
+        if action in restricted:
+            _audit(
+                "authz.abac_tighten", "user", uid, level,
+                reason=f"restricted_action:{action}", tenant_id=tenant_id,
+            )
+            if effective == "enforce":
+                return False
+
+    # 7.4.6 资源密级数据策略收紧
+    if resource_type in ("kb", "project") and resource_id:
+        classification = await get_resource_classification(resource_type, resource_id)
+        ci = classification_index(classification)
+        deny = False
+        reason = ""
+        if ci >= classification_index("restricted"):
+            role = await _user_system_role(uid)
+            if role not in _RESTRICTED_ALLOWED_ROLES:
+                deny = True
+                reason = f"restricted_classification:{classification}:role={role or 'unknown'}"
+        elif ci >= classification_index("confidential") and action in _CONFIDENTIAL_WRITE_ACTIONS:
+            deny = True
+            reason = f"confidential_write_action:{classification}:{action}"
+        if deny:
+            _audit(
+                "authz.abac_tighten", "user", uid, level, reason=reason, tenant_id=tenant_id,
+            )
+            if effective == "enforce":
+                return False
+
+    return True

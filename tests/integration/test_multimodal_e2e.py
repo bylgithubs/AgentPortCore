@@ -217,15 +217,15 @@ class TestMultimodalMetrics:
 class TestMultimodalRouterReachable:
     def test_multimodal_upload_route_registered(self, engine_client):
         resp = engine_client.post("/v1/multimodal/upload", files={})
-        assert resp.status_code in (200, 400, 415, 422, 500, 503), f"route missing? got {resp.status_code}"
+        assert resp.status_code in (200, 400, 401, 415, 422, 500, 503), f"route missing? got {resp.status_code}"
 
     def test_multimodal_object_get_route_registered(self, engine_client):
         resp = engine_client.get("/v1/multimodal/object/nonexistent.png")
-        assert resp.status_code in (200, 404, 500, 503), f"route missing? got {resp.status_code}"
+        assert resp.status_code in (200, 401, 403, 404, 500, 503), f"route missing? got {resp.status_code}"
 
     def test_multimodal_object_delete_route_registered(self, engine_client):
         resp = engine_client.delete("/v1/multimodal/object/nonexistent.png")
-        assert resp.status_code in (200, 404, 500, 503), f"route missing? got {resp.status_code}"
+        assert resp.status_code in (200, 401, 403, 404, 500, 503), f"route missing? got {resp.status_code}"
 
 
 # ────────────────────────────────────────────────────────────────

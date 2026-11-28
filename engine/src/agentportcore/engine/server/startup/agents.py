@@ -14,6 +14,15 @@ async def init_agents() -> None:
 
     await _seed_default_instances()
 
+    try:
+        from agentportcore.engine.infrastructure.authz.skill_authz import (
+            backfill_existing_skills_grants,
+        )
+
+        await backfill_existing_skills_grants()
+    except Exception as exc:
+        logger.warning(f"skill authz backfill skipped: {exc}")
+
 
 async def _seed_default_instances() -> None:
     from agentportcore.engine.application.deps import get_agent_config_service

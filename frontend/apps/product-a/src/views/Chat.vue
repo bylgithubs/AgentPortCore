@@ -669,7 +669,7 @@ async function uploadFromFiles(files: FileList | File[]) {
       try {
         const j = await engineApi.uploadMultimodal(f, uid.value)
         const displayUrl = j.key
-          ? engineApi.getMultimodalObjectUrl(j.key)
+          ? engineApi.getMultimodalObjectUrl(j.key, uid.value)
           : j.url || localUrl
         pendingAttachments.value[idx].url = displayUrl
         pendingAttachments.value[idx].backendUrl = j.url || ''

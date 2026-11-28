@@ -61,11 +61,22 @@ def slow_query_logger(query: str, *, threshold_ms: int | None = None):
 
 def _security_options() -> dict[str, str]:
     tenant_id = os.environ.get("PG_APP_TENANT_ID", "global")
-    app_key = os.environ.get("PG_APP_KEY", "")
+    try:
+        from agentportcore.engine.infrastructure.secret_manager import get_pg_app_key
+
+        app_key = get_pg_app_key()
+    except Exception as exc:
+        app_key = ""
+        msg = (
+            f"app.key unavailable ({exc}); pgcrypto encrypted columns will be NULL. "
+            "Set AGENTPORTCORE_SECRET_MASTER_KEY (or PG_APP_KEY) for production data encryption."
+        )
+        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+        logger.warning(msg)
     if not app_key:
         msg = (
-            "PG_APP_KEY not set — pgcrypto encrypted columns will be NULL. "
-            "Set PG_APP_KEY for production data encryption."
+            "app.key not set — pgcrypto encrypted columns will be NULL. "
+            "Set AGENTPORTCORE_SECRET_MASTER_KEY (or PG_APP_KEY) for production data encryption."
         )
         warnings.warn(msg, RuntimeWarning, stacklevel=2)
         logger.warning(msg)

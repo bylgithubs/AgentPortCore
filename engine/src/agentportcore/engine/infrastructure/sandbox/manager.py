@@ -66,7 +66,7 @@ class DockerSandboxSession(SandboxSession):
                 old.remove(force=True)
             except Exception:
                 pass
-            self._container = client.containers.run(
+            run_kwargs: dict[str, Any] = dict(
                 image=self._image,
                 name=container_name,
                 command="tail -f /dev/null",
@@ -82,6 +82,9 @@ class DockerSandboxSession(SandboxSession):
                 tmpfs={"/tmp": "size=100m", "/workspace": "size=500m"},
                 mounts=[{"Type": "bind", "Source": self.workdir, "Target": "/hostwork", "ReadOnly": False}],
             )
+            if get_settings().sandbox_network_disabled:
+                run_kwargs["network_mode"] = "none"
+            self._container = client.containers.run(**run_kwargs)
             self._active = True
             self._command_count = 0
             self._history.clear()

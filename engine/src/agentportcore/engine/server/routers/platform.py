@@ -11,7 +11,7 @@ from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.lease_manager import reconcile_expired_run_leases
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.constants import SERVER_START_TIME as START_TIME
-from agentportcore.engine.server.deps.auth import require_min_role, require_system_action
+from agentportcore.engine.server.deps.auth import get_current_user, require_min_role, require_system_action
 from agentportcore.engine.server.schemas import AdminStatsResponse, GraphStatsResponse, SecurityHealthResponse
 from agentportcore.engine.server.schemas.auth_schemas import UserResponse
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -581,8 +581,13 @@ async def list_skills(source: str | None = None, include_inactive: bool = False)
 
 
 @router.post("/skills/register")
-async def register_skill(req: dict, _=Depends(require_system_action("config:manage"))):
+async def register_skill(
+    req: dict,
+    _=Depends(require_system_action("config:manage")),
+    current_user=Depends(get_current_user),
+):
     from agentportcore.engine.application.use_cases.skill_market import SkillManifest, skill_market
+    from agentportcore.engine.infrastructure.authz.skill_authz import ensure_skill_grants
 
     manifest = SkillManifest(
         skill_id=req.get("skill_id", ""),
@@ -596,6 +601,8 @@ async def register_skill(req: dict, _=Depends(require_system_action("config:mana
         requires_approval=bool(req.get("requires_approval", False)),
     )
     sid = await skill_market.register(manifest)
+    # P0-b: skill 资源接入统一授权 — 注册者 owner + 同租户成员 member
+    await ensure_skill_grants(manifest.skill_id, current_user.uid, current_user.tenant_id)
     metrics.incr("skill_registrations")
     return JSONResponse(content={"skill_id": manifest.skill_id, "id": sid, "registered": True})
 

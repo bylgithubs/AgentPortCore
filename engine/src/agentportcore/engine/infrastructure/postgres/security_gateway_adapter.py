@@ -31,58 +31,219 @@ async def verify_user_access(uid: str) -> SecurityResult:
     return SecurityResult(passed=True, level="user")
 
 
+def _authz_fail_open() -> bool:
+    """与 get_permission_adapter 保持一致的 dev_fail_open 决策 (prod 一律 fail-close)."""
+    try:
+        from agentportcore.engine.config.settings import get_settings
+
+        s = get_settings()
+        return s.app_env != "prod" and getattr(s, "dev_fail_open", False)
+    except Exception:
+        return False
+
+
 async def verify_project_access(uid: str, project_id: int | None) -> SecurityResult:
-    if project_id is None:
-        async with db_manager.session() as db:
-            default_proj = await db.execute(select(Project).where(Project.uid == uid, ~Project.is_deleted).limit(1))
-            existing = default_proj.scalar_one_or_none()
-            if existing:
-                return SecurityResult(passed=True, level="project", details={"project_id": existing.id})
-            proj = Project(uid=uid, name=f"Default Project ({uid[:8]})")
-            db.add(proj)
-            await db.flush()
-            return SecurityResult(passed=True, level="project", details={"project_id": proj.id})
+    if not uid:
+        return SecurityResult(passed=False, level="project", details={"reason": "empty_uid"})
 
-    async with db_manager.read_session() as db:
-        result = await db.execute(
-            select(Project).where(Project.id == project_id, Project.uid == uid, ~Project.is_deleted)
-        )
-        if result.scalar_one_or_none() is None:
-            return SecurityResult(
-                passed=False,
-                level="project",
-                details={"project_id": project_id, "uid": uid, "reason": "project_not_found_or_forbidden"},
+    resolved_id: int | None = None
+    owner_uid: str | None = None
+    tenant_id = "global"
+
+    async with db_manager.session() as db:
+        if project_id is None:
+            existing = await db.execute(
+                select(Project).where(Project.uid == uid, ~Project.is_deleted).limit(1)
             )
-    return SecurityResult(passed=True, level="project")
+            proj = existing.scalar_one_or_none()
+            if proj is None:
+                user_row = await db.execute(select(AppUser.tenant_id).where(AppUser.uid == uid))
+                tenant_id = user_row.scalar_one_or_none() or "global"
+                proj = Project(
+                    uid=uid, tenant_id=tenant_id, name=f"Default Project ({uid[:8]})"
+                )
+                db.add(proj)
+                await db.flush()
+        else:
+            row = await db.execute(
+                select(Project).where(Project.id == project_id, ~Project.is_deleted).limit(1)
+            )
+            proj = row.scalar_one_or_none()
+            if proj is None:
+                return SecurityResult(
+                    passed=False,
+                    level="project",
+                    details={"project_id": project_id, "uid": uid, "reason": "project_not_found"},
+                )
+        resolved_id = proj.id
+        owner_uid = proj.uid
+        tenant_id = proj.tenant_id or "global"
+        await db.commit()
+
+    # 保留原有归属强校验, 防止越权 self-heal
+    if owner_uid != uid:
+        return SecurityResult(
+            passed=False,
+            level="project",
+            details={"project_id": resolved_id, "uid": uid, "reason": "project_forbidden"},
+        )
+
+    # P0-b: project 资源收敛到统一授权端口 — 写入 owner tuple (幂等) + authorize
+    try:
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            get_permission_adapter,
+        )
+
+        adapter = get_permission_adapter()
+        await adapter.grant("project", str(resolved_id), "user", uid, "owner", tenant_id=tenant_id)
+        allowed = await adapter.authorize(
+            "project", str(resolved_id), uid, action="read", tenant_id=tenant_id
+        )
+    except Exception as exc:
+        logger.warning(f"[authz] project authorize failed uid={uid} project={resolved_id}: {exc}")
+        # 基础设施异常: dev_fail_open 放行 (DB 归属已校验); prod fail-close 拒绝
+        if _authz_fail_open():
+            return SecurityResult(
+                passed=True,
+                level="project",
+                details={"project_id": resolved_id, "authz": "degraded"},
+            )
+        return SecurityResult(
+            passed=False,
+            level="project",
+            details={"project_id": resolved_id, "uid": uid, "reason": "project_authorize_failed"},
+        )
+    if not allowed:
+        return SecurityResult(
+            passed=False,
+            level="project",
+            details={"project_id": resolved_id, "uid": uid, "reason": "project_not_authorized"},
+        )
+    return SecurityResult(passed=True, level="project", details={"project_id": resolved_id})
 
 
-async def verify_conversation_access(uid: str, thread_id: str) -> SecurityResult:
+async def _authorize_parent_project(
+    uid: str, project_id: int | None, *, level: str, label: str
+) -> SecurityResult:
+    """将 conversation/run 授权归约到父 project 的统一端口授权 (P2 老安全网关收敛).
+
+    conversation/run 未在 SpiceDB Schema 中定义为独立资源, 故不新建资源类型
+    (避免未来切流 400), 而是归约到其父 project 的 ReBAC 授权. project 层
+    (verify_project_access) 已对同一 project 完成 owner tuple self-heal + authorize,
+    此处为资源层显式路由到 PermissionPort, 保持统一授权平面与审计归因.
+    基础设施异常时 dev_fail_open 降级放行 (prod fail-close), 与 project 层一致.
+    """
+    if project_id is None:
+        return SecurityResult(
+            passed=True,
+            level=level,
+            details={"authz": "degraded", "reason": "no_parent_project"},
+        )
+    tenant_id = "global"
+    try:
+        async with db_manager.read_session() as db:
+            row = await db.execute(select(Project.tenant_id).where(Project.id == project_id))
+            tenant_id = row.scalar_one_or_none() or "global"
+    except Exception as exc:
+        logger.debug(f"[authz] {label} tenant lookup failed project={project_id}: {exc}")
+    try:
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            get_permission_adapter,
+        )
+
+        adapter = get_permission_adapter()
+        allowed = await adapter.authorize(
+            "project", str(project_id), uid, action="read", tenant_id=tenant_id
+        )
+    except Exception as exc:
+        logger.warning(f"[authz] {label} authorize failed uid={uid} project={project_id}: {exc}")
+        if _authz_fail_open():
+            return SecurityResult(
+                passed=True, level=level, details={"project_id": project_id, "authz": "degraded"}
+            )
+        return SecurityResult(
+            passed=False,
+            level=level,
+            details={"project_id": project_id, "uid": uid, "reason": f"{label}_authorize_failed"},
+        )
+    if not allowed:
+        return SecurityResult(
+            passed=False,
+            level=level,
+            details={"project_id": project_id, "uid": uid, "reason": f"{label}_not_authorized"},
+        )
+    return SecurityResult(passed=True, level=level, details={"project_id": project_id})
+
+
+async def verify_conversation_access(
+    uid: str, thread_id: str, *, expected_project_id: int | None = None
+) -> SecurityResult:
     async with db_manager.read_session() as db:
         result = await db.execute(
-            select(Conversation).where(Conversation.conversation_thread_id == thread_id, Conversation.uid == uid)
+            select(Conversation).where(Conversation.conversation_thread_id == thread_id)
         )
         conv = result.scalar_one_or_none()
-        if conv is None:
-            return SecurityResult(
-                passed=False,
-                level="conversation",
-                details={"thread_id": thread_id, "uid": uid, "reason": "conversation_not_found_or_forbidden"},
-            )
-    return SecurityResult(passed=True, level="conversation")
+    if conv is None:
+        return SecurityResult(
+            passed=False,
+            level="conversation",
+            details={"thread_id": thread_id, "uid": uid, "reason": "conversation_not_found"},
+        )
+    if expected_project_id is not None and conv.project_id != expected_project_id:
+        return SecurityResult(
+            passed=False,
+            level="conversation",
+            details={
+                "thread_id": thread_id,
+                "uid": uid,
+                "project_id": conv.project_id,
+                "expected_project_id": expected_project_id,
+                "reason": "conversation_project_mismatch",
+            },
+        )
+    if conv.uid != uid:
+        return SecurityResult(
+            passed=False,
+            level="conversation",
+            details={"thread_id": thread_id, "uid": uid, "reason": "conversation_forbidden"},
+        )
+    return await _authorize_parent_project(
+        uid, conv.project_id, level="conversation", label="conversation"
+    )
 
 
-async def verify_run_access(uid: str, run_id: str) -> SecurityResult:
+async def verify_run_access(
+    uid: str, run_id: str, *, expected_project_id: int | None = None
+) -> SecurityResult:
     run_id_norm = run_id.replace("-", "") if run_id else run_id
     async with db_manager.read_session() as db:
-        result = await db.execute(select(AgentRun).where(AgentRun.id == run_id_norm, AgentRun.uid == uid))
+        result = await db.execute(select(AgentRun).where(AgentRun.id == run_id_norm))
         run = result.scalar_one_or_none()
-        if run is None:
-            return SecurityResult(
-                passed=False,
-                level="run",
-                details={"run_id": run_id, "uid": uid, "reason": "run_not_found_or_forbidden"},
-            )
-    return SecurityResult(passed=True, level="run")
+    if run is None:
+        return SecurityResult(
+            passed=False,
+            level="run",
+            details={"run_id": run_id, "uid": uid, "reason": "run_not_found"},
+        )
+    if expected_project_id is not None and run.project_id != expected_project_id:
+        return SecurityResult(
+            passed=False,
+            level="run",
+            details={
+                "run_id": run_id,
+                "uid": uid,
+                "project_id": run.project_id,
+                "expected_project_id": expected_project_id,
+                "reason": "run_project_mismatch",
+            },
+        )
+    if run.uid != uid:
+        return SecurityResult(
+            passed=False,
+            level="run",
+            details={"run_id": run_id, "uid": uid, "reason": "run_forbidden"},
+        )
+    return await _authorize_parent_project(uid, run.project_id, level="run", label="run")
 
 
 async def verify_four_layer_gate(
@@ -97,9 +258,13 @@ async def verify_four_layer_gate(
         ("project", lambda: verify_project_access(uid, project_id)),
     ]
     if thread_id:
-        layers.append(("conversation", lambda: verify_conversation_access(uid, thread_id)))
+        layers.append(
+            ("conversation", lambda: verify_conversation_access(uid, thread_id, expected_project_id=project_id))
+        )
     if run_id:
-        layers.append(("run", lambda: verify_run_access(uid, run_id)))
+        layers.append(
+            ("run", lambda: verify_run_access(uid, run_id, expected_project_id=project_id))
+        )
 
     for level_name, checker in layers:
         result = await checker()

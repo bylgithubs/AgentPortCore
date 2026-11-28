@@ -72,12 +72,15 @@ _RETRIEVAL_STRATEGY = Literal[
     "hybrid_graph",
 ]
 
+_CLASSIFICATION_LEVEL = Literal["public", "internal", "confidential", "restricted"]
+
 
 class KnowledgeBaseCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(..., min_length=1, max_length=256)
     description: str | None = None
     project_id: int | None = None
+    classification: _CLASSIFICATION_LEVEL = "internal"
     chunk_size: int = Field(default=512, ge=64, le=4096)
     chunk_overlap: int = Field(default=64, ge=0, le=1024)
     chunking_strategy: str = Field(default="recursive")
@@ -97,6 +100,7 @@ class KnowledgeBaseUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = None
+    classification: _CLASSIFICATION_LEVEL | None = None
     chunk_size: int | None = Field(default=None, ge=64, le=4096)
     chunk_overlap: int | None = Field(default=None, ge=0, le=1024)
     chunking_strategy: str | None = None
@@ -116,6 +120,7 @@ class KnowledgeBaseResponse(BaseModel):
     name: str
     description: str | None = None
     project_id: int | None = None
+    classification: str = "internal"
     chunk_size: int
     chunk_overlap: int
     chunking_strategy: str

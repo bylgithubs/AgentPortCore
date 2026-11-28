@@ -230,7 +230,8 @@ export const engineApi = {
   rejectApproval: (requestId: string, comment?: string) =>
     engineClient.post<any>(`/v1/hitl/approvals/${requestId}/reject`, comment ? { comment } : {}).then(r => r.data),
 
-  getMultimodalObjectUrl: (key: string) => `/api/engine/v1/multimodal/object/${encodeURIComponent(key)}`,
+  getMultimodalObjectUrl: (key: string, uid = 'default-user') =>
+    `/api/engine/v1/multimodal/object/${encodeURIComponent(key)}?uid=${encodeURIComponent(uid)}`,
 
   listParallelGroups: () =>
     engineClient.get<any[]>('/v1/parallel-groups').then(r => r.data),

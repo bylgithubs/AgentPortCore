@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import os
 from typing import Final, Protocol, runtime_checkable
 
 from agentportcore.engine.config.settings import get_settings
@@ -140,3 +142,37 @@ def is_fernet_token(value: str) -> bool:
         return value[:1] in ("g", "Z")
     except Exception:
         return False
+
+
+def _raw_master_key() -> str:
+    raw = get_settings().secret_master_key
+    return raw.get_secret_value() if hasattr(raw, "get_secret_value") else (raw or "")
+
+
+def get_pg_app_key() -> str:
+    """统一 pgcrypto 主密钥 (7.6 / TDE 兜底).
+
+    paradeDB:pg18 镜像不含 pg_tde 扩展, 不可为 TDE 单独重建镜像 (统一镜像约束).
+    透明加密兜底方案: 所有 DB 连接 SET app.key (见 connection.py), 敏感列通过
+    pgcrypto pgp_sym_encrypt 加密; app.key 与应用层 Fernet 主密钥同源, 保证
+    密钥单一真源, 避免密钥 sprawl.
+
+    优先级:
+      1. PG_APP_KEY 环境变量显式覆盖 (便于运维独立轮换 DB 密钥);
+      2. 由 secret_master_key 派生 (sha256), 与 Fernet 共享主密钥真源;
+      3. 均未配置: dev/local/test 返回 "" (connection 仅告警, 加密列写 NULL);
+         非 dev 抛 SecretError (由启动期拦截, fail-close).
+    """
+    explicit = os.environ.get("PG_APP_KEY", "")
+    if explicit:
+        return explicit
+    master = _raw_master_key()
+    if master:
+        return hashlib.sha256(master.encode("utf-8")).hexdigest()
+    env = get_settings().app_env
+    if env in _DEV_ENVS:
+        return ""
+    raise SecretError(
+        "no PG_APP_KEY and no secret_master_key — pgcrypto app.key unavailable; "
+        "set AGENTPORTCORE_SECRET_MASTER_KEY (or PG_APP_KEY) for production"
+    )

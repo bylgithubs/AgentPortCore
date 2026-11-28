@@ -200,7 +200,8 @@ class PostgresPermissionAdapter(ACLPort):
             # 7.4.7: ReBAC 通过后叠加 ABAC 风险收紧 (mode=off 时零开销直接放行)
             from agentportcore.engine.infrastructure.authz.risk_profile import abac_risk_gate
             if not await abac_risk_gate(
-                uid=uid, action=action, resource_type=resource_type, tenant_id=tenant_id
+                uid=uid, action=action, resource_type=resource_type,
+                resource_id=resource_id, tenant_id=tenant_id,
             ):
                 allowed = False
                 abac_blocked = True
