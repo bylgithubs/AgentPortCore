@@ -101,6 +101,13 @@ export function getAccessToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
+export function withAccessToken(url: string): string {
+  const token = getAccessToken()
+  if (!token) return url
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}access_token=${encodeURIComponent(token)}`
+}
+
 export function setAccessToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
 }

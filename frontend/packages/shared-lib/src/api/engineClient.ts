@@ -1,4 +1,4 @@
-import { engineClient } from '../utils/request'
+import { engineClient, withAccessToken } from '../utils/request'
 import type { EngineHealth, RunRequest, RunResponse, RunSummary, AgentInfo, AgentConfigInstance, RunEventItem, PlanState, PlanStateResponse, PlanModifierRequest, PlanModifierResponse, SharedContextResponse, ExecutionTraceResponse, RollbackRequest, RollbackResponse, PlanListResponse, PlanDetailResponse, KnowledgeBase, KnowledgeFile, KnowledgeIngestTask, KnowledgeCreateRequest, KnowledgeUpdateRequest } from '../types'
 
 export interface PlatformConfig {
@@ -158,7 +158,7 @@ export const engineApi = {
     const connect = () => {
       if (closed) return
       options?.onStatus?.('connecting')
-      es = new EventSource(buildUrl())
+      es = new EventSource(withAccessToken(buildUrl()))
       const handle = (eventName: string) => (e: MessageEvent) => {
         let data: any = e.data
         try {
@@ -330,7 +330,7 @@ export const portApi = {
     const connect = () => {
       if (closed) return
       options?.onStatus?.('connecting')
-      es = new EventSource(buildUrl())
+      es = new EventSource(withAccessToken(buildUrl()))
       es.onmessage = (e) => {
         try {
           const evt = JSON.parse(e.data)
@@ -706,7 +706,7 @@ export const ingestStreamApi = {
     onCancelled?: (payload: any) => void;
     onError?: (payload: any) => void;
   }, uid = 'default-user') => {
-    const url = `/api/engine/v1/knowledge/ingest-tasks/${taskId}/stream?uid=${encodeURIComponent(uid)}`
+    const url = withAccessToken(`/api/engine/v1/knowledge/ingest-tasks/${taskId}/stream?uid=${encodeURIComponent(uid)}`)
     const es = new EventSource(url)
 
     es.addEventListener('progress', (e: MessageEvent) => {

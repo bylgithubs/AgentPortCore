@@ -351,6 +351,40 @@ async def _load_tool_acl_from_pg(agent_slug: str) -> dict[str, list[str]]:
     return acl
 
 
+def _current_datetime_note() -> str:
+    """生成注入到 system_prompt 的「当前时间」备注。
+
+    模型不掌握真实当前时间, 若不注入会凭训练记忆猜测 (常偏差一天),
+    或调用沙箱 `date` 取到容器 UTC 时间 (凌晨时段比本地慢一天)。
+    在此统一注入 app 时区的当前时间, 作为模型回答日期/时间类问题的权威依据。
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from agentportcore.engine.config.settings import get_settings
+
+    tz_name = (get_settings().app_timezone or "").strip() or "Asia/Shanghai"
+    try:
+        now = datetime.now(ZoneInfo(tz_name))
+    except ZoneInfoNotFoundError:
+        now = datetime.now().astimezone()
+        tz_name = now.tzname() or tz_name
+    weekday_cn = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"][
+        now.weekday()
+    ]
+    tz_label = "北京时间" if tz_name in ("Asia/Shanghai", "Asia/Chongqing", "PRC") else tz_name
+    return (
+        f"\n\n[当前时间] 现在是 {now.year}年{now.month}月{now.day}日 {weekday_cn} "
+        f"{now.hour:02d}:{now.minute:02d}（{tz_label}，{tz_name}）。"
+        f"回答涉及日期、时间、星期、节假日的问题时, 必须且只能使用此时间, 严格遵守以下铁律: "
+        f"1) 只输出本地时区({tz_label})的日期/时间, 严禁输出或提及 UTC、GMT、Zulu 或任何其他时区; "
+        f"2) 严禁做时区换算, 严禁同时罗列多个时区或两套时间; "
+        f"3) 即使调用沙箱 date、web_search 或其他工具返回不同时间(含 UTC), 也一律以本条为准, 不得采信、不得展示、不得在说明/补充/来源中提及; "
+        f"4) 不得凭训练记忆或猜测日期; "
+        f"5) 对「今天几号」「今天星期几」「现在几点」等直接提问, 直接给出唯一答案即可, 不要附加任何时区说明、换算解释或冗余补充。"
+    )
+
+
 async def prepare_runtime_context(
     context: dict[str, Any] | Any,
     *,
@@ -451,6 +485,10 @@ async def prepare_runtime_context(
             ctx["skip_default_domain_tools"] = True
         if not ctx.get("disable_default_tools"):
             ctx["disable_default_tools"] = True
+
+    _sp = ctx.get("system_prompt") or ""
+    if "[当前时间]" not in _sp:
+        ctx["system_prompt"] = _sp + _current_datetime_note()
 
     return ctx
 

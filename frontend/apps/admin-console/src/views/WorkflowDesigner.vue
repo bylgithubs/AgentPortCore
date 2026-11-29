@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useFlowStore } from '../stores/flow'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance } from 'element-plus'
+import { withAccessToken } from '@agentportcore/shared-lib'
 
 const flowStore = useFlowStore()
 
@@ -393,7 +394,7 @@ async function runFlow() {
 
 function subscribeEvents(runId: string) {
   const baseUrl = (import.meta as any).env?.VITE_ENGINE_API_BASE || ''
-  const url = `${baseUrl}/v1/runs/${runId}/events?resume_from_seq=0`
+  const url = withAccessToken(`${baseUrl}/v1/runs/${runId}/events?resume_from_seq=0`)
   eventSource = new EventSource(url)
 
   eventSource.onmessage = (ev) => {

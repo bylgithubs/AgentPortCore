@@ -285,6 +285,11 @@ class Settings(BaseSettings):
     default_llm_model: str = Field(default="deepseek-v4.1-flash", description="默认 LLM model — prepare_runtime_context 动态配置来源")
     default_llm_temperature: float = Field(default=0.7, ge=0.0, le=2.0, description="默认 temperature — prepare_runtime_context 动态配置来源")
     default_llm_max_tokens: int = Field(default=4096, ge=64, le=131072, description="默认 max_tokens — prepare_runtime_context 动态配置来源")
+    app_timezone: str = Field(
+        default="Asia/Shanghai",
+        description="应用时区 (IANA, 如 Asia/Shanghai)。用于: ①注入 LLM system_prompt 的当前时间; "
+        "②沙箱容器 TZ 环境变量。设错会导致模型回答日期/时间偏差一天。可用 env AGENTPORTCORE_APP_TIMEZONE 覆盖。",
+    )
 
     @model_validator(mode="after")
     def _inject_provider_api_keys_from_env(self) -> Settings:

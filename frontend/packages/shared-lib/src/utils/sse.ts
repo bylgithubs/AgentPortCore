@@ -1,3 +1,5 @@
+import { withAccessToken } from './request'
+
 export interface SSEEvent {
   seq: number
   event_type: string
@@ -19,7 +21,7 @@ const API_BASE = '/api/engine'
 export function subscribeRunEvents(opts: SSESubscribeOptions): () => void {
   const params = new URLSearchParams()
   if (opts.resumeFromSeq != null) params.set('resume_from_seq', String(opts.resumeFromSeq))
-  const url = `${API_BASE}/v1/runs/${opts.runId}/events${params.toString() ? '?' + params.toString() : ''}`
+  const url = withAccessToken(`${API_BASE}/v1/runs/${opts.runId}/events${params.toString() ? '?' + params.toString() : ''}`)
 
   const es = new EventSource(url)
 

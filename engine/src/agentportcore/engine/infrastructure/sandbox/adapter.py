@@ -36,12 +36,6 @@ class SandboxAdapter(SandboxPort):
             session.session_id, command, timeout=timeout, caller_uid=uid
         )
 
-    def _session_id(self, uid: str, thread_id: str) -> str:
-        import hashlib
-
-        raw = f"{uid}:{thread_id}"
-        return hashlib.sha256(raw.encode()).hexdigest()[:16]
-
     async def list_files(
         self,
         uid: str = "default-user",
@@ -50,8 +44,8 @@ class SandboxAdapter(SandboxPort):
         *,
         recursive: bool = False,
     ) -> str:
-        sid = self._session_id(uid, thread_id)
-        await self._manager.acquire(uid, thread_id)
+        session = await self._manager.acquire(uid, thread_id)
+        sid = session.session_id
         files = self._manager.list_session_files(sid, path, recursive=recursive)
         if not files:
             return "(empty directory)"
@@ -69,8 +63,8 @@ class SandboxAdapter(SandboxPort):
         uid: str = "default-user",
         thread_id: str = "default",
     ) -> str:
-        sid = self._session_id(uid, thread_id)
-        await self._manager.acquire(uid, thread_id)
+        session = await self._manager.acquire(uid, thread_id)
+        sid = session.session_id
         content = self._manager.read_session_file(sid, path)
         if isinstance(content, bytes):
             content = content.decode(errors="replace")
@@ -83,8 +77,8 @@ class SandboxAdapter(SandboxPort):
         uid: str = "default-user",
         thread_id: str = "default",
     ) -> str:
-        sid = self._session_id(uid, thread_id)
-        await self._manager.acquire(uid, thread_id)
+        session = await self._manager.acquire(uid, thread_id)
+        sid = session.session_id
         result = self._manager.write_session_file(sid, path, content)
         return f"written {result['bytes']} bytes to {result['path']}"
 
@@ -94,8 +88,8 @@ class SandboxAdapter(SandboxPort):
         uid: str = "default-user",
         thread_id: str = "default",
     ) -> str:
-        sid = self._session_id(uid, thread_id)
-        await self._manager.acquire(uid, thread_id)
+        session = await self._manager.acquire(uid, thread_id)
+        sid = session.session_id
         result = self._manager.delete_session_file(sid, path)
         return f"deleted {result['path']} (existed={result['existed_before_delete']})"
 

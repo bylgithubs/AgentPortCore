@@ -49,15 +49,17 @@ SandboxManager (单例)
 | sandbox_mode | local | `local` / `docker` |
 | sandbox_docker_image | `""` | 显式指定镜像（如 `akamai/sandbox-py:v3.0.3`）；为空时自动探测本地已有的 `python:3.x-slim` |
 | sandbox_network_disabled | True | 容器默认 `--network none` 禁网 |
+| shared_concurrency_limit | 8 | 单租户共享 sandbox 的在途并发上限；超过后才为该 thread 创建独立容器 |
 
 注意：镜像内需含 `/bin/sh`、`tail` 及 `python3`（adapter 以 `python3 -c` 执行代码），否则 Python 执行会失败。
 
-**容器复用策略（复用优先）**：`acquire(uid, thread_id)` 生成稳定 `session_id=sha256(uid:thread_id)[:16]`，容器命名为 `agentportcore-sandbox-{session_id}`。
+**容器复用策略（单租户单例，复用优先）**：默认每个租户只启动 **1 个共享 sandbox**，`session_id=shared-{tenant_id}`（global 租户为 `shared-default`），容器命名为 `agentportcore-sandbox-{session_id}`。不同 uid / 不同 thread 的调用优先复用同一共享容器，最大程度降低容器数量与启动开销。
 
 1. 进程内复用：`session_id` 命中内存活跃会话 → 直接返回，不新建。
 2. 跨进程/重启复用：内存未命中时，`start()` 先查找 docker 中同名容器 —— 若容器处于 `running` 且镜像匹配 → **重连复用**（不删除、不重建）；仅当容器已停止或镜像已变更时才清理后重建。
-3. 容器打 label `agentportcore.sandbox=1` / `agentportcore.session_id` / `agentportcore.image`，便于识别归属。
-4. 空闲超过 `idle_timeout_seconds`（默认 1800s）由 GC 回收（destroy 容器）。
+3. 并发跟踪与按需扩容：共享单例的在途执行数由 `_session_inflight` 计数（`execute` 前后 inc/dec）。仅当共享单例不存在/已销毁，**或** 其在途并发数超过 `shared_concurrency_limit`（默认 8）时，才为本次 `thread_id` 创建独立容器（`session_id=sha256(uid:thread_id)[:16]`），实现"1 个不够才扩容"。
+4. 容器打 label `agentportcore.sandbox=1` / `agentportcore.session_id` / `agentportcore.image`，便于识别归属。
+5. 空闲超过 `idle_timeout_seconds`（默认 1800s）由 GC 回收（destroy 容器）。
 
 安全加固：`no-new-privileges`、`cap_drop=ALL`（仅保留 CHOWN/SETUID/SETGID/DAC_OVERRIDE）、`pids_limit=256`、根文件系统只读、`/tmp` 与 `/workspace` 为 tmpfs。
 

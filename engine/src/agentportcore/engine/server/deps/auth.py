@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from agentportcore.engine.config.settings import get_settings
@@ -21,6 +21,22 @@ if TYPE_CHECKING:
     from agentportcore.engine.domain.stable.services.auth_service import AuthService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+
+# 流式端点 (SSE) 浏览器 EventSource 无法设置 Authorization header,
+# 仅这类端点允许通过 query 传递 access_token / token 作为兜底鉴权.
+_SSE_PATH_MARKERS = ("/events", "/stream")
+
+
+def _resolve_bearer_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
+) -> str | None:
+    if credentials is not None and credentials.credentials:
+        return credentials.credentials
+    path = request.url.path
+    if any(marker in path for marker in _SSE_PATH_MARKERS):
+        return request.query_params.get("access_token") or request.query_params.get("token")
+    return None
 
 
 async def _resolve_dev_user(token: str) -> AppUser | None:
@@ -45,16 +61,17 @@ async def _resolve_dev_user(token: str) -> AppUser | None:
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> AppUser:
-    if credentials is None or not credentials.credentials:
+    token = _resolve_bearer_token(request, credentials)
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="缺少认证凭证",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = credentials.credentials
     dev_user = await _resolve_dev_user(token)
     if dev_user is not None:
         _current_user_ctx.set(dev_user)
@@ -99,11 +116,12 @@ async def get_current_user(
 
 
 async def get_optional_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> AppUser | None:
-    if credentials is None or not credentials.credentials:
+    token = _resolve_bearer_token(request, credentials)
+    if not token:
         return None
-    token = credentials.credentials
     dev_user = await _resolve_dev_user(token)
     if dev_user is not None:
         _current_user_ctx.set(dev_user)

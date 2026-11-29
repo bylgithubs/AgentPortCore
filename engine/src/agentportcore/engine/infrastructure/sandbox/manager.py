@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import os
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -97,6 +98,18 @@ class DockerSandboxSession(SandboxSession):
                 except Exception:
                     pass
 
+            _tz = (get_settings().app_timezone or "").strip() or "Asia/Shanghai"
+            _mounts: list[dict[str, Any]] = [
+                {"Type": "bind", "Source": self.workdir, "Target": "/hostwork", "ReadOnly": False}
+            ]
+            # 镜像内通常无 tzdata, 仅设 TZ 环境变量 date 仍返回 UTC;
+            # bind-mount 宿主机 zoneinfo 到 /etc/localtime, 让容器 date 与 app 时区一致。
+            _tz_src = f"/usr/share/zoneinfo/{_tz}"
+            if os.path.exists(_tz_src):
+                _mounts.append({"Type": "bind", "Source": _tz_src, "Target": "/etc/localtime", "ReadOnly": True})
+            else:
+                logger.debug(f"sandbox tz: host zoneinfo not found at {_tz_src}, skip /etc/localtime mount (TZ env still set)")
+
             run_kwargs: dict[str, Any] = dict(
                 image=self._image,
                 name=container_name,
@@ -111,7 +124,7 @@ class DockerSandboxSession(SandboxSession):
                 pids_limit=256,
                 read_only=True,
                 tmpfs={"/tmp": "size=100m", "/workspace": "size=500m"},
-                mounts=[{"Type": "bind", "Source": self.workdir, "Target": "/hostwork", "ReadOnly": False}],
+                mounts=_mounts,
                 labels=labels,
             )
             if get_settings().sandbox_network_disabled:
@@ -154,7 +167,9 @@ class DockerSandboxSession(SandboxSession):
             create_resp = self._client.api.exec_create(
                 self._container.id,
                 exec_cmd,
-                environment={"PATH": "/usr/bin:/bin:/usr/local/bin"},
+                environment={
+                    "PATH": "/usr/bin:/bin:/usr/local/bin",
+                },
                 stdout=True,
                 stderr=True,
                 stdin=False,
@@ -364,6 +379,7 @@ class SandboxManager:
         start_cleanup_loop: bool = False,
         event_bus: Any = None,
         max_sandboxes_per_tenant: int = 50,
+        shared_concurrency_limit: int = 8,
     ) -> None:
         settings = get_settings()
         self.mode = settings.sandbox_mode
@@ -380,12 +396,17 @@ class SandboxManager:
         self._cleanup_task: asyncio.Task | None = None
         self._event_bus = event_bus
         self._max_sandboxes_per_tenant = max_sandboxes_per_tenant
+        self._shared_concurrency_limit = shared_concurrency_limit
+        self._shared_sid_by_tenant: dict[str, str] = {}
+        self._session_inflight: dict[str, int] = {}
+        self._inflight_lock = threading.Lock()
         self._persist_callback: Callable | None = None
         if start_cleanup_loop:
             self._cleanup_task = safe_create_task(self._cleanup_loop(), name='sandbox_cleanup_loop')
         logger.info(
             f"SandboxManager initialized: mode={self.mode}, workspace_base={self._workspace_base_dir}, "
-            f"auto_cleanup={self._auto_cleanup}, idle_timeout={self._idle_timeout}s, gc_interval={self._gc_interval}s"
+            f"auto_cleanup={self._auto_cleanup}, idle_timeout={self._idle_timeout}s, gc_interval={self._gc_interval}s, "
+            f"shared_concurrency_limit={self._shared_concurrency_limit} (one shared sandbox per tenant by default)"
         )
 
     async def start_cleanup_loop(self) -> None:
@@ -531,6 +552,25 @@ class SandboxManager:
         raw = f"{uid}:{thread_id}"
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
+    def _compute_shared_session_id(self, tenant_id: str) -> str:
+        return f"shared-{tenant_id}"
+
+    def _inflight_get(self, session_id: str) -> int:
+        with self._inflight_lock:
+            return self._session_inflight.get(session_id, 0)
+
+    def _inflight_inc(self, session_id: str) -> None:
+        with self._inflight_lock:
+            self._session_inflight[session_id] = self._session_inflight.get(session_id, 0) + 1
+
+    def _inflight_dec(self, session_id: str) -> None:
+        with self._inflight_lock:
+            cur = self._session_inflight.get(session_id, 0)
+            if cur <= 1:
+                self._session_inflight.pop(session_id, None)
+            else:
+                self._session_inflight[session_id] = cur - 1
+
     async def acquire(
         self,
         uid: str,
@@ -538,7 +578,34 @@ class SandboxManager:
         workdir: str | None = None,
         tenant_id: str = "default",
     ) -> SandboxSession:
-        session_id = self._compute_session_id(uid, thread_id)
+        per_thread_sid = self._compute_session_id(uid, thread_id)
+
+        shared_sid = self._shared_sid_by_tenant.get(tenant_id)
+        if shared_sid is not None:
+            shared = self._sessions.get(shared_sid)
+            if shared is not None and shared._active and self._inflight_get(shared_sid) < self._shared_concurrency_limit:
+                self._touch_active(shared_sid)
+                await self._register_owner(shared_sid, uid, tenant_id)
+                await self._publish(
+                    shared_sid,
+                    "sandbox_reused",
+                    {
+                        "session_id": shared_sid,
+                        "uid": uid,
+                        "thread_id": thread_id,
+                        "tenant_id": tenant_id,
+                        "shared": True,
+                        "inflight": self._inflight_get(shared_sid),
+                    },
+                )
+                return shared
+            if shared is None:
+                session_id = shared_sid
+            else:
+                session_id = per_thread_sid
+        else:
+            session_id = self._compute_shared_session_id(tenant_id)
+
         if session_id in self._sessions:
             session = self._sessions[session_id]
             if session._active:
@@ -551,6 +618,7 @@ class SandboxManager:
                         "uid": uid,
                         "thread_id": thread_id,
                         "tenant_id": tenant_id,
+                        "shared": session_id == self._shared_sid_by_tenant.get(tenant_id),
                     },
                 )
                 return session
@@ -586,6 +654,8 @@ class SandboxManager:
             self._session_owner[session_id] = uid
             self._tenant_sessions.setdefault(tenant_id, set()).add(session_id)
             self._touch_active(session_id)
+            if session_id == self._compute_shared_session_id(tenant_id):
+                self._shared_sid_by_tenant[tenant_id] = session_id
             await self._register_owner(session_id, uid, tenant_id)
             await self._publish(
                 session_id,
@@ -725,7 +795,11 @@ class SandboxManager:
             pending_chunks.append({"stream": stream, "data": text, "seq": chunk_seq})
             _schedule_flush()
 
-        rc, stdout, stderr = await session.execute(command, timeout, chunk_callback=_chunk_callback)
+        self._inflight_inc(session_id)
+        try:
+            rc, stdout, stderr = await session.execute(command, timeout, chunk_callback=_chunk_callback)
+        finally:
+            self._inflight_dec(session_id)
 
         if flush_handle is not None:
             flush_handle.cancel()
@@ -802,7 +876,11 @@ class SandboxManager:
             session_id, caller_uid, caller_tenant or self._session_tenant.get(session_id, "")
         )
         self._touch_active(session_id)
-        return await session.execute(command, timeout)
+        self._inflight_inc(session_id)
+        try:
+            return await session.execute(command, timeout)
+        finally:
+            self._inflight_dec(session_id)
 
     async def destroy(self, session_id: str) -> None:
         session = self._sessions.pop(session_id, None)
@@ -814,6 +892,9 @@ class SandboxManager:
                 tenant_set.discard(session_id)
                 if not tenant_set:
                     self._tenant_sessions.pop(tenant, None)
+            if self._shared_sid_by_tenant.get(tenant) == session_id:
+                self._shared_sid_by_tenant.pop(tenant, None)
+        self._session_inflight.pop(session_id, None)
         if session:
             await session.stop()
             self._session_last_active.pop(session_id, None)

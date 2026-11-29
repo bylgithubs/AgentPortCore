@@ -204,6 +204,13 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
                 return jwt_tenant
             if not api_key:
                 api_key = token
+        elif any(marker in request.url.path for marker in ("/events", "/stream")):
+            # SSE (EventSource) 无法设置 Authorization header, 流式端点从 query 读取 token 解析租户
+            qtoken = request.query_params.get("access_token") or request.query_params.get("token")
+            if qtoken:
+                jwt_tenant = await self._resolve_tenant_from_jwt(qtoken)
+                if jwt_tenant:
+                    return jwt_tenant
 
         if api_key:
             key_hash = hash_api_key(api_key)
