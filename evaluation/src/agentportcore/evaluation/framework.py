@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
+
 
 class EvaluationLevel(StrEnum):
     L1_RULE = "l1_rule"
@@ -421,9 +423,9 @@ class _LegacyEvalEngine:
         *,
         eval_l1_enabled: bool = True,
         eval_l2_enabled: bool = True,
-        eval_weight_l1: float = 0.3,
-        eval_weight_l2: float = 0.4,
-        eval_weight_l3: float = 0.3,
+        eval_weight_l1: float = LAYER_WEIGHTS["l1"],
+        eval_weight_l2: float = LAYER_WEIGHTS["l2"],
+        eval_weight_l3: float = LAYER_WEIGHTS["l3"],
     ) -> None:
         self._logger: Any = _NullLogger()
         self._rule_overrides: dict[str, list[str]] = {}

@@ -5,7 +5,8 @@
   - L2 LLM-Judge：委托 ``eval_engine.evaluate_run``，无 LLM gateway 时 L2 自动 SKIPPED
   - L3 人工评审：Golden 场景取预置期望分，故障注入走 ``fault_injector``
 
-聚合权重 L1×0.3 + L2×0.4 + L3×0.3，与 ``eval_engine`` 默认权重一致。
+聚合权重取自 ``agentportcore.evaluation.dimensions.LAYER_WEIGHTS``（L1×0.3 + L2×0.4 + L3×0.3），
+层级权重单一事实来源，与 ``eval_engine`` 默认权重一致。
 """
 
 from __future__ import annotations
@@ -29,9 +30,11 @@ load_dotenv()
 from eval import EVAL_ROOT
 from eval.datasets.schema import LEVELS as _LEVELS
 from eval.loader import LEVEL_L1, LEVEL_L2, LEVEL_L3, LEVELS, EvalSample, load_samples
+from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 from agentportcore.evaluation.report import EvalReport, SampleResult
 
-WEIGHTS = {LEVEL_L1: 0.3, LEVEL_L2: 0.4, LEVEL_L3: 0.3}
+WEIGHTS = dict(LAYER_WEIGHTS)
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
 SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
 
@@ -503,44 +506,33 @@ def print_summary(report: EvalReport) -> None:
     print()
 
 
-def run(levels: list[str], report_path: str | None = None) -> EvalReport:
-    level_results: dict[str, list[SampleResult]] = {}
-    if LEVEL_L1 in levels:
-        level_results[LEVEL_L1] = run_l1()
-    if LEVEL_L2 in levels:
-        level_results[LEVEL_L2] = run_l2()
-    if LEVEL_L3 in levels:
-        level_results[LEVEL_L3] = run_l3()
-    report = build_report(level_results)
-    report.dimensions = collect_dimension_scores()
+def _write_report(report: EvalReport, report_path: str | None) -> str:
     out = report_path or REPORT_PATH
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
-    snap_path = None
-    if report_path is None and set(levels) >= set(LEVELS):
-        snap_path = _save_snapshot(report)
-    print_summary(report)
-    if report.dimensions:
-        print(f"[runner] dimension scores: {len(report.dimensions)} dimensions (LLM judge)")
-    print(f"[runner] report saved -> {out}")
-    if snap_path:
-        print(f"[runner] baseline snapshot saved -> {snap_path}")
-    try:
-        drifted = run_drift_check()
-        if drifted:
-            print(f"[runner] drift detected on {len(drifted)} dimension(s):")
-            for slug, info in drifted.items():
-                print(
-                    f"    - {slug}: direction={info['direction']} "
-                    f"|z|={info['z_score']:.2f} baseline={info['baseline_mean']:.3f} "
-                    f"current={info['current_mean']:.3f}"
-                )
-        else:
-            print("[runner] no significant drift detected")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[runner] drift check skipped (best-effort): {exc}")
-    return report
+    return out
+
+
+def _build_pipeline() -> EvaluationPipeline:
+    """构造统一编排器：打分/聚合/IO 全部依赖注入，pipeline 只负责编排顺序。"""
+    return EvaluationPipeline(
+        PipelineHooks(
+            scorers={LEVEL_L1: run_l1, LEVEL_L2: run_l2, LEVEL_L3: run_l3},
+            build_report=build_report,
+            collect_dimensions=collect_dimension_scores,
+            write_report=_write_report,
+            save_snapshot=_save_snapshot,
+            is_full_run=lambda levels: set(levels) >= set(LEVELS),
+            print_summary=print_summary,
+            drift_check=run_drift_check,
+            log_prefix="runner",
+        )
+    )
+
+
+def run(levels: list[str], report_path: str | None = None) -> EvalReport:
+    return _build_pipeline().run(levels, report_path=report_path)
 
 
 def main(argv: list[str] | None = None) -> int:

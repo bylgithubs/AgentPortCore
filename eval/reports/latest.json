@@ -1,34 +1,51 @@
 {
-  "generated_at": 1795702588.766614,
+  "generated_at": 1795915434.326093,
   "level_scores": {
-    "l1": 1.0,
-    "l2": 0.0,
-    "l3": 0.0
+    "l1": 0.9989,
+    "l2": 0.8925,
+    "l3": 1.0
   },
-  "total_score": 1.0,
-  "overall_pass": true,
+  "total_score": 0.9567,
+  "overall_pass": false,
   "counts": {
     "l1": {
-      "passed": 1854,
-      "failed": 0,
+      "passed": 1852,
+      "failed": 2,
       "skipped": 0
     },
     "l2": {
-      "passed": 0,
+      "passed": 585,
       "failed": 0,
       "skipped": 0
     },
     "l3": {
-      "passed": 0,
+      "passed": 65,
       "failed": 0,
       "skipped": 0
     }
   },
   "sample_count": {
     "l1": 1854,
-    "l2": 0,
-    "l3": 0
+    "l2": 585,
+    "l3": 65
   },
-  "failures": [],
+  "failures": [
+    {
+      "sample_id": "test__tests__unit__test_port_api_e2e.py__test_share_department_visible_to_member",
+      "score": 0.0,
+      "details": {
+        "test_path": "tests/unit/test_port_api_e2e.py",
+        "test_func": "test_share_department_visible_to_member"
+      }
+    },
+    {
+      "sample_id": "test__tests__unit__test_port_api_e2e.py__test_share_department_requires_nonempty",
+      "score": 0.0,
+      "details": {
+        "test_path": "tests/unit/test_port_api_e2e.py",
+        "test_func": "test_share_department_requires_nonempty_department_id"
+      }
+    }
+  ],
   "dimensions": []
 }

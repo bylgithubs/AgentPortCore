@@ -15,6 +15,7 @@ from agentportcore.evaluation.framework import (
     eval_engine,
 )
 from agentportcore.evaluation.drift import DriftResult, compute_baseline, detect_drift
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 from agentportcore.evaluation.severity import (
     SEVERITY_SCORE,
     SeverityGrade,
@@ -32,10 +33,12 @@ __all__ = [
     "EvaluationResult",
     "EvaluationStatus",
     "EvaluationSuite",
+    "EvaluationPipeline",
     "HumanReviewQueue",
     "HumanReviewTicket",
     "JudgeEvalResult",
     "L1_EXACT_MATCH_RULES",
+    "PipelineHooks",
     "SEVERITY_SCORE",
     "SeverityGrade",
     "SystemUnderTest",
