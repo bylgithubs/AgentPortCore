@@ -192,6 +192,10 @@ class FlowDefinition:
 
         return result
 
+    def node_order(self) -> list[str]:
+        """返回节点的拓扑执行顺序 (与 MainWorkflowBuilder.node_order 语义对齐)."""
+        return self.topological_order()
+
     def successors(self, node_id: str) -> list[FlowEdge]:
         return [e for e in self.edges if e.from_node == node_id]
 

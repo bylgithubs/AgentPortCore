@@ -1311,6 +1311,12 @@ class Settings(BaseSettings):
         description="Docker 沙箱容器默认禁网 (--network none): 阻断容器出网/横向访问, 防止逃逸后数据外传。"
         "仅在确需出网 (如 pip 安装依赖) 的 dev 场景显式置 false; prod 保持默认禁网。",
     )
+    sandbox_docker_image: str = Field(
+        default="",
+        description="Docker 沙箱使用的镜像 (如 akamai/sandbox:v3.0.3 / python:3.13-slim)。"
+        "为空时自动探测本地已有的 python:3.x-slim。注意: 镜像内需含 /bin/sh、tail 及 python3 "
+        "(adapter 以 python3 -c 执行代码), 否则代码执行会失败。",
+    )
 
     # ── Evaluation ─────────────────────────────────────────────────────
     eval_l1_enabled: bool = Field(default=True)

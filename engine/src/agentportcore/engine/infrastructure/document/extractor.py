@@ -52,6 +52,8 @@ class DocumentTextExtractor:
         store = self._get_store()
         data = await store.get(key)
         if data is None:
+            data = await self._fallback_get_by_suffix(store, key)
+        if data is None:
             raise FileNotFoundError(f"object_store.get returned None for key={key}")
 
         mime = _guess_mime(filename or url, mime_type)
@@ -60,6 +62,40 @@ class DocumentTextExtractor:
         if len(text) > _MAX_CHARS:
             text = text[:_MAX_CHARS] + f"\n\n... [truncated, original {len(text)} chars]"
         return text
+
+    @staticmethod
+    async def _fallback_get_by_suffix(store: Any, key: str) -> bytes | None:
+        """store.get 依赖 current_tenant 上下文补 tenant/{tid}/ 前缀; 当 run 执行链路
+        上下文缺失或 tid 不匹配时会返回 None。此处用 key 后缀扫描 bucket 定位真实对象
+        (实际 key 形如 tenant/default/<key>), 作为不依赖上下文的兜底。"""
+        try:
+            client = store._get_client()
+            bucket = store._bucket
+        except Exception:
+            return None
+        norm_key = key.lstrip("/")
+        suffix = "/" + norm_key
+        try:
+            matched = None
+            for obj in client.list_objects(bucket, recursive=True):
+                name = obj.object_name
+                if name == norm_key or name.endswith(suffix):
+                    matched = name
+                    break
+            if not matched:
+                return None
+
+            def _read() -> bytes:
+                response = client.get_object(bucket, matched)
+                return response.read()
+
+            if hasattr(store, "_call_sync"):
+                return await store._call_sync(_read)
+            from anyio import to_thread
+
+            return await to_thread.run_sync(_read)
+        except Exception:
+            return None
 
     def extract_sync(self, url: str, mime_type: str | None = None, filename: str | None = None) -> str:
         import asyncio

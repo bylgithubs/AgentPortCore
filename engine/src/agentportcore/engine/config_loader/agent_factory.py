@@ -184,6 +184,7 @@ class AgentFactory:
         if tools is None:
             from agentportcore.engine.agents.domain_tools import (
                 get_knowledge_tools,
+                get_sandbox_tools,
                 get_web_search_tools,
             )
             from agentportcore.engine.agents.memory.tools import get_memory_tools
@@ -192,6 +193,10 @@ class AgentFactory:
             tools = get_memory_tools(uid=resolved_uid)
             tools.extend(get_knowledge_tools(uid=resolved_uid))
             tools.extend(get_web_search_tools())
+            try:
+                tools.extend(get_sandbox_tools(uid=resolved_uid))
+            except Exception as exc:
+                logger.debug(f"[AgentFactory] sandbox tools skipped: {exc}")
 
         if tools:
             tool_names = {getattr(t, "name", "") for t in tools}

@@ -61,11 +61,42 @@ class DockerSandboxSession(SandboxSession):
             client = docker.from_env()
             self._client = client
             container_name = f"agentportcore-sandbox-{self.session_id}"
+            labels = {
+                "agentportcore.sandbox": "1",
+                "agentportcore.session_id": self.session_id,
+                "agentportcore.image": self._image,
+            }
+
+            existing = None
             try:
-                old = client.containers.get(container_name)
-                old.remove(force=True)
+                existing = client.containers.get(container_name)
             except Exception:
-                pass
+                existing = None
+
+            if existing is not None:
+                status = (getattr(existing, "status", "") or "").lower()
+                existing_tags = []
+                with contextlib.suppress(Exception):
+                    existing_tags = list(getattr(existing.image, "tags", []) or [])
+                image_match = self._image in existing_tags
+                if status == "running" and image_match:
+                    # 复用优先: 同名容器正在运行且镜像一致 → 直接重连, 不删除不重建
+                    self._container = existing
+                    self._active = True
+                    self._command_count = 0
+                    self._history.clear()
+                    logger.info(
+                        f"DockerSandboxSession reused running container: {container_name}, "
+                        f"image={self._image} (no new container created)"
+                    )
+                    return
+                # 容器已停止 / 镜像已变更: 清理后重建
+                try:
+                    existing.remove(force=True)
+                    logger.debug(f"removed stale sandbox container before recreate: {container_name} (status={status})")
+                except Exception:
+                    pass
+
             run_kwargs: dict[str, Any] = dict(
                 image=self._image,
                 name=container_name,
@@ -81,6 +112,7 @@ class DockerSandboxSession(SandboxSession):
                 read_only=True,
                 tmpfs={"/tmp": "size=100m", "/workspace": "size=500m"},
                 mounts=[{"Type": "bind", "Source": self.workdir, "Target": "/hostwork", "ReadOnly": False}],
+                labels=labels,
             )
             if get_settings().sandbox_network_disabled:
                 run_kwargs["network_mode"] = "none"
@@ -150,7 +182,7 @@ class DockerSandboxSession(SandboxSession):
             )
             return -1, "", str(exc)
 
-        stdout_iter, stderr_iter = exec_output
+        exec_stream = exec_output
 
         loop = _aio.get_running_loop()
         queue: _aio.Queue[tuple[str, bytes | int]] = _aio.Queue()
@@ -158,13 +190,17 @@ class DockerSandboxSession(SandboxSession):
 
         def _run_thread() -> None:
             try:
-                import concurrent.futures
-
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                    fut_stdout = pool.submit(_consume_stream, "stdout", stdout_iter)
-                    fut_stderr = pool.submit(_consume_stream, "stderr", stderr_iter)
-                    fut_stdout.result()
-                    fut_stderr.result()
+                # exec_start(stream=True, demux=True) 返回生成器, 每个元素为
+                # (stdout_bytes, stderr_bytes); 任一流为空时对应位置为 None。
+                for chunk in exec_stream:
+                    if isinstance(chunk, tuple):
+                        so, se = chunk
+                        if so:
+                            loop.call_soon_threadsafe(queue.put_nowait, ("stdout", so))
+                        if se:
+                            loop.call_soon_threadsafe(queue.put_nowait, ("stderr", se))
+                    elif chunk:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("stdout", chunk))
             except Exception as exc:
                 logger.debug(f"docker stream reader thread error: {exc}")
             finally:
@@ -176,15 +212,6 @@ class DockerSandboxSession(SandboxSession):
                     except Exception:
                         pass
                 loop.call_soon_threadsafe(queue.put_nowait, ("__exit_code__", exit_code))
-
-        def _consume_stream(name: str, iterator) -> None:
-            try:
-                for chunk in iterator:
-                    loop.call_soon_threadsafe(queue.put_nowait, (name, chunk))
-            except Exception:
-                pass
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, (name, b""))
 
         thread = threading.Thread(target=_run_thread, daemon=True)
         thread.start()
@@ -299,6 +326,12 @@ _DOCKER_IMAGE_CANDIDATES = (
 
 
 def _resolve_docker_image() -> str:
+    settings = get_settings()
+    configured = (getattr(settings, "sandbox_docker_image", "") or "").strip()
+    if configured:
+        logger.info(f"Docker sandbox image: {configured} (explicitly configured)")
+        return configured
+
     import docker as _docker
 
     try:

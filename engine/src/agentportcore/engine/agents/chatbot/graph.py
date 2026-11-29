@@ -110,113 +110,20 @@ class ChatbotAgent(BaseAgent):
         return self._default_tools(context)
 
     def _default_tools(self, context: dict[str, Any] | None = None) -> list:
-        from langchain_core.tools import StructuredTool
-
-        from agentportcore.engine.domain.entities.tool_result import ToolResult, fail, ok
-
         uid = (context or {}).get("uid", "default-user")
-
-        async def sandbox_execute(command: str, timeout: int = 180):
-            """在沙箱中执行命令（Python/Shell），返回 stdout + stderr。"""
-            from agentportcore.engine.application.deps import sandbox
-
-            try:
-                rc, stdout, stderr = await sandbox.execute_command(command, timeout=timeout)
-                return ok(
-                    text=f"exit_code={rc}\nstdout:\n{stdout[:2000]}\nstderr:\n{stderr[:500]}",
-                    data={"exit_code": rc, "stdout": stdout[:2000], "stderr": stderr[:500]},
-                )
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        async def sandbox_python(code: str, timeout: int = 60):
-            """在沙箱中执行 Python 代码，返回 stdout + stderr。"""
-            from agentportcore.engine.application.deps import sandbox
-
-            try:
-                output = await sandbox.execute_python(code, timeout=timeout)
-                return ok(text=output, data={"output": output})
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        async def sandbox_ls(path: str = ".", recursive: bool = False):
-            """列出沙箱工作区的文件和目录。path 默认为当前目录 '.'。"""
-            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
-
-            try:
-                adapter = get_sandbox_adapter()
-                listing = await adapter.list_files(path=path, recursive=recursive)
-                return ok(text=listing, data={"listing": listing})
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        async def sandbox_read_file(path: str):
-            """读取沙箱工作区中的文件内容（文本）。"""
-            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
-
-            try:
-                adapter = get_sandbox_adapter()
-                content = await adapter.read_file(path)
-                truncated = content[:8000] if len(content) > 8000 else content
-                return ok(text=truncated, data={"content": truncated, "truncated": len(content) > 8000})
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        async def sandbox_write_file(path: str, content: str):
-            """写入文件到沙箱工作区。"""
-            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
-
-            try:
-                adapter = get_sandbox_adapter()
-                result = await adapter.write_file(path, content)
-                return ok(text=str(result), data={"path": path, "bytes": len(content)})
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        async def sandbox_rm(path: str):
-            """删除沙箱工作区中的文件或目录。"""
-            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
-
-            try:
-                adapter = get_sandbox_adapter()
-                result = await adapter.delete_file(path)
-                return ok(text=str(result), data={"path": path, "deleted": True})
-            except Exception as exc:
-                return fail(error=str(exc), text=f"error: {exc}")
-
-        import functools
-
-        def _wrap(func, name, description):
-            @functools.wraps(func)
-            async def _wrapped(*args, **kwargs):
-                result = await func(*args, **kwargs)
-                return result.to_llm_text(), result
-
-            return StructuredTool.from_function(
-                coroutine=_wrapped,
-                name=name,
-                description=description,
-                response_format="content_and_artifact",
-            )
 
         from agentportcore.engine.agents.domain_tools import (
             get_knowledge_tools,
             get_multimodal_tools,
+            get_sandbox_tools,
             get_web_search_tools,
         )
         from agentportcore.engine.agents.memory.tools import get_memory_tools
 
-        tools: list[Any] = [
-            _wrap(sandbox_execute, "sandbox_execute", "在沙箱中执行命令（Python/Shell），返回 stdout + stderr。"),
-            _wrap(sandbox_python, "sandbox_python", "在沙箱中执行 Python 代码，返回 stdout + stderr。"),
-            _wrap(sandbox_ls, "sandbox_ls", "列出沙箱工作区的文件和目录。path 默认为当前目录 '.'。"),
-            _wrap(sandbox_read_file, "sandbox_read_file", "读取沙箱工作区中的文件内容（文本）。"),
-            _wrap(sandbox_write_file, "sandbox_write_file", "写入文件到沙箱工作区。"),
-            _wrap(sandbox_rm, "sandbox_rm", "删除沙箱工作区中的文件或目录。"),
-        ]
+        tools: list[Any] = []
+        tools.extend(get_sandbox_tools(uid=uid))
         tools.extend(get_memory_tools(uid=uid))
         tools.extend(get_knowledge_tools(uid=uid))
         tools.extend(get_multimodal_tools(uid=uid))
         tools.extend(get_web_search_tools())
-
         return tools

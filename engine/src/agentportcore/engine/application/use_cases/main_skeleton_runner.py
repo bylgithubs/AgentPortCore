@@ -36,7 +36,7 @@ class MainSkeletonRunner:
         agent_context: dict,
         ctx: "RunContext",
     ) -> None:
-        self.run = run
+        self.run_obj = run
         self.run_id = run_id
         self.plan_type = plan_type
         self.ctx = ctx
@@ -92,7 +92,7 @@ class MainSkeletonRunner:
                 await self._publish_node_event("wf.node_completed", node_id, _re)
 
             dag_run_result = _re._build_dag_run_result(
-                run=self.run,
+                run=self.run_obj,
                 dag_plan=self.dag_plan,
                 dag_results=self.dag_results,
                 user_query=self.user_query,
@@ -108,7 +108,7 @@ class MainSkeletonRunner:
             if self.dag_plan is not None:
                 try:
                     failed_dag_run_result = _re._build_dag_run_result(
-                        run=self.run,
+                        run=self.run_obj,
                         dag_plan=self.dag_plan,
                         dag_results=self.dag_results,
                         user_query=self.user_query,
@@ -163,19 +163,19 @@ class MainSkeletonRunner:
     # 状态初始化 (原 _execute_dag_plan 函数头, try 块外)
     # ------------------------------------------------------------------
     def _init_state(self) -> None:
-        self.plan_data = self.run.plan_data or {}
+        self.plan_data = self.run_obj.plan_data or {}
         self.complexity_level = self.plan_data.get("complexity_level", "L3")
-        self.primary_agent = self.plan_data.get("primary_agent", self.run.agent_slug)
+        self.primary_agent = self.plan_data.get("primary_agent", self.run_obj.agent_slug)
         self.sub_agents = self.plan_data.get("sub_agents")
         self.need_verify = self.plan_data.get("need_verify", self.plan_type == "full_orchestration")
 
-        self.agent_context.setdefault("user_query", self.plan_data.get("user_query", "") or (self.run.input_payload or {}).get("message", ""))
+        self.agent_context.setdefault("user_query", self.plan_data.get("user_query", "") or (self.run_obj.input_payload or {}).get("message", ""))
         self.agent_context.setdefault("complexity_level", self.complexity_level)
         self.agent_context.setdefault("primary_agent", self.primary_agent)
 
         self.dag_plan = None
         self.dag_results = None
-        self.user_query = self.plan_data.get("user_query", "") or (self.run.input_payload or {}).get("message", "")
+        self.user_query = self.plan_data.get("user_query", "") or (self.run_obj.input_payload or {}).get("message", "")
 
     # ------------------------------------------------------------------
     # 节点 handler
@@ -373,7 +373,7 @@ class MainSkeletonRunner:
         approval_result = await approval_node(
             run_id=self.run_id,
             risk_level=risk_level,
-            requester_uid=str(getattr(self.run, "uid", "system")),
+            requester_uid=str(getattr(self.run_obj, "uid", "system")),
         )
         try:
             await _re.event_bus.publish(
@@ -472,7 +472,7 @@ class MainSkeletonRunner:
             # 仍复用融合外壳: security_gate/approval 已在前面串接,
             # quality_gate/closure 在后面共享执行 (仅 execute 阶段交给 Swarm)。
             self.final_output, self.dag_results = await _re._execute_swarm_v20_fused(
-                run=self.run,
+                run=self.run_obj,
                 run_id=self.run_id,
                 user_query=self.user_query,
                 agent_context=self.agent_context,
@@ -490,10 +490,10 @@ class MainSkeletonRunner:
                     node=node,
                     agent_context=self.agent_context,
                     inputs=inputs,
-                    thread_id=f"{self.run.conversation_thread_id}:dag:{node.node_id}"
-                    if self.run.conversation_thread_id
+                    thread_id=f"{self.run_obj.conversation_thread_id}:dag:{node.node_id}"
+                    if self.run_obj.conversation_thread_id
                     else f"dag:{node.node_id}",
-                    uid=self.run.uid,
+                    uid=self.run_obj.uid,
                 )
 
             self.dag_results = await _re.execute_dag_with_replan(
@@ -507,7 +507,7 @@ class MainSkeletonRunner:
                     "instance_candidates": self.plan_data.get("instance_candidates"),
                     "complexity_level": self.complexity_level,
                     "primary_agent": self.primary_agent,
-                    "uid": self.run.uid,
+                    "uid": self.run_obj.uid,
                 },
             )
 
@@ -528,7 +528,7 @@ class MainSkeletonRunner:
                 await _re._record_dag_outcome_post_hooks(
                     dag_plan=self.dag_plan,
                     dag_results=self.dag_results,
-                    run=self.run,
+                    run=self.run_obj,
                     plan_data=self.plan_data,
                     run_id=self.run_id,
                     dag_span=self.dag_span,
@@ -674,7 +674,7 @@ class MainSkeletonRunner:
                     )
                 try:
                     _degraded_out = await _re._produce_degraded_output(
-                        run=self.run,
+                        run=self.run_obj,
                         run_id=self.run_id,
                         user_query=self.user_query,
                         dag_results=self.dag_results,
@@ -710,7 +710,7 @@ class MainSkeletonRunner:
                 closure_violations = list(self.qg_violations)
                 if not (self.final_output and self.final_output.strip()):
                     self.final_output = await _re._produce_degraded_output(
-                        run=self.run,
+                        run=self.run_obj,
                         run_id=self.run_id,
                         user_query=self.user_query,
                         dag_results=self.dag_results,

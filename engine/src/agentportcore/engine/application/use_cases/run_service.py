@@ -28,11 +28,16 @@ def subagent_child_thread_id(parent_thread_id: str, agent_slug: str, tool_call_i
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+async def _resolve_default_project_id(uid: str) -> int:
+    proj_result = await security_gateway.verify_project_access(uid=uid, project_id=None)
+    if proj_result.details and proj_result.details.get("project_id"):
+        return int(proj_result.details["project_id"])
+    return 1
+
+
 async def create_conversation(uid: str, project_id: int | None = None, title: str | None = None) -> str:
     if project_id is None:
-        proj_result = await security_gateway.verify_project_access(uid=uid, project_id=None)
-        if proj_result.details and proj_result.details.get("project_id"):
-            project_id = proj_result.details["project_id"]
+        project_id = await _resolve_default_project_id(uid)
 
     thread_id = uuid.uuid4().hex[:16]
     await conversation_repository.create(thread_id=thread_id, uid=uid, project_id=project_id or 1, title=title)
@@ -164,6 +169,8 @@ async def create_chat_run(
         else:
             existing = await conversation_repository.get(thread_id)
             if existing is None:
+                if project_id is None:
+                    project_id = await _resolve_default_project_id(uid)
                 await conversation_repository.create(
                     thread_id=thread_id,
                     uid=uid,
@@ -173,6 +180,8 @@ async def create_chat_run(
                 import uuid as _uuid
                 thread_id = f"thread-{uid}-{_uuid.uuid4().hex[:12]}"
                 auto_title = text_message.strip().replace("\n", " ")[:64] if text_message else None
+                if project_id is None:
+                    project_id = await _resolve_default_project_id(uid)
                 await conversation_repository.create(
                     thread_id=thread_id,
                     uid=uid,

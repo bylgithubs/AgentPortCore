@@ -1,9 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from agentportcore.engine.domain.ports.embeddings import EmbeddingsPort
 from loguru import logger
+
+
+def _embed_sync(adapter: EmbeddingsPort, text: str, *, model: str | None = None) -> list[float]:
+    loop = asyncio.new_event_loop()
+    try:
+        kwargs = {"model": model} if model else {}
+        result = loop.run_until_complete(adapter.embed([text], **kwargs))
+    finally:
+        loop.close()
+    return result[0] if result else []
 
 
 class OpenAIEmbeddingsAdapter(EmbeddingsPort):
@@ -57,6 +68,9 @@ class OpenAIEmbeddingsAdapter(EmbeddingsPort):
             raise
         finally:
             tracer.end_span(span)
+
+    def embed_query(self, text: str, *, model: str | None = None) -> list[float]:
+        return _embed_sync(self, text, model=model)
 
 
 def _unwrap_secret(val):
@@ -142,6 +156,9 @@ class DashScopeEmbeddingsAdapter(EmbeddingsPort):
         finally:
             tracer.end_span(span)
 
+    def embed_query(self, text: str, *, model: str | None = None) -> list[float]:
+        return _embed_sync(self, text, model=model)
+
 
 class OllamaEmbeddingsAdapter(EmbeddingsPort):
     def __init__(
@@ -184,6 +201,9 @@ class OllamaEmbeddingsAdapter(EmbeddingsPort):
             raise
         finally:
             tracer.end_span(span)
+
+    def embed_query(self, text: str, *, model: str | None = None) -> list[float]:
+        return _embed_sync(self, text, model=model)
 
 
 _backend_factory: dict[str, EmbeddingsPort] = {}

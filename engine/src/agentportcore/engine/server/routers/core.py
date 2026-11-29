@@ -6,9 +6,10 @@ from typing import Any
 from agentportcore.engine.agents.registry import agent_registry
 from agentportcore.engine.agents.router import router as meta_router
 from agentportcore.engine.agents.instance_selector import select_best_instances_for_agents
-from agentportcore.engine.application.deps import db_manager, event_bus, metrics, scheduler
+from agentportcore.engine.application.deps import db_manager, event_bus, metrics, scheduler, security_gateway
 from agentportcore.engine.application.use_cases import run_service
 from agentportcore.engine.config.settings import get_settings
+from agentportcore.engine.domain.value_objects.roles import is_system_role
 from agentportcore.engine.server.deps.auth import get_current_user
 from agentportcore.engine.server.routers._shared import _err, make_sse_response, sse_stream
 from agentportcore.engine.server.schemas import (
@@ -42,6 +43,57 @@ from loguru import logger
 from sqlalchemy import Integer, func, select
 
 router = APIRouter(tags=["core"])
+
+
+def _actor_uid(current_user: Any) -> str:
+    """从已认证用户提取服务端可信 uid (忽略请求体 uid, 防止身份冒充)."""
+    return getattr(current_user, "uid", "") or ""
+
+
+def _is_system_actor(current_user: Any) -> bool:
+    """系统角色 (super_admin/ops/support) 跨租户可观测, 绕过资源级归属门控."""
+    return is_system_role(getattr(current_user, "role", "") or "")
+
+
+def _raise_security_gate_failed(result: Any) -> None:
+    reason = result.details.get("reason") if isinstance(result.details, dict) else None
+    status_code = 404 if reason in ("run_not_found", "conversation_not_found") else 403
+    raise HTTPException(
+        status_code=status_code,
+        detail=StandardError(
+            code="RESOURCE_FORBIDDEN" if status_code == 403 else "NOT_FOUND",
+            message=f"security gate blocked at level {result.level}",
+            detail=result.details if isinstance(result.details, dict) else None,
+        ).model_dump(),
+    )
+
+
+async def _enforce_run_access(run_id: str, current_user: Any) -> None:
+    if _is_system_actor(current_user):
+        return
+    uid = _actor_uid(current_user)
+    if not uid:
+        raise HTTPException(
+            status_code=401,
+            detail=StandardError(code="UNAUTHORIZED", message="missing authenticated user identity").model_dump(),
+        )
+    result = await security_gateway.verify_run_access(uid, run_id)
+    if not result.passed:
+        _raise_security_gate_failed(result)
+
+
+async def _enforce_conversation_access(thread_id: str, current_user: Any) -> None:
+    if _is_system_actor(current_user):
+        return
+    uid = _actor_uid(current_user)
+    if not uid:
+        raise HTTPException(
+            status_code=401,
+            detail=StandardError(code="UNAUTHORIZED", message="missing authenticated user identity").model_dump(),
+        )
+    result = await security_gateway.verify_conversation_access(uid, thread_id)
+    if not result.passed:
+        _raise_security_gate_failed(result)
 
 
 @router.get("/agents", response_model=list[AgentInfoResponse])
@@ -125,9 +177,17 @@ async def route_intent(req: RouteIntentRequest, request: Request) -> RouteDecisi
 
 
 @router.get("/threads")
-async def list_threads(uid: str | None = None, limit: int = 50, offset: int = 0):
+async def list_threads(
+    uid: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    current_user=Depends(get_current_user),
+):
     from agentportcore.engine.infrastructure.postgres.models import AgentRun, Conversation, Message
     from sqlalchemy import func as sa_func
+
+    if not _is_system_actor(current_user):
+        uid = _actor_uid(current_user) or uid
 
     try:
         async with db_manager.session() as session:
@@ -181,13 +241,24 @@ async def list_threads(uid: str | None = None, limit: int = 50, offset: int = 0)
 
 
 @router.post("/threads", response_model=CreateThreadResponse)
-async def create_thread(req: CreateThreadRequest, request: Request) -> CreateThreadResponse:
-    thread_id = await run_service.create_conversation(uid=req.uid, project_id=req.project_id, title=req.title)
-    return CreateThreadResponse(thread_id=thread_id, uid=req.uid)
+async def create_thread(
+    req: CreateThreadRequest,
+    request: Request,
+    current_user=Depends(get_current_user),
+) -> CreateThreadResponse:
+    _uid = _actor_uid(current_user) or req.uid
+    if not _uid:
+        raise HTTPException(
+            status_code=401,
+            detail=StandardError(code="UNAUTHORIZED", message="missing authenticated user identity").model_dump(),
+        )
+    thread_id = await run_service.create_conversation(uid=_uid, project_id=req.project_id, title=req.title)
+    return CreateThreadResponse(thread_id=thread_id, uid=_uid)
 
 
 @router.delete("/threads/{thread_id}")
-async def delete_thread(thread_id: str):
+async def delete_thread(thread_id: str, current_user=Depends(get_current_user)):
+    await _enforce_conversation_access(thread_id, current_user)
     from agentportcore.engine.infrastructure.postgres.models import Conversation
 
     try:
@@ -206,7 +277,8 @@ async def delete_thread(thread_id: str):
 
 
 @router.post("/threads/{thread_id}/rename")
-async def rename_thread(thread_id: str, body: dict):
+async def rename_thread(thread_id: str, body: dict, current_user=Depends(get_current_user)):
+    await _enforce_conversation_access(thread_id, current_user)
     from agentportcore.engine.application.deps import conversation_repository
 
     title = (body.get("title") or "").strip()
@@ -225,9 +297,13 @@ async def list_runs(
     thread_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    current_user=Depends(get_current_user),
 ):
     from agentportcore.engine.infrastructure.postgres.models import AgentRun
     from sqlalchemy import func
+
+    if not _is_system_actor(current_user):
+        uid = _actor_uid(current_user) or uid
 
     try:
         async with db_manager.session() as session:
@@ -319,8 +395,20 @@ async def run_trend(days: int = 14):
 
 
 @router.post("/runs", response_model=CreateRunResponse)
-async def create_run(req: CreateRunRequest, request: Request) -> CreateRunResponse:
+async def create_run(
+    req: CreateRunRequest,
+    request: Request,
+    current_user=Depends(get_current_user),
+) -> CreateRunResponse:
     from agentportcore.engine.application.use_cases.run_service import extract_text_from_multimodal
+
+    actor_uid = _actor_uid(current_user)
+    effective_uid = actor_uid or req.uid or ""
+    if not effective_uid:
+        raise HTTPException(
+            status_code=401,
+            detail=StandardError(code="UNAUTHORIZED", message="missing authenticated user identity").model_dump(),
+        )
 
     text_for_router = extract_text_from_multimodal(req.message) if isinstance(req.message, list) else (req.message or "")
     has_content = bool(text_for_router) or (isinstance(req.message, list) and len(req.message) > 0) or bool(req.content_blocks)
@@ -370,7 +458,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         via = "swarm_v20"
 
     if settings.swarm_v20_mode == "canary" and agent_slug_for_service != "SwarmV20Agent":
-        _canary_key = req.thread_id or req.run_id or req.uid or "anon"
+        _canary_key = req.thread_id or req.run_id or effective_uid or "anon"
         _canary_bucket = abs(hash(_canary_key)) % 100
         _canary_pct = settings.swarm_v20_canary_percent
         if _canary_bucket < _canary_pct:
@@ -411,7 +499,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
         _shadow_text = text_for_router or (req.message if isinstance(req.message, str) else "")
         if _shadow_text.strip():
-            _t = req.run_id or req.uid or "anon"
+            _t = req.run_id or effective_uid or "anon"
             _asyncio.create_task(_shadow_run_swarm(_shadow_text, _t))
             logger.info(
                 f"[create_run] swarm_v20_mode=shadow: spawned background shadow run "
@@ -425,7 +513,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
             slugs = [decision.primary_agent] + (decision.sub_agents or [])
             slugs = list(dict.fromkeys(s for s in slugs if s))
             if slugs:
-                _sel_uid = req.uid or "default-user"
+                _sel_uid = effective_uid or "default-user"
                 _sel_tenant_id = ""
                 try:
                     from agentportcore.engine.server.middleware import get_current_tenant
@@ -502,7 +590,7 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
         logger.debug(f"[QueryRouter] skipped: {_qr_exc}")
 
     result = await run_service.create_chat_run(
-        uid=req.uid,
+        uid=effective_uid,
         agent_slug=agent_slug_for_service,
         instance_id=req.instance_id,
         message=req.message,
@@ -518,7 +606,8 @@ async def create_run(req: CreateRunRequest, request: Request) -> CreateRunRespon
 
 
 @router.get("/runs/{run_id}", response_model=RunDetailResponse)
-async def get_run(run_id: str) -> RunDetailResponse:
+async def get_run(run_id: str, current_user=Depends(get_current_user)) -> RunDetailResponse:
+    await _enforce_run_access(run_id, current_user)
     run = await run_service.get_run(run_id)
     if run is None:
         raise HTTPException(
@@ -546,7 +635,8 @@ async def get_run(run_id: str) -> RunDetailResponse:
 
 
 @router.post("/runs/{run_id}/cancel", response_model=CancelRunResponse)
-async def cancel_run(run_id: str) -> CancelRunResponse:
+async def cancel_run(run_id: str, current_user=Depends(get_current_user)) -> CancelRunResponse:
+    await _enforce_run_access(run_id, current_user)
     ok = await run_service.cancel_run(run_id)
     if ok:
         metrics.incr("runs_cancelled")
@@ -554,7 +644,8 @@ async def cancel_run(run_id: str) -> CancelRunResponse:
 
 
 @router.post("/runs/{run_id}/resume", response_model=RunResumeResponse)
-async def resume_run(run_id: str, req: RunResumeRequest) -> RunResumeResponse:
+async def resume_run(run_id: str, req: RunResumeRequest, current_user=Depends(get_current_user)) -> RunResumeResponse:
+    await _enforce_run_access(run_id, current_user)
     run = await run_service.get_run(run_id)
     if run is None:
         raise HTTPException(
@@ -592,7 +683,9 @@ async def stream_run_events(
         description="断点恢复起始 seq 号，<=此值的事件会被过滤掉（重连场景使用）",
         ge=0,
     ),
+    current_user=Depends(get_current_user),
 ) -> StreamingResponse:
+    await _enforce_run_access(run_id, current_user)
     queue = await event_bus.subscribe_queue(run_id, resume_from_seq=resume_from_seq)
 
     async def generator():
@@ -606,7 +699,8 @@ async def stream_run_events(
 
 
 @router.get("/threads/{thread_id}/runs", response_model=ListRunsByThreadResponse)
-async def list_thread_runs(thread_id: str) -> ListRunsByThreadResponse:
+async def list_thread_runs(thread_id: str, current_user=Depends(get_current_user)) -> ListRunsByThreadResponse:
+    await _enforce_conversation_access(thread_id, current_user)
     runs = await run_service.list_runs_by_thread(thread_id)
     return ListRunsByThreadResponse(
         runs=[
@@ -630,7 +724,8 @@ async def list_thread_runs(thread_id: str) -> ListRunsByThreadResponse:
 
 
 @router.get("/threads/{thread_id}/messages", response_model=ListMessagesResponse)
-async def list_thread_messages(thread_id: str) -> ListMessagesResponse:
+async def list_thread_messages(thread_id: str, current_user=Depends(get_current_user)) -> ListMessagesResponse:
+    await _enforce_conversation_access(thread_id, current_user)
     messages = await run_service.list_messages(thread_id)
     return ListMessagesResponse(
         messages=[
@@ -646,7 +741,8 @@ async def list_thread_messages(thread_id: str) -> ListMessagesResponse:
 
 
 @router.delete("/threads/{thread_id}/messages/{message_id}")
-async def delete_thread_message(thread_id: str, message_id: int):
+async def delete_thread_message(thread_id: str, message_id: int, current_user=Depends(get_current_user)):
+    await _enforce_conversation_access(thread_id, current_user)
     ok = await run_service.delete_message(message_id)
     if not ok:
         return _err("MESSAGE_NOT_FOUND", f"message {message_id} not found", status=404)
@@ -654,7 +750,8 @@ async def delete_thread_message(thread_id: str, message_id: int):
 
 
 @router.post("/threads/{thread_id}/rollback")
-async def rollback_thread(thread_id: str, body: dict):
+async def rollback_thread(thread_id: str, body: dict, current_user=Depends(get_current_user)):
+    await _enforce_conversation_access(thread_id, current_user)
     message_id = body.get("message_id")
     if message_id is None:
         return _err("MESSAGE_ID_REQUIRED", "message_id is required", status=400)
@@ -931,8 +1028,13 @@ async def create_sandbox_session_file(session_id: str, body: dict) -> dict:
 
 
 @router.get("/runs/{run_id}/events/ag-ui")
-async def stream_run_events_agui(run_id: str, resume_from_seq: int | None = None):
+async def stream_run_events_agui(
+    run_id: str,
+    resume_from_seq: int | None = None,
+    current_user=Depends(get_current_user),
+):
     """AG-UI 标准事件流（SSE）"""
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.protocol.ag_ui import agui_event_bus, to_agui_event
 
     async def event_generator():
@@ -1005,8 +1107,9 @@ async def stream_run_events_agui(run_id: str, resume_from_seq: int | None = None
 
 
 @router.post("/runs/{run_id}/replan")
-async def replan_dag_run(run_id: str):
+async def replan_dag_run(run_id: str, current_user=Depends(get_current_user)):
     """手动触发 DAG 重规划（调试/运维用）"""
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.infrastructure.postgres.dag_persistence import load_dag_state
 
     state = await load_dag_state(run_id)
@@ -1037,8 +1140,9 @@ async def replan_dag_run(run_id: str):
 
 
 @router.get("/runs/{run_id}/dag-state")
-async def get_dag_state(run_id: str):
+async def get_dag_state(run_id: str, current_user=Depends(get_current_user)):
     """获取 Run 的 DAG 执行状态（持久化状态）"""
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.infrastructure.postgres.dag_persistence import load_dag_state
 
     state = await load_dag_state(run_id)
@@ -1051,6 +1155,7 @@ async def replay_run_events(
     from_seq: int = Query(default=0, ge=0),
     event_type: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
+    current_user=Depends(get_current_user),
 ):
     """回放 Run 的事件流（replay / debug 用）.
 
@@ -1058,6 +1163,7 @@ async def replay_run_events(
     """
     from agentportcore.engine.application.deps import event_bus as _eb
 
+    await _enforce_run_access(run_id, current_user)
     raw = await _eb.replay_events(run_id, from_seq=from_seq)
 
     if event_type:
@@ -1081,13 +1187,18 @@ async def replay_run_events(
 
 
 @router.get("/runs/{run_id}/execution-tree", response_model=ExecutionTreeResponse)
-async def get_execution_tree(run_id: str, depth: int = Query(default=5, ge=1, le=20)) -> ExecutionTreeResponse:
+async def get_execution_tree(
+    run_id: str,
+    depth: int = Query(default=5, ge=1, le=20),
+    current_user=Depends(get_current_user),
+) -> ExecutionTreeResponse:
     """Run 执行树追溯 — 父 Run → 子 Run 链 + subagent 线程关联.
 
     查询优先级:
     1. agent_runs 表 execution_tree JSONB （Postgres 有数据时）
     2. DagSessionAdapter 内存态 fallback （开发模式无 Postgres）
     """
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.infrastructure.postgres.database import db_manager
 
     response = ExecutionTreeResponse(run_id=run_id, depth_limit=depth)
@@ -1119,11 +1230,12 @@ async def get_execution_tree(run_id: str, depth: int = Query(default=5, ge=1, le
 
 
 @router.get("/runs/{run_id}/wave-progress", response_model=WaveProgressResponse)
-async def get_wave_progress(run_id: str) -> WaveProgressResponse:
+async def get_wave_progress(run_id: str, current_user=Depends(get_current_user)) -> WaveProgressResponse:
     """DAG 当前 wave 进度 — 已完成/进行中/待执行节点.
 
     数据源: agent_runs.execution_tree.dag_nodes + plan_data.waves
     """
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.infrastructure.postgres.dag_persistence import load_dag_state
 
     state = await load_dag_state(run_id)
@@ -1168,7 +1280,8 @@ _flow_instances: dict[str, dict[str, Any]] = {}
 
 
 @router.get("/runs/{run_id}/steps")
-async def list_run_steps(run_id: str):
+async def list_run_steps(run_id: str, current_user=Depends(get_current_user)):
+    await _enforce_run_access(run_id, current_user)
     from agentportcore.engine.infrastructure.observability.step_tracer import list_run_steps
 
     steps = await list_run_steps(run_id)
@@ -1324,8 +1437,9 @@ async def federation_status():
         return {"enabled": False, "error": str(exc)}
 
 @router.get('/api/v1/dag/runs/{run_id}/checkpoints')
-async def list_run_checkpoints(run_id: str):
+async def list_run_checkpoints(run_id: str, current_user=Depends(get_current_user)):
     """Phase 8/9: 列出 Run 的所有 Checkpoint 快照."""
+    await _enforce_run_access(run_id, current_user)
     try:
         from agentportcore.engine.infrastructure.postgres.dag_persistence import list_checkpoints
         snapshots = await list_checkpoints(run_id)
@@ -1334,8 +1448,9 @@ async def list_run_checkpoints(run_id: str):
         return {"run_id": run_id, "snapshots": [], "error": str(exc)}
 
 @router.post('/api/v1/dag/runs/{run_id}/rollback')
-async def rollback_run_to_snapshot(run_id: str, version: int | None = None):
+async def rollback_run_to_snapshot(run_id: str, version: int | None = None, current_user=Depends(get_current_user)):
     """Phase 8/9: 将 Run 回滚到指定 Checkpoint 版本."""
+    await _enforce_run_access(run_id, current_user)
     try:
         from agentportcore.engine.infrastructure.postgres.dag_persistence import rollback_to_snapshot
         return await rollback_to_snapshot(run_id, version=version)

@@ -73,15 +73,44 @@ class PlanMemory:
             return
 
         complexity = getattr(dag_plan, "complexity_level", "L2") or "L2"
+        plan_json = self._serialize_plan(dag_plan)
         try:
             await self._retriever.store(
                 user_input=query[:2000],
                 embedding=query_emb,
                 complexity=complexity,
                 success_rate=1.0 if success else 0.0,
+                plan_json=plan_json,
             )
         except Exception:
             pass
+
+    @staticmethod
+    def _serialize_plan(dag_plan: Any) -> dict[str, Any] | None:
+        if dag_plan is None:
+            return None
+        try:
+            nodes: list[dict[str, Any]] = []
+            for n in getattr(dag_plan, "nodes", []) or []:
+                nodes.append(
+                    {
+                        "node_id": str(getattr(n, "node_id", "")),
+                        "agent_slug": str(getattr(n, "agent_slug", "")),
+                        "description": str(getattr(n, "description", "")),
+                        "depends_on": list(getattr(n, "depends_on", []) or []),
+                        "inherit_from": list(getattr(n, "inherit_from", []) or []),
+                    }
+                )
+            if not nodes:
+                return None
+            return {
+                "nodes": nodes,
+                "waves": getattr(dag_plan, "waves", None) or [],
+                "plan_type": str(getattr(dag_plan, "plan_type", "dag") or "dag"),
+                "complexity_level": str(getattr(dag_plan, "complexity_level", "L2") or "L2"),
+            }
+        except Exception:
+            return None
 
     async def find_similar(
         self,
@@ -199,15 +228,14 @@ class PlanMemory:
     @staticmethod
     def _get_embedder():
         try:
-            from agentportcore.engine.application.deps import embeddings
+            from agentportcore.engine.application import deps
 
-            adapter = embeddings() if callable(embeddings) else embeddings
+            adapter = deps.embeddings
+            if adapter is None or not callable(getattr(adapter, "embed_query", None)):
+                return None
 
             def _embed(text: str) -> Any:
-                import asyncio
-
-                result = asyncio.get_event_loop().run_until_complete(adapter.embed([text]))
-                return result[0] if result else []
+                return adapter.embed_query(text)
 
             return _embed
         except Exception:

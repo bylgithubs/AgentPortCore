@@ -28,4 +28,20 @@ class SecurityGatewayPort(Protocol):
         run_id: str | None = None,
     ) -> SecurityResult: ...
 
+    async def verify_run_access(
+        self,
+        uid: str,
+        run_id: str,
+        *,
+        expected_project_id: int | None = None,
+    ) -> SecurityResult: ...
+
+    async def verify_conversation_access(
+        self,
+        uid: str,
+        thread_id: str,
+        *,
+        expected_project_id: int | None = None,
+    ) -> SecurityResult: ...
+
     async def set_rls_user(self, uid: str) -> None: ...

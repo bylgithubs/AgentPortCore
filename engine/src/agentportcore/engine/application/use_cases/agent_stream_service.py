@@ -164,12 +164,15 @@ class AgentStreamService:
             messages.append(SystemMessage(content=f"[Working Memory]\n{working_memory_ctx}"))
 
         recent_history = history[-max_messages:] if len(history) > max_messages else history
+        from agentportcore.engine.agents.middlewares.document_preprocess import preprocess_content_blocks
+
         for msg in recent_history:
             role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", None)
             raw_content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "")
             content_blocks = msg.get("content_blocks") if isinstance(msg, dict) else getattr(msg, "content_blocks", None)
             if role == "user":
-                messages.append(HumanMessage(content=message_content_to_langchain(raw_content, content_blocks)))
+                processed_blocks = await preprocess_content_blocks(content_blocks)
+                messages.append(HumanMessage(content=message_content_to_langchain(raw_content, processed_blocks)))
             elif role == "assistant":
                 messages.append(AIMessage(content=raw_content))
 
@@ -177,7 +180,8 @@ class AgentStreamService:
         new_user_msg = input_data.get("message") if isinstance(input_data, dict) else None
         new_user_blocks = input_data.get("content_blocks") if isinstance(input_data, dict) else None
         if new_user_msg is not None or new_user_blocks:
-            messages.append(HumanMessage(content=message_content_to_langchain(new_user_msg or "", new_user_blocks)))
+            processed_blocks = await preprocess_content_blocks(new_user_blocks)
+            messages.append(HumanMessage(content=message_content_to_langchain(new_user_msg or "", processed_blocks)))
 
         return messages
 
@@ -189,7 +193,11 @@ class AgentStreamService:
         complexity = complexity or str(agent_context.get("complexity_level", "L2"))
 
         from agentportcore.engine.config_loader import AgentFactory
-        from agentportcore.engine.agents.domain_tools import get_knowledge_tools, get_web_search_tools
+        from agentportcore.engine.agents.domain_tools import (
+            get_knowledge_tools,
+            get_sandbox_tools,
+            get_web_search_tools,
+        )
         from agentportcore.engine.agents.memory.tools import get_memory_tools
 
         uid = getattr(run, "uid", "default-user")
@@ -204,6 +212,10 @@ class AgentStreamService:
         domain_tools = get_memory_tools(uid=uid)
         domain_tools.extend(get_knowledge_tools(uid=uid, default_kb_ids=default_kb_ids))
         domain_tools.extend(get_web_search_tools())
+        try:
+            domain_tools.extend(get_sandbox_tools(uid=uid))
+        except Exception as exc:
+            logger.debug(f"[AgentStream] sandbox tools skipped: {exc}")
 
         af = AgentFactory()
         graph = await af.create(
@@ -264,6 +276,12 @@ class AgentStreamService:
             elif event_type == "chat_model_end":
                 full_content = data["content"]
                 yield AgentEventType.ASSISTANT_MESSAGE, {"content": data["content"]}, thread_id, data["content"]
+            elif event_type in ("error", "recursion_exceeded"):
+                err_msg = (data or {}).get("error") or "模型执行出错"
+                partial = (data or {}).get("partial_content") or ""
+                content = f"{partial}\n\n[执行出错] {err_msg}" if partial else f"[执行出错] {err_msg}"
+                full_content = content
+                yield AgentEventType.ASSISTANT_MESSAGE, {"content": content}, thread_id, content
 
         yield AgentEventType.ASSISTANT_MESSAGE, {}, None, full_content
 
@@ -591,6 +609,15 @@ class AgentStreamService:
                 )
             else:
                 logger.error("[_iter ERROR] exception: {}", repr(exc), exc_info=True)
+                yield (
+                    "error",
+                    {
+                        "error": str(exc),
+                        "partial_content": full_content,
+                        "error_type": type(exc).__name__,
+                    },
+                    thread_id,
+                )
 
         logger.debug(
             f"[_iter SUMMARY] events={_ev_count}, stream_chunks={_stream_count}, "

@@ -195,8 +195,32 @@ class DefaultMultimodalProvider:
                 resp.raise_for_status()
                 return resp.content
         except Exception as exc:
-            logger.warning(f"multimodal download failed for {url}: {exc}")
+            logger.warning(f"multimodal download failed for {url}: {exc}; trying store fallback")
+            data = await self._fetch_from_store(url)
+            if data is not None:
+                return data
             raise
+
+    async def _fetch_from_store(self, url: str) -> bytes | None:
+        """本系统 minio 生成的 url 不含 tenant/{tid}/ 前缀, HTTP 直连会 404。
+        此处回退到 object store 取字节 (含后缀扫描兜底), 覆盖 OCR/vision/table/asr。"""
+        try:
+            from agentportcore.engine.infrastructure.document.extractor import (
+                DocumentTextExtractor,
+                _url_to_key,
+            )
+            from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store
+
+            store = get_multimodal_store()
+            key = _url_to_key(url)
+            if not key:
+                return None
+            data = await store.get(key)
+            if data is not None:
+                return data
+            return await DocumentTextExtractor._fallback_get_by_suffix(store, key)
+        except Exception:
+            return None
 
     # ── OCR ──────────────────────────────────────────────────────────────────────
 

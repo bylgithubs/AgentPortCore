@@ -40,6 +40,27 @@ SandboxManager (单例)
     └── _cleanup_loop (asyncio task) → _gc_idle_sessions + _gc_dead_workspaces
 ```
 
+## Docker Sandbox 模式
+
+将 `settings.sandbox_mode` 设为 `docker`（环境变量 `AGENTPORTCORE_SANDBOX_MODE=docker`）即切换到容器隔离执行。
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| sandbox_mode | local | `local` / `docker` |
+| sandbox_docker_image | `""` | 显式指定镜像（如 `akamai/sandbox-py:v3.0.3`）；为空时自动探测本地已有的 `python:3.x-slim` |
+| sandbox_network_disabled | True | 容器默认 `--network none` 禁网 |
+
+注意：镜像内需含 `/bin/sh`、`tail` 及 `python3`（adapter 以 `python3 -c` 执行代码），否则 Python 执行会失败。
+
+**容器复用策略（复用优先）**：`acquire(uid, thread_id)` 生成稳定 `session_id=sha256(uid:thread_id)[:16]`，容器命名为 `agentportcore-sandbox-{session_id}`。
+
+1. 进程内复用：`session_id` 命中内存活跃会话 → 直接返回，不新建。
+2. 跨进程/重启复用：内存未命中时，`start()` 先查找 docker 中同名容器 —— 若容器处于 `running` 且镜像匹配 → **重连复用**（不删除、不重建）；仅当容器已停止或镜像已变更时才清理后重建。
+3. 容器打 label `agentportcore.sandbox=1` / `agentportcore.session_id` / `agentportcore.image`，便于识别归属。
+4. 空闲超过 `idle_timeout_seconds`（默认 1800s）由 GC 回收（destroy 容器）。
+
+安全加固：`no-new-privileges`、`cap_drop=ALL`（仅保留 CHOWN/SETUID/SETGID/DAC_OVERRIDE）、`pids_limit=256`、根文件系统只读、`/tmp` 与 `/workspace` 为 tmpfs。
+
 ## 资源限制 (LocalSandboxConfig)
 
 | 参数 | 默认值 | 说明 |

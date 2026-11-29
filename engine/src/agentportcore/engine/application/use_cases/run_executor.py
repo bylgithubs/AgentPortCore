@@ -324,14 +324,16 @@ async def execute_run(run_id: str) -> None:
                 except Exception as mem_exc:
                     logger.error(f"run {run_id} memory consolidation error: {mem_exc}")
         except Exception as exc:
-            logger.error("run {} execution error: {}", run_id, repr(exc), exc_info=True)
+            import traceback as _tb
+            _tb_str = _tb.format_exc()
+            logger.error("run {} execution error: {}\n{}", run_id, repr(exc), _tb_str)
             metrics.observe("agentportcore_run_duration_seconds", time.time() - _run_start)
             metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "failed"})
             await lease_manager.mark_run_terminal(
                 run_id,
                 "failed",
                 error_type=type(exc).__name__,
-                error_message=str(exc)[:2000],
+                error_message=(str(exc)[:500] + "\n---TB---\n" + _tb_str[-1500:]),
                 token_usage=snapshot_token_usage(_token_acc),
             )
             failed_step = await step_tracer.create_step(

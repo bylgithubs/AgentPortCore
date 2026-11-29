@@ -11,3 +11,10 @@ class EmbeddingsPort(Protocol):
         *,
         model: str = "text-embedding-3-small",
     ) -> list[list[float]]: ...
+
+    def embed_query(
+        self,
+        text: str,
+        *,
+        model: str | None = None,
+    ) -> list[float]: ...

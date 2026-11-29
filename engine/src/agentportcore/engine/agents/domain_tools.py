@@ -1,9 +1,36 @@
 from __future__ import annotations
 
 import functools
+import os
+import re
+import time
 from typing import Any, Callable
 
 from agentportcore.engine.domain.entities.tool_result import ToolResult, estimate_tokens, fail, ok
+
+
+_web_search_cache: dict[str, tuple[float, ToolResult]] = {}
+_web_search_run_stats: dict[str, dict[str, Any]] = {}
+_WEB_SEARCH_MAX_PER_RUN = int(os.getenv("AGENTPORTCORE_WEB_SEARCH_MAX_PER_RUN", "12"))
+_WEB_SEARCH_CACHE_TTL = float(os.getenv("AGENTPORTCORE_WEB_SEARCH_CACHE_TTL", "600"))
+_WEB_SEARCH_STATS_MAX_ENTRIES = 2000
+
+
+def _normalize_search_query(q: str) -> str:
+    q = (q or "").strip().lower()
+    q = re.sub(r"[\s\W_]+", " ", q, flags=re.UNICODE).strip()
+    return q[:80]
+
+
+def _web_search_stats_for(run_id: str) -> dict[str, Any]:
+    stats = _web_search_run_stats.setdefault(run_id, {"count": 0, "queries": [], "ts": time.monotonic()})
+    stats["ts"] = time.monotonic()
+    if len(_web_search_run_stats) > _WEB_SEARCH_STATS_MAX_ENTRIES:
+        cutoff = time.monotonic() - 3600
+        stale = [k for k, v in _web_search_run_stats.items() if v.get("ts", 0) < cutoff]
+        for k in stale:
+            _web_search_run_stats.pop(k, None)
+    return stats
 
 
 def _make_lc_tool(
@@ -285,6 +312,113 @@ def get_knowledge_tools(
     return tools
 
 
+def get_sandbox_tools(*, uid: str = "tool-sandbox", skip: set[str] | None = None) -> list:
+    """返回基于 SandboxManager 的容器沙箱工具集。
+
+    沙箱运行在 Docker 容器内（默认 --network none 禁网、tmpfs 隔离、只读根文件系统），
+    普通操作经治理引擎 CONFINED_WORKSPACE_TOOLS 降级为 L1 自动放行，
+    命中危险命令模式或敏感路径时升级到 L3 人工审核。
+    """
+    skipped = skip or set()
+    tools: list = []
+
+    if "sandbox_execute" not in skipped:
+
+        async def sandbox_execute(command: str, timeout: int = 180) -> ToolResult:
+            """在隔离沙箱中执行 Shell 命令，返回 exit_code + stdout + stderr。
+            沙箱运行在 Docker 容器内（--network none 禁网、tmpfs 隔离）。"""
+            from agentportcore.engine.application.deps import sandbox
+
+            try:
+                rc, stdout, stderr = await sandbox.execute_command(command, timeout=timeout)
+                return ok(
+                    text=f"exit_code={rc}\nstdout:\n{stdout[:2000]}\nstderr:\n{stderr[:500]}",
+                    data={"exit_code": rc, "stdout": stdout[:2000], "stderr": stderr[:500]},
+                )
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_execute))
+
+    if "sandbox_python" not in skipped:
+
+        async def sandbox_python(code: str, timeout: int = 60) -> ToolResult:
+            """在隔离沙箱中执行 Python 代码，返回 stdout + stderr。
+            沙箱运行在 Docker 容器内（--network none 禁网、tmpfs 隔离）。"""
+            from agentportcore.engine.application.deps import sandbox
+
+            try:
+                output = await sandbox.execute_python(code, timeout=timeout)
+                return ok(text=output, data={"output": output})
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_python))
+
+    if "sandbox_ls" not in skipped:
+
+        async def sandbox_ls(path: str = ".", recursive: bool = False) -> ToolResult:
+            """列出沙箱工作区的文件和目录。path 默认为当前目录 '.'。"""
+            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
+
+            try:
+                adapter = get_sandbox_adapter()
+                listing = await adapter.list_files(path=path, recursive=recursive)
+                return ok(text=listing, data={"listing": listing})
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_ls))
+
+    if "sandbox_read_file" not in skipped:
+
+        async def sandbox_read_file(path: str) -> ToolResult:
+            """读取沙箱工作区中的文件内容（文本）。"""
+            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
+
+            try:
+                adapter = get_sandbox_adapter()
+                content = await adapter.read_file(path)
+                truncated = content[:8000] if len(content) > 8000 else content
+                return ok(text=truncated, data={"content": truncated, "truncated": len(content) > 8000})
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_read_file))
+
+    if "sandbox_write_file" not in skipped:
+
+        async def sandbox_write_file(path: str, content: str) -> ToolResult:
+            """写入文件到沙箱工作区。"""
+            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
+
+            try:
+                adapter = get_sandbox_adapter()
+                result = await adapter.write_file(path, content)
+                return ok(text=str(result), data={"path": path, "bytes": len(content)})
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_write_file))
+
+    if "sandbox_rm" not in skipped:
+
+        async def sandbox_rm(path: str) -> ToolResult:
+            """删除沙箱工作区中的文件或目录。"""
+            from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
+
+            try:
+                adapter = get_sandbox_adapter()
+                result = await adapter.delete_file(path)
+                return ok(text=str(result), data={"path": path, "deleted": True})
+            except Exception as exc:
+                return fail(error=str(exc), text=f"error: {exc}")
+
+        tools.append(_make_lc_tool(sandbox_rm))
+
+    return tools
+
+
 def get_multimodal_tools(*, uid: str = "tool-multimodal", skip: set[str] | None = None) -> list:
     skipped = skip or set()
     tools: list = []
@@ -370,6 +504,7 @@ def inject_domain_tools(
     include_knowledge: bool = True,
     include_multimodal: bool = True,
     include_web_search: bool = True,
+    include_sandbox: bool = True,
     skip: set[str] | None = None,
 ) -> list:
     merged: list = list(tools or [])
@@ -383,6 +518,8 @@ def inject_domain_tools(
         merged.extend(get_multimodal_tools(uid=uid, skip=skip))
     if include_web_search:
         merged.extend(get_web_search_tools(skip=skip))
+    if include_sandbox:
+        merged.extend(get_sandbox_tools(uid=uid, skip=skip))
     return merged
 
 
@@ -395,6 +532,23 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
         async def web_search(query: str, max_results: int = 5) -> ToolResult:
             """实时搜索工具。天气/日期/时间类 query 自动走精准 API，其他 query 走 Bing/DuckDuckGo。
             适合回答：城市天气、今天几号、新闻、事实查询、API文档等需要联网的问题。"""
+            from agentportcore.engine.infrastructure.observability.otel_tracer import _current_run_id
+
+            run_id = _current_run_id.get() or "_global"
+            stats = _web_search_stats_for(run_id)
+            stats["count"] += 1
+            if stats["count"] > _WEB_SEARCH_MAX_PER_RUN:
+                seen = "、".join(stats["queries"][-8:]) or "（无）"
+                return ok(
+                    text=(
+                        f"web_search: 本次任务已搜索 {stats['count'] - 1} 次，达到上限 {_WEB_SEARCH_MAX_PER_RUN} 次，"
+                        f"不再执行联网搜索。已尝试关键词：{seen}。"
+                        "请立即停止继续搜索，基于已获取的素材与已有知识直接作答；"
+                        "若关键数据缺失，请在回答中明确说明数据来源受限，切勿编造数据。"
+                    ),
+                    data={"query": query, "results": [], "budget_exceeded": True},
+                )
+
             import re
             from html import unescape
 
@@ -584,6 +738,14 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
                     out.append({"title": title, "url": url, "snippet": snippet})
                 return out
 
+            norm = _normalize_search_query(query)
+            if norm:
+                cached = _web_search_cache.get(norm)
+                if cached and (time.monotonic() - cached[0]) < _WEB_SEARCH_CACHE_TTL:
+                    stats["queries"].append(query[:60])
+                    return cached[1]
+            stats["queries"].append(query[:60])
+
             try:
                 results = await _bing(query)
                 if not results:
@@ -601,7 +763,16 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
 
             results = results[:max_results]
             if not results:
-                return ok(text=f"web_search: 未找到与「{query}」相关的结果。请尝试更简短的关键词。", data={"query": query, "results": []})
+                res = ok(
+                    text=(
+                        f"web_search: 未找到与「{query}」相关的有效公开数据。"
+                        "该方向可能缺乏公开信息，请停止重复换词搜索，基于已有素材作答，不要编造数据。"
+                    ),
+                    data={"query": query, "results": []},
+                )
+                if norm:
+                    _web_search_cache[norm] = (time.monotonic(), res)
+                return res
             lines = [f"### 搜索结果（{query}）\n"]
             for i, r in enumerate(results, 1):
                 lines.append(f"{i}. **{r.get('title') or '(无标题)'}**")
@@ -610,7 +781,10 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
                 if r.get("url"):
                     lines.append(f"   {r['url']}")
                 lines.append("")
-            return ok(text="\n".join(lines), data={"query": query, "results": results})
+            res = ok(text="\n".join(lines), data={"query": query, "results": results})
+            if norm:
+                _web_search_cache[norm] = (time.monotonic(), res)
+            return res
 
         tools.append(_make_lc_tool(web_search))
 

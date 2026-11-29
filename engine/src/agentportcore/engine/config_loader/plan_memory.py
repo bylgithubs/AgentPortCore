@@ -18,6 +18,18 @@ def _to_vector_str(embedding: Any) -> str:
     return json.dumps(embedding)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
 class PlanMemoryRetriever:
     """PlanMemoryRetriever — PG原生 Hybrid Search (实施方案5.2).
 
@@ -80,7 +92,7 @@ class PlanMemoryRetriever:
         if self.cl is not None:
             try:
                 cfg = await self.cl.load_all()
-                return cfg.get("hybrid_search", {}).get("config", {})
+                return _as_dict(cfg.get("hybrid_search"))
             except Exception:
                 pass
         return {}
@@ -89,7 +101,7 @@ class PlanMemoryRetriever:
         if self.cl is not None:
             try:
                 cfg = await self.cl.load_all()
-                return cfg.get("planmemory", {})
+                return _as_dict(cfg.get("planmemory"))
             except Exception:
                 pass
         return {}

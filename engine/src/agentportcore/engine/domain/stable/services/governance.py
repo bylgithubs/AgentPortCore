@@ -48,7 +48,23 @@ TOOL_DANGEROUS_KEYWORDS = {
     "confirm",
 }
 
-SANDBOX_QUERY_TOOLS = {"sandbox_execute", "sandbox_shell"}
+# 受限工作区工具：执行环境被隔离在沙箱容器或 virtual_mode 工作区目录内，
+# 路径逃逸在后端被拦截。默认 L1 自动放行，命中危险命令模式或敏感路径时升级到 L3。
+# - sandbox_* : 项目 Docker 沙箱 (SandboxManager, --network none)
+# - deepagents 内置 fs/shell 工具 : FilesystemBackend(virtual_mode=True) + LocalShellBackend
+CONFINED_WORKSPACE_TOOLS = {
+    "sandbox_execute",
+    "sandbox_shell",
+    "sandbox_write_file",
+    "sandbox_python",
+    "sandbox_ls",
+    "sandbox_rm",
+    "sandbox_read_file",
+    "write_file",
+    "edit_file",
+    "delete",
+    "execute",
+}
 
 SAFE_SHELL_CMDS = [
     r"^date\b",
@@ -174,7 +190,7 @@ class GovernanceEngine:
             risk = RiskLevel.L1_THRESHOLD
             reason_parts.append("Tool name has no keyword match")
 
-        if tool_name_lower in SANDBOX_QUERY_TOOLS:
+        if tool_name_lower in CONFINED_WORKSPACE_TOOLS:
             sandbox_risk, sandbox_reason = self._assess_sandbox_command(args)
             if sandbox_risk is not None:
                 if sandbox_risk.value < risk.value:
@@ -234,18 +250,24 @@ class GovernanceEngine:
             if key in args and isinstance(args[key], str):
                 cmd = args[key]
                 break
-        if not cmd:
-            return None, ""
 
-        for pattern in DANGEROUS_SHELL_CMDS:
-            if re.search(pattern, cmd):
-                return RiskLevel.L3_REVIEW, f"Sandbox command contains dangerous pattern: {pattern}"
+        if cmd:
+            for pattern in DANGEROUS_SHELL_CMDS:
+                if re.search(pattern, cmd):
+                    return RiskLevel.L3_REVIEW, f"Sandbox command contains dangerous pattern: {pattern}"
+            for pattern in SAFE_SHELL_CMDS:
+                if re.search(pattern, cmd.strip()):
+                    return RiskLevel.L0_AUTO, f"Sandbox command matches safe query pattern: {pattern}"
 
-        for pattern in SAFE_SHELL_CMDS:
-            if re.search(pattern, cmd.strip()):
-                return RiskLevel.L0_AUTO, f"Sandbox command matches safe query pattern: {pattern}"
+        path = args.get("path") or args.get("file_path")
+        if isinstance(path, str) and path:
+            if re.search(
+                r"(?:^|/)(?:etc|root|var|boot|sys|proc)(?:/|$)|\.ssh|\.aws|credentials|\.\./",
+                path,
+            ):
+                return RiskLevel.L3_REVIEW, f"Sandbox file path targets sensitive location: {path}"
 
-        return None, ""
+        return RiskLevel.L1_THRESHOLD, "Confined workspace operation (isolated sandbox / path-confined workspace)"
 
     def assess_agent_complexity(
         self, complexity_level: str, agent_slug: str, plan_type: str | None = None

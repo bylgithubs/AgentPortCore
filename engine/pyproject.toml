@@ -57,6 +57,7 @@ dependencies = [
     "openpyxl>=3.1",
     "xlrd>=2.0",
     "langchain-text-splitters>=1.0",
+    "docker>=7.1",
 ]
 
 [project.optional-dependencies]

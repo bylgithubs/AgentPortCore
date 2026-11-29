@@ -454,5 +454,23 @@ class PostgresSecurityGateway(SecurityGatewayPort):
             run_id=run_id,
         )
 
+    async def verify_run_access(
+        self,
+        uid: str,
+        run_id: str,
+        *,
+        expected_project_id: int | None = None,
+    ) -> SecurityResult:
+        return await verify_run_access(uid, run_id, expected_project_id=expected_project_id)
+
+    async def verify_conversation_access(
+        self,
+        uid: str,
+        thread_id: str,
+        *,
+        expected_project_id: int | None = None,
+    ) -> SecurityResult:
+        return await verify_conversation_access(uid, thread_id, expected_project_id=expected_project_id)
+
     async def set_rls_user(self, uid: str) -> None:
         await set_rls_user(uid)
