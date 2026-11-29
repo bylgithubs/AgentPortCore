@@ -423,26 +423,20 @@ class _LegacyEvalEngine:
         *,
         eval_l1_enabled: bool = True,
         eval_l2_enabled: bool = True,
-        eval_weight_l1: float = LAYER_WEIGHTS["l1"],
-        eval_weight_l2: float = LAYER_WEIGHTS["l2"],
-        eval_weight_l3: float = LAYER_WEIGHTS["l3"],
     ) -> None:
         self._logger: Any = _NullLogger()
         self._rule_overrides: dict[str, list[str]] = {}
         self._run_evaluations: dict[str, list[JudgeEvalResult]] = {}
         self._eval_l1_enabled = eval_l1_enabled
         self._eval_l2_enabled = eval_l2_enabled
-        self._eval_weight_l1 = eval_weight_l1
-        self._eval_weight_l2 = eval_weight_l2
-        self._eval_weight_l3 = eval_weight_l3
         self._l2_verifier: L2Verifier | None = None
 
     @property
     def _weights(self) -> dict[EvalLevel, float]:
         return {
-            EvalLevel.L1_RULE_BASED: self._eval_weight_l1,
-            EvalLevel.L2_LLM_JUDGE: self._eval_weight_l2,
-            EvalLevel.L3_HITL_REVIEW: self._eval_weight_l3,
+            EvalLevel.L1_RULE_BASED: LAYER_WEIGHTS["l1"],
+            EvalLevel.L2_LLM_JUDGE: LAYER_WEIGHTS["l2"],
+            EvalLevel.L3_HITL_REVIEW: LAYER_WEIGHTS["l3"],
         }
 
     def set_logger(self, logger: Any) -> None:
@@ -465,13 +459,24 @@ class _LegacyEvalEngine:
             for r in results:
                 langfuse_client.emit_run_score(
                     run_id=run_id,
-                    name=f"{r.level.value}.quality",
+                    name="quality",
                     value=float(r.quality_score),
-                    metadata={"passed": r.passed, "judge_mode": r.judge_mode, "level": r.level.value},
+                    metadata={
+                        "level": r.level.value,
+                        "passed": r.passed,
+                        "judge_mode": r.judge_mode,
+                        "sample_id": run_id,
+                    },
                 )
                 for dim, val in (r.dimensions or {}).items():
                     try:
-                        langfuse_client.emit_run_score(run_id=run_id, name=f"{r.level.value}.{dim}", value=float(val))
+                        langfuse_client.emit_dimension_score(
+                            run_id=run_id,
+                            slug=dim,
+                            value=float(val),
+                            level=r.level.value,
+                            sample_id=run_id,
+                        )
                     except (TypeError, ValueError):
                         continue
         except Exception as exc:  # noqa: BLE001 - 镜像发射绝不阻断主评测流程

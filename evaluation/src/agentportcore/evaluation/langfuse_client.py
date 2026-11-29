@@ -135,6 +135,32 @@ def emit_run_score(
         return False
 
 
+def emit_dimension_score(
+    run_id: str,
+    slug: str,
+    value: float,
+    *,
+    level: str | None = None,
+    sample_id: str | None = None,
+    extra_metadata: Mapping[str, Any] | None = None,
+) -> bool:
+    """统一维度分落库入口：能力评测维度分的唯一发射路径（A1 单一事实来源）。
+
+    命名约定：``name=slug``（纯 slug，不带层级前缀），层级信息放 metadata.level。
+    所有维度分（judge / adapter / specialist）必须经此入口发射，避免双发射路径
+    导致重复 score 与命名不一致。Langfuse 未配置/失败时返回 False（no-op），
+    不阻断主流程。
+    """
+    metadata: dict[str, Any] = {}
+    if level is not None:
+        metadata["level"] = level
+    if sample_id is not None:
+        metadata["sample_id"] = sample_id
+    if extra_metadata:
+        metadata.update(extra_metadata)
+    return emit_run_score(run_id, name=slug, value=value, metadata=metadata or None)
+
+
 def emit_categorical_score(
     run_id: str,
     name: str,
@@ -337,6 +363,7 @@ def _score_to_dict(item: Any) -> dict[str, Any]:
         "timestamp": getattr(item, "timestamp", None),
         "trace_id": trace_id,
         "observation_id": observation_id,
+        "metadata": getattr(item, "metadata", None),
     }
 
 
@@ -425,7 +452,7 @@ def _find_annotation_queue_id(name: str) -> str | None:
     if c is None:
         return None
     try:
-        resp = c.api.annotation_queues.list_queues(limit=200)
+        resp = c.api.annotation_queues.list_queues(limit=100)
         for q in getattr(resp, "data", []) or []:
             if getattr(q, "name", None) == name:
                 return getattr(q, "id", None)

@@ -28,11 +28,16 @@ from urllib import error, request
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
+from agentportcore.evaluation import langfuse_client
+from agentportcore.evaluation.langfuse_client import emit_dimension_score
+from agentportcore.evaluation.metrics.adapters.base import LatencyAdapter
 from agentportcore.evaluation.metrics.capacity import (
+    CapacityStats,
     CapacityThresholds,
     evaluate_capacity,
     parse_locust_stats_row,
 )
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 
 from eval import EVAL_ROOT
 
@@ -90,6 +95,52 @@ def _print(result, target: str, users: int, run_time: str) -> None:
     print("=" * 64)
 
 
+def _emit_capacity_scores(stats: CapacityStats, thresholds: CapacityThresholds, target: str) -> None:
+    """把 locust 聚合指标归一化为能力维度分，best-effort 发射到 Langfuse（A1 单一落库点）。
+
+    当前接通 ``latency`` 维（p95 vs 阈值）；Langfuse 未配置或发射失败时静默 no-op，
+    绝不影响门禁判定与退出码。后续可扩展 token_cost / SLO 等 adapter 维。
+    """
+    try:
+        host = target.rstrip("/").split("://")[-1].split("/")[0] or "unknown"
+        run_id = f"eval-capacity:{host}"
+        if stats.p95_ms and stats.p95_ms > 0:
+            result = LatencyAdapter(slug="latency").measure(
+                {"p95": float(stats.p95_ms), "threshold_ms": float(thresholds.p95_max_ms)}
+            )
+            failure_rate = round(stats.failures / stats.requests, 6) if stats.requests else 0.0
+            emit_dimension_score(
+                run_id,
+                "latency",
+                float(result.score),
+                level="capacity",
+                extra_metadata={
+                    "source": "locust",
+                    "p95_ms": stats.p95_ms,
+                    "p50_ms": stats.p50_ms,
+                    "p99_ms": stats.p99_ms,
+                    "threshold_ms": thresholds.p95_max_ms,
+                    "requests": stats.requests,
+                    "failure_rate": failure_rate,
+                },
+            )
+        langfuse_client.flush()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[capacity] langfuse emit skipped: {exc}", file=sys.stderr)
+
+
+def _capacity_runner(*, stats, thresholds=None, block=False, target=None):
+    """L2 算分 + A1 落库的统一 runner，经 pipeline.run_capacity 调度。
+
+    仅当 stats 为真实压测结果（CapacityStats）时才发射维度分；skipped 路径
+    （probe 失败 / 无聚合行）传空 dict，不发射，行为与原直连实现等价。
+    """
+    result = evaluate_capacity(stats, thresholds, block_on_breach=block)
+    if isinstance(stats, CapacityStats):
+        _emit_capacity_scores(stats, thresholds or CapacityThresholds(), target or DEFAULT_TARGET)
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run locust capacity smoke and judge against thresholds")
     parser.add_argument(
@@ -108,11 +159,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--block", action="store_true", help="exit non-zero on breach (default: reference only)")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
+    pipeline = EvaluationPipeline(hooks=PipelineHooks(capacity_runner=_capacity_runner))
 
     if not _probe(args.target, timeout=args.probe_timeout):
-        result = evaluate_capacity(
-            {},
-            CapacityThresholds(
+        result = pipeline.run_capacity(
+            stats={},
+            thresholds=CapacityThresholds(
                 p95_max_ms=args.p95_max_ms, failure_rate_max=args.failure_rate_max, min_requests=args.min_requests
             ),
         )
@@ -160,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
 
         row = _read_aggregated_row(prefix + "_stats.csv")
         if row is None:
-            result = evaluate_capacity({})
+            result = pipeline.run_capacity(stats={})
             result.skipped = True
             result.reason = "no aggregated stats produced by locust"
             result.stats = {"requests": 0}
@@ -171,15 +223,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     stats = parse_locust_stats_row(row)
-    result = evaluate_capacity(
-        stats,
-        CapacityThresholds(
-            p95_max_ms=args.p95_max_ms,
-            failure_rate_max=args.failure_rate_max,
-            min_requests=args.min_requests,
-        ),
-        block_on_breach=args.block,
+    thresholds = CapacityThresholds(
+        p95_max_ms=args.p95_max_ms,
+        failure_rate_max=args.failure_rate_max,
+        min_requests=args.min_requests,
     )
+    result = pipeline.run_capacity(stats=stats, thresholds=thresholds, block=args.block, target=args.target)
 
     if args.json:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))

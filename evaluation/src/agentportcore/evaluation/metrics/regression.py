@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -153,4 +154,71 @@ def compare_reports(
     )
 
 
-__all__ = ["RegressionResult", "compare_reports"]
+def fetch_langfuse_baseline_report(
+    *, limit: int = 2000, window_hours: int = 24 * 30
+) -> dict[str, Any] | None:
+    """从 Langfuse 数据平面拉取近期评测分数，聚合成 baseline report。
+
+    Langfuse 不可用或无数据时返回 ``None``，由调用方回退本地 snapshot 文件，
+    保证离线/断网时 regression_gate 仍可运行。当前从逐条维度分聚合：
+    ``total_score`` 为近期维度均值（估算口径），与本地 L1/L2/L3 加权口径可能
+    存在差异，因此精确回归对比仍以本地 snapshot 为准；Langfuse 基线主要用于
+    在线参考与跨环境基线对齐。
+    """
+    import datetime as _dt
+
+    from agentportcore.evaluation import langfuse_client
+
+    if not langfuse_client.langfuse_configured():
+        return None
+    from agentportcore.evaluation.dimensions import EVAL_DIMENSION_SLUGS
+
+    slug_set = set(EVAL_DIMENSION_SLUGS)
+    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=window_hours)
+    scores = langfuse_client.fetch_scores(
+        data_type="NUMERIC", limit=limit, from_timestamp=since
+    )
+    excluded_sources = {"locust"}
+    excluded_levels = {"capacity"}
+    by_slug: dict[str, list[float]] = {}
+    for s in scores:
+        name = s.get("name")
+        value = s.get("value")
+        if name not in slug_set or not isinstance(value, (int, float)):
+            continue
+        meta = s.get("metadata")
+        if isinstance(meta, dict):
+            if meta.get("source") in excluded_sources or meta.get("level") in excluded_levels:
+                continue
+        by_slug.setdefault(name, []).append(float(value))
+    if not by_slug:
+        return None
+    dimensions = []
+    vals = []
+    for slug, vs in sorted(by_slug.items()):
+        mean = round(sum(vs) / len(vs), 6)
+        dimensions.append(
+            {
+                "slug": slug,
+                "score": mean,
+                "score_type": "numeric_0_1",
+                "raw": mean,
+                "count": len(vs),
+            }
+        )
+        vals.append(mean)
+    total = round(sum(vals) / len(vals), 4) if vals else 0.0
+    return {
+        "generated_at": time.time(),
+        "total_score": total,
+        "overall_pass": total >= 0.7,
+        "level_scores": {},
+        "counts": {},
+        "sample_count": {},
+        "failures": [],
+        "dimensions": dimensions,
+        "data_source": {"authority": "langfuse", "role": "authoritative"},
+    }
+
+
+__all__ = ["RegressionResult", "compare_reports", "fetch_langfuse_baseline_report"]

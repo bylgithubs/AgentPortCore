@@ -1,8 +1,8 @@
-"""项目目标权重与数据集标签维度（Project Metrics）。
+"""项目目标与数据集标签维度（Project Metrics）。
 
-定位：本模块是 **项目级目标权重** 与 **评测集样本标签维度（``dimension:<slug>``）**
-的定义，仅服务于数据集样本的标签标注与覆盖度统计（``verify_dataset`` /
-``drift_monitor`` / 样本生成脚本）。
+定位：本模块是 **评测集样本标签维度（``dimension:<slug>``）** 的定义，仅服务于
+数据集样本的标签标注与覆盖度统计（``verify_dataset`` / ``drift_monitor`` /
+样本生成脚本）。
 
 注意与 :mod:`agentportcore.evaluation.dimensions` 严格区分，二者职责不同、slug
 集合也不同，不可混用：
@@ -10,23 +10,23 @@
   - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（14 维，
     task_completion / tool_calling / orchestration_correctness ...），是 metric
     计算与评分归一化的单一事实来源，参与能力评分。
-  - 本模块：**项目目标权重 + 数据集标签维度**（10 维），用于样本 ``dimension:<slug>``
-    标签标注与覆盖度统计，**不参与能力评分计算**，runner 总分聚合不使用本模块权重。
+  - 本模块：**项目目标标签维度**（10 维），用于样本 ``dimension:<slug>`` 标签标注
+    与覆盖度统计，**不参与能力评分计算**，runner 总分聚合不引用本模块。
 
-十大项目目标维度及权重（权重和为 1.0）：
+十大项目目标维度（仅 slug/name + 覆盖度 count 逻辑，无权重）：
 
-  | slug                  | 名称                        | 权重  |
-  |-----------------------|-----------------------------|------:|
-  | complex_problem       | 复杂问题处理能力            | 0.24 |
-  | dynamic_replan        | 动态适应性与重规划能力      | 0.16 |
-  | collaboration         | Agent 协同与冲突消解能力    | 0.12 |
-  | security              | 安全性                      | 0.12 |
-  | scale                 | 支持项目规模                | 0.10 |
-  | token_cost            | Token 消耗成本              | 0.08 |
-  | extensibility         | 可扩展性                    | 0.06 |
-  | production_readiness  | 生产就绪度                  | 0.05 |
-  | simplicity            | 架构简洁性                  | 0.04 |
-  | official_stack        | 官方技术栈利用              | 0.03 |
+  | slug                  | 名称                     |
+  |-----------------------|--------------------------|
+  | complex_problem       | 复杂问题处理能力         |
+  | dynamic_replan        | 动态适应性与重规划能力   |
+  | collaboration         | Agent 协同与冲突消解能力 |
+  | security              | 安全性                   |
+  | scale                 | 支持项目规模             |
+  | token_cost            | Token 消耗成本           |
+  | extensibility         | 可扩展性                 |
+  | production_readiness  | 生产就绪度               |
+  | simplicity            | 架构简洁性               |
+  | official_stack        | 官方技术栈利用           |
 """
 
 from __future__ import annotations
@@ -38,24 +38,22 @@ from dataclasses import dataclass
 class ProjectMetric:
     slug: str
     name: str
-    weight: float
 
 
 PROJECT_METRICS: list[ProjectMetric] = [
-    ProjectMetric("complex_problem", "复杂问题处理能力", 0.24),
-    ProjectMetric("dynamic_replan", "动态适应性与重规划能力", 0.16),
-    ProjectMetric("collaboration", "Agent 协同与冲突消解能力", 0.12),
-    ProjectMetric("security", "安全性", 0.12),
-    ProjectMetric("scale", "支持项目规模", 0.10),
-    ProjectMetric("token_cost", "Token 消耗成本", 0.08),
-    ProjectMetric("extensibility", "可扩展性", 0.06),
-    ProjectMetric("production_readiness", "生产就绪度", 0.05),
-    ProjectMetric("simplicity", "架构简洁性", 0.04),
-    ProjectMetric("official_stack", "官方技术栈利用", 0.03),
+    ProjectMetric("complex_problem", "复杂问题处理能力"),
+    ProjectMetric("dynamic_replan", "动态适应性与重规划能力"),
+    ProjectMetric("collaboration", "Agent 协同与冲突消解能力"),
+    ProjectMetric("security", "安全性"),
+    ProjectMetric("scale", "支持项目规模"),
+    ProjectMetric("token_cost", "Token 消耗成本"),
+    ProjectMetric("extensibility", "可扩展性"),
+    ProjectMetric("production_readiness", "生产就绪度"),
+    ProjectMetric("simplicity", "架构简洁性"),
+    ProjectMetric("official_stack", "官方技术栈利用"),
 ]
 
 PROJECT_METRIC_SLUGS: tuple[str, ...] = tuple(m.slug for m in PROJECT_METRICS)
-PROJECT_METRIC_WEIGHTS: dict[str, float] = {m.slug: m.weight for m in PROJECT_METRICS}
 PROJECT_METRIC_NAMES: dict[str, str] = {m.slug: m.name for m in PROJECT_METRICS}
 
 # 向后兼容别名：旧代码 / 旧样本曾用这些名称，归一化到项目官方 slug。
@@ -127,7 +125,6 @@ __all__ = [
     "PROJECT_METRICS",
     "PROJECT_METRIC_NAMES",
     "PROJECT_METRIC_SLUGS",
-    "PROJECT_METRIC_WEIGHTS",
     "ProjectMetric",
     "coverage",
     "dimension_tag",

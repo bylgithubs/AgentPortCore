@@ -34,7 +34,6 @@ from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
 from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 from agentportcore.evaluation.report import EvalReport, SampleResult
 
-WEIGHTS = dict(LAYER_WEIGHTS)
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
 SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
 
@@ -337,6 +336,7 @@ def collect_dimension_scores() -> list:
     from agentportcore.evaluation.metrics.official.registry import metric_kind
     from agentportcore.evaluation.metrics.official_runner import (
         aggregate_dimension_scores,
+        emit_dimension_scores,
         score_dimensions_for_sample,
     )
 
@@ -362,15 +362,7 @@ def collect_dimension_scores() -> list:
         sample_mean = sum(scored) / len(scored) if scored else 0.0
         if sample_mean < review_threshold:
             low_scoring.append(s.sample_id)
-        if langfuse_client.langfuse_configured():
-            for ds in dims:
-                if ds.score is not None:
-                    langfuse_client.emit_run_score(
-                        run_id=s.sample_id,
-                        name=ds.slug,
-                        value=float(ds.score),
-                        metadata={"level": "l2", "sample_id": s.sample_id},
-                    )
+        emit_dimension_scores(s.sample_id, dims, level="l2")
         per_sample.append(dims)
     langfuse_client.flush()
     enqueued = enqueue_for_human_review(low_scoring)
@@ -403,6 +395,90 @@ def enqueue_for_human_review(sample_ids: list[str]) -> int:
         if langfuse_client.enqueue_annotation(queue_id, sid):
             n += 1
     return n
+
+
+def backflow_annotations_to_golden(*, dry_run: bool = True) -> dict[str, int]:
+    """把 Langfuse 人工标注队列的已完成标注回流到本地 golden 数据集。
+
+    拉取 HITL 队列已完成标注产生的分数（如 ``human_overall``），按 ``sample_id``
+    匹配本地数据集样本，将标注结果写入样本 ``metadata["human_review"]`` 并附加
+    ``human:reviewed`` 标签。仅修改 metadata / tags，不触碰 expected / criteria /
+    query 等评分字段，保证核心评分等价性。``dry_run=True``（默认）只打印不落盘；
+    需显式 ``apply`` 才写。Langfuse 未配置 / 无标注时返回零统计，不做任何改动。
+    幂等：标注分数未变化的样本自动跳过。
+    """
+    import glob
+
+    from eval import DATASETS_DIR
+    from eval.datasets.schema import EvalSample
+
+    from agentportcore.evaluation import langfuse_client
+
+    stats = {"pulled": 0, "matched": 0, "updated": 0, "skipped": 0}
+    if not langfuse_client.langfuse_configured():
+        return stats
+    queue_id = langfuse_client.ensure_annotation_queue(HITL_QUEUE_NAME, HITL_QUEUE_FIELDS)
+    if not queue_id:
+        return stats
+    scores = langfuse_client.fetch_completed_annotations(queue_id)
+    if not scores:
+        return stats
+
+    by_sample: dict[str, dict[str, float]] = {}
+    for sc in scores:
+        trace_id = sc.get("trace_id") or sc.get("object_id")
+        name = sc.get("name")
+        value = sc.get("value")
+        if not trace_id or name is None or not isinstance(value, (int, float)):
+            continue
+        by_sample.setdefault(trace_id, {})[name] = float(value)
+    stats["pulled"] = len(by_sample)
+    if not by_sample:
+        return stats
+
+    for path in sorted(glob.glob(os.path.join(DATASETS_DIR, "**", "*.jsonl"), recursive=True)):
+        with open(path, encoding="utf-8") as f:
+            lines = [ln for ln in (line.strip() for line in f) if ln]
+        changed = False
+        out_lines: list[str] = []
+        for ln in lines:
+            try:
+                data = json.loads(ln)
+            except json.JSONDecodeError:
+                out_lines.append(ln)
+                continue
+            sample = EvalSample.from_dict(data)
+            ann = by_sample.get(sample.sample_id)
+            if not ann:
+                out_lines.append(ln)
+                continue
+            stats["matched"] += 1
+            existing = sample.metadata.get("human_review") or {}
+            existing_scores = dict(existing.get("scores") or {})
+            new_scores = dict(existing_scores)
+            new_scores.update(ann)
+            if new_scores == existing_scores and "human:reviewed" in sample.tags:
+                stats["skipped"] += 1
+                out_lines.append(ln)
+                continue
+            sample.metadata["human_review"] = {
+                "source": "langfuse",
+                "reviewed_at": time.time(),
+                "scores": new_scores,
+            }
+            if "human:reviewed" not in sample.tags:
+                sample.tags.append("human:reviewed")
+            stats["updated"] += 1
+            changed = True
+            out_lines.append(sample.to_json_line())
+        if changed:
+            if dry_run:
+                print(f"[backflow] would update {path}")
+            else:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(out_lines) + "\n")
+                print(f"[backflow] updated {path}")
+    return stats
 
 
 def run_drift_check() -> dict[str, dict]:
@@ -451,6 +527,39 @@ def _summarize(results: list[SampleResult]) -> tuple[float, dict[str, int], list
     return level_score, {"passed": passed, "failed": failed, "skipped": skipped}, failures
 
 
+def collect_coverage(datasets_dir: str | None = None) -> dict[str, Any]:
+    """统计评测集的覆盖轴：10 维项目目标标签覆盖 + 各层样本规模。
+
+    覆盖度是数据集属性（不随本次跑哪些层级变化），复用
+    ``eval.project_metrics.coverage`` 的口径，仅统计不参与评分。
+    """
+    from eval.project_metrics import coverage as _coverage, dimensions_of_tags
+
+    dim_counts: dict[str, int] = {}
+    sample_size: dict[str, int] = {}
+    for lvl in LEVELS:
+        samples = load_samples(level=lvl, datasets_dir=datasets_dir)
+        sample_size[lvl] = len(samples)
+        for s in samples:
+            for slug in dimensions_of_tags(s.tags):
+                dim_counts[slug] = dim_counts.get(slug, 0) + 1
+    cov = _coverage(dim_counts)
+    cov["sample_count"] = sample_size
+    cov["total_samples"] = sum(sample_size.values())
+    return cov
+
+
+def _data_source_label() -> dict[str, Any]:
+    """标注 latest.json 的数据来源角色：Langfuse 可用时为缓存镜像，否则为本地权威。"""
+    from agentportcore.evaluation import langfuse_client
+
+    configured = langfuse_client.langfuse_configured()
+    return {
+        "authority": "langfuse" if configured else "local",
+        "role": "cache_mirror" if configured else "authoritative",
+    }
+
+
 def build_report(level_results: dict[str, list[SampleResult]]) -> EvalReport:
     level_scores: dict[str, float] = {}
     counts: dict[str, dict[str, int]] = {}
@@ -466,12 +575,12 @@ def build_report(level_results: dict[str, list[SampleResult]]) -> EvalReport:
         counts[lvl] = cnt
         all_failures.extend(fails)
         if rs:
-            w = WEIGHTS.get(lvl, 0.0)
+            w = LAYER_WEIGHTS.get(lvl, 0.0)
             weighted_sum += score * w
             total_weight += w
     total_score = round(weighted_sum / total_weight, 4) if total_weight > 0 else 0.0
     overall_pass = total_score >= 0.7 and all(c["failed"] == 0 for c in counts.values())
-    return EvalReport(
+    report = EvalReport(
         generated_at=time.time(),
         level_scores=level_scores,
         total_score=total_score,
@@ -480,6 +589,9 @@ def build_report(level_results: dict[str, list[SampleResult]]) -> EvalReport:
         sample_count=sample_count,
         failures=all_failures,
     )
+    report.coverage = collect_coverage()
+    report.data_source = _data_source_label()
+    return report
 
 
 def print_summary(report: EvalReport) -> None:
@@ -539,7 +651,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AgentPortCore evaluation runner")
     parser.add_argument("--level", choices=[*LEVELS, "all"], default="all")
     parser.add_argument("--report", default=None)
+    parser.add_argument("--backflow", action="store_true", help="pull completed human annotations from Langfuse back into golden datasets (dry-run unless --apply)")
+    parser.add_argument("--apply", action="store_true", help="write backflow changes to disk (default: dry-run)")
     args = parser.parse_args(argv)
+    if args.backflow:
+        stats = backflow_annotations_to_golden(dry_run=not args.apply)
+        print(
+            f"[backflow] pulled={stats['pulled']} matched={stats['matched']} "
+            f"updated={stats['updated']} skipped={stats['skipped']} dry_run={not args.apply}"
+        )
+        return 0
     levels = list(LEVELS) if args.level == "all" else [args.level]
     report = run(levels, report_path=args.report)
     return 0 if report.overall_pass else 1

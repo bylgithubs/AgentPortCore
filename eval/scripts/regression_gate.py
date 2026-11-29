@@ -24,7 +24,11 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT  # noqa: E402
-from agentportcore.evaluation.metrics.regression import compare_reports  # noqa: E402
+from agentportcore.evaluation.metrics.regression import (  # noqa: E402
+    compare_reports,
+    fetch_langfuse_baseline_report,
+)
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks  # noqa: E402
 
 REPORTS_DIR = os.path.join(EVAL_ROOT, "reports")
 SNAPSHOT_DIR = os.path.join(REPORTS_DIR, "snapshots")
@@ -58,6 +62,37 @@ def _resolve(path: str, *, is_baseline: bool, candidate_path: str | None) -> str
     return path
 
 
+def _resolve_baseline_report(args, candidate_path: str) -> tuple[dict[str, Any], str]:
+    """解析基线报告：指定了 --baseline 路径或 source=local 时走本地文件；
+    source=auto/langfuse 时优先从 Langfuse 数据平面拉取，无数据则回退本地快照。
+    """
+    if args.baseline_source == "local" or args.baseline != "auto":
+        path = _resolve(args.baseline, is_baseline=True, candidate_path=candidate_path)
+        return _load(path), os.path.basename(path)
+
+    report = fetch_langfuse_baseline_report()
+    if report is not None:
+        authority = report.get("data_source", {}).get("authority", "langfuse")
+        return report, f"langfuse({authority})"
+
+    if args.baseline_source == "langfuse":
+        print(
+            "[regression] --baseline-source=langfuse but Langfuse returned no baseline data",
+            file=sys.stderr,
+        )
+        sys.exit(3)
+
+    snap = _latest_snapshot(exclude=candidate_path)
+    if snap is None:
+        print(
+            f"[regression] no baseline available: Langfuse empty and no snapshot in {SNAPSHOT_DIR}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    print(f"[regression] Langfuse baseline unavailable; falling back to local snapshot: {snap}")
+    return _load(snap), os.path.basename(snap) + " (langfuse-empty fallback)"
+
+
 def _print(result) -> None:
     print("=" * 64)
     print("  Regression Gate")
@@ -87,9 +122,36 @@ def _print(result) -> None:
     print("=" * 64)
 
 
+def _regression_runner(
+    *,
+    baseline,
+    candidate,
+    baseline_label,
+    candidate_label,
+    total_threshold,
+    dim_threshold,
+    block_on_regression,
+):
+    return compare_reports(
+        baseline,
+        candidate,
+        baseline_label=baseline_label,
+        candidate_label=candidate_label,
+        total_threshold=total_threshold,
+        dim_threshold=dim_threshold,
+        block_on_regression=block_on_regression,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare candidate eval report against baseline")
     parser.add_argument("--baseline", default="auto", help="baseline report path | 'auto' (latest snapshot)")
+    parser.add_argument(
+        "--baseline-source",
+        choices=("auto", "langfuse", "local"),
+        default="auto",
+        help="baseline origin: auto=prefer Langfuse then local snapshot; langfuse=force Langfuse; local=force local (default: auto)",
+    )
     parser.add_argument("--candidate", default="latest", help="candidate report path | 'latest' (default)")
     parser.add_argument("--total-threshold", type=float, default=0.0, help="total score regression threshold (default 0.0)")
     parser.add_argument("--dim-threshold", type=float, default=0.0, help="per-dimension regression threshold (default 0.0)")
@@ -98,16 +160,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--label-candidate", default=None)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
+    pipeline = EvaluationPipeline(hooks=PipelineHooks(regression_runner=_regression_runner))
 
     candidate_path = _resolve(args.candidate, is_baseline=False, candidate_path=None)
-    baseline_path = _resolve(args.baseline, is_baseline=True, candidate_path=candidate_path)
-
-    baseline = _load(baseline_path)
+    baseline, baseline_label = _resolve_baseline_report(args, candidate_path)
     candidate = _load(candidate_path)
-    result = compare_reports(
-        baseline,
-        candidate,
-        baseline_label=args.label_baseline or os.path.basename(baseline_path),
+    result = pipeline.run_regression(
+        baseline=baseline,
+        candidate=candidate,
+        baseline_label=args.label_baseline or baseline_label,
         candidate_label=args.label_candidate or os.path.basename(candidate_path),
         total_threshold=args.total_threshold,
         dim_threshold=args.dim_threshold,

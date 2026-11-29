@@ -10,6 +10,10 @@
 本模块只持有**编排控制流**，不实现任何具体打分或 IO：所有执行逻辑通过
 :class:`PipelineHooks` 依赖注入。因此 ``evaluation`` 包不反向依赖顶层 ``eval``
 目录，保持 ``eval → evaluation`` 的单向依赖方向。
+
+横切作业（回归门禁 / 容量门禁）同样经此入口调度：L4 门禁层注入
+``regression_runner`` / ``capacity_runner`` hook，再调用 ``run_regression`` /
+``run_capacity``，不直接 import L2 算分函数（实施方案 §3.2 L4 职责约定）。
 """
 
 from __future__ import annotations
@@ -31,17 +35,25 @@ FullRunPredicate = Callable[[list[str]], bool]
 
 @dataclass
 class PipelineHooks:
-    """编排器依赖注入容器：所有"做什么"由调用方提供，pipeline 只负责"何时做"。"""
+    """编排器依赖注入容器：所有"做什么"由调用方提供，pipeline 只负责"何时做"。
 
-    scorers: dict[str, Scorer]
-    build_report: ReportBuilder
-    collect_dimensions: DimensionCollector
-    write_report: ReportWriter
-    save_snapshot: SnapshotSaver
-    is_full_run: FullRunPredicate
-    print_summary: SummaryPrinter
-    drift_check: DriftChecker
+    两种构造模式：
+    - 全量模式（``run``）：注入前 8 个字段，由 ``eval/runner.py`` 装配；
+    - 横切模式（``run_regression`` / ``run_capacity``）：仅注入对应 runner，
+      前 8 个字段留 None（不被访问）。
+    """
+
+    scorers: dict[str, Scorer] | None = None
+    build_report: ReportBuilder | None = None
+    collect_dimensions: DimensionCollector | None = None
+    write_report: ReportWriter | None = None
+    save_snapshot: SnapshotSaver | None = None
+    is_full_run: FullRunPredicate | None = None
+    print_summary: SummaryPrinter | None = None
+    drift_check: DriftChecker | None = None
     log_prefix: str = "pipeline"
+    regression_runner: Callable[..., Any] | None = None
+    capacity_runner: Callable[..., Any] | None = None
 
 
 class EvaluationPipeline:
@@ -61,6 +73,14 @@ class EvaluationPipeline:
         report = hooks.build_report(level_results)
         report.dimensions = hooks.collect_dimensions()
 
+        drifted: dict[str, dict] = {}
+        drift_error: str | None = None
+        try:
+            drifted = hooks.drift_check() or {}
+        except Exception as exc:  # noqa: BLE001
+            drift_error = str(exc)
+        report.drift = drifted
+
         out_path = hooks.write_report(report, report_path)
         snap_path: str | None = None
         if report_path is None and hooks.is_full_run(levels):
@@ -73,22 +93,34 @@ class EvaluationPipeline:
         if snap_path:
             print(f"[{hooks.log_prefix}] baseline snapshot saved -> {snap_path}")
 
-        try:
-            drifted = hooks.drift_check()
-            if drifted:
-                print(f"[{hooks.log_prefix}] drift detected on {len(drifted)} dimension(s):")
-                for slug, info in drifted.items():
-                    print(
-                        f"    - {slug}: direction={info['direction']} "
-                        f"|z|={info['z_score']:.2f} baseline={info['baseline_mean']:.3f} "
-                        f"current={info['current_mean']:.3f}"
-                    )
-            else:
-                print(f"[{hooks.log_prefix}] no significant drift detected")
-        except Exception as exc:  # noqa: BLE001
-            print(f"[{hooks.log_prefix}] drift check skipped (best-effort): {exc}")
+        if drift_error is not None:
+            print(f"[{hooks.log_prefix}] drift check skipped (best-effort): {drift_error}")
+        elif drifted:
+            print(f"[{hooks.log_prefix}] drift detected on {len(drifted)} dimension(s):")
+            for slug, info in drifted.items():
+                print(
+                    f"    - {slug}: direction={info['direction']} "
+                    f"|z|={info['z_score']:.2f} baseline={info['baseline_mean']:.3f} "
+                    f"current={info['current_mean']:.3f}"
+                )
+        else:
+            print(f"[{hooks.log_prefix}] no significant drift detected")
 
         return report
+
+    def run_regression(self, **kwargs: Any) -> Any:
+        """横切：回归对比。L4 注入 regression_runner，pipeline 只负责统一调度入口。"""
+        runner = self._hooks.regression_runner
+        if runner is None:
+            raise RuntimeError("pipeline not configured with regression_runner hook")
+        return runner(**kwargs)
+
+    def run_capacity(self, **kwargs: Any) -> Any:
+        """横切：容量判定与维度分发射。L4 注入 capacity_runner，pipeline 只负责统一调度入口。"""
+        runner = self._hooks.capacity_runner
+        if runner is None:
+            raise RuntimeError("pipeline not configured with capacity_runner hook")
+        return runner(**kwargs)
 
 
 __all__ = ["EvaluationPipeline", "PipelineHooks"]

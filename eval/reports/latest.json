@@ -1,5 +1,5 @@
 {
-  "generated_at": 1795915434.326093,
+  "generated_at": 1795920196.620477,
   "level_scores": {
     "l1": 0.9989,
     "l2": 0.8925,
@@ -47,5 +47,34 @@
       }
     }
   ],
-  "dimensions": []
+  "dimensions": [],
+  "coverage": {
+    "per_dimension": {
+      "complex_problem": 355,
+      "dynamic_replan": 161,
+      "collaboration": 231,
+      "security": 105,
+      "scale": 99,
+      "token_cost": 22,
+      "extensibility": 29,
+      "production_readiness": 237,
+      "simplicity": 13,
+      "official_stack": 141
+    },
+    "dimensions_meeting_min": 10,
+    "total_dimensions": 10,
+    "min_per_dimension": 5,
+    "coverage_ratio": 1.0,
+    "sample_count": {
+      "l1": 1854,
+      "l2": 585,
+      "l3": 65
+    },
+    "total_samples": 2504
+  },
+  "drift": {},
+  "data_source": {
+    "authority": "langfuse",
+    "role": "cache_mirror"
+  }
 }

@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 from agentportcore.evaluation.dimensions import (
     EVAL_DIMENSION_BY_SLUG,
@@ -219,10 +219,44 @@ def score_dimensions_for_sample(
     return results
 
 
+def emit_dimension_scores(
+    sample_id: str,
+    dims: list[DimensionScore],
+    *,
+    level: str = "l2",
+    extra_metadata: Mapping[str, Any] | None = None,
+) -> int:
+    """把一条样本的维度分 best-effort 镜像发射到 Langfuse 数据平面。
+
+    所有维度分（judge / adapter / specialist）产出后都应经此入口落库，
+    作为分数写入数据平面的单一事实来源路径。Langfuse 未配置时返回 0（no-op），
+    不阻断本地评测。``flush`` 由调用方在批量发射结束后统一触发。
+    """
+    from agentportcore.evaluation import langfuse_client
+
+    if not langfuse_client.langfuse_configured():
+        return 0
+    n = 0
+    for ds in dims:
+        if ds.score is None:
+            continue
+        if langfuse_client.emit_dimension_score(
+            run_id=sample_id,
+            slug=ds.slug,
+            value=float(ds.score),
+            level=level,
+            sample_id=sample_id,
+            extra_metadata=extra_metadata,
+        ):
+            n += 1
+    return n
+
+
 __all__ = [
     "aggregate_adapter_dimension",
     "aggregate_dimension_scores",
     "aggregate_judge_dimension",
+    "emit_dimension_scores",
     "map_judge_scores_to_raw",
     "score_adapter_dimension",
     "score_dimensions_for_sample",

@@ -29,13 +29,52 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 2. **分层渐进**：L1（规则）→ L2（LLM-Judge）→ L3（人工评审），聚合权重 `L1×0.3 + L2×0.4 + L3×0.3`，与 `agentportcore.evaluation` 引擎默认权重一致。
 3. **官方优先，自研兜底**：能力评分优先对接 DeepEval / Ragas / PyRIT / opa-py-wasm / OpenTelemetry / Chaos Toolkit / locust 等官方框架（`evaluation/metrics/official/`），自研薄适配与 `dag_structure_diff` 等补全官方未覆盖的结构维度。
 4. **生产闭环**：Langfuse v4 self-hosted 承载生产观测 + HITL 人工标注 + 漂移检测，形成「评测 → 标注 → 回归」闭环。
-5. **双包分工，职责不混**：
+5. **双包分工，职责不混**（物理目录划分）：
    - `eval/`：**项目评测集体系**（数据集 + 运行器 + 样本生成 + 回归守门），关注「样本覆盖度与复现」。
    - `evaluation/`（`agentportcore.evaluation` 包）：**能力评分引擎**（14 维定义 + 归一化 + 官方 runner + scorers + 漂移），关注「能力分数怎么算」。
+6. **四层逻辑架构（已落地，见 §2.1）**：所有评测入口收敛到 L3 统一编排器 `EvaluationPipeline`，依赖自上而下——L4 消费/门禁（何时跑、卡不卡 CI）→ L3 编排（串流水线，不持有评分逻辑）→ L2 评分执行（14 维算分，经 `emit_dimension_score` 唯一落库）→ L1 Langfuse 单一数据平面（权威存储，`latest.json` 仅为离线缓存镜像）。
 
 ---
 
-## 2. 架构树形图
+## 2. 架构（四层逻辑 + 物理目录）
+
+### 2.1 四层逻辑架构（依赖自上而下）
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│  L4  消费 / 门禁层   eval/runner.py · eval/scripts/* · .github/workflows │
+│      职责：何时跑、跑哪些、卡不卡 CI；不直接算分；只调 L3 统一入口          │
+│      入口：runner → pipeline.run() ；regression_gate → pipeline.run_regression() │
+│            capacity_gate → pipeline.run_capacity()                       │
+└───────────────────────────────────┬──────────────────────────────────────┘
+                                    │ EvaluationPipeline
+┌───────────────────────────────────▼──────────────────────────────────────┐
+│  L3  评测编排层   evaluation/pipeline.py :: EvaluationPipeline（统一入口）│
+│      职责：把"样本→14维评分→三层聚合→漂移→回归→统一报告"串成可观测流水线   │
+│      方法：run（全量）· run_regression · run_capacity                      │
+│            （arena 走 engine 在线 ab_compare，挂载 Langfuse experiment）   │
+│      不持有评分逻辑，只通过 PipelineHooks 调度 L2                           │
+└───────────────────────────────────┬──────────────────────────────────────┘
+                                    │ 分发 scorer / adapter
+┌───────────────────────────────────▼──────────────────────────────────────┐
+│  L2  评分执行层   evaluation/ 包                                            │
+│   scorers/ · metrics/adapters/ · metrics/custom/ · dimensions.py（口径）   │
+│   fault_injector · report.py（统一模型）                                    │
+│   ★ 单一落库点：langfuse_client.emit_dimension_score（14 维分必经此处）     │
+│   产物：归一化 [DimensionScore] ──全部→ Langfuse                            │
+└───────────────────────────────────┬──────────────────────────────────────┘
+                                    │ 写/读
+┌───────────────────────────────────▼──────────────────────────────────────┐
+│  L1  数据平面（核心）  Langfuse v4 self-hosted                            │
+│   dataset / score / experiment / annotation queue / trace                │
+│   回归基线从 L1 拉取（14 维白名单 + 排除 capacity/locust 来源，防污染）    │
+└──────────────────────────────────────────────────────────────────────────┘
+   横切（纯算法，从 L1 拉数）：drift.py · project_metrics（10维覆盖→dataset metadata，不进 score）
+```
+
+> A1 单一事实来源：所有维度分必须经 `emit_dimension_score` 写入 Langfuse，禁止双发射与本地自留副本；`latest.json` / `snapshots/*.json` 仅为 L1 的离线缓存镜像，漂移 / 回归 / 看板均读同一源。
+
+### 2.2 物理目录结构
 
 ```
 评测体系
@@ -70,6 +109,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   └── reports/        latest.json · snapshots/report-<时间戳>.json · distribution_*.json · verify.json
 │
 ├── evaluation/  agentportcore.evaluation 能力评分引擎（官方框架 14 维）
+│   ├── pipeline.py      ★ EvaluationPipeline（L3 统一编排入口：run / run_regression / run_capacity）
 │   ├── framework.py     EvaluationLevel（L1_RULE/L2_LLM_JUDGE/L3_HUMAN）· EvaluationSuite · EvaluationCriterion
 │   ├── dimensions.py    ★ 14 维能力维度 + 4 种 score_type + 归一化（单一事实来源）
 │   ├── severity.py      CSA RiskRubric V2 风格 A–D 严重度 → 分数映射
@@ -108,7 +148,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 | **L2** LLM-Judge | `L2_LLM_JUDGE` | 委托 `eval_engine.evaluate_run`；无 LLM gateway 时自动 SKIPPED（L1 规则兜底） | 可选 LLM | 视 gateway | 夜间非阻塞 |
 | **L3** 人工评审 | `L3_HUMAN` | Golden 场景取预置期望分；故障注入走 `fault_injector` 确定性判定 | 无（预置分） | 快 | 周度全量 |
 
-**聚合权重**：`L1 × 0.3 + L2 × 0.4 + L3 × 0.3`（`eval/runner.py::WEIGHTS`，与 `agentportcore.evaluation.dimensions.LAYER_WEIGHTS` 一致）。
+**聚合权重**：`L1 × 0.3 + L2 × 0.4 + L3 × 0.3`（单一来源 `agentportcore.evaluation.dimensions.LAYER_WEIGHTS`，`eval/runner.py` 与 `evaluation/framework.py` 共同引用，无副本常量）。
 
 ### 3.1 L1 确定性评测（PR 必过）
 - **黄金轨迹差分**：`eval/diff_engine.py` 对 `datasets/l1/traces/trace-*.json` 与期望轨迹做结构化差分（覆盖 L1–L4 复杂度），断言拓扑 / 节点 / 关键路径一致。
@@ -152,20 +192,20 @@ class EvalSample:
 > ⚠️ 「项目目标 10 维」与「能力评测 14 维」slug 集合不同、职责不同，**不可混用**。
 
 ### 5.1 项目目标 10 维（`eval/project_metrics.py`）
-仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不使用本模块权重。
+仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不引用本模块（10 维仅保留 slug/name + 覆盖度 count 逻辑，无权重）。
 
-| slug | 名称 | 权重 |
-|------|------|-----:|
-| complex_problem | 复杂问题处理能力 | 0.24 |
-| dynamic_replan | 动态适应性与重规划能力 | 0.16 |
-| collaboration | Agent 协同与冲突消解能力 | 0.12 |
-| security | 安全性 | 0.12 |
-| scale | 支持项目规模 | 0.10 |
-| token_cost | Token 消耗成本 | 0.08 |
-| extensibility | 可扩展性 | 0.06 |
-| production_readiness | 生产就绪度 | 0.05 |
-| simplicity | 架构简洁性 | 0.04 |
-| official_stack | 官方技术栈利用 | 0.03 |
+| slug | 名称 |
+|------|------|
+| complex_problem | 复杂问题处理能力 |
+| dynamic_replan | 动态适应性与重规划能力 |
+| collaboration | Agent 协同与冲突消解能力 |
+| security | 安全性 |
+| scale | 支持项目规模 |
+| token_cost | Token 消耗成本 |
+| extensibility | 可扩展性 |
+| production_readiness | 生产就绪度 |
+| simplicity | 架构简洁性 |
+| official_stack | 官方技术栈利用 |
 
 要求：每维度 ≥5 条样本，覆盖率 ≥ 0.95（`project_metrics.coverage(counts, min_per_dimension=5)`）。提供 `normalize_project_metric`（含旧 slug 别名归一化，如 `executable→complex_problem`、`memory→collaboration`）。
 
@@ -220,7 +260,7 @@ class EvalSample:
 
 ## 7. 生产闭环（Langfuse v4 self-hosted，best-effort）
 
-`evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环：
+`evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环（Langfuse 为 L1 单一数据平面，所有 14 维分经 `emit_dimension_score` 唯一落库，本地 `latest.json` 仅为缓存镜像）：
 
 - **HITL 人工标注**：低分样本（score < 0.6）推入 annotation queue，前端 UI 可评审，标注结果回流为 Golden 样本。
 - **漂移检测**：`drift.py` 对比近 24h vs 前 24h 得分分布，z-score 判定（`|z| ≥ 2.0`，双边样本数 ≥5）触发告警。
@@ -230,8 +270,10 @@ class EvalSample:
 
 ## 8. 版本回归守门（Phase 3）
 
-- `eval/scripts/regression_gate.py`：候选版本 vs 基线快照对比，默认仅参考输出，`--block` 接入 CI 阻塞。
-- `runner.py` 全量运行自动存档 `eval/reports/snapshots/report-<时间戳>.json`，作为回归基线来源。
+- `eval/scripts/regression_gate.py`：经 `EvaluationPipeline.run_regression()` 调度，候选版本 vs 基线对比，默认仅参考输出，`--block` 接入 CI 阻塞。
+- 基线优先从 **Langfuse 数据平面** 拉取（`fetch_langfuse_baseline_report`，按 14 维白名单聚合 + 排除 capacity/locust 来源防污染），Langfuse 不可达时回退本地快照。
+- `eval/scripts/capacity_gate.py`：经 `EvaluationPipeline.run_capacity()` 调度，locust 压测 p95 归一化到 `latency` 维并发射到 Langfuse，默认仅参考输出。
+- `runner.py` 全量运行自动存档 `eval/reports/snapshots/report-<时间戳>.json`，作为 Langfuse 不可用时的兜底基线。
 - `eval/scripts/verify_dataset.py`：校验数据集数量下限、维度覆盖、样本 Schema 合法性。
 
 ---

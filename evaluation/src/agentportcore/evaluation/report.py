@@ -45,6 +45,11 @@ class EvalReport:
     sample_count: dict[str, int]
     failures: list[dict[str, Any]] = field(default_factory=list)
     dimensions: list[DimensionScore] = field(default_factory=list)
+    # 统一质量视图三轴的「覆盖轴」与「漂移轴」，以及数据来源标注。
+    # 均为只增字段，旧消费方按 key 读取时缺失即视为空，向后兼容。
+    coverage: dict[str, Any] = field(default_factory=dict)
+    drift: dict[str, dict] = field(default_factory=dict)
+    data_source: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
