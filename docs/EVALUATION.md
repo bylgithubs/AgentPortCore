@@ -74,6 +74,8 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 
 > A1 单一事实来源：所有维度分必须经 `emit_dimension_score` 写入 Langfuse，禁止双发射与本地自留副本；`latest.json` / `snapshots/*.json` 仅为 L1 的离线缓存镜像，漂移 / 回归 / 看板均读同一源。
 
+> 在线评审入口并存说明：`framework.py` 中 `_LegacyEvalEngine`（`eval_engine` 单例）与 `EvaluationSuite` 是**两条并存入口，非委托关系**——前者服务 engine 在线 port intervention 主路径（自包含 L1/L2 判定 + 三层加权聚合 + 经 `emit_dimension_score` 落库），后者服务 `/evaluations/run` HTTP API（无状态、调用方注入规则、不发射 Langfuse）。两者不做"二选一删除"：前者是在线核心不可删，后者是对外 API 契约不可直接删。收敛作为长期专项（待明确该 API 业务定位后决策），详见实施文档风险点 3。
+
 ### 2.2 物理目录结构
 
 ```

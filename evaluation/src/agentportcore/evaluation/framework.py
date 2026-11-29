@@ -410,9 +410,14 @@ L2Verifier = Callable[..., Awaitable[Any]]
 
 
 class _LegacyEvalEngine:
-    """兼容原 three_layer_eval.eval_engine 接口的统一实现。
+    """在线运行时评审主路径的实现（engine port intervention 调用方）。
 
-    底层委托 EvaluationSuite，暴露全局状态管理 + 三层加权聚合。
+    自包含 L1 规则判定（exact_match）+ L2 LLM-judge（注入 verifier）+ 全局状态管理
+    + 三层加权聚合，结果经 ``emit_dimension_score`` 镜像到 Langfuse。
+
+    注意：本类不委托 EvaluationSuite；两者是并存的两条入口——
+    EvaluationSuite 服务于 ``/evaluations/run`` HTTP API（无状态、调用方注入规则、
+    不发射 Langfuse），本类服务于 engine 在线主路径。架构边界见 docs/EVALUATION.md。
 
     依赖倒置：L2 verifier 与 logger 通过 setter 注入，evaluation 包不反向依赖 engine。
     engine 在启动时调用 ``eval_engine.set_l2_verifier(...)`` 注入真实 run_verifier。
