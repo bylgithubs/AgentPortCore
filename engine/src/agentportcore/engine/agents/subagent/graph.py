@@ -70,6 +70,7 @@ class SubAgent(BaseAgent):
         model = llm_factory.create_llm(
             model=ctx["model"],
             temperature=0.3,
+            max_tokens=ctx["max_tokens"],
         )
 
         tools = list(ctx.get("tools") or [])

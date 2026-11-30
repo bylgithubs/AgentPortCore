@@ -38,6 +38,7 @@ class CriticAgent(BaseAgent):
         model = llm_factory.create_llm(
             model=ctx["model"],
             temperature=ctx["temperature"],
+            max_tokens=ctx["max_tokens"],
         )
         tools = list(ctx.get("tools") or [])
         graph = create_agent(

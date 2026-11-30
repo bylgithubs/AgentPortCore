@@ -116,7 +116,10 @@ class DeepAgentBuilder:
         from langgraph.checkpoint.memory import MemorySaver
 
         s = get_settings()
-        model = self._model or llm_factory.create_llm(model=s.default_llm_model)
+        model = self._model or llm_factory.create_llm(
+            model=s.default_llm_model,
+            max_tokens=s.default_llm_max_tokens,
+        )
 
         from agentportcore.engine.agents.domain_tools import (
             get_knowledge_tools,

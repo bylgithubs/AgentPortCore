@@ -10,4 +10,5 @@ class LLMFactoryPort(Protocol):
         model: str | None = None,
         *,
         temperature: float = 0.7,
+        max_tokens: int | None = None,
     ) -> Any: ...

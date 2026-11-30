@@ -259,11 +259,14 @@ class AgentStreamService:
             config["store"] = store
 
         full_content = ""
+        last_finish_reason: str | None = None
         conv_thread = str(run.conversation_thread_id) if run.conversation_thread_id else ""
 
         async for event_type, data, thread_id in self._iter_graph_events(graph, messages, config):
             if event_type is None:
-                full_content = (data or {}).get("full_content", full_content)
+                _d = data or {}
+                full_content = _d.get("full_content", full_content)
+                last_finish_reason = _d.get("finish_reason")
                 continue
             if event_type == "chat_model_stream":
                 yield AgentEventType.LOADING, {"content": data["content"]}, thread_id, None
@@ -282,6 +285,19 @@ class AgentStreamService:
                 content = f"{partial}\n\n[执行出错] {err_msg}" if partial else f"[执行出错] {err_msg}"
                 full_content = content
                 yield AgentEventType.ASSISTANT_MESSAGE, {"content": content}, thread_id, content
+
+        if last_finish_reason == "length" and full_content:
+            from agentportcore.engine.infrastructure.llm_gateway.continuation import (
+                continue_if_length_truncated,
+            )
+
+            continued = await continue_if_length_truncated(
+                full_content, finish_reason=last_finish_reason
+            )
+            delta = continued[len(full_content):]
+            if delta:
+                yield AgentEventType.LOADING, {"content": delta}, conv_thread or None, None
+            full_content = continued
 
         yield AgentEventType.ASSISTANT_MESSAGE, {}, None, full_content
 
@@ -424,6 +440,7 @@ class AgentStreamService:
             )
 
         full_content = ""
+        _last_finish_reason: str | None = None
         _recursion_exceeded = False
         _pending_batch = ""
         import time as _time
@@ -439,7 +456,9 @@ class AgentStreamService:
 
         async for event_type, data, _ in self._iter_graph_events(graph, [node_input], dag_config):
             if event_type is None:
-                full_content = (data or {}).get("full_content", full_content)
+                _d = data or {}
+                full_content = _d.get("full_content", full_content)
+                _last_finish_reason = _d.get("finish_reason")
                 break
 
             if event_type == "chat_model_stream":
@@ -477,6 +496,23 @@ class AgentStreamService:
                 full_content = data["content"]
 
         await _flush_batch()
+
+        if _last_finish_reason == "length" and full_content and not _recursion_exceeded:
+            from agentportcore.engine.infrastructure.llm_gateway.continuation import (
+                continue_if_length_truncated,
+            )
+
+            async def _emit_cont(delta: str) -> None:
+                nonlocal _pending_batch, _last_flush
+                _pending_batch += delta
+                if (_time.monotonic() - _last_flush) >= _flush_interval:
+                    await _flush_batch()
+
+            full_content = await continue_if_length_truncated(
+                full_content, finish_reason=_last_finish_reason, emit=_emit_cont
+            )
+            await _flush_batch()
+
         await event_bus.publish(run_id, AgentEventType.DAG_NODE_DONE.value, {"node_id": node.node_id, "output_preview": full_content[:300]})
         await dag_state_repository.persist_node_state(run_id, node.node_id, "completed", output_preview=full_content[:500])
 
@@ -516,6 +552,7 @@ class AgentStreamService:
     ) -> AsyncIterator[tuple[str | None, dict | None, str | None]]:
         last_thread_id: str | None = None
         full_content = ""
+        last_finish_reason: str | None = None
         _ev_count = 0
         _stream_count = 0
 
@@ -568,6 +605,10 @@ class AgentStreamService:
                         _text = AgentStreamService._extract_content_text(output.content)
                         if _text:
                             full_content = _text
+                            _meta = getattr(output, "response_metadata", None) or {}
+                            _fr = _meta.get("finish_reason")
+                            if _fr:
+                                last_finish_reason = _fr
                         _acc = _run_token_usage_acc.get()
                         if _acc is not None:
                             _usage = getattr(output, "usage_metadata", None) or {}
@@ -621,9 +662,10 @@ class AgentStreamService:
 
         logger.debug(
             f"[_iter SUMMARY] events={_ev_count}, stream_chunks={_stream_count}, "
-            f"full_content_len={len(full_content)}, full_content_preview={full_content[:100]!r}"
+            f"full_content_len={len(full_content)}, finish_reason={last_finish_reason}, "
+            f"full_content_preview={full_content[:100]!r}"
         )
-        yield None, {"full_content": full_content}, None
+        yield None, {"full_content": full_content, "finish_reason": last_finish_reason}, None
 
     async def _handle_tool_start(self, run: Any, payload: dict, active_spans: dict[str, Any]) -> None:
         tool_name = payload.get("tool_name", "")

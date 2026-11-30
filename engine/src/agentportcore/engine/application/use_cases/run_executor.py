@@ -512,6 +512,7 @@ async def _stream_summarize_results(
         return fallback
 
     full_content = ""
+    _last_finish: str | None = None
     _batch = ""
     _flush_interval = 0.05
     import time as _time
@@ -536,6 +537,10 @@ async def _stream_summarize_results(
                 _batch += text
                 if (_time.monotonic() - _last_flush) >= _flush_interval:
                     await _flush()
+            _meta = getattr(chunk, "response_metadata", None) or {}
+            _fr = _meta.get("finish_reason")
+            if _fr:
+                _last_finish = _fr
     except Exception as exc:
         logger.error(f"[summarize] stream failed: {exc}")
         if not full_content:
@@ -547,6 +552,22 @@ async def _stream_summarize_results(
 
     if ctx.is_cancelled():
         return full_content
+
+    if _last_finish == "length" and full_content:
+        from agentportcore.engine.infrastructure.llm_gateway.continuation import (
+            continue_if_length_truncated,
+        )
+
+        async def _emit_cont(delta: str) -> None:
+            nonlocal _batch, _last_flush
+            _batch += delta
+            if (_time.monotonic() - _last_flush) >= _flush_interval:
+                await _flush()
+
+        full_content = await continue_if_length_truncated(
+            full_content, finish_reason=_last_finish, model=llm, emit=_emit_cont
+        )
+        await _flush()
 
     await event_bus.publish(run_id, "assistant_message", {"content": full_content, "role": "assistant"})
     return full_content

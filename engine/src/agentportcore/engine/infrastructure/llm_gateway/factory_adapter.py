@@ -11,10 +11,11 @@ class LangChainLLMFactory(LLMFactoryPort):
         model: str | None = None,
         *,
         temperature: float = 0.7,
+        max_tokens: int | None = None,
     ) -> Any:
         from agentportcore.engine.infrastructure.llm_gateway.model_factory import create_llm
 
-        return create_llm(model=model, temperature=temperature)
+        return create_llm(model=model, temperature=temperature, max_tokens=max_tokens)
 
 
 _factory: LLMFactoryPort | None = None

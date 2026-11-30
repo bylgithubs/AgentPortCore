@@ -478,7 +478,7 @@ async def prepare_runtime_context(
 
     if is_subagent:
         ctx["temperature"] = min(float(ctx["temperature"]), 0.3)
-        ctx["max_tokens"] = min(int(ctx["max_tokens"]), 2048)
+        ctx["max_tokens"] = min(int(ctx["max_tokens"]), 4096)
         if not ctx.get("prompt_scene"):
             ctx["prompt_scene"] = "subagent"
         if not ctx.get("skip_default_domain_tools"):
