@@ -26,17 +26,9 @@ services:
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
     command:
-    - python
+    - sh
     - -c
-    - 'import asyncio
-
-      from agentportcore.engine.infrastructure.postgres.database import Database
-
-      asyncio.run(Database.run_migrations_up())
-
-      print("=== ALL MIGRATIONS APPLIED SUCCESSFULLY ===")
-
-      '
+    - "cd /app/engine && python -m alembic -c alembic.ini -x sqlalchemy.url=postgresql+psycopg://agentportcore:agentportcore@postgres/agentportcore upgrade head"
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,7 +48,8 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-api
     ports:
     - 5050:5050
@@ -95,7 +88,8 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-worker
     depends_on:
       postgres:
@@ -108,8 +102,6 @@ services:
         condition: service_healthy
       authz-service:
         condition: service_healthy
-    ports:
-    - 5051-5053:5051
     healthcheck:
       test:
       - CMD-SHELL
@@ -182,8 +174,8 @@ services:
     ports:
     - 3000:3000
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: agentportcore
+      GF_SECURITY_ADMIN_USER: admin123
+      GF_SECURITY_ADMIN_PASSWORD: admin123
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
@@ -198,11 +190,11 @@ services:
     image: grafana/tempo:latest
     command:
     - --target=all
-    - --storage.trace.backend=local
-    - --storage.trace.local.path=/var/tempo
+    - -config.file=/etc/tempo.yaml
     ports:
     - 3200:3200
     volumes:
+    - ./deploy/observability/tempo.yaml:/etc/tempo.yaml:ro
     - tempo_data:/var/tempo
     restart: unless-stopped
   otel-collector:
@@ -214,17 +206,12 @@ services:
     ports:
     - 4317:4317
     - 4318:4318
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:13133/ || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
     depends_on:
     - tempo
     restart: unless-stopped
   alertmanager:
-    image: prom/alertmanager:v0.27
+    # original: prom/alertmanager:v0.27 (tag 不存在, 修正为 v0.27.0)
+    image: prom/alertmanager:v0.27.0
     ports:
     - 9093:9093
     volumes:

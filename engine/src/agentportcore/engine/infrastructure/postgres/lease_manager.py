@@ -214,6 +214,12 @@ async def mark_run_running(run_id: str, worker_id: str) -> bool:
             .execution_options(synchronize_session=False)
         )
         if result.rowcount != 1:
+            try:
+                from agentportcore.engine.application.deps import metrics
+
+                metrics.incr("lease_conflict", labels={"phase": "acquire"})
+            except Exception:
+                pass
             return False
         run = (await db.execute(select(AgentRun).where(AgentRun.id == run_id))).scalar_one_or_none()
         if run:

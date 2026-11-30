@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: EngineDown
-        expr: up{job=~"agentportcore-engine|agentportcore-api"} == 0
+        expr: up{job=~"agentportcore-api|agentportcore-worker"} == 0
         for: 1m
         labels:
           severity: critical

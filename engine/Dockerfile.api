@@ -1,53 +1,26 @@
-FROM python:3.13-slim AS builder
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -LsSf https://astral.sh/uv/install.sh | sh
-
-WORKDIR /build
-
-COPY pyproject.toml uv.lock README.md alembic.ini ./
-COPY contracts ./contracts
-COPY shared ./shared
-COPY engine ./engine
-COPY orchestrator ./orchestrator
-COPY mcp_ecosystem ./mcp_ecosystem
-
-RUN uv sync --frozen --no-dev \
-    && uv cache clean
-
-FROM python:3.13-slim AS runtime
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH="/build/.venv/bin:$PATH"
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tini curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 1000 agenthexcore \
-    && useradd --system --uid 1000 --gid agenthexcore --shell /usr/sbin/nologin --create-home agenthexcore
+FROM agentportcore:slim
 
 WORKDIR /app
 
-COPY --from=builder /build/.venv /build/.venv
-COPY --from=builder /build/alembic.ini /app/alembic.ini
-COPY authz_service /app/authz_service
+COPY contracts/src/ contracts/src/
+COPY shared/src/ shared/src/
+COPY engine/src/ engine/src/
+COPY engine/alembic/ engine/alembic/
+COPY engine/alembic.ini engine/alembic.ini
+COPY apps/product_a/src/ apps/product_a/src/
+COPY mcp_ecosystem/src/ mcp_ecosystem/src/
+COPY evaluation/src/ evaluation/src/
+COPY authz_service/ authz_service/
 
-RUN chown -R agenthexcore:agenthexcore /build /app
+RUN pip install --no-cache-dir --no-input PyJWT argon2-cffi pyotp cryptography authlib webauthn \
+    opentelemetry-exporter-otlp-proto-grpc opentelemetry-instrumentation-fastapi opentelemetry-instrumentation-sqlalchemy
 
-USER agenthexcore
+ENV PYTHONPATH=/app/engine/src:/app/shared/src:/app/contracts/src:/app/evaluation/src:/app/apps/product_a/src:/app/mcp_ecosystem/src \
+    AGENTPORTCORE_PROCESS_ROLE=api
 
 EXPOSE 5050
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -f http://localhost:5050/health || exit 1
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["uvicorn", "agenthexcore.engine.server.main:app", "--host", "0.0.0.0", "--port", "5050"]
+CMD ["uvicorn", "agentportcore.engine.server.main:app", "--host", "0.0.0.0", "--port", "5050"]

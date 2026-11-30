@@ -187,6 +187,7 @@ all = [
     { name = "basedpyright" },
     { name = "onnxruntime" },
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-instrumentation-sqlalchemy" },
     { name = "opentelemetry-sdk" },
@@ -215,6 +216,7 @@ dev = [
 ]
 observe = [
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-instrumentation-sqlalchemy" },
     { name = "opentelemetry-sdk" },
@@ -262,6 +264,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "extra == 'ocr'", specifier = ">=1.20" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "opentelemetry-api", marker = "extra == 'observe'", specifier = ">=1.25" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'observe'", specifier = ">=1.25" },
     { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'observe'", specifier = ">=0.46b0" },
     { name = "opentelemetry-instrumentation-sqlalchemy", marker = "extra == 'observe'", specifier = ">=0.46b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'observe'", specifier = ">=1.25" },

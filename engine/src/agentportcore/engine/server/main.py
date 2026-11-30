@@ -218,7 +218,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     metrics.incr("server_startup")
 
-    init_observability(settings)
+    init_observability(settings, app)
 
     try:
         await init_database()

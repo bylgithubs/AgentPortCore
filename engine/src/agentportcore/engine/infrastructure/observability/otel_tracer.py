@@ -200,6 +200,10 @@ class OTelTracer:
     def get_mode(self) -> str:
         return self._mode
 
+    def mark_enabled(self, mode: str) -> None:
+        self._mode = mode
+        self._enabled = True
+
     def flush(self) -> None:
         pass
 
@@ -367,13 +371,24 @@ class OpenTelemetrySetup:
     @staticmethod
     def setup(app: Any | None = None) -> bool:
         try:
+            import os
+
             from opentelemetry import trace
+            from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor
+        except ImportError:
+            return False
 
-            resource = Resource.create({"service.name": "agentportcore"})
+        try:
+            service_name = os.environ.get("OTEL_SERVICE_NAME", "agentportcore")
+            endpoint = (os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "otel-collector:4317").replace(
+                "http://", ""
+            ).replace("https://", "")
+            resource = Resource.create({"service.name": service_name})
             provider = TracerProvider(resource=resource)
+            provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True)))
             trace.set_tracer_provider(provider)
 
             try:
@@ -387,12 +402,14 @@ class OpenTelemetrySetup:
             try:
                 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
-                SQLAlchemyInstrumentor.instrument()
+                SQLAlchemyInstrumentor().instrument()
             except ImportError:
                 pass
 
+            logger.info(f"OTel full-chain initialized: service={service_name}, endpoint={endpoint}")
             return True
-        except ImportError:
+        except Exception as exc:
+            logger.warning(f"OTel setup failed: {exc}")
             return False
 
 

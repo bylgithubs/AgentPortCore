@@ -6,17 +6,14 @@ rule_files:
   - "alerting-rules.yml"
 
 scrape_configs:
-  - job_name: "agentportcore-engine"
+  - job_name: "agentportcore-api"
+    metrics_path: "/v1/metrics/prometheus"
     static_configs:
       - targets: ["agentportcore-api:5050"]
-    metrics_path: "/metrics"
 
-  - job_name: "agentportcore-engine"
-    static_configs:
-      - targets: ["agentportcore-api:5050"]
-    metrics_path: "/metrics"
-
-  - job_name: "product-a"
-    static_configs:
-      - targets: ["product-a:8080"]
-    metrics_path: "/metrics"
+  - job_name: "agentportcore-worker"
+    metrics_path: "/v1/metrics/prometheus"
+    dns_sd_configs:
+      - names: ["agentportcore-worker"]
+        type: A
+        port: 5051

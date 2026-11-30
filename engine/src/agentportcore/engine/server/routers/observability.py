@@ -119,20 +119,11 @@ async def metrics_json():
 
 @router.get("/metrics/prometheus")
 async def metrics_prometheus():
-    from agentportcore.engine.infrastructure.observability.metrics_prometheus import metrics_adapter
-    from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
-
-    data = metrics.snapshot()
-    text = metrics_adapter.render_prometheus(data)
-    try:
-        slo_tracker = get_slo_tracker()
-        slo_text = slo_tracker.prometheus_snapshot()
-        text = text + slo_text
-    except Exception:
-        pass
     from fastapi.responses import PlainTextResponse
 
-    return PlainTextResponse(content=text, media_type="text/plain; version=0.0.4")
+    from agentportcore.engine.infrastructure.observability.metrics_prometheus import render_all
+
+    return PlainTextResponse(content=render_all(metrics), media_type="text/plain; version=0.0.4")
 
 
 @router.get("/slo")

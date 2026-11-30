@@ -28,8 +28,9 @@ async def lifespan(app: FastAPI):
         f"starting AgentPortCore Worker v{__version__} on {settings.app_host}:{settings.app_port} (process_role=worker)"
     )
     metrics.incr("worker_startup")
+    metrics.set_gauge("workers_active", 1.0)
 
-    init_observability(settings)
+    init_observability(settings, app)
     await init_database()
     await init_agents()
     await init_domain_services()
@@ -103,6 +104,22 @@ async def health_ready():
         )
         return JSONResponse(status_code=503, content=payload.model_dump())
     return payload
+
+
+@app.get("/v1/metrics/prometheus")
+async def worker_metrics_prometheus():
+    from fastapi.responses import PlainTextResponse
+
+    from agentportcore.engine.infrastructure.observability.metrics_prometheus import render_all
+
+    return PlainTextResponse(content=render_all(metrics), media_type="text/plain; version=0.0.4")
+
+
+@app.get("/v1/metrics")
+async def worker_metrics_json():
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(content=metrics.snapshot())
 
 
 if __name__ == "__main__":

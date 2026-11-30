@@ -130,12 +130,14 @@ class MetricsCollector:
             "status": "running",
             "steps": 0,
         }
+        self._sync_active_gauges()
 
     def end_run(self, run_id: str, status: str) -> None:
         if run_id in self._run_metrics:
             duration_ms = (time.time() - self._run_metrics[run_id]["start_time"]) * 1000
             self._run_metrics[run_id]["status"] = status
             self._run_metrics[run_id]["duration_ms"] = duration_ms
+            self._sync_active_gauges()
 
             from agentportcore.engine.infrastructure.observability.metrics_alert import (
                 check_error_rate_alert,
@@ -163,10 +165,16 @@ class MetricsCollector:
     def system_stats(self) -> dict[str, Any]:
         return {
             "total_token_usage": self.token_counter.total_tokens,
+            "prompt_tokens": self.token_counter.prompt_tokens,
+            "completion_tokens": self.token_counter.completion_tokens,
             "total_calls": self.token_counter.calls_count,
             "estimated_cost_usd": round(self.token_counter.estimated_cost_usd, 4),
             "tracked_runs": len(self._run_metrics),
         }
+
+    def _sync_active_gauges(self) -> None:
+        active = sum(1 for m in self._run_metrics.values() if m.get("status") == "running")
+        self._gauges["runs_active"] = float(active)
 
 
 metrics = MetricsCollector()

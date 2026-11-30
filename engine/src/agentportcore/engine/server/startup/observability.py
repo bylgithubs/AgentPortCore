@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -8,13 +8,17 @@ if TYPE_CHECKING:
     from agentportcore.engine.config.settings import Settings
 
 
-def init_observability(settings: Settings) -> None:
-    from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
-
-    tracer.initialize(settings.otel_exporter)
+def init_observability(settings: Settings, app: Any = None) -> None:
+    from agentportcore.engine.infrastructure.observability.otel_tracer import OpenTelemetrySetup, tracer
 
     if settings.otel_exporter == "otlp":
+        if OpenTelemetrySetup.setup(app):
+            tracer.mark_enabled("otlp")
+        else:
+            tracer.initialize(settings.otel_exporter)
         _init_otlp_metrics()
+    else:
+        tracer.initialize(settings.otel_exporter)
 
     if settings.metrics_prometheus_export:
         try:

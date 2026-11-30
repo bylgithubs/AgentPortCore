@@ -27,8 +27,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: agentportcore
+      GF_SECURITY_ADMIN_USER: admin123
+      GF_SECURITY_ADMIN_PASSWORD: admin123
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
@@ -47,10 +47,11 @@ services:
   tempo:
     image: grafana/tempo:latest
     container_name: agentportcore-tempo
-    command: ["--target=all", "--storage.trace.backend=local", "--storage.trace.local.path=/var/tempo", "--storage.trace.compactor.disable=false"]
+    command: ["--target=all", "-config.file=/etc/tempo.yaml"]
     ports:
       - "3200:3200"
     volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
       - tempo_data:/var/tempo
 
   otel-collector:

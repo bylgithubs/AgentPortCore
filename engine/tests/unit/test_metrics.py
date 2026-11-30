@@ -235,8 +235,8 @@ class TestMetricsPrometheusAdapter:
 
         adapter = MetricsPrometheusAdapter()
         text = adapter.render_prometheus({"counters": {"requests": 5}})
-        assert "# TYPE agentportcore_requests counter" in text
-        assert "agentportcore_requests 5" in text
+        assert "# TYPE agentportcore_requests_total counter" in text
+        assert "agentportcore_requests_total 5" in text
 
     def test_render_prometheus_gauges(self):
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
@@ -246,18 +246,34 @@ class TestMetricsPrometheusAdapter:
         adapter = MetricsPrometheusAdapter()
         text = adapter.render_prometheus({"gauges": {"active_runs": 3.0}})
         assert "# TYPE agentportcore_active_runs gauge" in text
-        assert "agentportcore_active_runs 3.0" in text
+        assert "agentportcore_active_runs 3" in text
+
+    def test_counter_name_not_double_prefixed(self):
+        from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
+            MetricsPrometheusAdapter,
+        )
+
+        adapter = MetricsPrometheusAdapter()
+        text = adapter.render_prometheus({"counters": {"agentportcore_run_result": 1}})
+        assert "agentportcore_agentportcore_run_result" not in text
+        assert "agentportcore_run_result_total 1" in text
 
     def test_render_prometheus_histograms(self):
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
             MetricsPrometheusAdapter,
         )
 
+        from agentportcore.engine.infrastructure.observability.metrics import MetricsCollector
+
         adapter = MetricsPrometheusAdapter()
-        snap = {"histograms": {"latency": {"count": 10, "avg": 5.0, "p50": 5, "p95": 9, "p99": 10}}}
-        text = adapter.render_prometheus(snap)
+        mc = MetricsCollector()
+        for v in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]:
+            mc.observe("latency", v)
+        text = adapter.render_prometheus(mc.snapshot(), collector=mc)
+        assert "# TYPE agentportcore_latency histogram" in text
+        assert 'agentportcore_latency_bucket{le="+Inf"} 10' in text
         assert "agentportcore_latency_count 10" in text
-        assert "agentportcore_latency_p95 9.000000" in text
+        assert "agentportcore_latency_sum 55" in text
 
     def test_render_prometheus_system_stats(self):
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
@@ -266,19 +282,20 @@ class TestMetricsPrometheusAdapter:
 
         adapter = MetricsPrometheusAdapter()
         text = adapter.render_prometheus({"system": {"total_token_usage": 150}})
-        assert "agentportcore_system_total_token_usage 150" in text
+        assert "# TYPE agentportcore_token_usage_total_tokens counter" in text
+        assert "agentportcore_token_usage_total_tokens 150" in text
 
-    def test_sanitize_replaces_special_chars(self):
+    def test_counter_labels_are_preserved(self):
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
             MetricsPrometheusAdapter,
         )
 
-        safe = MetricsPrometheusAdapter._sanitize("requests[method=GET,status=200]")
-        assert "[" not in safe
-        assert "]" not in safe
-        assert "," not in safe
-        assert "=" not in safe
-        assert safe.startswith("agentportcore_")
+        adapter = MetricsPrometheusAdapter()
+        text = adapter.render_prometheus(
+            {"counters": {"http_requests_total[method=GET,path=/health]": 3}}
+        )
+        assert "# TYPE agentportcore_http_requests_total counter" in text
+        assert 'agentportcore_http_requests_total{method="GET",path="/health"} 3' in text
 
     def test_render_json(self):
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (

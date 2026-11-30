@@ -64,6 +64,7 @@ dependencies = [
 observe = [
     "opentelemetry-api>=1.25",
     "opentelemetry-sdk>=1.25",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.25",
     "opentelemetry-instrumentation-fastapi>=0.46b0",
     "opentelemetry-instrumentation-sqlalchemy>=0.46b0",
     "prometheus-client>=0.20",
