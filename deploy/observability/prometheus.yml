@@ -17,3 +17,8 @@ scrape_configs:
       - names: ["agentportcore-worker"]
         type: A
         port: 5051
+
+  - job_name: "agentportcore-worker-pycharm"
+    metrics_path: "/v1/metrics/prometheus"
+    static_configs:
+      - targets: ["host.docker.internal:5051"]
