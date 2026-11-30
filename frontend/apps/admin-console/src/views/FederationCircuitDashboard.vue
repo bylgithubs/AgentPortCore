@@ -154,7 +154,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { FederationCircuitStateResponse } from "@agentportcore/engine-ui-kit"
-import { engineClient, portApi } from "@agentportcore/shared-lib"
+import { engineClient, engineApi, portApi } from "@agentportcore/shared-lib"
 import { PlanCompilerPanel, SelfReflectionBanner, CapabilityMatchBadge, PlanTreeView } from "@agentportcore/engine-ui-kit"
 
 const circuits = ref<FederationCircuitStateResponse[]>([])
@@ -234,8 +234,8 @@ async function openDetail(row: FederationCircuitStateResponse) {
   cbTimeline.value = []
   try {
     // 尝试从最新 run 的 checkpoint_deltas 查 cb_event 时间线
-    const runs = await engineClient.get<any[]>('/v1/supervisor/runs?limit=10').catch(() => ({ data: [] }))
-    for (const run of (runs.data || [])) {
+    const runs = await engineApi.listAllRuns({ limit: 10 }).catch(() => ({ runs: [] as any[] }))
+    for (const run of (runs.runs || [])) {
       try {
         const raw = (await engineClient.get<any>(`/v1/supervisor/checkpoints/${run.run_id}`)).data
         const snapshots: any[] = Array.isArray(raw) ? raw : [raw]

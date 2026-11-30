@@ -18,7 +18,6 @@ describe('engineApi shape', () => {
     expect(typeof engineApi.cancelRun).toBe('function')
     expect(typeof engineApi.listRunEvents).toBe('function')
     expect(typeof engineApi.listAgents).toBe('function')
-    expect(typeof engineApi.getAgent).toBe('function')
     expect(typeof engineApi.streamRun).toBe('function')
   })
 })

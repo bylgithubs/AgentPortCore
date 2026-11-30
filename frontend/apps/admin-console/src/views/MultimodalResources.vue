@@ -15,11 +15,6 @@ const uploading = ref(false)
 const uploadForm = ref({ folder: 'general' })
 const uploadFiles = ref<File[]>([])
 
-const showAnalyzeDialog = ref(false)
-const analyzing = ref(false)
-const analyzeForm = ref({ url: '', prompt: '' })
-const analyzeResult = ref('')
-
 const foldersOptions = [
   { label: 'general', value: 'general' },
   { label: 'images', value: 'images' },
@@ -77,40 +72,6 @@ async function handleDelete(obj: any) {
     ElMessage.success(t('knowledge.deleteSuccess'))
     loadObjects()
   } catch { /* cancelled */ }
-}
-
-async function handleOcr(obj: any) {
-  if (!obj.public_url && !obj.url) {
-    ElMessage.warning(t('knowledge.ocrNoUrl'))
-    return
-  }
-  try {
-    const url = obj.public_url || obj.url
-    const res = await multimodalApi.ocr(url)
-    ElMessageBox.alert(res.text || t('multimodal.noTextContent'), t('knowledge.ocrResult', { name: obj.key || obj.name }), {
-      dangerouslyUseHTMLString: false,
-      confirmButtonText: t('common.close'),
-    })
-  } catch (e: any) {
-  }
-}
-
-function handleVisionAnalyze(obj: any) {
-  analyzeForm.value.url = obj.public_url || obj.url || ''
-  analyzeResult.value = ''
-  showAnalyzeDialog.value = true
-}
-
-async function doVisionAnalyze() {
-  if (!analyzeForm.value.url) return
-  analyzing.value = true
-  try {
-    const res = await multimodalApi.visionAnalyze(analyzeForm.value.url, analyzeForm.value.prompt)
-    analyzeResult.value = res?.result || t('multimodal.noResult')
-  } catch (e: any) {
-  } finally {
-    analyzing.value = false
-  }
 }
 
 function getIconByKey(key: string): string {
@@ -180,10 +141,8 @@ onMounted(loadObjects)
       <el-table-column :label="$t('multimodal.type')" width="120">
         <template #default="{ row }">{{ row.content_type || row.mime_type || '—' }}</template>
       </el-table-column>
-      <el-table-column :label="$t('common.operation')" width="280" fixed="right">
+      <el-table-column :label="$t('common.operation')" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="handleOcr(row)">OCR</el-button>
-          <el-button link type="primary" size="small" @click="handleVisionAnalyze(row)">{{ $t('multimodal.visionAnalyze') }}</el-button>
           <el-button link type="primary" size="small" :disabled="!row.public_url && !row.url">
             <a v-if="row.public_url || row.url" :href="row.public_url || row.url" target="_blank" style="text-decoration: none">{{ $t('multimodal.preview') }}</a>
             <span v-else>{{ $t('multimodal.preview') }}</span>
@@ -217,25 +176,6 @@ onMounted(loadObjects)
         <el-button type="primary" @click="handleUpload" :loading="uploading">{{ $t('common.upload') }}</el-button>
       </template>
     </el-dialog>
-
-    <el-dialog v-model="showAnalyzeDialog" :title="$t('multimodal.visionTitle')" width="520px">
-      <el-form :model="analyzeForm" label-width="80px">
-        <el-form-item :label="$t('multimodal.imageUrl')">
-          <el-input v-model="analyzeForm.url" />
-        </el-form-item>
-        <el-form-item :label="$t('multimodal.analyzePrompt')">
-          <el-input v-model="analyzeForm.prompt" type="textarea" :rows="3" :placeholder="$t('multimodal.describeImage')" />
-        </el-form-item>
-      </el-form>
-      <div v-if="analyzeResult" class="analyze-result">
-        <strong>{{ $t('multimodal.analyzeResult') }}:</strong>
-        <div style="white-space: pre-wrap; margin-top: 8px">{{ analyzeResult }}</div>
-      </div>
-      <template #footer>
-        <el-button @click="showAnalyzeDialog = false">{{ $t('common.close') }}</el-button>
-        <el-button type="primary" @click="doVisionAnalyze" :loading="analyzing">{{ $t('multimodal.executeAnalyze') }}</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -252,11 +192,4 @@ onMounted(loadObjects)
 .header-row h2 { margin: 0 0 4px; font-size: 20px; }
 .subtitle { margin: 0; color: #909399; font-size: 13px; }
 .header-actions { display: flex; align-items: center; }
-.analyze-result {
-  background: #f5f7fa;
-  border-radius: 6px;
-  padding: 12px;
-  margin-top: 12px;
-  font-size: 13px;
-}
 </style>

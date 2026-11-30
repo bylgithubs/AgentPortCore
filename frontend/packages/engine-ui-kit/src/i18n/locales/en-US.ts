@@ -435,6 +435,13 @@ export default {
     permissionMgmt: 'Permission Management',
     userMgmt: 'Users & Roles',
     groupMgmt: 'Groups',
+    auditLogs: 'Audit Logs',
+    groupOverview: 'Overview',
+    groupRuntime: 'Runtime',
+    groupAgent: 'Agents & Orchestration',
+    groupKnowledge: 'Knowledge & Resources',
+    groupObservability: 'Observability',
+    groupSystem: 'System',
   },
   productB: {
     title: 'Product B · Data Analysis Assistant',

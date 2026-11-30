@@ -435,6 +435,13 @@ export default {
     permissionMgmt: '权限管理',
     userMgmt: '用户与角色',
     groupMgmt: '用户组',
+    auditLogs: '审计日志',
+    groupOverview: '总览',
+    groupRuntime: '运行监控',
+    groupAgent: 'Agent 与编排',
+    groupKnowledge: '知识与资源',
+    groupObservability: '高级可观测',
+    groupSystem: '系统管理',
   },
   productB: {
     title: 'Product B · 数据分析助手',

@@ -91,9 +91,6 @@ export const engineApi = {
   listAgents: () =>
     engineClient.get<AgentInfo[]>('/v1/agents').then(r => r.data),
 
-  getAgent: (slug: string) =>
-    engineClient.get<AgentInfo>(`/v1/agents/${slug}`).then(r => r.data),
-
   listVisibleInstances: (tenantId: string, userId: string, groupId: string) =>
     engineClient.post<AgentConfigInstance[]>('/v1/agent-configs/list-visible', {
       tenant_id: tenantId,
@@ -458,24 +455,6 @@ export const knowledgeApi = {
   listIngestTasks: (kbId?: string, status?: string, uid = 'default-user', limit = 50) =>
     engineClient.get<KnowledgeIngestTask[]>('/v1/knowledge/ingest-tasks', { params: { kb_id: kbId, status, uid, limit } }).then(r => r.data),
 
-  ingestUrl: (kbId: string, url: string, chunkingStrategy?: string, uid = 'default-user') =>
-    engineClient.post<{ task_id: string; status: string }>(
-      `/v1/knowledge/kbs/${kbId}/sources/url`,
-      { url, chunking_strategy: chunkingStrategy, uid }
-    ).then(r => r.data),
-
-  ingestUrlBatch: (kbId: string, urls: string[], chunkingStrategy?: string, uid = 'default-user') =>
-    engineClient.post<{
-      total: number
-      success: number
-      failed: number
-      tasks: Array<{ task_id: string; status: string; url?: string }>
-      errors: Array<{ url: string; error: string }>
-    }>(
-      `/v1/knowledge/kbs/${kbId}/sources/url/batch`,
-      { urls, chunking_strategy: chunkingStrategy, uid }
-    ).then(r => r.data),
-
   multiKBSearch: (
     kbIds: string[],
     query: string,
@@ -556,17 +535,19 @@ export const knowledgeApi = {
   restoreChunkVersion: (kbId: string, chunkId: string, versionId: string, uid = 'default-user') =>
     engineClient.post(`/v1/knowledge/kbs/${kbId}/chunks/${chunkId}/versions/${versionId}/restore`, null, { params: { uid } }).then(r => r.data),
 
-  listSourceKinds: () =>
-    engineClient.get<{ kinds: string[]; default_kind: string }>('/v1/knowledge/sources/kinds').then(r => r.data),
-
-  exportMindmap: (kbId: string, maxDepth = 3, uid = 'default-user') =>
-    engineClient.get<any>(`/v1/knowledge/kbs/${kbId}/export/mindmap`, { params: { max_depth: maxDepth, uid } }).then(r => r.data),
-
-  exportMarkdown: (kbId: string, uid = 'default-user') =>
-    engineClient.get<string>(`/v1/knowledge/kbs/${kbId}/export/markdown`, { params: { uid }, responseType: 'text' }).then(r => r.data),
-
   generateBenchmark: (kbId: string, maxQuestions = 50, uid = 'default-user') =>
-    engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/evaluations/benchmark`, { max_questions: maxQuestions, uid }).then(r => r.data),
+    engineClient
+      .post<{ kb_id: string; count: number; questions: Array<{ id: string; query: string }> }>(
+        `/v1/knowledge/${kbId}/benchmarks`,
+        null,
+        { params: { max_questions: maxQuestions, uid } },
+      )
+      .then(r => r.data),
+
+  listBenchmarks: (kbId: string, uid = 'default-user', limit = 200) =>
+    engineClient
+      .get<any[]>(`/v1/knowledge/${kbId}/benchmarks`, { params: { uid, limit } })
+      .then(r => r.data),
 
   listACLs: (kbId: string, uid = 'default-user') =>
     engineClient.get<Array<{ kb_id: string; grantee_uid: string; role: string; granted_at?: string }>>(
@@ -580,16 +561,6 @@ export const knowledgeApi = {
 
   revokeACL: (kbId: string, granteeUid: string, uid = 'default-user') =>
     engineClient.delete(`/v1/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { uid } }).then(r => r.data),
-
-  retryIngestTask: (taskId: string) =>
-    engineClient.post<{ id: string; kb_id: string; status: string; retry_count: number; progress_percent: number; error_message: string | null }>(
-      `/v1/knowledge/ingest-tasks/${taskId}/retry`
-    ).then(r => r.data),
-
-  cancelIngestTask: (taskId: string) =>
-    engineClient.post<{ id: string; kb_id: string; status: string; error_message: string | null }>(
-      `/v1/knowledge/ingest-tasks/${taskId}/cancel`
-    ).then(r => r.data),
 
   previewFile: (kbId: string, fileId: string, maxBytes = 204800, uid = 'default-user') =>
     engineClient.get<{
@@ -639,9 +610,6 @@ export const knowledgeApi = {
 
   createChunks: (kbId: string, chunks: Array<{ content: string; metadata?: Record<string, any> }>, uid = 'default-user') =>
     engineClient.post<any>(`/v1/knowledge/kbs/${kbId}/chunks`, { chunks, uid }).then(r => r.data),
-
-  webhook: (payload: Record<string, any>) =>
-    engineClient.post<any>('/v1/knowledge/sources/webhook', payload).then(r => r.data),
 }
 
 export const multimodalApi = {
@@ -661,18 +629,6 @@ export const multimodalApi = {
 
   deleteObject: (key: string, uid = 'default-user') =>
     engineClient.delete(`/v1/multimodal/object/${key}`, { params: { uid } }).then(r => r.data),
-
-  ocr: (url: string) =>
-    engineClient.post<{ text?: string; confidence?: number }>('/v1/multimodal/ocr', { url }).then(r => r.data),
-
-  visionAnalyze: (url: string, prompt: string) =>
-    engineClient.post<{ result?: string }>('/v1/multimodal/vision-analyze', { url, prompt }).then(r => r.data),
-
-  transcribe: (url: string) =>
-    engineClient.post<{ text?: string; language?: string }>('/v1/multimodal/transcribe', { url }).then(r => r.data),
-
-  generateImage: (prompt: string, size = 'square_hd') =>
-    engineClient.post<{ url?: string }>('/v1/multimodal/generate-image', { prompt, size }).then(r => r.data),
 }
 
 export const promptTemplateApi = {
@@ -841,4 +797,40 @@ export const adminApi = {
 
   deleteUser: (uid: string) =>
     engineClient.delete<void>(`/v1/admin/users/${encodeURIComponent(uid)}`).then(r => r.data),
+}
+
+export interface AuditLogItem {
+  id: number | string
+  event_type: string
+  tenant_id: string | null
+  uid: string | null
+  resource_type: string | null
+  resource_id: string | null
+  action: string | null
+  result: string | null
+  layer: string | null
+  metadata: Record<string, unknown> | null
+  ip: string | null
+  created_at: string | null
+}
+
+export interface AuditLogsResponse {
+  items: AuditLogItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export const auditApi = {
+  listLogs: (params?: {
+    tenant_id?: string
+    uid?: string
+    event_type?: string
+    layer?: string
+    resource_type?: string
+    action?: string
+    limit?: number
+    offset?: number
+  }) =>
+    engineClient.get<AuditLogsResponse>('/v1/audit/logs', { params }).then(r => r.data),
 }

@@ -203,11 +203,6 @@ const showCreateChunkDialog = ref(false)
 const createChunkContent = ref('')
 const createChunkMetadata = ref('')
 
-const showWebhookDialog = ref(false)
-const webhookPayload = ref('')
-const webhookSubmitting = ref(false)
-const webhookResult = ref<any>(null)
-
 const tasks = ref<KnowledgeIngestTask[]>([])
 const tasksLoading = ref(false)
 
@@ -218,10 +213,6 @@ const dragOverRowId = ref<string | null>(null)
 const canWrite = ref(false)
 
 const ACCEPTED_MIME = '.pdf,.docx,.doc,.md,.markdown,.txt,.html,.htm,.csv,.json,.jsonl,.xlsx,.xls,.pptx,.ppt,.epub,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif,.heic,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.webm,.mp4,.mov,.avi,.mkv,.m4v'
-
-const showUrlDialog = ref(false)
-const urlForm = ref({ url: '', urls: '', chunking_strategy: '' })
-const urlSubmitting = ref(false)
 
 const showPreviewDialog = ref(false)
 const previewLoading = ref(false)
@@ -241,13 +232,13 @@ const graphEdges = ref<GraphEdge[]>([])
 const graphSvgSize = ref({ w: 720, h: 480 })
 
 interface BenchmarkQuestion {
-    id: string; query: string; answer: string; source_file_id?: string; difficulty?: string;
+    id: string; query: string; answer?: string; source_file_id?: string; difficulty?: string;
 }
 const showBenchmarkDialog = ref(false)
 const benchmarkLoading = ref(false)
 const benchmarkMaxQuestions = ref(20)
 const benchmarkResult = ref<{
-    kb_id: string; total_questions: number; questions: BenchmarkQuestion[];
+    kb_id: string; count: number; questions: BenchmarkQuestion[];
 } | null>(null)
 
 interface SearchResult {
@@ -521,21 +512,6 @@ async function submitCreateChunk() {
   } catch (e: any) {}
 }
 
-async function submitWebhook() {
-  if (!webhookPayload.value.trim()) return
-  webhookSubmitting.value = true
-  webhookResult.value = null
-  try {
-    let payload: Record<string, any>
-    try { payload = JSON.parse(webhookPayload.value) }
-    catch { ElMessage.warning(t('knowledge.metadataNotJson')); return }
-    webhookResult.value = await knowledgeApi.webhook(payload)
-    ElMessage.success(t('knowledge.webhookTriggered'))
-    await loadStats()
-  } catch (e: any) {}
-  finally { webhookSubmitting.value = false }
-}
-
 async function loadTasks() {
   if (!selectedKbId.value) return
   tasksLoading.value = true
@@ -545,30 +521,6 @@ async function loadTasks() {
     tasks.value = []
   } finally {
     tasksLoading.value = false
-  }
-}
-
-async function retryTask(row: KnowledgeIngestTask) {
-  try {
-    await ElMessageBox.confirm(t('knowledge.retryIngest', {name: row.file_name || row.id}), t('knowledge.retryConfirm'), {
-      type: 'warning', confirmButtonText: t('knowledge.retry'), cancelButtonText: t('knowledge.cancel'),
-    })
-    await knowledgeApi.retryIngestTask(row.id)
-    ElMessage.success(t('knowledge.submitRetry'))
-    await loadTasks()
-  } catch (e: any) {
-  }
-}
-
-async function cancelTask(row: KnowledgeIngestTask) {
-  try {
-    await ElMessageBox.confirm('Cancel ingest task?', 'Cancel Confirm', {
-      type: 'warning', confirmButtonText: t('knowledge.cancel'), cancelButtonText: t('knowledge.cancel'),
-    })
-    await knowledgeApi.cancelIngestTask(row.id)
-    ElMessage.success(t('knowledge.submitRetry'))
-    await loadTasks()
-  } catch (e: any) {
   }
 }
 
@@ -802,10 +754,10 @@ async function runBenchmark() {
   benchmarkResult.value = null
   try {
     benchmarkResult.value = await knowledgeApi.generateBenchmark(selectedKbId.value, benchmarkMaxQuestions.value)
-    if ((benchmarkResult.value?.total_questions ?? 0) === 0) {
+    if ((benchmarkResult.value?.count ?? 0) === 0) {
       ElMessage.warning('Cannot generate benchmark for this KB (may need more ingested files)')
     } else {
-      ElMessage.success(t('knowledge.generatedQuestions', {count: benchmarkResult.value?.total_questions || 0}))
+      ElMessage.success(t('knowledge.generatedQuestions', {count: benchmarkResult.value?.count || 0}))
     }
   } catch (e: any) {
   } finally {
@@ -913,33 +865,6 @@ async function submitCreate() {
   } catch (e: any) {
   } finally {
     createSubmitting.value = false
-  }
-}
-
-async function handleExportKB(kb: KnowledgeBase, format: 'mindmap' | 'markdown') {
-  try {
-    let content: string
-    let filename: string
-    let mime: string
-    if (format === 'mindmap') {
-      const data = await knowledgeApi.exportMindmap(kb.id, 3)
-      content = JSON.stringify(data, null, 2)
-      filename = `${kb.name || kb.id}-mindmap.json`
-      mime = 'application/json'
-    } else {
-      content = await knowledgeApi.exportMarkdown(kb.id)
-      filename = `${kb.name || kb.id}.md`
-      mime = 'text/markdown'
-    }
-    const blob = new Blob([content], { type: mime })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
-    ElMessage.success(`Exported ${filename}`)
-  } catch (e: any) {
   }
 }
 
@@ -1089,70 +1014,6 @@ async function handleReindex() {
   }
 }
 
-function openUrlDialog() {
-  urlForm.value = { url: '', urls: '', chunking_strategy: '' }
-  showUrlDialog.value = true
-}
-
-async function submitUrlIngest() {
-  if (!selectedKbId.value) return
-  urlSubmitting.value = true
-  try {
-    const { url, urls: urlsText, chunking_strategy } = urlForm.value
-    const chunks = chunking_strategy || undefined
-
-    if (url.trim()) {
-      await knowledgeApi.ingestUrl(selectedKbId.value, url.trim(), chunks)
-      ElMessage.success(t('knowledge.urlIngest') + ' submitted')
-    } else if (urlsText.trim()) {
-      const urlList = urlsText.split('\n').map(u => u.trim()).filter(Boolean)
-      if (urlList.length === 0) throw new Error(t('knowledge.batchUrl'))
-      await knowledgeApi.ingestUrlBatch(selectedKbId.value, urlList, chunks)
-      ElMessage.success(`Batch ingest submitted (${urlList.length} URLs)`)
-    } else {
-      ElMessage.warning(t('knowledge.singleUrl'))
-      return
-    }
-
-    showUrlDialog.value = false
-    await loadTasks()
-    await loadTree()
-  } catch (e: any) {
-  } finally {
-    urlSubmitting.value = false
-  }
-}
-
-async function handleExportMindmap() {
-  if (!selectedKbId.value) return
-  try {
-    const data = await knowledgeApi.exportMindmap(selectedKbId.value)
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `${selectedKB.value?.name || 'kb'}_mindmap.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-    ElMessage.success('MindMap exported')
-  } catch (e: any) {
-  }
-}
-
-async function handleExportMarkdown() {
-  if (!selectedKbId.value) return
-  try {
-    const md = await knowledgeApi.exportMarkdown(selectedKbId.value)
-    const blob = new Blob([md], { type: 'text/markdown' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `${selectedKB.value?.name || 'kb'}_export.md`
-    a.click()
-    URL.revokeObjectURL(a.href)
-    ElMessage.success('Markdown exported')
-  } catch (e: any) {
-  }
-}
-
 async function handleGenerateBenchmark() {
   if (!selectedKbId.value) return
   try {
@@ -1168,7 +1029,7 @@ async function handleGenerateBenchmark() {
     a.download = `${selectedKB.value?.name || 'kb'}_benchmark.json`
     a.click()
     URL.revokeObjectURL(a.href)
-    ElMessage.success(t('knowledge.generatedQuestions', {count: data.total_questions}))
+    ElMessage.success(t('knowledge.generatedQuestions', {count: data.count}))
   } catch (e: any) {
   }
 }
@@ -1314,15 +1175,6 @@ onUnmounted(() => stopPolling())
                 type="primary"
                 @click.stop="selectKB(kb); openAclDialog()"
               >{{ $t("knowledge.permissionMgmt") }}</el-button>
-              <el-dropdown trigger="click" @command="(c: any) => handleExportKB(kb, c as 'mindmap' | 'markdown')">
-                <el-button class="kb-export" size="small" link type="success">{{ $t("knowledge.download") }}</el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="markdown">Markdown</el-dropdown-item>
-                    <el-dropdown-item command="mindmap">MindMap JSON</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
               <el-button
                 class="kb-delete"
                 size="small"
@@ -1349,21 +1201,10 @@ onUnmounted(() => stopPolling())
       <el-button size="small" type="success" plain @click="openGraphDialog" :loading="graphLoading">{{ $t("knowledge.knowledgeGraph") }}</el-button>
       <el-button size="small" type="primary" @click="runBenchmark" :loading="benchmarkLoading">Benchmark</el-button>
       <el-button size="small" @click="openSearchDialog">{{ $t("knowledge.multiKbSearch") }}</el-button>
-      <el-button v-if="canWrite" size="small" type="primary" plain @click="openUrlDialog">{{ $t("knowledge.urlIngest") }}</el-button>
-                  <el-dropdown trigger="click">
-                    <el-button size="small" type="info" plain>{{ $t("knowledge.download") }}</el-button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item @click="handleExportMarkdown">Markdown (.md)</el-dropdown-item>
-                        <el-dropdown-item @click="handleExportMindmap">MindMap (.json)</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
       <el-button v-if="canWrite" size="small" type="success" plain @click="handleGenerateBenchmark">Benchmark</el-button>
       <el-button v-if="canWrite" size="small" type="info" plain @click="showIngestQueueDialog = true">{{ $t("knowledge.triggerLocalIngest") }}</el-button>
       <el-button size="small" type="primary" plain @click="showGraphExtractDialog = true">{{ $t("knowledge.triggerEntityExtract") }}</el-button>
   <el-button size="small" @click="showReindexProgressDialog = true">{{ $t("knowledge.reindexProgress") }}</el-button>
-  <el-button v-if="canWrite" size="small" type="warning" plain @click="showWebhookDialog = true">{{ $t("knowledge.webhookPushTest") }}</el-button>
 </div>
               </div>
             </template>
@@ -1534,24 +1375,6 @@ onUnmounted(() => stopPolling())
               <el-table-column prop="chunks_written" :label="$t('knowledge.chunks')" width="80" align="right" />
               <el-table-column prop="retry_count" :label="$t('common.retry')" width="80" align="center" />
               <el-table-column prop="error_message" :label="$t('common.error')" min-width="200" show-overflow-tooltip />
-              <el-table-column :label="$t('common.operation')" width="160" fixed="right">
-                <template #default="{ row }">
-                  <el-button
-                    link
-                    size="small"
-                    type="primary"
-                    :disabled="!['failed', 'cancelled'].includes(row.status)"
-                    @click="retryTask(row)"
-                  >{{ $t("knowledge.retry") }}</el-button>
-                  <el-button
-                    link
-                    size="small"
-                    type="danger"
-                    :disabled="!['pending', 'running'].includes(row.status)"
-                    @click="cancelTask(row)"
-                  >{{ $t("knowledge.cancel") }}</el-button>
-                </template>
-              </el-table-column>
             </el-table>
             <el-empty v-if="!tasksLoading && tasks.length === 0" description="暂无摄入任务" />
           </el-card>
@@ -1796,31 +1619,6 @@ onUnmounted(() => stopPolling())
 </el-dialog>
 
 <el-dialog
-  v-model="showWebhookDialog"
-  :title="$t('knowledge.webhookPushTest')"
-  width="580px"
-  :close-on-click-modal="false"
->
-  <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px">
-    {{ $t("knowledge.webhookDesc") }}
-  </el-alert>
-  <el-input
-    v-model="webhookPayload"
-    type="textarea"
-    :rows="10"
-    placeholder='{ "kb_id": "...", "event": "file_uploaded", "file_path": "/path/to/file.pdf" }'
-  />
-  <div v-if="webhookResult" style="margin-top:12px">
-    <div style="color:#606266; font-size:13px">{{ $t("knowledge.responseColon") }}</div>
-    <pre class="webhook-response">{{ JSON.stringify(webhookResult, null, 2) }}</pre>
-  </div>
-  <template #footer>
-    <el-button @click="showWebhookDialog = false">{{ $t("knowledge.cancel") }}</el-button>
-    <el-button type="primary" :loading="webhookSubmitting" @click="submitWebhook">{{ $t("knowledge.send") }}</el-button>
-  </template>
-</el-dialog>
-
-<el-dialog
   v-model="showIngestQueueDialog"
   :title="$t('knowledge.triggerLocalIngest')"
   width="480px"
@@ -1899,35 +1697,6 @@ onUnmounted(() => stopPolling())
   </div>
   <div v-else style="color:#909399">{{ $t("knowledge.triggerReindexFirst") }}</div>
 </el-dialog>
-
-    <el-dialog v-model="showUrlDialog" :title="$t('knowledge.urlIngest')" width="520px" :close-on-click-modal="false">
-      <el-form :model="urlForm" label-width="80px">
-        <el-form-item :label="$t('knowledge.singleUrl')">
-          <el-input v-model="urlForm.url" placeholder="https://example.com/page" clearable maxlength="2048" />
-        </el-form-item>
-        <el-form-item :label="$t('knowledge.batchUrl')">
-          <el-input
-            v-model="urlForm.urls"
-            type="textarea"
-            :rows="4"
-            placeholder="每行一个 URL，最多 50 个&#10;https://example.com/a&#10;https://example.com/b"
-          />
-        </el-form-item>
-        <el-form-item :label="$t('knowledge.chunkingStrategy')">
-          <el-select v-model="urlForm.chunking_strategy" :placeholder="$t('knowledge.defaultRecursive')" clearable style="width: 100%">
-            <el-option :label="$t('knowledge.recursiveChunking')" value="recursive" />
-            <el-option :label="$t('knowledge.semanticChunking')" value="semantic" />
-            <el-option :label="$t('knowledge.separatorChunking')" value="separator" />
-            <el-option :label="$t('knowledge.parentChildChunking')" value="parent_child" />
-            <el-option :label="$t('knowledge.ragflowSemantic')" value="ragflow_semantic" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showUrlDialog = false">{{ $t("knowledge.cancel") }}</el-button>
-        <el-button type="primary" @click="submitUrlIngest" :loading="urlSubmitting">{{ $t("knowledge.submitIngestBtn") }}</el-button>
-      </template>
-    </el-dialog>
 
     <el-dialog
       v-model="showAclDialog"
@@ -2100,9 +1869,9 @@ onUnmounted(() => stopPolling())
         <span style="margin-left:8px">{{ $t("knowledge.generatingWait") }}</span>
       </div>
 
-      <div v-else-if="benchmarkResult && benchmarkResult.total_questions > 0">
+      <div v-else-if="benchmarkResult && benchmarkResult.count > 0">
         <el-alert
-          :title="$t('knowledge.generatedQuestions', {count: benchmarkResult.total_questions})"
+          :title="$t('knowledge.generatedQuestions', {count: benchmarkResult.count})"
           type="success" show-icon :closable="false" style="margin-bottom:12px"
         />
         <el-table :data="benchmarkResult.questions" stripe size="default" max-height="55vh">
@@ -2129,7 +1898,7 @@ onUnmounted(() => stopPolling())
         </el-table>
       </div>
 
-      <el-empty v-else-if="benchmarkResult?.total_questions === 0" :description="$t('knowledge.noQuestionsGenerated')" />
+      <el-empty v-else-if="benchmarkResult?.count === 0" :description="$t('knowledge.noQuestionsGenerated')" />
     </el-dialog>
 
     <el-dialog
@@ -2277,17 +2046,6 @@ onUnmounted(() => stopPolling())
 .kb-ops-cell { display: inline-flex; flex-wrap: nowrap; }
 .kb-ops-cell .el-button { padding: 0 4px; margin: 0; }
 .stat-card { text-align: center; }
-.webhook-response {
-  max-height: 240px;
-  overflow: auto;
-  background: #f5f7fa;
-  border-radius: 4px;
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #303133;
-  margin: 0;
-}
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
 .kb-detail-toolbar {
   display: flex; flex-direction: column; align-items: stretch; gap: 10px;
