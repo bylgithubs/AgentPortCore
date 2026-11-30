@@ -5,6 +5,9 @@
         <div class="header">
           <span>Delta Checkpoint Replay (Phase 17)</span>
           <div class="header-actions">
+            <el-select v-model="selectedRunId" filterable clearable placeholder="最近 Run" style="width: 280px" :loading="runsLoading">
+              <el-option v-for="r in runs" :key="r.id" :label="runLabel(r)" :value="r.id" />
+            </el-select>
             <el-input v-model="runId" placeholder="Run ID" style="width: 240px" @keyup.enter="load" />
             <el-button type="primary" :icon="Refresh" :loading="loading" @click="load">Load Checkpoints</el-button>
           </div>
@@ -126,13 +129,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import type { CheckpointDeltaResponse } from "@agentportcore/engine-ui-kit"
-import { engineClient } from "@agentportcore/shared-lib"
+import { engineClient, type RunSummary } from "@agentportcore/shared-lib"
+import { useRecentRuns } from '../composables/useRecentRuns'
 
-const runId = ref('')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns()
+const runId = ref(selectedRunId.value)
 const loading = ref(false)
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
+
+watch(selectedRunId, (v) => {
+  if (v && v !== runId.value) {
+    runId.value = v
+    load()
+  }
+})
 const snapshots = ref<CheckpointDeltaResponse[]>([])
 const selectedIteration = ref<number>(-1)
 
@@ -207,16 +223,6 @@ function showCbDetail(row: any) {
   cbDetailVisible.value = true
 }
 
-async function fetchLatestRun() {
-  try {
-    const resp = await engineClient.get<{ runs: Array<{ run_id: string }> }>('/v1/runs', { params: { limit: 1 } })
-    const runs = resp.data?.runs || []
-    if (runs.length) runId.value = runs[0].run_id
-  } catch {
-    runId.value = 'demo-latest'
-  }
-}
-
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
@@ -238,8 +244,7 @@ async function load() {
   }
 }
 
-onMounted(async () => {
-  if (!runId.value) await fetchLatestRun()
+onMounted(() => {
   if (runId.value) load()
 })
 </script>

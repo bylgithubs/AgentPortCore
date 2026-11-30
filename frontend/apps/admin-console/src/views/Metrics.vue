@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, h } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
+import { ElMessage } from 'element-plus'
+import { CopyDocument } from '@element-plus/icons-vue'
 
 const { t } = useAppI18n()
 
@@ -10,7 +12,9 @@ const activeTab = ref<'metrics' | 'otel'>('metrics')
 // ── Tab 1: Prometheus Metrics ────────────────────────────────
 const metricsText = ref('')
 const metricsLoading = ref(false)
-const metricsEndpoint = '/api/engine/v1/metrics'
+const metricsEndpoint = '/api/engine/v1/metrics/prometheus'
+const metricFilter = ref('')
+const copied = ref(false)
 let metricsTimer: ReturnType<typeof setInterval> | null = null
 
 async function loadMetrics() {
@@ -25,6 +29,56 @@ async function loadMetrics() {
     metricsLoading.value = false
   }
 }
+
+async function copyMetrics() {
+  try {
+    await navigator.clipboard.writeText(metricsText.value)
+    copied.value = true
+    ElMessage.success('已复制到剪贴板')
+    setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+interface TokenSeg { cls: string; text: string }
+interface MetricLine { idx: number; segs: TokenSeg[] }
+
+const highlightedLines = computed<MetricLine[]>(() => {
+  const text = metricsText.value || ''
+  return text.split('\n').map((line, idx) => {
+    const segs: TokenSeg[] = []
+    if (line.trim() === '') {
+      segs.push({ cls: 'tok-blank', text: ' ' })
+    } else if (line.startsWith('#')) {
+      segs.push({ cls: 'tok-comment', text: line })
+    } else {
+      const m = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?(\s+)(-?[0-9.eE+\-]+|NaN|\+Inf|-Inf)(\s+.*)?$/)
+      if (m) {
+        segs.push({ cls: 'tok-name', text: m[1] })
+        if (m[2]) segs.push({ cls: 'tok-labels', text: m[2] })
+        segs.push({ cls: 'tok-ws', text: m[3] })
+        segs.push({ cls: 'tok-value', text: m[4] })
+        if (m[5]) segs.push({ cls: 'tok-ts', text: m[5] })
+      } else {
+        segs.push({ cls: 'tok-plain', text: line })
+      }
+    }
+    return { idx: idx + 1, segs }
+  })
+})
+
+const filteredLines = computed<MetricLine[]>(() => {
+  const f = metricFilter.value.trim().toLowerCase()
+  if (!f) return highlightedLines.value
+  return highlightedLines.value.filter(l =>
+    l.segs.some(s => s.text.toLowerCase().includes(f))
+  )
+})
+
+const metricSeriesCount = computed(() =>
+  highlightedLines.value.filter(l => l.segs.some(s => s.cls === 'tok-name')).length
+)
 
 // ── Tab 2: OTel Trace ────────────────────────────────────────
 const otelTraceId = ref('')
@@ -45,6 +99,58 @@ interface OtelSpan {
   attributes: Record<string, any>
   events: any[]
   status: string
+}
+
+// ── Traces list (time desc, paginated) ────────────────────────
+interface TraceSummary {
+  trace_id: string
+  root_span_name: string
+  span_count: number
+  start_time: number | null
+  end_time: number | null
+  duration_ms: number | null
+  has_error: boolean
+}
+const traces = ref<TraceSummary[]>([])
+const tracesTotal = ref(0)
+const tracesLoading = ref(false)
+const tracesPage = ref(1)
+const tracesPageSize = ref(20)
+const selectedTraceId = ref('')
+let tracesTimer: ReturnType<typeof setInterval> | null = null
+
+async function loadTraces() {
+  tracesLoading.value = true
+  try {
+    const offset = (tracesPage.value - 1) * tracesPageSize.value
+    const resp = await fetch(`/api/engine/v1/otel/traces?limit=${tracesPageSize.value}&offset=${offset}`)
+    const data = await resp.json()
+    traces.value = data.traces || []
+    tracesTotal.value = data.total || 0
+  } catch {
+    traces.value = []
+    tracesTotal.value = 0
+  } finally {
+    tracesLoading.value = false
+  }
+}
+
+function selectTrace(tid: string) {
+  selectedTraceId.value = tid
+  otelTraceId.value = tid
+  loadOtelTrace()
+}
+
+function formatTime(ts: number | null): string {
+  if (!ts) return '—'
+  const d = new Date(ts * 1000)
+  return d.toLocaleString('zh-CN', { hour12: false })
+}
+
+function formatDuration(ms: number | null): string {
+  if (ms == null) return '—'
+  if (ms < 1000) return `${ms.toFixed(1)} ms`
+  return `${(ms / 1000).toFixed(2)} s`
 }
 
 async function loadOtelMeta() {
@@ -113,8 +219,13 @@ onMounted(() => {
   loadMetrics()
   metricsTimer = setInterval(loadMetrics, 15000)
   loadOtelMeta()
+  loadTraces()
+  tracesTimer = setInterval(loadTraces, 15000)
 })
-onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
+onUnmounted(() => {
+  if (metricsTimer) clearInterval(metricsTimer)
+  if (tracesTimer) clearInterval(tracesTimer)
+})
 </script>
 
 <template>
@@ -125,11 +236,32 @@ onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
         <el-card>
           <template #header>
             <div class="toolbar">
-              <span>{{ $t('admin.metrics') }}</span>
-              <el-button size="small" @click="loadMetrics" :loading="metricsLoading">{{ $t('common.refresh') }}</el-button>
+              <div class="toolbar-left">
+                <span>{{ $t('admin.metrics') }}</span>
+                <el-tag size="small" type="info" effect="plain">指标序列 {{ metricSeriesCount }}</el-tag>
+                <el-tag size="small" type="info" effect="plain">源 {{ metricsEndpoint }}</el-tag>
+              </div>
+              <div class="toolbar-right">
+                <el-input
+                  v-model="metricFilter"
+                  placeholder="筛选指标名 / 标签"
+                  clearable
+                  size="small"
+                  style="width: 220px"
+                />
+                <el-button size="small" :icon="CopyDocument" @click="copyMetrics">{{ copied ? '已复制' : '复制' }}</el-button>
+                <el-button size="small" @click="loadMetrics" :loading="metricsLoading">{{ $t('common.refresh') }}</el-button>
+              </div>
             </div>
           </template>
-          <pre class="metrics-output"><code>{{ metricsText }}</code></pre>
+          <div class="metrics-output">
+            <div v-for="line in filteredLines" :key="line.idx" class="metric-line">
+              <span class="line-no">{{ line.idx }}</span>
+              <code class="line-code">
+                <span v-for="(seg, i) in line.segs" :key="i" :class="seg.cls">{{ seg.text }}</span>
+              </code>
+            </div>
+          </div>
         </el-card>
       </el-tab-pane>
 
@@ -139,11 +271,14 @@ onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
           <template #header>
             <div class="otel-header">
               <span>🔍 OpenTelemetry Trace Explorer</span>
-              <span class="otel-meta" v-if="otelMeta">
-                enabled=<b>{{ otelMeta.enabled }}</b>
-                active_spans=<b>{{ otelMeta.active_spans }}</b>
-                mode=<b>{{ otelMeta.mode }}</b>
-              </span>
+              <div class="otel-header-right">
+                <span class="otel-meta" v-if="otelMeta">
+                  enabled=<b>{{ otelMeta.enabled }}</b>
+                  active_spans=<b>{{ otelMeta.active_spans }}</b>
+                  mode=<b>{{ otelMeta.mode }}</b>
+                </span>
+                <el-button size="small" @click="loadTraces" :loading="tracesLoading">{{ $t('common.refresh') }}</el-button>
+              </div>
             </div>
           </template>
 
@@ -158,10 +293,62 @@ onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
             <el-button type="primary" @click="loadOtelTrace" :loading="otelLoading">查询</el-button>
           </div>
 
+          <h4 class="section-title">Traces 列表（按时间降序）</h4>
+          <el-table
+            :data="traces"
+            v-loading="tracesLoading"
+            stripe
+            size="small"
+            height="300"
+            @row-click="(row: TraceSummary) => selectTrace(row.trace_id)"
+            class="trace-table"
+            row-class-name="trace-row"
+          >
+            <el-table-column label="Trace ID" width="220">
+              <template #default="{ row }">
+                <code class="trace-id">{{ row.trace_id }}</code>
+              </template>
+            </el-table-column>
+            <el-table-column prop="root_span_name" label="Root Span" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="span_count" label="Spans" width="80" align="center" />
+            <el-table-column label="开始时间" width="180">
+              <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
+            </el-table-column>
+            <el-table-column label="耗时" width="110">
+              <template #default="{ row }">{{ formatDuration(row.duration_ms) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.has_error" type="danger" size="small">ERROR</el-tag>
+                <el-tag v-else type="success" size="small">OK</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="110" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click.stop="selectTrace(row.trace_id)">查看瀑布图</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="trace-pager">
+            <el-pagination
+              background
+              layout="total, sizes, prev, pager, next, jumper"
+              :total="tracesTotal"
+              v-model:current-page="tracesPage"
+              v-model:page-size="tracesPageSize"
+              :page-sizes="[10, 20, 50, 100]"
+              @size-change="loadTraces"
+              @current-change="loadTraces"
+            />
+          </div>
+
           <div v-if="otelError" class="otel-error">⚠️ {{ otelError }}</div>
 
           <!-- Waterfall -->
           <div v-if="otelSpans.length > 0" class="waterfall-wrap">
+            <div class="waterfall-title">
+              Span 瀑布图 — <code>{{ selectedTraceId || otelTraceId }}</code>（{{ (waterfallData.totalDuration * 1000).toFixed(0) }}ms，{{ otelSpans.length }} spans）
+            </div>
             <div class="waterfall-header-row">
               <div class="wf-label-col">Span Name</div>
               <div class="wf-timeline-col">Timeline ({{ (waterfallData.totalDuration * 1000).toFixed(0) }}ms)</div>
@@ -214,7 +401,10 @@ onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
             </svg>
           </div>
 
-          <el-empty v-else-if="!otelLoading && !otelError" description="输入 trace_id / run_id 查询 OTel Span 瀑布图" />
+          <el-empty
+            v-else-if="!otelLoading && !otelError && !selectedTraceId"
+            description="点击上方 Traces 列表中的记录，或输入 trace_id 查询 Span 瀑布图"
+          />
         </el-card>
 
         <!-- Span detail drawer -->
@@ -263,24 +453,59 @@ onUnmounted(() => { if (metricsTimer) clearInterval(metricsTimer) })
 }
 .main-tabs { width: 100%; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; }
+.toolbar-left { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.toolbar-right { display: flex; align-items: center; gap: 8px; }
+
 .metrics-output {
-  background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 8px;
-  max-height: 600px; overflow: auto; font-size: 12px; line-height: 1.5;
-  margin: 0; white-space: pre-wrap; word-break: break-all;
+  background: #1e1e1e; color: #d4d4d4; border-radius: 8px;
+  max-height: 620px; overflow: auto; font-size: 12px; line-height: 1.6;
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  counter-reset: line;
 }
+.metric-line {
+  display: flex; white-space: pre;
+}
+.line-no {
+  display: inline-block; width: 44px; flex-shrink: 0; text-align: right;
+  padding-right: 10px; color: #5a5a5a; user-select: none;
+  border-right: 1px solid #333; margin-right: 10px;
+}
+.line-code { white-space: pre; }
+.tok-comment { color: #6a9955; }
+.tok-name { color: #9cdcfe; }
+.tok-labels { color: #ce9178; }
+.tok-value { color: #b5cea8; font-weight: 600; }
+.tok-ts { color: #808080; }
+.tok-ws { }
+.tok-plain { color: #d4d4d4; }
+.tok-blank { color: #1e1e1e; }
+
 .otel-card { margin-top: 16px; }
 .otel-header {
   display: flex; justify-content: space-between; align-items: center; font-weight: 600;
 }
+.otel-header-right { display: flex; align-items: center; gap: 12px; }
 .otel-meta { font-size: 12px; color: #94a3b8; }
 .otel-toolbar { display: flex; gap: 12px; margin-bottom: 12px; }
 .otel-error {
   background: #7f1d1d; color: #fca5a5; padding: 8px 12px; border-radius: 6px;
   font-size: 13px; margin-bottom: 12px;
 }
+.section-title {
+  font-size: 13px; color: #606266; margin: 16px 0 8px;
+  padding-left: 8px; border-left: 3px solid #409eff;
+}
+.trace-table { cursor: pointer; }
+.trace-id { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; color: #409eff; }
+.trace-pager { display: flex; justify-content: flex-end; margin: 10px 0 4px; }
 
 .waterfall-wrap {
   border: 1px solid #334155; border-radius: 8px; overflow: hidden; background: #0f172a;
+  margin-top: 12px;
+}
+.waterfall-title {
+  background: #1e293b; color: #e2e8f0; font-size: 13px; padding: 8px 12px;
+  border-bottom: 1px solid #334155;
 }
 .waterfall-header-row {
   display: flex; background: #1e293b; color: #94a3b8; font-size: 12px;

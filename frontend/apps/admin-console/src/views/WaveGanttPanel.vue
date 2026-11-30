@@ -3,15 +3,50 @@
     <el-card>
       <template #header>
         <div class="header">
-          <span>Phase 31 Wave Gantt ({{ runId }})</span>
+          <span>Phase 31 Wave Gantt</span>
           <div class="header-actions">
+            <el-select
+              v-model="selectedRunId"
+              filterable
+              clearable
+              placeholder="选择最近 Run"
+              style="width: 340px"
+              :loading="runsLoading"
+            >
+              <el-option
+                v-for="r in runs"
+                :key="r.id"
+                :label="runLabel(r)"
+                :value="r.id"
+              />
+            </el-select>
+            <el-input
+              v-model="manualRunId"
+              placeholder="或手动输入 run_id"
+              style="width: 220px"
+              clearable
+              @keyup.enter="applyManualRun"
+            />
             <el-button :icon="Refresh" circle @click="load" :loading="loading" />
           </div>
         </div>
       </template>
-      <el-empty v-if="!runId" description="Input Run ID above" />
+
+      <el-alert
+        v-if="data.note"
+        :title="data.note"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      />
+
+      <el-empty
+        v-if="!selectedRunId"
+        :description="runsLoading ? '加载 Run 列表中…' : '暂无 Run，请先执行一次 Agent 运行'"
+      />
       <div v-else-if="loading" class="loading">Loading...</div>
-      <el-empty v-else-if="!waves.length" description="No wave execution data" />
+      <el-empty v-else-if="!waves.length" description="该 Run 暂无波次执行数据" />
       <div v-else class="gantt-container">
         <div v-for="(wave, wi) in waves" :key="wi" class="gantt-row">
           <div class="wave-label">Wave {{ wi + 1 }}</div>
@@ -37,18 +72,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { engineClient } from '@agentportcore/shared-lib'
+import { engineClient, type RunSummary } from '@agentportcore/shared-lib'
+import { useRecentRuns } from '../composables/useRecentRuns'
 
 const props = defineProps<{ runId?: string }>()
-const runId = ref(props.runId || '')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns({ initial: props.runId })
+const manualRunId = ref('')
 const loading = ref(false)
 const data = ref<any>({ waves: [] })
 const waves = computed(() => data.value.waves || [])
 
 const MIN_TS = new Date().getTime() - 3600_000
 const MAX_TS = new Date().getTime()
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
 
 function toTs(ts: any): number {
   if (!ts) return 0
@@ -75,59 +116,39 @@ function getWaveNodes(wave: any): any[] {
   }))
 }
 
-function buildMock(): any {
-  const now = Date.now()
-  const t1 = now - 120000
-  const t2 = t1 + 30000
-  const t3 = t2 + 40000
-  const t4 = t3 + 50000
-  return {
-    run_id: runId.value,
-    waves: [
-      {
-        wave_id: 1, nodes: [
-          { node_id: 'n1', started_at: t1, completed_at: t2, status: 'completed' },
-          { node_id: 'n2', started_at: t1, completed_at: t2 + 10000, status: 'completed' },
-          { node_id: 'n3', started_at: t1, completed_at: t2 + 5000, status: 'completed' },
-        ],
-      },
-      {
-        wave_id: 2, nodes: [
-          { node_id: 'n4', started_at: t2, completed_at: t3, status: 'completed' },
-          { node_id: 'n5', started_at: t2, completed_at: t3, status: 'failed' },
-          { node_id: 'n6', started_at: t2, completed_at: t3 + 15000, status: 'running' },
-        ],
-      },
-      {
-        wave_id: 3, nodes: [
-          { node_id: 'n7', started_at: t3, completed_at: t4, status: 'completed' },
-          { node_id: 'n8', started_at: t3 + 10000, completed_at: t4, status: 'pending' },
-        ],
-      },
-    ],
-    data_source: 'mock_fallback',
+function applyManualRun() {
+  const v = manualRunId.value.trim()
+  if (v) {
+    selectedRunId.value = v
+    load()
   }
 }
 
+watch(selectedRunId, (v) => {
+  if (v) load()
+})
+
 async function load() {
-  if (!runId.value.trim()) return
+  const rid = selectedRunId.value.trim()
+  if (!rid) return
   loading.value = true
   try {
-    data.value = (await engineClient.get(`/v3/wave/gantt/${runId.value}`)).data
-    if (!waves.value.length) data.value = buildMock()
+    data.value = (await engineClient.get(`/v3/wave/gantt/${rid}`)).data
   } catch {
-    data.value = buildMock()
+    data.value = { waves: [] }
   }
   loading.value = false
 }
 
-onMounted(() => { if (runId.value) load() })
+onMounted(() => {
+  if (selectedRunId.value) load()
+})
 </script>
 
 <style lang="scss" scoped>
 .wave-gantt-panel { padding: 16px; height: 100%; overflow: auto; }
-.header { display: flex; justify-content: space-between; align-items: center; }
-.header-actions { display: flex; gap: 8px; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.header-actions { display: flex; gap: 8px; align-items: center; }
 .loading { text-align: center; padding: 60px; color: #909399; }
 .gantt-container { padding: 8px; }
 .gantt-row { display: flex; align-items: center; margin-bottom: 8px; gap: 8px; }

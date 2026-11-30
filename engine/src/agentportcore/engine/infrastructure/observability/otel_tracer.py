@@ -197,6 +197,29 @@ class OTelTracer:
         spans = self._spans.get(trace_id, [])
         return [s.to_dict() for s in spans]
 
+    def list_trace_summaries(self, *, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        summaries: list[dict[str, Any]] = []
+        for trace_id, spans in self._spans.items():
+            if not spans:
+                continue
+            starts = [s.start_time for s in spans]
+            ends = [s.end_time for s in spans if s.end_time is not None]
+            root = next((s for s in spans if s.parent_span_id is None), spans[0])
+            summary = {
+                "trace_id": trace_id,
+                "root_span_name": root.name,
+                "span_count": len(spans),
+                "start_time": min(starts) if starts else None,
+                "end_time": max(ends) if ends else None,
+                "duration_ms": (max(ends) - min(starts)) * 1000 if starts and ends else None,
+                "has_error": any(s.status == "ERROR" for s in spans),
+            }
+            summaries.append(summary)
+        summaries.sort(key=lambda s: s.get("start_time") or 0.0, reverse=True)
+        total = len(summaries)
+        page = summaries[offset : offset + limit]
+        return {"total": total, "offset": offset, "limit": limit, "traces": page}
+
     def get_mode(self) -> str:
         return self._mode
 

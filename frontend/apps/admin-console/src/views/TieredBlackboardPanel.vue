@@ -5,6 +5,9 @@
         <div class="header">
           <span>Tiered Blackboard (Phase 13 — 三层黑板)</span>
           <div class="header-actions">
+            <el-select v-model="selectedRunId" filterable clearable placeholder="最近 Run" style="width: 280px" :loading="runsLoading">
+              <el-option v-for="r in runs" :key="r.id" :label="runLabel(r)" :value="r.id" />
+            </el-select>
             <el-input v-model="runId" placeholder="Run ID" style="width: 240px" />
             <el-button :icon="Refresh" :loading="loading" @click="load">Load Blackboard</el-button>
             <el-button type="warning" :loading="merging" :disabled="!runId" @click="handleMergeMemory">
@@ -81,17 +84,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { engineClient, engineApi } from "@agentportcore/shared-lib"
+import { engineClient, engineApi, type RunSummary } from "@agentportcore/shared-lib"
+import { useRecentRuns } from '../composables/useRecentRuns'
 
-const runId = ref('')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns()
+const runId = ref(selectedRunId.value)
 const loading = ref(false)
 const merging = ref(false)
 const activeTab = ref('wave_private')
 const changedSince = ref<number | null>(null)
 const data = ref<any>(null)
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
+
+watch(selectedRunId, (v) => {
+  if (v && v !== runId.value) {
+    runId.value = v
+    load()
+  }
+})
 
 const tierWaveEntries = computed(() => toEntries(data.value?.wave_private))
 const tierRunEntries = computed(() => toEntries(data.value?.run_shared ?? data.value?.entries))
@@ -116,17 +132,6 @@ function toEntries(obj: any): { key: string; value: string }[] {
   })
 }
 
-function buildMock(): any {
-  return {
-    run_id: runId.value,
-    wave_private: { wave_index: 0, node_results: { n1: 'done' } },
-    run_shared: { plan_id: 'demo-plan', total_waves: 3 },
-    global: { agent_registry: ['agent_a', 'agent_b'] },
-    delta_export: { changed_keys: ['node_results'], timestamp: Date.now() / 1000 },
-    data_source: 'mock_fallback',
-  }
-}
-
 function hasRealData(d: any): boolean {
   if (!d) return false
   return !!(
@@ -138,24 +143,14 @@ function hasRealData(d: any): boolean {
   )
 }
 
-async function fetchLatestRun() {
-  try {
-    const resp = await engineClient.get<{ runs: Array<{ run_id: string }> }>('/v1/runs', { params: { limit: 1 } })
-    const runs = resp.data?.runs || []
-    if (runs.length) runId.value = runs[0].run_id
-  } catch {
-    runId.value = 'demo-latest'
-  }
-}
-
 async function load() {
   if (!runId.value.trim()) return
   loading.value = true
   try {
     data.value = (await engineClient.get<any>(`/v1/blackboard/${runId.value}`)).data
-    if (!hasRealData(data.value)) data.value = buildMock()
+    if (!hasRealData(data.value)) data.value = null
   } catch {
-    data.value = buildMock()
+    data.value = null
   } finally {
     loading.value = false
   }
@@ -195,10 +190,9 @@ async function handleMergeMemory() {
   });
 })();
 
-onMounted(async () => {
-  if (!runId.value) await fetchLatestRun();
-  if (runId.value) load();
-});
+onMounted(() => {
+  if (runId.value) load()
+})
 </script>
 
 <style lang="scss" scoped>

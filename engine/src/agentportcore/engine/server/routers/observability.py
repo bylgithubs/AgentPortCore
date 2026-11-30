@@ -102,6 +102,17 @@ async def otel_step_span_snapshot():
     return JSONResponse(content=step_span_bridge.snapshot())
 
 
+@router.get("/otel/traces")
+async def otel_list_traces(limit: int = 50, offset: int = 0):
+    from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
+
+    payload = tracer.list_trace_summaries(
+        limit=max(1, min(int(limit), 500)),
+        offset=max(0, int(offset)),
+    )
+    return JSONResponse(content=payload)
+
+
 @router.get("/otel/traces/{trace_id}")
 async def otel_get_trace(trace_id: str):
     from agentportcore.engine.infrastructure.observability.otel_tracer import tracer

@@ -5,6 +5,9 @@
         <div class="header">
           <span>V3 DagCanvas (Phase 31, G6-powered)</span>
           <div class="header-actions">
+          <el-select v-model="selectedRunId" filterable clearable placeholder="最近 Run" style="width: 260px" :loading="runsLoading">
+            <el-option v-for="r in runs" :key="r.id" :label="runLabel(r)" :value="r.id" />
+          </el-select>
           <el-input v-model="runId" placeholder="Run ID (optional)" style="width: 200px" :loading="loading" @keyup.enter="loadFromRunId" />
           <el-input v-model="planId" placeholder="Plan ID" style="width: 240px" :loading="loading" @keyup.enter="load" />
           <el-button type="primary" :icon="Search" :loading="loading" @click="load">Load Graph</el-button>
@@ -76,14 +79,25 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Search, Promotion } from '@element-plus/icons-vue'
 import { Graph as G6Graph, register } from '@antv/g6'
 import type { CausalGraphResponse } from "@agentportcore/engine-ui-kit"
-import { engineClient } from "@agentportcore/shared-lib"
+import { engineClient, type RunSummary } from "@agentportcore/shared-lib"
+import { useRecentRuns } from '../composables/useRecentRuns'
 
 const props = defineProps<{ runId?: string }>()
-const runId = ref(props.runId || '')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns({ initial: props.runId })
+const runId = ref(selectedRunId.value)
+let loadTimer: any = null
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
+
 watch(() => props.runId, (v) => {
   if (v && v !== runId.value) {
     runId.value = v
   }
+})
+watch(selectedRunId, (v) => {
+  if (v && v !== runId.value) runId.value = v
 })
 watch(runId, (v) => {
   if (v.trim()) {
@@ -91,7 +105,6 @@ watch(runId, (v) => {
     loadTimer = setTimeout(() => loadFromRunId(), 500)
   }
 })
-let loadTimer: any = null
 const planId = ref('')
 const loading = ref(false)
 const loaded = ref(false)
@@ -197,24 +210,8 @@ function edgeTagType(type: string): 'primary' | 'warning' | 'danger' | 'success'
   }
 }
 
-function buildMockGraph(id: string): CausalGraphResponse {
-  return {
-    plan_id: id,
-    nodes: [
-      { id: 'n1', node_id: 'n1', label: 'data_fetch', status: 'completed' },
-      { id: 'n2', node_id: 'n2', label: 'analyze', status: 'completed' },
-      { id: 'n3', node_id: 'n3', label: 'transform', status: 'failed' },
-      { id: 'n4', node_id: 'n4', label: 'verify', status: 'running' },
-      { id: 'n5', node_id: 'n5', label: 'publish', status: 'pending' },
-    ],
-    edges: [
-      { from_node: 'n1', to_node: 'n2', edge_type: 'depends_on' },
-      { from_node: 'n2', to_node: 'n3', edge_type: 'depends_on' },
-      { from_node: 'n3', to_node: 'n4', edge_type: 'fallback' },
-      { from_node: 'n4', to_node: 'n5', edge_type: 'depends_on' },
-    ],
-    warnings: [`Run ${id} 暂无因果图数据，展示示例因果图（Phase 31 因果图采集需运行时写入）`],
-  }
+function emptyGraph(id: string, note: string): CausalGraphResponse {
+  return { plan_id: id, nodes: [], edges: [], warnings: [note] }
 }
 
 async function loadFromRunId() {
@@ -249,12 +246,12 @@ async function loadFromRunId() {
         planId.value = pid
         await load()
       } else {
-        graph.value = buildMockGraph(runId.value)
+        graph.value = emptyGraph(runId.value, '该 Run 暂无因果图数据（需运行时 DAG 采集）')
         loaded.value = true
       }
     }
   } catch {
-    graph.value = buildMockGraph(runId.value)
+    graph.value = emptyGraph(runId.value, '该 Run 暂无因果图数据（需运行时 DAG 采集）')
     loaded.value = true
   } finally {
     loading.value = false
@@ -271,7 +268,7 @@ async function load() {
   try {
     graph.value = (await engineClient.get<CausalGraphResponse>(`/v1/supervisor/causal-graph/${planId.value}`)).data
   } catch {
-    graph.value = buildMockGraph(planId.value)
+    graph.value = emptyGraph(planId.value, `Plan ${planId.value} 暂无因果图数据`)
   } finally {
     loading.value = false
     await nextTick()

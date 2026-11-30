@@ -439,7 +439,7 @@ export default {
     groupOverview: '总览',
     groupRuntime: '运行监控',
     groupAgent: 'Agent 与编排',
-    groupKnowledge: '知识与资源',
+    groupKnowledge: '知识库与资源',
     groupObservability: '高级可观测',
     groupSystem: '系统管理',
   },

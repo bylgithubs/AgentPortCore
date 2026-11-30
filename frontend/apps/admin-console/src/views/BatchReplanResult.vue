@@ -5,6 +5,9 @@
         <div class="header">
           <span>Batch Replan (Phase 12)</span>
           <div class="header-actions">
+            <el-select v-model="selectedRunId" filterable clearable placeholder="最近 Run" style="width: 280px" :loading="runsLoading">
+              <el-option v-for="r in runs" :key="r.id" :label="runLabel(r)" :value="r.id" />
+            </el-select>
             <el-input v-model="runId" placeholder="Run ID" style="width: 240px" />
             <el-button type="primary" :icon="VideoPlay" :loading="loading" @click="runBatchReplan">Run Batch Replan</el-button>
           </div>
@@ -95,14 +98,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import { VideoPlay } from '@element-plus/icons-vue'
 import type { BatchReplanResponse } from "@agentportcore/engine-ui-kit"
-import { engineClient } from "@agentportcore/shared-lib"
+import { engineClient, type RunSummary } from "@agentportcore/shared-lib"
+import { useRecentRuns } from '../composables/useRecentRuns'
 
-const runId = ref('')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns()
+const runId = ref(selectedRunId.value)
 const loading = ref(false)
 const result = ref<BatchReplanResponse | null>(null)
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
+
+watch(selectedRunId, (v) => {
+  if (v) runId.value = v
+})
 
 const form = reactive({
   hint: '',

@@ -18,11 +18,12 @@ const menuGroupOf: Record<string, string> = {
   '/admin/dashboard': 'overview', '/admin/metrics': 'overview',
   '/admin/runs': 'runtime', '/admin/plans': 'runtime', '/admin/v3-console': 'runtime',
   '/admin/agents': 'agent', '/admin/agent-instances': 'agent', '/admin/dynamic': 'agent',
-  '/admin/workflow-designer': 'agent', '/admin/batch-replan': 'agent', '/admin/causal-graph': 'agent',
-  '/admin/knowledge': 'knowledge', '/admin/multimodal': 'knowledge', '/admin/checkpoints': 'knowledge',
+  '/admin/workflow-designer': 'agent', '/admin/batch-replan': 'agent',
+  '/admin/knowledge': 'knowledge', '/admin/multimodal': 'knowledge',
   '/admin/blackboard': 'observability', '/admin/federation-circuit': 'observability',
   '/admin/swarm-monitor': 'observability', '/admin/plan-diff': 'observability',
   '/admin/wave-gantt': 'observability', '/admin/reflection-insights': 'observability',
+  '/admin/causal-graph': 'observability', '/admin/checkpoints': 'observability',
   '/admin/users': 'system', '/admin/permissions': 'system', '/admin/audit-logs': 'system',
 }
 const openedMenus = computed(() => (menuGroupOf[route.path] ? [menuGroupOf[route.path]] : []))
@@ -73,16 +74,16 @@ watch(
           </el-menu-item>
         </el-sub-menu>
 
-        <el-sub-menu index="runtime">
-          <template #title><el-icon><Tickets /></el-icon><span>{{ $t('admin.groupRuntime') }}</span></template>
-          <el-menu-item index="/admin/runs">
-            <el-icon><Tickets /></el-icon><span>{{ $t('admin.runMonitor') }}</span>
+        <el-sub-menu index="system">
+          <template #title><el-icon><Lock /></el-icon><span>{{ $t('admin.groupSystem') }}</span></template>
+          <el-menu-item index="/admin/users" v-if="permissionStore.canSystemAction('user:view')">
+            <el-icon><User /></el-icon><span>{{ $t('admin.userMgmt') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/plans">
-            <el-icon><Operation /></el-icon><span>{{ $t('admin.planMonitor') }}</span>
+          <el-menu-item index="/admin/permissions" v-if="permissionStore.canSystemAction('system:view')">
+            <el-icon><Lock /></el-icon><span>{{ $t('admin.permissionMgmt') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/v3-console">
-            <el-icon><Monitor /></el-icon><span>{{ $t('admin.phase31Console') }}</span>
+          <el-menu-item index="/admin/audit-logs" v-if="permissionStore.canSystemAction('audit:view')">
+            <el-icon><Document /></el-icon><span>{{ $t('admin.auditLogs') }}</span>
           </el-menu-item>
         </el-sub-menu>
 
@@ -103,9 +104,6 @@ watch(
           <el-menu-item index="/admin/batch-replan">
             <el-icon><Operation /></el-icon><span>{{ $t('admin.batchReplan') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/causal-graph">
-            <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraph') }}</span>
-          </el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu index="knowledge">
@@ -116,21 +114,25 @@ watch(
           <el-menu-item index="/admin/multimodal">
             <el-icon><Picture /></el-icon><span>{{ $t('admin.multimodalResource') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/checkpoints">
-            <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpoints') }}</span>
+        </el-sub-menu>
+
+        <el-sub-menu index="runtime">
+          <template #title><el-icon><Tickets /></el-icon><span>{{ $t('admin.groupRuntime') }}</span></template>
+          <el-menu-item index="/admin/runs">
+            <el-icon><Tickets /></el-icon><span>{{ $t('admin.runMonitor') }}</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/plans">
+            <el-icon><Operation /></el-icon><span>{{ $t('admin.planMonitor') }}</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/v3-console">
+            <el-icon><Monitor /></el-icon><span>{{ $t('admin.phase31Console') }}</span>
           </el-menu-item>
         </el-sub-menu>
 
         <el-sub-menu index="observability">
           <template #title><el-icon><DataAnalysis /></el-icon><span>{{ $t('admin.groupObservability') }}</span></template>
-          <el-menu-item index="/admin/blackboard">
-            <el-icon><Tickets /></el-icon><span>{{ $t('admin.tieredBlackboard') }}</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/federation-circuit">
-            <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuit') }}</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/swarm-monitor">
-            <el-icon><Cpu /></el-icon><span>{{ $t('admin.swarmMonitor') }}</span>
+          <el-menu-item index="/admin/causal-graph">
+            <el-icon><Share /></el-icon><span>{{ $t('admin.causalGraph') }}</span>
           </el-menu-item>
           <el-menu-item index="/admin/plan-diff">
             <el-icon><Document /></el-icon><span>{{ $t('admin.planDiff') }}</span>
@@ -141,18 +143,17 @@ watch(
           <el-menu-item index="/admin/reflection-insights">
             <el-icon><ChatDotRound /></el-icon><span>{{ $t('admin.reflectionInsights') }}</span>
           </el-menu-item>
-        </el-sub-menu>
-
-        <el-sub-menu index="system">
-          <template #title><el-icon><Lock /></el-icon><span>{{ $t('admin.groupSystem') }}</span></template>
-          <el-menu-item index="/admin/users" v-if="permissionStore.canSystemAction('user:view')">
-            <el-icon><User /></el-icon><span>{{ $t('admin.userMgmt') }}</span>
+          <el-menu-item index="/admin/checkpoints">
+            <el-icon><Collection /></el-icon><span>{{ $t('admin.checkpoints') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/permissions" v-if="permissionStore.canSystemAction('system:view')">
-            <el-icon><Lock /></el-icon><span>{{ $t('admin.permissionMgmt') }}</span>
+          <el-menu-item index="/admin/blackboard">
+            <el-icon><Tickets /></el-icon><span>{{ $t('admin.tieredBlackboard') }}</span>
           </el-menu-item>
-          <el-menu-item index="/admin/audit-logs" v-if="permissionStore.canSystemAction('audit:view')">
-            <el-icon><Document /></el-icon><span>{{ $t('admin.auditLogs') }}</span>
+          <el-menu-item index="/admin/federation-circuit">
+            <el-icon><Connection /></el-icon><span>{{ $t('admin.federationCircuit') }}</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/swarm-monitor">
+            <el-icon><Cpu /></el-icon><span>{{ $t('admin.swarmMonitor') }}</span>
           </el-menu-item>
         </el-sub-menu>
       </el-menu>

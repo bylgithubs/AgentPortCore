@@ -33,13 +33,9 @@ async function loadObjects() {
       .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     folders.value = [...new Set(objects.value.map((o) => o.folder || 'general'))]
   } catch (e: any) {
-    objects.value = [
-      { key: 'images/architecture-diagram.png', name: 'architecture-diagram.png', folder: 'images', size: 245760, content_type: 'image/png', public_url: '', created_at: new Date(Date.now() - 86400000).toISOString() },
-      { key: 'documents/spec-v2.pdf', name: 'spec-v2.pdf', folder: 'documents', size: 1048576, content_type: 'application/pdf', public_url: '', created_at: new Date(Date.now() - 172800000).toISOString() },
-      { key: 'audio/podcast-ep12.mp3', name: 'podcast-ep12.mp3', folder: 'audio', size: 5242880, content_type: 'audio/mpeg', public_url: '', created_at: new Date(Date.now() - 259200000).toISOString() },
-      { key: 'video/demo-walkthrough.mp4', name: 'demo-walkthrough.mp4', folder: 'video', size: 15728640, content_type: 'video/mp4', public_url: '', created_at: new Date(Date.now() - 345600000).toISOString() },
-    ]
-    folders.value = [...new Set(objects.value.map((o) => o.folder || 'general'))]
+    objects.value = []
+    folders.value = []
+    ElMessage.error(e?.message || '加载多模态资源失败')
   } finally {
     loading.value = false
   }

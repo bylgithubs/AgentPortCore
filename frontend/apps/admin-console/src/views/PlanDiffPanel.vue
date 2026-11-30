@@ -3,15 +3,53 @@
     <el-card>
       <template #header>
         <div class="header">
-          <span>Phase 31 PlanDiff — Patch History ({{ runId }})</span>
+          <span>Phase 31 PlanDiff — Patch History</span>
           <div class="header-actions">
+            <el-select
+              v-model="selectedRunId"
+              filterable
+              clearable
+              placeholder="选择最近 Run"
+              style="width: 340px"
+              :loading="runsLoading"
+            >
+              <el-option
+                v-for="r in runs"
+                :key="r.id"
+                :label="runLabel(r)"
+                :value="r.id"
+              />
+            </el-select>
+            <el-input
+              v-model="manualRunId"
+              placeholder="或手动输入 run_id"
+              style="width: 220px"
+              clearable
+              @keyup.enter="applyManualRun"
+            />
             <el-button :icon="Refresh" circle @click="load" :loading="loading" />
           </div>
         </div>
       </template>
-      <el-empty v-if="!runId" description="Input Run ID above" />
+
+      <el-alert
+        v-if="data.note"
+        :title="data.note"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      />
+
+      <el-empty
+        v-if="!selectedRunId"
+        :description="runsLoading ? '加载 Run 列表中…' : '暂无 Run，请先执行一次 Agent 运行'"
+      />
       <div v-else-if="loading" class="loading">Loading...</div>
-      <el-empty v-else-if="!data.patch_history?.length" description="No patch history for this run" />
+      <el-empty
+        v-else-if="!data.patch_history?.length"
+        description="该 Run 暂无 Plan 变更记录"
+      />
       <el-table v-else :data="data.patch_history" stripe size="small">
         <el-table-column prop="audit_id" label="ID" width="120" />
         <el-table-column prop="source" label="Source" width="130">
@@ -46,14 +84,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { engineClient } from '@agentportcore/shared-lib'
+import { engineClient, type RunSummary } from '@agentportcore/shared-lib'
+import { useRecentRuns } from '../composables/useRecentRuns'
 
 const props = defineProps<{ runId?: string }>()
-const runId = ref(props.runId || '')
+const { runs, loading: runsLoading, selectedRunId } = useRecentRuns({ initial: props.runId })
+const manualRunId = ref('')
 const loading = ref(false)
 const data = ref<any>({ patch_history: [] })
+
+function runLabel(r: RunSummary): string {
+  return `${r.agent_slug} · ${r.status} · ${r.id.slice(0, 8)}…`
+}
 
 function sourceTagType(s: string): string {
   if (s === 'cognitive_reflection') return 'warning'
@@ -61,39 +105,38 @@ function sourceTagType(s: string): string {
   return 'info'
 }
 
-function buildMock(): any {
-  return {
-    run_id: runId.value,
-    patch_history: [
-      { audit_id: 'patch-001', source: 'replanner', before_version: 'v1', after_version: 'v2', patch_reason: '节点 n3 执行超时，切换至备用 Agent', added_nodes: 1, removed_node_ids: 0, modified_nodes: 1, added_edges: 1, elapsed_ms: 120, success: true },
-      { audit_id: 'patch-002', source: 'cognitive_reflection', before_version: 'v2', after_version: 'v3', patch_reason: '反思洞察建议增加验证节点', added_nodes: 1, removed_node_ids: 0, modified_nodes: 0, added_edges: 2, elapsed_ms: 85, success: true },
-      { audit_id: 'patch-003', source: 'replanner', before_version: 'v3', after_version: 'v4', patch_reason: '下游依赖失败，重写子图', added_nodes: 2, removed_node_ids: 1, modified_nodes: 1, added_edges: 2, elapsed_ms: 210, success: false },
-    ],
-    total_patches: 3,
-    data_source: 'mock_fallback',
+function applyManualRun() {
+  const v = manualRunId.value.trim()
+  if (v) {
+    selectedRunId.value = v
+    load()
   }
 }
 
+watch(selectedRunId, (v) => {
+  if (v) load()
+})
+
 async function load() {
-  if (!runId.value.trim()) return
+  const rid = selectedRunId.value.trim()
+  if (!rid) return
   loading.value = true
   try {
-    data.value = (await engineClient.get(`/v3/plan/diff/${runId.value}`)).data
-    if (!data.value.patch_history?.length) data.value = buildMock()
+    data.value = (await engineClient.get(`/v3/plan/diff/${rid}`)).data
   } catch {
-    data.value = buildMock()
+    data.value = { patch_history: [] }
   }
   loading.value = false
 }
 
 onMounted(() => {
-  if (runId.value) load()
+  if (selectedRunId.value) load()
 })
 </script>
 
 <style lang="scss" scoped>
 .plan-diff-panel { padding: 16px; height: 100%; overflow: auto; }
-.header { display: flex; justify-content: space-between; align-items: center; }
-.header-actions { display: flex; gap: 8px; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.header-actions { display: flex; gap: 8px; align-items: center; }
 .loading { text-align: center; padding: 60px; color: #909399; }
 </style>
