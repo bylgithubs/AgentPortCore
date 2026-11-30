@@ -159,6 +159,19 @@ class MetricsCollector:
             if token_usage:
                 self._run_metrics[run_id]["tokens"]["completion"] += token_usage
 
+    def record_token_usage(self, usage: dict | None) -> None:
+        if not usage:
+            return
+        prompt = int(usage.get("input_tokens") or 0)
+        completion = int(usage.get("output_tokens") or 0)
+        calls = int(usage.get("calls") or 0)
+        if not (prompt or completion or calls):
+            return
+        self.token_counter.prompt_tokens += prompt
+        self.token_counter.completion_tokens += completion
+        self.token_counter.total_tokens += prompt + completion
+        self.token_counter.calls_count += calls
+
     def run_stats(self, run_id: str) -> dict[str, Any]:
         return self._run_metrics.get(run_id, {})
 

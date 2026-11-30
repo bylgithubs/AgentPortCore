@@ -377,6 +377,7 @@ async def execute_run(run_id: str) -> None:
             if _agent_token is not None:
                 current_acting_agent_id.reset(_agent_token)
             if _token_acc_token is not None:
+                metrics.record_token_usage(snapshot_token_usage(_token_acc))
                 reset_token_usage_accumulation(_token_acc_token)
 
 

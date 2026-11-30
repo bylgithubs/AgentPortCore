@@ -12,7 +12,9 @@ COPY mcp_ecosystem/src/ mcp_ecosystem/src/
 COPY evaluation/src/ evaluation/src/
 
 RUN pip install --no-cache-dir --no-input PyJWT argon2-cffi pyotp cryptography authlib webauthn \
-    opentelemetry-exporter-otlp-proto-grpc opentelemetry-instrumentation-fastapi opentelemetry-instrumentation-sqlalchemy
+    opentelemetry-exporter-otlp-proto-grpc opentelemetry-instrumentation-fastapi opentelemetry-instrumentation-sqlalchemy \
+    redis \
+    deepagents==0.7.29
 
 ENV PYTHONPATH=/app/engine/src:/app/shared/src:/app/contracts/src:/app/evaluation/src:/app/apps/product_a/src:/app/mcp_ecosystem/src \
     AGENTPORTCORE_PROCESS_ROLE=worker

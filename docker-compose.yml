@@ -25,6 +25,7 @@ services:
       dockerfile: engine/Dockerfile.api
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
     command:
     - sh
     - -c
@@ -41,12 +42,14 @@ services:
     - .env
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
       AGENTPORTCORE_PROCESS_ROLE: api
       AGENTPORTCORE_SCHEDULER_MODE: distributed
       AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
       AGENTPORTCORE_WORKER_ID: api-1
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
+      AGENTPORTCORE_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
@@ -81,12 +84,14 @@ services:
     - .env
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
       AGENTPORTCORE_PROCESS_ROLE: worker
       AGENTPORTCORE_SCHEDULER_MODE: distributed
       AGENTPORTCORE_EVENT_BUS_BACKEND: pg_persist
       AGENTPORTCORE_WORKER_ID: worker-1
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
+      AGENTPORTCORE_REDIS_URL: redis://redis:6379
       OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
@@ -117,6 +122,7 @@ services:
       dockerfile: apps/product_a/Dockerfile
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
       AGENTPORTCORE_PROCESS_ROLE: api
       AGENTPORTCORE_SCHEDULER_MODE: local
       AGENTPORTCORE_EVENT_BUS_BACKEND: memory
@@ -149,7 +155,7 @@ services:
     # original: prom/prometheus:v2.54
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0
     ports:
-    - 9090:9090
+    - 9091:9090
     volumes:
     - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     - ./deploy/observability/alerting-rules.yml:/etc/prometheus/alerting-rules.yml:ro
@@ -208,18 +214,6 @@ services:
     - 4318:4318
     depends_on:
     - tempo
-    restart: unless-stopped
-  alertmanager:
-    # original: prom/alertmanager:v0.27 (tag 不存在, 修正为 v0.27.0)
-    image: prom/alertmanager:v0.27.0
-    ports:
-    - 9093:9093
-    volumes:
-    - ./deploy/observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    command:
-    - --config.file=/etc/alertmanager/alertmanager.yml
-    depends_on:
-    - prometheus
     restart: unless-stopped
   redis:
     # original: redis:7-alpine
@@ -508,6 +502,7 @@ services:
     - authz_service.main
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
+      AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
       AGENTPORTCORE_PERMISSION_ADAPTER_IMPL: authz_service
       AGENTPORTCORE_SPICEDB_HTTP_URL: http://spicedb:8443
       AGENTPORTCORE_SPICEDB_TOKEN: ${SPICEDB_PRESHARED_KEY:-spicedb-dev-key}
