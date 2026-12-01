@@ -371,16 +371,25 @@ class Settings(BaseSettings):
     router_keyword_weight: float = Field(default=0.4)
     router_rerank_enabled: bool = Field(default=True)
 
-    # ── Swarm V20 (LangGraph Command.PARENT Handoff) ──────────────────
-    swarm_v20_mode: Literal["off", "shadow", "canary", "on"] = Field(
+    # ── Swarm (LangGraph Command.PARENT Handoff) ──────────────────
+    # 架构说明：项目唯一主路径为「双态编排架构」——MainSkeletonRunner plan 节点
+    # 四级阶梯裁决（tier1 缓存 → tier2 模板 → tier3 Swarm 动态编排 → tier4 保底模板）。
+    # swarm_mode 控制 Swarm 作为 tier3 执行载体的启用方式，不是绕过裁决的旁路。
+    swarm_mode: Literal["off", "shadow", "canary", "on"] = Field(
         default="on",
-        description="Swarm V20 编排模式: off=旧架构(已废弃); shadow=双轨对比; canary=按百分比灰度; on=全量生效(默认)",
+        description="Swarm 启用方式: off=禁用; on=全量生效(默认, 双态编排主路径); "
+        "canary=按百分比灰度; shadow=双轨对比. canary/shadow 需同时开启 swarm_gray_enabled 才生效",
     )
-    swarm_v20_canary_percent: int = Field(
+    swarm_gray_enabled: bool = Field(
+        default=False,
+        description="编排架构灰度总开关: 默认 False=关闭 canary/shadow 灰度, 统一走双态编排主路径; "
+        "置 True 后 canary/shadow 模式才实际生效(灰度功能代码保留, 供以后使用)",
+    )
+    swarm_canary_percent: int = Field(
         default=10,
         ge=0,
         le=100,
-        description="canary 模式下触发 swarm_v20 的流量百分比 (0-100). 基于 thread_id hash 均匀分布.",
+        description="canary 模式下触发 swarm 的流量百分比 (0-100). 基于 thread_id hash 均匀分布.",
     )
     swarm_system_prompt: str = Field(default="", description="Swarm 编排层 system_prompt — 留空则 route_node 不用额外 prompt")
     swarm_default_agent: str = Field(default="chatbot", description="复杂度 simple 时默认路由到此 Agent")
@@ -400,6 +409,13 @@ class Settings(BaseSettings):
     )
     pgvector_enabled: bool = Field(default=True, description="Phase 5: 启用 pgvector 后端 (PlanMemory 自动降级)")
     pgvector_connection_url: str | None = Field(default=None, description="pgvector 连接 URL (为空则复用 database_url)")
+
+    # ── Tiered 规划门控（双态编排优先级：缓存 > 模板 >= Swarm）──────
+    fixed_template_min_confidence: float = Field(
+        default=0.65, ge=0.0, le=1.0,
+        description="tier2 固定模板适用的最低复杂度置信度: complexity_confidence 低于此值视为边界模糊, "
+        "模板不适用 → 下放 tier3 Swarm 动态编排(扩大 tier3 放权触发面). L1 始终适用模板; 不影响 tier1 缓存命中门槛.",
+    )
 
     # ── Phase 5 Deep: PlanMemory 质量感知 + Plan Adaptation ───────
     plan_memory_quality_weight_enabled: bool = Field(default=True, description="Phase 5 Deep: PlanMemory 质量因子加权排序")

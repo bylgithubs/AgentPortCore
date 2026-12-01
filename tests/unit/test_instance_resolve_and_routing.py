@@ -13,14 +13,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _disable_swarm_v20():
+def _disable_swarm():
     from agentportcore.engine.config.settings import get_settings
 
     s = get_settings()
-    original = s.swarm_v20_mode
-    object.__setattr__(s, "swarm_v20_mode", "off")
+    original = s.swarm_mode
+    object.__setattr__(s, "swarm_mode", "off")
     yield
-    object.__setattr__(s, "swarm_v20_mode", original)
+    object.__setattr__(s, "swarm_mode", original)
 
 
 # ── _resolve_instance_context ────────────────────────────────────────────

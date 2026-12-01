@@ -278,6 +278,7 @@ class MainSkeletonRunner:
                 fixed_template_enabled=self.plan_data.get("fixed_template_enabled", True),
                 strict_compile=self.plan_data.get("strict_compile", True),
                 sla_timeout_ms=_sla_timeout_ms,
+                complexity_confidence=self.plan_data.get("complexity_confidence"),
             )
         except Exception as compile_exc:
             _re.logger.error(f"[Plan] strict compilation failed, escalating: {compile_exc}")
@@ -467,11 +468,11 @@ class MainSkeletonRunner:
             self.dag_results = None
             return
 
-        if self.plan_source == "swarm_v20":
-            # tier3 兜底: 模板未命中/不适用 → 委托 Swarm V20 动态编排。
+        if self.plan_source == "swarm":
+            # tier3 兜底: 模板未命中/不适用 → 委托 Swarm 动态编排。
             # 仍复用融合外壳: security_gate/approval 已在前面串接,
             # quality_gate/closure 在后面共享执行 (仅 execute 阶段交给 Swarm)。
-            self.final_output, self.dag_results = await _re._execute_swarm_v20_fused(
+            self.final_output, self.dag_results = await _re._execute_swarm_fused(
                 run=self.run_obj,
                 run_id=self.run_id,
                 user_query=self.user_query,
@@ -592,19 +593,19 @@ class MainSkeletonRunner:
                         labels={"reason": "node_recursion_limit"},
                     )
                     break
-                if self.plan_source == "swarm_v20":
+                if self.plan_source == "swarm":
                     qg_passed = bool((self.final_output or "").strip())
-                    qg_reasons = [] if qg_passed else ["swarm_v20 produced empty output"]
+                    qg_reasons = [] if qg_passed else ["swarm produced empty output"]
                     if qg_passed:
                         _re.logger.info(
-                            f"[quality_gate] run={self.run_id} swarm_v20 path: "
+                            f"[quality_gate] run={self.run_id} swarm path: "
                             f"DAG structure gate skipped (output_len={len(self.final_output or '')})"
                         )
                         break
                     self.quality_degraded = True
                     self.qg_violations = [f"[quality_gate] {r}" for r in qg_reasons]
                     _re.logger.warning(
-                        f"[quality_gate] run={self.run_id} swarm_v20 produced empty output, degraded"
+                        f"[quality_gate] run={self.run_id} swarm produced empty output, degraded"
                     )
                     try:
                         await _re.event_bus.publish(

@@ -161,13 +161,16 @@ def _fixed_template_applicable(
     complexity_level: str,
     primary_agent: str,
     sub_agents: list[str] | None,
+    complexity_confidence: float | None = None,
 ) -> bool:
     """固定模板是否适用（与 tier3 Swarm 兜底同级二选一，模板优先）。
 
-    判定依据来自 build_plan_from_query 的实际退化行为：固定模板的价值在于
-    预定义的多 Agent 协作骨架（ISOLATED 并行 / fork_context 上下文隔离）。
-    当没有可协作的 sub_agents（为空或全部等于 primary）时，L2/L3/L4 模板
-    退化为单 agent 串行，失去确定性复用价值 → 不适用，应交由 Swarm 动态 route。
+    优先级契约：缓存 > 模板 >= Swarm。仅当模板对当前任务「足够确定」时适用，
+    否则下放 tier3 Swarm 动态编排。判定维度：
+      1. 退化判定：L2/L3/L4 无可用 sub_agents（为空或全等于 primary）→ 模板
+         退化为单 agent 串行，失去确定性复用价值 → 不适用。
+      2. 置信度门控：complexity_confidence 低于 fixed_template_min_confidence
+         视为边界模糊（LLM 无 reasoning / 启发式边界命中）→ 不适用，交 Swarm。
     L1 单节点直答模板始终适用（但 L1 通常不进入本阶梯规划）。
     """
     if complexity_level == "L1":
@@ -175,18 +178,30 @@ def _fixed_template_applicable(
     if not sub_agents:
         return False
     primary = str(primary_agent).strip()
-    return any(
+    has_distinct_sub = any(
         str(s).strip() and str(s).strip() != primary
         for s in sub_agents
     )
+    if not has_distinct_sub:
+        return False
+    if complexity_confidence is not None:
+        try:
+            from agentportcore.engine.config.settings import get_settings
+
+            _min_conf = getattr(get_settings(), "fixed_template_min_confidence", 0.65)
+        except Exception:
+            _min_conf = 0.65
+        if float(complexity_confidence) < float(_min_conf):
+            return False
+    return True
 
 
-def _swarm_v20_available() -> bool:
-    """Swarm V20 是否可用（mode != off），决定 tier3 兜底是否可触发。"""
+def _swarm_available() -> bool:
+    """Swarm 是否可用（mode != off），决定 tier3 兜底是否可触发。"""
     try:
         from agentportcore.engine.config.settings import get_settings
 
-        return getattr(get_settings(), "swarm_v20_mode", "off") != "off"
+        return getattr(get_settings(), "swarm_mode", "off") != "off"
     except Exception:
         return False
 
@@ -203,12 +218,13 @@ async def build_plan_tiered(
     fixed_template_enabled: bool = True,
     strict_compile: bool = False,
     sla_timeout_ms: float | None = None,
+    complexity_confidence: float | None = None,
 ) -> dict[str, Any]:
     """阶梯规划: PlanMemory 匹配 → 固定 DAG 模板 → 模板保底.
 
     返回 dict 包含:
-      plan: DagPlan | None  (source=swarm_v20 时为 None，执行层按 source 分流)
-      source: "plan_memory" | "fixed_template" | "swarm_v20"
+      plan: DagPlan | None  (source=swarm 时为 None，执行层按 source 分流)
+      source: "plan_memory" | "fixed_template" | "swarm"
       matched_plan_id / similarity
       compile_warnings / compile_errors
       estimated_total_latency_ms: 编译期预估总耗时 (strict_compile 且有报告时)
@@ -248,6 +264,7 @@ async def build_plan_tiered(
         complexity_level=complexity_level,
         primary_agent=primary_agent,
         sub_agents=sub_agents,
+        complexity_confidence=complexity_confidence,
     ):
         plan = build_plan_from_query(
             complexity_level=complexity_level,
@@ -259,17 +276,17 @@ async def build_plan_tiered(
         source = "fixed_template"
         logger.info("[tiered-plan] using fixed DAG template")
 
-    # tier3: 模板未命中/不适用 → dispatch 到 Swarm V20 动态编排（与模板同级兜底）。
-    # 此时 plan 保持 None，由执行层按 source=swarm_v20 分流到 SwarmV20Agent。
-    if plan is None and _swarm_v20_available():
-        source = "swarm_v20"
+    # tier3: 模板未命中/不适用 → dispatch 到 Swarm 动态编排（与模板同级兜底）。
+    # 此时 plan 保持 None，由执行层按 source=swarm 分流到 SwarmAgent。
+    if plan is None and _swarm_available():
+        source = "swarm"
         logger.info(
             f"[tiered-plan] fixed template not applicable (complexity={complexity_level}, "
-            f"sub_agents={sub_agents}), dispatching to Swarm V20"
+            f"sub_agents={sub_agents}), dispatching to Swarm"
         )
 
     # tier4（保底）: 缓存/模板/Swarm 均不可用 → 强制 fixed_template，保证规划永不失败。
-    if plan is None and source != "swarm_v20":
+    if plan is None and source != "swarm":
         plan = build_plan_from_query(
             complexity_level=complexity_level,
             plan_type=plan_type,

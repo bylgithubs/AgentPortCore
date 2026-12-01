@@ -450,37 +450,43 @@ async def create_run(
 
     settings = get_settings()
 
-    if settings.swarm_v20_mode == "on" and agent_slug_for_service != "SwarmV20Agent":
-        logger.info(
-            f"[create_run] swarm_v20_mode=on: overriding {agent_slug_for_service} → SwarmV20Agent"
-        )
-        agent_slug_for_service = "SwarmV20Agent"
-        via = "swarm_v20"
+    # 灰度总开关关闭时 canary/shadow 回退为 on：统一走双态编排主路径。
+    # canary/shadow 分支代码完整保留，置 swarm_gray_enabled=True 即可重新启用灰度。
+    _swarm_mode = settings.swarm_mode
+    if not settings.swarm_gray_enabled and _swarm_mode in ("canary", "shadow"):
+        _swarm_mode = "on"
 
-    if settings.swarm_v20_mode == "canary" and agent_slug_for_service != "SwarmV20Agent":
+    if _swarm_mode == "on" and agent_slug_for_service != "SwarmAgent":
+        logger.info(
+            f"[create_run] swarm_mode=on: overriding {agent_slug_for_service} → SwarmAgent"
+        )
+        agent_slug_for_service = "SwarmAgent"
+        via = "swarm"
+
+    if _swarm_mode == "canary" and agent_slug_for_service != "SwarmAgent":
         _canary_key = req.thread_id or req.run_id or effective_uid or "anon"
         _canary_bucket = abs(hash(_canary_key)) % 100
-        _canary_pct = settings.swarm_v20_canary_percent
+        _canary_pct = settings.swarm_canary_percent
         if _canary_bucket < _canary_pct:
             logger.info(
-                f"[create_run] swarm_v20_mode=canary({_canary_pct}%): "
-                f"bucket={_canary_bucket} < {_canary_pct} → {agent_slug_for_service} → SwarmV20Agent"
+                f"[create_run] swarm_mode=canary({_canary_pct}%): "
+                f"bucket={_canary_bucket} < {_canary_pct} → {agent_slug_for_service} → SwarmAgent"
             )
-            agent_slug_for_service = "SwarmV20Agent"
-            via = "swarm_v20_canary"
+            agent_slug_for_service = "SwarmAgent"
+            via = "swarm_canary"
         else:
             logger.info(
-                f"[create_run] swarm_v20_mode=canary({_canary_pct}%): "
+                f"[create_run] swarm_mode=canary({_canary_pct}%): "
                 f"bucket={_canary_bucket} >= {_canary_pct} → keep {agent_slug_for_service}"
             )
 
-    if settings.swarm_v20_mode == "shadow" and agent_slug_for_service != "SwarmV20Agent":
+    if _swarm_mode == "shadow" and agent_slug_for_service != "SwarmAgent":
         import asyncio as _asyncio
 
         async def _shadow_run_swarm(text: str, thread_id: str | None) -> None:
             try:
                 from langchain_core.messages import HumanMessage
-                from agentportcore.engine.agents.swarm_v20.swarm import build_swarm_graph
+                from agentportcore.engine.agents.swarm.swarm import build_swarm_graph
 
                 shadow = await build_swarm_graph()
                 shadow_thread = f"shadow_{thread_id}" if thread_id else None
@@ -502,7 +508,7 @@ async def create_run(
             _t = req.run_id or effective_uid or "anon"
             _asyncio.create_task(_shadow_run_swarm(_shadow_text, _t))
             logger.info(
-                f"[create_run] swarm_v20_mode=shadow: spawned background shadow run "
+                f"[create_run] swarm_mode=shadow: spawned background shadow run "
                 f"(primary={agent_slug_for_service}, shadow_thread=shadow_{_t})"
             )
 
