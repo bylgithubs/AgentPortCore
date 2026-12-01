@@ -740,6 +740,7 @@ async def list_thread_messages(thread_id: str, current_user=Depends(get_current_
                 "role": m.get("role"),
                 "content": m.get("content"),
                 "created_at": m.get("created_at"),
+                "extra_metadata": m.get("extra_metadata") or {},
             }
             for m in messages
         ]

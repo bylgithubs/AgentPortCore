@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -116,7 +117,11 @@ async def execute_run(run_id: str) -> None:
                     error_type="SecurityViolation",
                     error_message=f"Security check failed at level {security_result.level}",
                 )
-                await event_bus.publish(run_id, "run_failed", {"error": "Security violation"})
+                await event_bus.publish(
+                    run_id,
+                    "run_failed",
+                    {"error": "Security violation", "duration_ms": int((time.time() - _run_start) * 1000)},
+                )
                 return
 
             # 7.18 委托授权: 四层门通过后建立 delegator_uid + acting_agent_id 绑定,
@@ -132,7 +137,11 @@ async def execute_run(run_id: str) -> None:
             if current and current.checkpoint_thread_id is None and checkpoint_thread_id:
                 await run_repository.update_checkpoint_thread_id(run_id, checkpoint_thread_id)
 
-            await event_bus.publish(run_id, "run_started", {"run_type": str(run.run_type)})
+            await event_bus.publish(
+                run_id,
+                "run_started",
+                {"run_type": str(run.run_type), "started_at": int(time.time() * 1000)},
+            )
 
             _token_acc_token, _token_acc = start_token_usage_accumulation()
 
@@ -192,6 +201,35 @@ async def execute_run(run_id: str) -> None:
             final_output = ""
             dag_run_result: dict[str, Any] | None = None
 
+            reasoning_parts: list[str] = []
+            process_steps: list[dict[str, Any]] = []
+
+            def _capture_stream_meta(event_type: Any, payload: Any) -> None:
+                if isinstance(payload, dict) and event_type == "reasoning_stream":
+                    _c = payload.get("content")
+                    if _c:
+                        reasoning_parts.append(str(_c))
+                elif isinstance(payload, dict) and event_type == "tool_start":
+                    process_steps.append(
+                        {
+                            "type": "tool",
+                            "title": str(payload.get("tool_name") or "tool"),
+                            "detail": json.dumps(payload.get("args") or {}, ensure_ascii=False)[:300],
+                            "status": "running",
+                            "started_at_ms": int(time.time() * 1000),
+                        }
+                    )
+                elif isinstance(payload, dict) and event_type == "tool_end":
+                    _name = str(payload.get("tool_name") or "tool")
+                    for _s in reversed(process_steps):
+                        if _s.get("status") == "running" and _s.get("title") == _name:
+                            _s["status"] = "done"
+                            _s["duration_ms"] = int(time.time() * 1000) - int(_s.get("started_at_ms") or 0)
+                            _out = payload.get("output")
+                            if _out:
+                                _s["detail"] = f"{_s.get('detail', '')} → {str(_out)[:200]}"
+                            break
+
             if plan_type and plan_type == "group_chat":
                 final_output = await _execute_group_chat_plan(
                     run=run,
@@ -224,6 +262,7 @@ async def execute_run(run_id: str) -> None:
                     if event is None:
                         continue
                     event_type, payload, thread_id, output_snippet = event
+                    _capture_stream_meta(event_type, payload)
                     if output_snippet:
                         final_output = output_snippet
                     await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
@@ -242,6 +281,7 @@ async def execute_run(run_id: str) -> None:
                         if event is None:
                             continue
                         event_type, payload, thread_id, output_snippet = event
+                        _capture_stream_meta(event_type, payload)
                         if output_snippet:
                             final_output = output_snippet
                         await event_bus.publish(run_id, event_type, payload, thread_id=thread_id)
@@ -262,11 +302,19 @@ async def execute_run(run_id: str) -> None:
 
             if is_user_cancel:
                 await lease_manager.mark_run_terminal(run_id, "cancelled")
-                await event_bus.publish(run_id, "run_cancelled", {})
+                await event_bus.publish(
+                    run_id,
+                    "run_cancelled",
+                    {"duration_ms": int((time.time() - _run_start) * 1000)},
+                )
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "cancelled"})
             elif ctx.lease_lost and not has_output:
                 await lease_manager.mark_run_terminal(run_id, "cancelled")
-                await event_bus.publish(run_id, "run_cancelled", {})
+                await event_bus.publish(
+                    run_id,
+                    "run_cancelled",
+                    {"duration_ms": int((time.time() - _run_start) * 1000)},
+                )
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "cancelled"})
             else:
                 if ctx.lease_lost and has_output:
@@ -283,14 +331,26 @@ async def execute_run(run_id: str) -> None:
                 await event_bus.publish(
                     run_id,
                     "run_completed",
-                    {"output_preview": final_output[:500], "degraded": sla_degraded},
+                    {
+                        "output_preview": final_output[:500],
+                        "degraded": sla_degraded,
+                        "duration_ms": int(_duration * 1000),
+                    },
                 )
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "completed"})
                 if sla_degraded:
                     metrics.incr("agentportcore_sla_degrade_triggered", labels={"agent": run.agent_slug})
                 conv_thread = str(run.conversation_thread_id) if run.conversation_thread_id else ""
                 if conv_thread and final_output:
-                    await persist_assistant_message(conv_thread, run.uid, final_output)
+                    _extra_meta: dict[str, Any] = {"duration_ms": int(_duration * 1000)}
+                    _thinking = "".join(reasoning_parts).strip()
+                    if _thinking:
+                        _extra_meta["thinking"] = _thinking
+                    if process_steps:
+                        for _s in process_steps:
+                            _s.pop("started_at_ms", None)
+                        _extra_meta["process_steps"] = process_steps
+                    await persist_assistant_message(conv_thread, run.uid, final_output, extra_metadata=_extra_meta)
                 try:
                     completed_step = await step_tracer.create_step(
                         run_id,
@@ -343,7 +403,11 @@ async def execute_run(run_id: str) -> None:
                 input_data={"error_type": type(exc).__name__, "error_message": str(exc)[:500]},
             )
             await step_tracer.complete_step(failed_step, status="failed", error_message=str(exc)[:2000])
-            await event_bus.publish(run_id, "run_failed", {"error": str(exc)[:500]})
+            await event_bus.publish(
+                run_id,
+                "run_failed",
+                {"error": str(exc)[:500], "duration_ms": int((time.time() - _run_start) * 1000)},
+            )
 
             try:
                 from agentportcore.engine.application import deps

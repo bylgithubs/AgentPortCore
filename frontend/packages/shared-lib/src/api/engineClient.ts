@@ -169,7 +169,7 @@ export const engineApi = {
         'run_created', 'run_started', 'run_completed', 'run_failed', 'run_cancelled', 'run_interrupted',
         'step_created', 'step_started', 'step_completed', 'step_failed',
         'chat_model_stream', 'loading', 'assistant_message', 'chat_model_end',
-        'tool_start', 'tool_end', 'custom',
+        'reasoning_stream', 'tool_start', 'tool_end', 'custom',
         'approval_required', 'approval_resumed',
         'system_warning',
       ]

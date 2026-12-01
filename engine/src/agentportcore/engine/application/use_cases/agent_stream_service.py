@@ -36,6 +36,7 @@ class AgentEventType(str, Enum):
     CUSTOM = "custom"
     ASSISTANT_MESSAGE = "assistant_message"
     DAG_NODE_DONE = "dag_node_done"
+    REASONING_STREAM = "reasoning_stream"
 
 
 _run_token_usage_acc: ContextVar[dict | None] = ContextVar("run_token_usage_acc", default=None)
@@ -126,6 +127,28 @@ class AgentStreamService:
         if content is None:
             return ""
         return str(content)
+
+    @staticmethod
+    def _extract_reasoning(chunk: Any) -> str:
+        """从 AIMessageChunk 中提取模型推理/思考文本（reasoning）。
+
+        主流推理模型（DeepSeek-R / OpenAI o 系列 / 通义千问 QwQ 等）会把
+        思考过程放在 ``additional_kwargs["reasoning_content"]``，部分提供方放在
+        ``response_metadata``。这里统一兜底提取，供前端实时展示思考过程。
+        """
+        if chunk is None:
+            return ""
+        ak = getattr(chunk, "additional_kwargs", None) or {}
+        for key in ("reasoning_content", "reasoning", "thinking"):
+            val = ak.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+        rm = getattr(chunk, "response_metadata", None) or {}
+        for key in ("reasoning_content", "reasoning"):
+            val = rm.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+        return ""
 
     async def build_langchain_messages(self, run: Any) -> list:
         from agentportcore.engine.domain.entities.message import message_content_to_langchain
@@ -270,6 +293,8 @@ class AgentStreamService:
                 continue
             if event_type == "chat_model_stream":
                 yield AgentEventType.LOADING, {"content": data["content"]}, thread_id, None
+            elif event_type == "reasoning_stream":
+                yield AgentEventType.REASONING_STREAM, data, thread_id, None
             elif event_type == "tool_start":
                 yield AgentEventType.TOOL_START, data, thread_id, None
             elif event_type == "tool_end":
@@ -466,6 +491,13 @@ class AgentStreamService:
                 _pending_batch += data["content"]
                 if (_time.monotonic() - _last_flush) >= _flush_interval:
                     await _flush_batch()
+            elif event_type == "reasoning_stream":
+                await event_bus.publish(
+                    run_id,
+                    AgentEventType.REASONING_STREAM.value,
+                    data,
+                    thread_id=thread_id,
+                )
             elif event_type == "tool_start":
                 await _flush_batch()
                 await event_bus.publish(run_id, AgentEventType.TOOL_START.value, data, thread_id=thread_id)
@@ -577,15 +609,22 @@ class AgentStreamService:
 
                 if method == "on_chat_model_stream":
                     chunk = data.get("chunk") if isinstance(data, dict) else None
-                    if chunk is not None and hasattr(chunk, "content"):
-                        _c_raw = chunk.content
-                        _c = AgentStreamService._extract_content_text(_c_raw)
-                        if _c and _c.strip():
-                            _stream_count += 1
-                            yield "chat_model_stream", {"content": _c}, thread_id
+                    if chunk is not None:
+                        _reasoning = AgentStreamService._extract_reasoning(chunk)
+                        if _reasoning:
+                            yield "reasoning_stream", {"content": _reasoning}, thread_id
+                        if hasattr(chunk, "content"):
+                            _c_raw = chunk.content
+                            _c = AgentStreamService._extract_content_text(_c_raw)
+                            if _c and _c.strip():
+                                _stream_count += 1
+                                yield "chat_model_stream", {"content": _c}, thread_id
 
                 elif emit_tool_events and method == "on_tool_start":
-                    yield "tool_start", {"tool_name": event_name, "args": data.get("args", {})}, thread_id
+                    yield "tool_start", {
+                        "tool_name": event_name,
+                        "args": data.get("input") or data.get("args", {}),
+                    }, thread_id
 
                 elif emit_tool_events and method == "on_tool_end":
                     raw_out = data.get("output")

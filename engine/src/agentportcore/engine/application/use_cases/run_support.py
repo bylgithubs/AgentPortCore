@@ -27,12 +27,22 @@ async def load_messages(thread_id: str) -> list[dict]:
     return await message_repository.list_by_thread(thread_id)
 
 
-async def persist_assistant_message(thread_id: str, uid: str, content: str) -> None:
+async def persist_assistant_message(
+    thread_id: str,
+    uid: str,
+    content: str,
+    extra_metadata: dict | None = None,
+) -> None:
     import asyncio
 
     from agentportcore.engine.application.deps import message_repository
 
-    await message_repository.create(thread_id=thread_id, role="assistant", content=content)
+    await message_repository.create(
+        thread_id=thread_id,
+        role="assistant",
+        content=content,
+        extra_metadata=extra_metadata or {},
+    )
 
     try:
         from agentportcore.engine.agents.memory.session_memory import SessionMemoryService

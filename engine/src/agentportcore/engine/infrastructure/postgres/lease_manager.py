@@ -355,6 +355,9 @@ async def mark_run_terminal(
                     "interrupted": "run_interrupted",
                 }
                 ev_type = event_type_map.get(status, f"run_{status}")
+                duration_ms = None
+                if getattr(run, "started_at", None) is not None:
+                    duration_ms = int((now - run.started_at).total_seconds() * 1000)
                 await event_bus.publish(
                     run_id,
                     event_type=ev_type,
@@ -364,6 +367,7 @@ async def mark_run_terminal(
                         "error_type": error_type,
                         "error_message": error_message,
                         "output_preview": tree.get("output_preview", ""),
+                        "duration_ms": duration_ms,
                     },
                     thread_id=run.conversation_thread_id if hasattr(run, "conversation_thread_id") else None,
                 )

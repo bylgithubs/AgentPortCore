@@ -86,6 +86,16 @@ interface HandoffInfo {
   transfers: HandoffTransfer[]
 }
 
+interface ProcessStep {
+  id: string
+  type: 'tool' | 'info'
+  title: string
+  detail?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  durationMs?: number
+}
+
 interface ChatMessage {
   id?: number
   role: 'user' | 'assistant'
@@ -99,6 +109,12 @@ interface ChatMessage {
   approval?: ApprovalInfo
   error?: string
   createdAt: number
+  thinking?: string
+  processSteps?: ProcessStep[]
+  startedAt?: number
+  elapsedMs?: number
+  durationMs?: number
+  processCollapsed?: boolean
 }
 
 interface ApprovalInfo {
@@ -127,6 +143,35 @@ const inputText = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
 const loadingHistory = ref(false)
+
+const elapsedTimers = new Map<string, ReturnType<typeof setInterval>>()
+
+function formatElapsed(ms: number | undefined): string {
+  if (!ms || ms < 0) return '0s'
+  const totalSec = Math.floor(ms / 1000)
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return m > 0 ? `${m}m ${s}s` : `${s}s`
+}
+
+function startElapsedTimer(runId: string, getMsg: () => ChatMessage | undefined) {
+  stopElapsedTimer(runId)
+  const timer = setInterval(() => {
+    const msg = getMsg()
+    if (!msg) return
+    const base = msg.startedAt || msg.createdAt
+    msg.elapsedMs = Date.now() - base
+  }, 1000)
+  elapsedTimers.set(runId, timer)
+}
+
+function stopElapsedTimer(runId: string) {
+  const timer = elapsedTimers.get(runId)
+  if (timer) {
+    clearInterval(timer)
+    elapsedTimers.delete(runId)
+  }
+}
 
 interface PendingAttachment {
   type: string
@@ -183,11 +228,16 @@ function handleCancelRun() {
   activeRunId = null
   activePendingIdx = -1
   void engineApi.cancelRun(runId, 'user_stop').catch(() => {})
+  stopElapsedTimer(runId)
   if (idx >= 0 && messages.value[idx]) {
     const m = messages.value[idx]
     m.status = 'cancelled'
     m.error = '用户已取消'
     if (!m.content) m.content = '用户已取消'
+    if (m.durationMs == null && m.startedAt) {
+      m.durationMs = Date.now() - m.startedAt
+      m.elapsedMs = m.durationMs
+    }
   }
 }
 
@@ -246,6 +296,8 @@ const isNewThread = computed(() => !route.query.thread || route.query._new === '
 function regenerateThread() {
   const id = `thread-product-a-${Date.now()}`
   if (closeStream) { closeStream(); closeStream = null }
+  elapsedTimers.forEach(t => clearInterval(t))
+  elapsedTimers.clear()
   activeRunId = null
   activePendingIdx = -1
   threadId.value = id
@@ -302,13 +354,30 @@ async function loadHistory() {
   loadingHistory.value = true
   try {
     const data = await engineApi.listThreadMessages(threadId.value, uid.value)
-    const msgs: ChatMessage[] = (data?.messages || []).map((m: any) => ({
-      id: m.id,
-      role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-      content: m.content || '',
-      createdAt: new Date(m.created_at || Date.now()).getTime(),
-      status: 'loaded' as const,
-    }))
+    const msgs: ChatMessage[] = (data?.messages || []).map((m: any) => {
+      const meta: Record<string, any> = m.extra_metadata || {}
+      const processSteps: ProcessStep[] = Array.isArray(meta.process_steps)
+        ? meta.process_steps.map((s: any, i: number): ProcessStep => ({
+            id: `${m.id}-ps-${i}`,
+            type: s.type === 'info' ? 'info' : 'tool',
+            title: s.title || 'tool',
+            detail: typeof s.detail === 'string' ? s.detail : undefined,
+            status: s.status === 'error' ? 'error' : 'done',
+            startedAt: new Date(m.created_at || Date.now()).getTime(),
+            durationMs: typeof s.duration_ms === 'number' ? s.duration_ms : undefined,
+          }))
+        : []
+      return {
+        id: m.id,
+        role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: m.content || '',
+        createdAt: new Date(m.created_at || Date.now()).getTime(),
+        status: 'loaded' as const,
+        thinking: typeof meta.thinking === 'string' ? meta.thinking : '',
+        processSteps,
+        durationMs: typeof meta.duration_ms === 'number' ? meta.duration_ms : undefined,
+      }
+    })
     messages.value = msgs
     scrollToBottom()
   } catch {
@@ -557,18 +626,74 @@ function startSSE(
   onGroupChat?: (info: GroupChatInfo) => void,
   onHandoff?: (info: HandoffInfo) => void,
   onApproval?: (info: ApprovalInfo) => void,
+  onProcessStep?: (steps: ProcessStep[]) => void,
+  onThinking?: (delta: string) => void,
+  onRunTiming?: (timing: { startedAt?: number; durationMs?: number }) => void,
 ) {
   let fullReceived = false
   const dagPlan = buildEmptyDagPlan()
   const groupChatInfo: GroupChatInfo = { status: 'running', participants: [], rounds: 0, orchestrator: 'rule', speakers: [] }
   const handoffInfo: HandoffInfo = { count: 0, transfers: [] }
+  const processSteps: ProcessStep[] = []
+  let stepSeq = 0
+  const truncateDetail = (s: string, n = 180) => (s.length > n ? `${s.slice(0, n)}…` : s)
+  const emitProcess = () => { if (onProcessStep) onProcessStep([...processSteps]) }
   try {
     return engineApi.streamRun(
       runId,
       (data: any, eventName?: string) => {
         if (!eventName) return
         const terminalEvents = ['run_completed', 'run_failed', 'run_cancelled', 'run_interrupted']
-        if (terminalEvents.includes(eventName)) { onDone(); return }
+        if (terminalEvents.includes(eventName)) {
+          const p = data?.payload || data || {}
+          if (typeof p.duration_ms === 'number' && onRunTiming) onRunTiming({ durationMs: p.duration_ms })
+          for (const s of processSteps) {
+            if (s.status === 'running') { s.status = 'done'; s.durationMs = Date.now() - s.startedAt }
+          }
+          emitProcess()
+          onDone()
+          return
+        }
+        if (eventName === 'run_started') {
+          const p = data?.payload || data || {}
+          if (typeof p.started_at === 'number' && onRunTiming) onRunTiming({ startedAt: p.started_at })
+          return
+        }
+        if (eventName === 'reasoning_stream') {
+          const p = data?.payload || data || {}
+          const delta = typeof p.content === 'string' ? p.content : ''
+          if (delta && onThinking) onThinking(delta)
+          return
+        }
+        if (eventName === 'tool_start') {
+          const p = data?.payload || data || {}
+          const name = String(p.tool_name || 'tool')
+          let detail = ''
+          try { detail = truncateDetail(JSON.stringify(p.args || {})) } catch { /* ignore */ }
+          processSteps.push({ id: `ps-${++stepSeq}`, type: 'tool', title: name, detail, status: 'running', startedAt: Date.now() })
+          emitProcess()
+          return
+        }
+        if (eventName === 'tool_end') {
+          const p = data?.payload || data || {}
+          const name = String(p.tool_name || 'tool')
+          let detail = ''
+          try {
+            const out = p.output
+            detail = truncateDetail(typeof out === 'string' ? out : JSON.stringify(out))
+          } catch { /* ignore */ }
+          const runningIdx = processSteps.map((s, i) => ({ s, i })).filter(x => x.s.title === name && x.s.status === 'running')
+          const target = runningIdx[runningIdx.length - 1]
+          if (target) {
+            processSteps[target.i].status = 'done'
+            processSteps[target.i].durationMs = Date.now() - processSteps[target.i].startedAt
+            if (detail) processSteps[target.i].detail = detail
+          } else {
+            processSteps.push({ id: `ps-${++stepSeq}`, type: 'tool', title: name, detail, status: 'done', startedAt: Date.now(), durationMs: 0 })
+          }
+          emitProcess()
+          return
+        }
         if (eventName === 'approval_required') {
           const p = data.payload || data
           if (onApproval) onApproval({
@@ -867,10 +992,13 @@ async function sendMessage() {
       messages.value[pendingIdx - 1].id = resp.user_message_id
     }
 
-    messages.value[pendingIdx].runId = resp.run_id
+    const runId = resp.run_id
+    messages.value[pendingIdx].runId = runId
     messages.value[pendingIdx].status = 'running'
-    activeRunId = resp.run_id
+    messages.value[pendingIdx].startedAt = Date.now()
+    activeRunId = runId
     activePendingIdx = pendingIdx
+    startElapsedTimer(runId, () => messages.value[pendingIdx])
 
     const streamCloser = startSSE(resp.run_id,
       (delta) => {
@@ -908,6 +1036,24 @@ async function sendMessage() {
       msg.status = 'running'
     }
   },
+  (steps) => { messages.value[pendingIdx].processSteps = steps },
+  (delta) => {
+    const msg = messages.value[pendingIdx]
+    msg.thinking = (msg.thinking || '') + delta
+    scrollToBottomIfAtBottom()
+  },
+  (timing) => {
+    const msg = messages.value[pendingIdx]
+    if (timing.startedAt) {
+      msg.startedAt = timing.startedAt
+      msg.elapsedMs = Date.now() - timing.startedAt
+    }
+    if (typeof timing.durationMs === 'number') {
+      msg.durationMs = timing.durationMs
+      msg.elapsedMs = timing.durationMs
+      stopElapsedTimer(runId)
+    }
+  },
 )
     if (streamCloser) closeStream = streamCloser
 
@@ -942,6 +1088,14 @@ async function sendMessage() {
     messages.value[pendingIdx].content = t('productA.requestFailed', { message: e?.message || 'unknown error' })
   } finally {
     sending.value = false
+    if (resp) {
+      stopElapsedTimer(resp.run_id)
+      const m = messages.value[pendingIdx]
+      if (m && m.durationMs == null && m.startedAt) {
+        m.durationMs = Date.now() - m.startedAt
+        m.elapsedMs = m.durationMs
+      }
+    }
     if (resp && activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
     scrollToBottomIfAtBottom()
     localStorage.setItem(LS_THREAD_ID, threadId.value)
@@ -998,7 +1152,11 @@ onMounted(async () => {
     await loadHistory()
   }
 })
-onBeforeUnmount(() => { if (closeStream) closeStream() })
+onBeforeUnmount(() => {
+  if (closeStream) closeStream()
+  elapsedTimers.forEach(t => clearInterval(t))
+  elapsedTimers.clear()
+})
 </script>
 <template>
   <div class="chat-page" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
@@ -1051,6 +1209,36 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
         >
           <div class="avatar">{{ msg.role === 'user' ? '👤' : '🤖' }}</div>
           <div class="bubble">
+            <div
+              v-if="msg.role === 'assistant' && (msg.elapsedMs != null || msg.durationMs != null)"
+              class="reply-timing"
+            >⏱ {{ formatElapsed(msg.durationMs ?? msg.elapsedMs) }}</div>
+            <div
+              v-if="msg.role === 'assistant' && ((msg.thinking && msg.thinking.trim()) || (msg.processSteps && msg.processSteps.length))"
+              class="process-panel"
+              :class="{ collapsed: msg.processCollapsed }"
+            >
+              <div class="process-header" @click="msg.processCollapsed = !msg.processCollapsed">
+                <el-icon :size="13"><MagicStick /></el-icon>
+                <span class="process-title">思考 / 执行过程</span>
+                <el-icon class="process-toggle" :size="12"><ArrowDown v-if="msg.processCollapsed" /><ArrowUp v-else /></el-icon>
+              </div>
+              <div v-show="!msg.processCollapsed" class="process-body">
+                <div v-if="msg.thinking && msg.thinking.trim()" class="process-thinking">{{ msg.thinking }}</div>
+                <div v-if="msg.processSteps && msg.processSteps.length" class="process-steps">
+                  <div v-for="step in msg.processSteps" :key="step.id" class="process-step" :class="step.status">
+                    <span class="step-icon">
+                      <el-icon v-if="step.status === 'running'" class="is-loading" :size="12"><Loading /></el-icon>
+                      <el-icon v-else-if="step.status === 'done'" :size="12"><CircleCheck /></el-icon>
+                      <el-icon v-else :size="12"><CircleClose /></el-icon>
+                    </span>
+                    <span class="step-title">{{ step.title }}</span>
+                    <span v-if="step.durationMs != null" class="step-dur">{{ (step.durationMs / 1000).toFixed(1) }}s</span>
+                    <div v-if="step.detail" class="step-detail">{{ step.detail }}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div v-if="msg.status === 'pending'" class="typing">
               <span></span><span></span><span></span>
             </div>
@@ -1583,7 +1771,73 @@ onBeforeUnmount(() => { if (closeStream) closeStream() })
           }
         }
       }
-      .run-ref { margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center; }
+      .reply-timing {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: 11px;
+        color: #909399;
+        font-variant-numeric: tabular-nums;
+        margin-bottom: 6px;
+      }
+      .run-ref {
+        margin-top: 8px; font-size: 11px; opacity: 0.7; display: flex; gap: 6px; align-items: center;
+      }
+      .process-panel {
+        margin-bottom: 10px;
+        border: 1px solid #ebeef5;
+        border-radius: 8px;
+        background: #fafafa;
+        overflow: hidden;
+        color: #909399;
+        font-size: 12px;
+        .process-header {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 10px;
+          cursor: pointer;
+          user-select: none;
+          background: #f5f7fa;
+          color: #909399;
+          .process-title { font-weight: 600; color: #909399; }
+          .process-toggle { margin-left: auto; color: #c0c4cc; }
+        }
+        .process-body { padding: 8px 10px; }
+        .process-thinking {
+          color: #a8abb2;
+          white-space: pre-wrap;
+          word-break: break-word;
+          line-height: 1.6;
+          font-size: 12px;
+        }
+        .process-steps { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+        .process-step {
+          display: grid;
+          grid-template-columns: auto auto 1fr;
+          align-items: start;
+          gap: 6px;
+          padding: 4px 0;
+          .step-icon { color: #c0c4cc; display: flex; align-items: center; padding-top: 1px; }
+          &.done .step-icon { color: #67c23a; }
+          &.error .step-icon { color: #f56c6c; }
+          &.running .step-icon { color: #409eff; }
+          .step-title { color: #909399; font-weight: 500; word-break: break-all; }
+          .step-dur { color: #c0c4cc; font-size: 11px; text-align: right; }
+          .step-detail {
+            grid-column: 2 / 4;
+            color: #a8abb2;
+            font-size: 11px;
+            white-space: pre-wrap;
+            word-break: break-word;
+            background: #fff;
+            border: 1px solid #f0f0f0;
+            border-radius: 4px;
+            padding: 4px 6px;
+            margin-top: 2px;
+          }
+        }
+      }
       .user-actions {
         margin-top: 6px;
         display: flex;
