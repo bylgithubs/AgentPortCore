@@ -1,14 +1,12 @@
-"""硬边界静态检查工具 — 契约优先的双核心六边形架构铁律的编译期验证。
+"""硬边界静态检查工具 — 契约优先的双核心端口-适配器架构铁律的编译期验证。
 
 架构命名说明：
-  本架构短名「双核心六边形架构」（Dual-Core Hexagonal Architecture, DCHA），
-  别名「双核心端口-适配器架构」（Dual-Core Ports and Adapters Architecture），
-  全名「契约优先的双核心六边形架构」（Contract-First Dual-Core Hexagonal Architecture, CFDCHA）。
+  本架构短名「双核心端口-适配器架构」（Dual-Core Ports and Adapters Architecture, DCPAA），
+  全名「契约优先的双核心端口-适配器架构」（Contract-First Dual-Core Ports and Adapters Architecture, CFDCPAA）。
 
-  「六边形」与「端口-适配器」是 Alistair Cockburn 同一篇论文提出的同一个模式的两个名字：
-  - 从实现视角叫 Ports and Adapters Architecture（端口-适配器架构）
-  - 从几何视角叫 Hexagonal Architecture（六边形架构）
-  本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
+  端口-适配器架构（Ports and Adapters Architecture）由 Alistair Cockburn 提出：
+  核心域居中定义 Port 协议，外围各方向由 Adapter 实现对接。
+  本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典端口-适配器架构的核心增强。
 
 层编号约定（数字越小越基础/越被依赖，Layer 0 = 地基）：
   Layer 4 产品消费层 (apps/ frontend/)

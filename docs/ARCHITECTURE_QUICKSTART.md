@@ -2,11 +2,11 @@
 
 ## 一句话定位
 
-**双核心六边形架构（DCHA）** — Core 内部 stable + dynamic 双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，10 条架构铁律守护边界。
+**双核心端口-适配器架构（DCPAA）** — Core 内部 stable + dynamic 双核心硬隔离（稳定域 6 Port 组 + 动态域 4 Port 组），LangGraph 1.2 Wave 级并行驱动，10 条架构铁律守护边界。
 
-> 别名：双核心端口-适配器架构。全名：契约优先的双核心六边形架构（CFDCHA）。
-> "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）。
-> 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强。
+> 全名：契约优先的双核心端口-适配器架构（CFDCPAA）。
+> 端口-适配器架构（Ports and Adapters Architecture）由 Alistair Cockburn 于 2005 年提出。
+> 本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典端口-适配器架构的核心增强。
 
 ### Layer 编号约定（数字越小越基础，Layer 0 = 地基）
 
@@ -20,7 +20,7 @@
 
 ---
 
-## 架构速记（DCHA Layer 0-4）
+## 架构速记（DCPAA Layer 0-4）
 
 ```
 ┌────────────────────────────────────────────┐

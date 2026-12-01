@@ -1,4 +1,4 @@
-"""动态域细粒度 Port use-case 级测试 — DCHA Port 覆盖补齐后新增能力。
+"""动态域细粒度 Port use-case 级测试 — DCPAA Port 覆盖补齐后新增能力。
 
 覆盖范围:
   PlanningPortImpl:  insert_step → reorder_steps → delete_step → replace_step 完整链路

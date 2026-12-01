@@ -754,13 +754,13 @@
 
 ## v0.2.0 — 2026-10-20
 
-> **CAS Lease 分布式调度 + DAG Wave 编排 + 六边形架构固化**
-> 三层六边形架构升级：adapter→application→domain(stable+dynamic) 硬边界铁律
+> **CAS Lease 分布式调度 + DAG Wave 编排 + 端口-适配器架构固化**
+> 三层端口-适配器架构升级：adapter→application→domain(stable+dynamic) 硬边界铁律
 
 ### 🏗️ 架构升级
 
-- **三层六边形固化**: contracts + adapter + application + domain(stable+dynamic) + apps
-- **六边形领域内核**: domain(纯 Protocol) / infrastructure(适配器) 严格分离
+- **三层端口-适配器固化**: contracts + adapter + application + domain(stable+dynamic) + apps
+- **端口-适配器领域内核**: domain(纯 Protocol) / infrastructure(适配器) 严格分离
 - **Schema 物理隔离**: agentportcore(引擎) / product_a(产品) 独立 schema
 
 ### ⚡ 核心机制
@@ -928,7 +928,7 @@
 
 ## v0.3.0 — 2026-10-21
 
-> **三层六边形架构固化 + 双核心 9 端口组完整落地 + Adapter 层 + DeepAgents 集成**
+> **三层端口-适配器架构固化 + 双核心 9 端口组完整落地 + Adapter 层 + DeepAgents 集成**
 > 硬边界: Adapter 只 import EngineOrchestrator; Application 编排 stable+dynamic 双核心;
 > contracts/ports.py = 唯一 9 Port Group Protocol 契约源
 
@@ -957,7 +957,7 @@
 
 - **538 passed, 64 skipped, 0 failed**: 完整测试覆盖
 - **Architecture Boundary Check**: 0 violations (pre-commit + CI 双守护)
-- **集成测试 14 个测试类**: TestStableDomainAccessControl / TestQuotaMultiDimension / TestHumanReviewAutoAssign / TestSemanticDecomposeComplexityDriven / TestCircuitBreaker(新增半开状态机) / TestLangGraphWaveParallel / TestInterventionEvaluationChain / TestCollaborationFederation / TestFullHexagonPipeline
+- **集成测试 14 个测试类**: TestStableDomainAccessControl / TestQuotaMultiDimension / TestHumanReviewAutoAssign / TestSemanticDecomposeComplexityDriven / TestCircuitBreaker(新增半开状态机) / TestLangGraphWaveParallel / TestInterventionEvaluationChain / TestCollaborationFederation / TestFullPortAdapterPipeline
 
 ### 📦 依赖管理
 

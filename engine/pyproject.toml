@@ -1,7 +1,7 @@
 [project]
 name = "agentportcore-engine"
 version = "0.2.0"
-description = "AgentPortCore Engine: Dual-Core Hexagonal Architecture (DCHA) — CAS Lease + DAG Planning + Knowledge Pipeline + MCP Tool Registry"
+description = "AgentPortCore Engine: Dual-Core Ports and Adapters Architecture (DCPAA) — CAS Lease + DAG Planning + Knowledge Pipeline + MCP Tool Registry"
 requires-python = ">=3.13"
 dependencies = [
     "agentportcore-contracts",

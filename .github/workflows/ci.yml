@@ -61,7 +61,7 @@ jobs:
         run: uv run python scripts/check_hardcoded_secrets.py
 
   architecture-boundary-check:
-    name: Architecture Boundary Check (3-Layer Hexagon Iron Law)
+    name: Architecture Boundary Check (3-Layer Port-Adapter Iron Law)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

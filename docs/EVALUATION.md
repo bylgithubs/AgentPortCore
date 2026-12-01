@@ -1,6 +1,6 @@
 # 评测体系
 
-> 本文档是 AgentPortCore **质量评测体系** 的权威设计文档，覆盖三层评测集体系（`eval/`）与 14 维官方框架能力评分（`evaluation/`）。项目架构见 [ARCHITECTURE.md](./ARCHITECTURE.md) / [HEXAGONAL.md](./HEXAGONAL.md)，编排架构见 [ORCHESTRATION.md](./ORCHESTRATION.md)。
+> 本文档是 AgentPortCore **质量评测体系** 的权威设计文档，覆盖三层评测集体系（`eval/`）与 14 维官方框架能力评分（`evaluation/`）。项目架构见 [ARCHITECTURE.md](./ARCHITECTURE.md) / [PORT_ADAPTER.md](./PORT_ADAPTER.md)，编排架构见 [ORCHESTRATION.md](./ORCHESTRATION.md)。
 
 ---
 
@@ -10,7 +10,7 @@
 |------|------|------|
 | [README.md](../README.md) | 所有人 | 项目总览、特性地图、快速启动 |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 所有开发者 | 项目架构全景 |
-| [HEXAGONAL.md](./HEXAGONAL.md) | 架构师 / 资深后端 | 契约优先的双核心六边形（端口-适配器） |
+| [PORT_ADAPTER.md](./PORT_ADAPTER.md) | 架构师 / 资深后端 | 契约优先的双核心端口-适配器 |
 | [ORCHESTRATION.md](./ORCHESTRATION.md) | 后端 / 架构师 | 双态编排：外层主骨架 + 四级阶梯规划 |
 | [PERMISSION.md](./PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 |
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |

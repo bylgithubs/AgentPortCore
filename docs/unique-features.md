@@ -307,4 +307,4 @@ pre_run_boost(query)  →  运行  →  post_run_consolidation(run_id, output)
 | 记忆架构 | 单一 RAG | 六层认知记忆（core/semantic/episodic/procedural/session/working） | 按类型分层检索，降低噪声 |
 | 数据契约 | 松散 dict | 强类型 RunInputPayload / ContentBlock / TaskSpec | 类型安全 + schema 可校验 |
 | 零额外基础设施 | 需 LangGraph + Redis | 仅 PostgreSQL | 简化运维 |
-| 六边形架构 | 部分 | 完整 (domain/ports/services) | 依赖倒置严格 |
+| 端口-适配器架构 | 部分 | 完整 (domain/ports/services) | 依赖倒置严格 |

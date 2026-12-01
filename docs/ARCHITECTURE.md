@@ -6,7 +6,7 @@
 |------|------|------|
 | [README.md](../README.md) | 所有人 | 项目总览、特性地图、快速启动 |
 | **[ARCHITECTURE.md](./ARCHITECTURE.md)** | **所有开发者** | **架构全景：核心机制 / 协议栈 / 部署 / 技术栈 / I-O 契约 / ExecutionMode（本文档）** |
-| [HEXAGONAL.md](./HEXAGONAL.md) | 架构师 / 资深后端 | 契约优先的双核心六边形（端口-适配器）：分层模型 / 双核心 / 端口-适配器 / 十条铁律 |
+| [PORT_ADAPTER.md](./PORT_ADAPTER.md) | 架构师 / 资深后端 | 契约优先的双核心端口-适配器：分层模型 / 双核心 / 端口-适配器 / 十条铁律 |
 | [ORCHESTRATION.md](./ORCHESTRATION.md) | 后端 / 架构师 | 双态编排架构（外层主骨架 + 四级阶梯规划） |
 | [PERMISSION.md](./PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限系统与独立授权服务 |
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
@@ -22,27 +22,21 @@
 
 ---
 
-> 分布式多 Agent 编排平台 — 契约优先的双核心六边形架构（CFDCHA）+ ParadeDB 单库底座，代码组织架构（HEXAGONAL）/ 权限 / 编排 / 记忆 / 知识库 / 评测体系各自独立成篇。
+> 分布式多 Agent 编排平台 — 契约优先的双核心端口-适配器架构（CFDCPAA）+ ParadeDB 单库底座，代码组织架构（PORT_ADAPTER）/ 权限 / 编排 / 记忆 / 知识库 / 评测体系各自独立成篇。
 
 ---
 
 ## 架构命名
 
 ### 短名 · 日常用语
-**双核心六边形架构**（Dual-Core Hexagonal Architecture，缩写 DCHA）
+**双核心端口-适配器架构**（Dual-Core Ports and Adapters Architecture，缩写 DCPAA）
 
-### 别名 · 等价说法
-**双核心端口-适配器架构**（Dual-Core Ports and Adapters Architecture）
-
-> "六边形架构"和"端口-适配器架构"是同一个模式的两个名字。
-> Alistair Cockburn 在 2005 年论文中同时用两个叫法描述同一结构：
-> - 从**几何视角**叫 Hexagonal Architecture（六边形架构）—— 中间是核心域，六条边是不同方向的适配器
-> - 从**实现视角**叫 Ports and Adapters Architecture（端口-适配器架构）—— Domain 定义 Port 协议，外部技术实现 Adapter
+> 端口-适配器架构（Ports and Adapters Architecture）由 Alistair Cockburn 在 2005 年论文中提出：核心域居中定义 Port 协议，外围各方向由 Adapter 实现对接。
 >
-> 本项目 Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，这是对经典六边形架构的核心增强。
+> 本项目 Domain Core 按变化速率拆分为 **stable + dynamic 双核心**，这是对经典端口-适配器架构的核心增强。
 
 ### 全名 · 正式文档
-**契约优先的双核心六边形架构**（Contract-First Dual-Core Hexagonal Architecture，缩写 CFDCHA）
+**契约优先的双核心端口-适配器架构**（Contract-First Dual-Core Ports and Adapters Architecture，缩写 CFDCPAA）
 
 全名在短名基础上补充了 "Contract-First"——强调 Layer 0 跨包契约层的地基地位，所有上层对接先定义 Protocol 再实现。
 
@@ -64,7 +58,7 @@
 
 ---
 
-## 1. 架构概览（契约优先的双核心六边形架构）
+## 1. 架构概览（契约优先的双核心端口-适配器架构）
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -133,7 +127,7 @@
 ```
 
 > 各子系统与横向能力的深入设计见独立文档：
-> - 代码组织架构（六边形 / 端口-适配器 / 十条铁律）：[HEXAGONAL.md](./HEXAGONAL.md)
+> - 代码组织架构（端口-适配器 / 十条铁律）：[PORT_ADAPTER.md](./PORT_ADAPTER.md)
 > - 编排：[ORCHESTRATION.md](./ORCHESTRATION.md)
 > - 权限：[PERMISSION.md](./PERMISSION.md)
 > - 记忆：[MEMORY.md](./MEMORY.md)
@@ -142,9 +136,9 @@
 
 ---
 
-## 2. 六边形架构内核（DCHA）
+## 2. 端口-适配器架构内核（DCPAA）
 
-> 六边形架构的**完整权威设计**已独立成篇，见 [HEXAGONAL.md](./HEXAGONAL.md)（分层模型 / 双核心拆分 / 端口-适配器落地 / 十条铁律静态检查 / 完整目录结构 / 开发 Checklist）。本节仅保留全景级要点，避免与独立文档重复。
+> 端口-适配器架构的**完整权威设计**已独立成篇，见 [PORT_ADAPTER.md](./PORT_ADAPTER.md)（分层模型 / 双核心拆分 / 端口-适配器落地 / 十条铁律静态检查 / 完整目录结构 / 开发 Checklist）。本节仅保留全景级要点，避免与独立文档重复。
 
 **核心要点**：
 - **双核心拆分**：Domain Core 按变化速率拆为 `stable`（季度/年度级，唯一对外 `CoreFacadePort`，6 端口组）与 `dynamic`（周/日/运行时级，4 组 Port 聚合 `DynamicPortBundlePort`）。
@@ -153,7 +147,7 @@
 - **双层跨层契约源**（非重复，职责分层）：`contracts/ports.py` 是 Layer 2→1 的最小跨层契约（Application / Adapter 可见），`domain/*/ports/*.py` 是 Core 内部完整接口。溯源决策见 [ADR-001-port-protocol-source.md](./ADR-001-port-protocol-source.md)。
 - **横切解耦**：CircuitBreaker 状态持久化 / Quota 时钟注入通过 `ClockPort` adapter 和 Redis fallback 解耦。
 
-完整代码目录全景树见 [HEXAGONAL.md](./HEXAGONAL.md)；十条铁律完整清单、合理豁免路径与 Service 类分级表见 [HEXAGONAL.md](./HEXAGONAL.md)。
+完整代码目录全景树见 [PORT_ADAPTER.md](./PORT_ADAPTER.md)；十条铁律完整清单、合理豁免路径与 Service 类分级表见 [PORT_ADAPTER.md](./PORT_ADAPTER.md)。
 
 ---
 
@@ -448,7 +442,7 @@ class TaskPlan(BaseModel):
 ## 10. 架构树形图
 
 ```
-AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
+AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 │
 ├── Layer 0  跨包契约层  contracts/ + shared/  （地基层，变化最慢）
 │
@@ -469,7 +463,7 @@ AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
 ├── Layer 4  产品消费层  apps/product_a/ · frontend/
 │
 ├── 独立文档
-│   ├── 六边形 → HEXAGONAL.md     契约优先双核心六边形（端口-适配器 + 十条铁律）
+│   ├── 端口-适配器 → PORT_ADAPTER.md     契约优先双核心端口-适配器架构（双核心拆分 + 十条铁律）
 │   ├── 编排 → ORCHESTRATION.md   双态编排（主骨架 + 四级阶梯规划）
 │   ├── 权限 → PERMISSION.md      RBAC + ReBAC + ABAC + 独立授权服务 + IAM 管理面
 │   ├── 记忆 → MEMORY.md          六层认知记忆 + CognitiveMemoryOrchestrator

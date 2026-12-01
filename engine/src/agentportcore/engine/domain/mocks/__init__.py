@@ -1,4 +1,4 @@
-"""Mock Port 实现 — 双核心六边形架构 (DCHA) Layer 1 领域核心的单元测试隔离层。
+"""Mock Port 实现 — 双核心端口-适配器架构 (DCPAA) Layer 1 领域核心的单元测试隔离层。
 
 所有 Mock Port 实现满足 Core Domain Port Protocol，
 但使用完全独立的内存状态（无 LangGraph / eval_engine / 真实存储依赖）。

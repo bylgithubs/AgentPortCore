@@ -1,4 +1,4 @@
-# 契约优先的双核心六边形（端口-适配器）架构
+# 契约优先的双核心端口-适配器架构
 
 > 本文档是 **代码组织架构** 的权威设计文档，描述 AgentPortCore 的分层模型、双核心拆分、端口-适配器落地、十条铁律与边界检查。它不描述运行时的编排逻辑——项目的编排架构统一为「双态编排（DualState Orch）」，见 [ORCHESTRATION.md](./ORCHESTRATION.md)。
 >
@@ -12,7 +12,7 @@
 |------|------|------|
 | [README.md](../README.md) | 所有人 | 项目总览、特性地图、快速启动 |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 所有开发者 | 项目架构全景：核心机制 / 协议栈 / 部署 / 技术栈 / I/O 契约 / ExecutionMode |
-| **[HEXAGONAL.md](./HEXAGONAL.md)** | **架构师 / 资深后端** | **契约优先的双核心六边形（端口-适配器）：分层模型 / 双核心 / 端口-适配器 / 十条铁律（本文档）** |
+| **[PORT_ADAPTER.md](./PORT_ADAPTER.md)** | **架构师 / 资深后端** | **契约优先的双核心端口-适配器：分层模型 / 双核心 / 端口-适配器 / 十条铁律（本文档）** |
 | [ORCHESTRATION.md](./ORCHESTRATION.md) | 后端 / 架构师 | 双态编排：外层主骨架 + 四级阶梯规划 |
 | [PERMISSION.md](./PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 + IAM 管理面 |
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
@@ -28,15 +28,12 @@
 
 | 层级 | 名称 | 场景 |
 |------|------|------|
-| **短名 · 日常用语** | 双核心六边形架构（Dual-Core Hexagonal Architecture，缩写 **DCHA**） | 日常沟通 |
-| **别名 · 等价说法** | 双核心端口-适配器架构（Dual-Core Ports and Adapters Architecture） | 同一模式的实现视角叫法 |
-| **全名 · 正式文档** | 契约优先的双核心六边形架构（Contract-First Dual-Core Hexagonal Architecture，缩写 **CFDCHA**） | 正式文档、对外表述 |
+| **短名 · 日常用语** | 双核心端口-适配器架构（Dual-Core Ports and Adapters Architecture，缩写 **DCPAA**） | 日常沟通 |
+| **全名 · 正式文档** | 契约优先的双核心端口-适配器架构（Contract-First Dual-Core Ports and Adapters Architecture，缩写 **CFDCPAA**） | 正式文档、对外表述 |
 
-> 「六边形架构」与「端口-适配器架构」是 Alistair Cockburn 2005 年论文中描述**同一结构**的两个名字：
-> - **几何视角** → Hexagonal Architecture：中间是核心域，六条边是不同方向的适配器
-> - **实现视角** → Ports and Adapters Architecture：Domain 定义 Port 协议，外部技术实现 Adapter
+> 端口-适配器架构（Ports and Adapters Architecture）由 Alistair Cockburn 2005 年论文提出：核心域居中定义 Port 协议，外围各方向由 Adapter 实现对接。
 >
-> 本项目在经典六边形基础上做了两处核心增强：① Domain Core 按**变化速率**拆分为 `stable` + `dynamic` **双核心**；② 在 Domain 之下增设 **Layer 0 跨包契约层**（`contracts/` + `shared/`）作为地基层，强调「先定义 Protocol 再实现 Adapter」的 Contract-First 原则，故名 CFDCHA。
+> 本项目在经典端口-适配器基础上做了两处核心增强：① Domain Core 按**变化速率**拆分为 `stable` + `dynamic` **双核心**；② 在 Domain 之下增设 **Layer 0 跨包契约层**（`contracts/` + `shared/`）作为地基层，强调「先定义 Protocol 再实现 Adapter」的 Contract-First 原则，故名 CFDCPAA。
 >
 > ⚠️ 本结构用于**代码组织**；项目的**编排架构**统一为「双态编排（DualState Orch）」，二者不可混淆。
 
@@ -221,7 +218,7 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 ## 7. 目录结构树形图
 
 ```
-AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
+AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 │
 ├── Layer 0  跨包契约层（地基层，变化最慢）
 │   ├── contracts/src/agentportcore/contracts/
@@ -270,7 +267,7 @@ AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
 
 ## 8. 与子系统的关系（交叉链接）
 
-六边形架构是**代码组织骨架**，四大运行时子系统在其上各自独立成篇：
+端口-适配器架构是**代码组织骨架**，四大运行时子系统在其上各自独立成篇：
 
 | 子系统 | 端口/落地位置 | 独立文档 |
 |--------|-------------|---------|

@@ -1,4 +1,4 @@
-"""双核心六边形架构 (DCHA) Layer 1 领域核心端到端集成测试
+"""双核心端口-适配器架构 (DCPAA) Layer 1 领域核心端到端集成测试
 
 链路: Permission RBAC → PlanningPort 计划生命周期管理
       → Intervention(eval_engine + HumanReviewQueue) → DataModel CRUD
@@ -109,7 +109,7 @@ class TestCollaborationFederation:
         assert consensus > 0
 
 
-class TestFullHexagonPipeline:
+class TestFullPortAdapterPipeline:
     @pytest.mark.asyncio
     async def test_rbac_plan_execute_eval_persist(self):
         facade = get_core_facade()
@@ -123,12 +123,12 @@ class TestFullHexagonPipeline:
         assert isinstance(total, int)
 
         eval_r = await bundle.intervention.evaluate(
-            {"query": "hexagon_e2e", "result": f"plans_total={total}"}, level="l2"
+            {"query": "port_adapter_e2e", "result": f"plans_total={total}"}, level="l2"
         )
         assert 0 <= eval_r["score"] <= 1
 
         await facade.data_model.save(
-            "hexagon_results",
+            "port_adapter_results",
             "e2e_001",
             {
                 "plans_total": total,
@@ -136,7 +136,7 @@ class TestFullHexagonPipeline:
                 "status": "ok",
             },
         )
-        stored = await facade.data_model.get("hexagon_results", "e2e_001")
+        stored = await facade.data_model.get("port_adapter_results", "e2e_001")
         assert stored["plans_total"] == total
         assert stored["eval_score"] == eval_r["score"]
 

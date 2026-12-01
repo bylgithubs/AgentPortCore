@@ -1,6 +1,6 @@
 """Port-Adapter 合约验证测试
 
-六边形架构的核心保障：
+端口-适配器架构的核心保障：
 - 每个 infrastructure Adapter 必须完整实现对应的 domain Port Protocol
 - Protocol 的 isinstance() 运行时检查 + 方法签名完整性检查
 - 任何 Adapter 缺少 Port 方法会在此处失败，而非生产运行时才暴露

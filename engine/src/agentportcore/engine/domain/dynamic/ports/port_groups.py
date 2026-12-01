@@ -28,7 +28,7 @@ PlanState = Literal["pending", "executing", "paused", "completed", "failed", "in
 class PlanningPort(Protocol):
     """动态规划Port组 — DAG 计划生命周期管理、自动重规划。
 
-    对齐 DCHA 细粒度 Port 覆盖：
+    对齐 DCPAA 细粒度 Port 覆盖：
     - PlanModifierPort.insert_step / delete_step / reorder_steps / replace_step
     - PlanStatePort.get_plan_state / set_plan_state
     规划与执行统一由双态编排主路径 build_plan_tiered / execute_dag_with_replan 收口。
@@ -66,7 +66,7 @@ class PlanningPort(Protocol):
 class CollaborationPort(Protocol):
     """多Agent协作Port组 — 加权共识、DAG Wave并行、联邦路由、核心级共享上下文。
 
-    对齐 DCHA 细粒度 Port 覆盖：
+    对齐 DCPAA 细粒度 Port 覆盖：
     - TaskDecomposerPort.wave_execute
     - AgentNegotiatorPort.weighted_consensus
     - SharedContextPort.get_shared_context / write_shared_context
@@ -100,7 +100,7 @@ class CollaborationPort(Protocol):
 class SemanticPort(Protocol):
     """模糊映射Port组 — 意图路由、复杂任务拆解、Agent能力匹配。
 
-    对齐 DCHA 细粒度 Port 覆盖：
+    对齐 DCPAA 细粒度 Port 覆盖：
     - IntentExtractorPort.classify_intent
     - ConstraintParserPort（通过 decompose 中隐含的约束解析实现）
     - PlanSynthesizerPort.decompose
@@ -115,7 +115,7 @@ class SemanticPort(Protocol):
 class InterventionPort(Protocol):
     """干预接入Port组 — 人工审批、用户澄清、三层评审、执行路径暴露、回滚。
 
-    对齐 DCHA 细粒度 Port 覆盖：
+    对齐 DCPAA 细粒度 Port 覆盖：
     - ExecutionTracerPort.get_execution_trace
     - InterventionPort.request_human / request_clarification / evaluate
     - RollbackPort.rollback

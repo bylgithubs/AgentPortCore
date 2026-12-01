@@ -1,6 +1,6 @@
 # AgentPortCore
 
-> 分布式多 Agent 编排平台 — **唯一编排架构：双态编排（DualState Orch）**，代码组织采用 **契约优先的双核心六边形架构（CFDCHA）**，运行时配套 **六层认知记忆**、**RBAC + ReBAC + ABAC 组合权限** 与 **ParadeDB 多策略 RAG 知识库**，所有跨边界数据走强类型结构化契约，PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
+> 分布式多 Agent 编排平台 — **唯一编排架构：双态编排（DualState Orch）**，代码组织采用 **契约优先的双核心端口-适配器架构（CFDCPAA）**，运行时配套 **六层认知记忆**、**RBAC + ReBAC + ABAC 组合权限** 与 **ParadeDB 多策略 RAG 知识库**，所有跨边界数据走强类型结构化契约，PostgreSQL 单库承担持久化 + CAS Lease + LISTEN/NOTIFY。
 
 ## 📚 文档索引
 
@@ -10,7 +10,7 @@
 |------|------|------|
 | **[README.md](./README.md)** | 所有人 | 项目总览、特性地图、快速启动（本文档） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 所有开发者 | 项目架构全景：核心机制 / 协议栈 / 部署 / 技术栈 / I-O 契约 / ExecutionMode |
-| [docs/HEXAGONAL.md](docs/HEXAGONAL.md) | 架构师 / 资深后端 | 契约优先的双核心六边形（端口-适配器）：分层模型 / 双核心 / 端口-适配器 / 十条铁律 |
+| [docs/PORT_ADAPTER.md](docs/PORT_ADAPTER.md) | 架构师 / 资深后端 | 契约优先的双核心端口-适配器：分层模型 / 双核心 / 端口-适配器 / 十条铁律 |
 | [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) | 后端 / 架构师 | 双态编排：外层主骨架 + 四级阶梯规划 + 执行分流 + 状态机 |
 | [docs/PERMISSION.md](docs/PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 + IAM 管理面 |
 | [docs/MEMORY.md](docs/MEMORY.md) | 后端 | 六层认知记忆 + CognitiveMemoryOrchestrator + 质量安全流水线 |
@@ -31,13 +31,13 @@
 | 层级 | 名称 | 场景 |
 |------|------|------|
 | **唯一编排架构** | 双态编排 / DualState Orch | 项目唯一编排架构，正式文档、对外表述 |
-| **代码结构** | 契约优先的双核心六边形架构 / CFDCHA | 代码分层组织（stable + dynamic 双核心域 + 端口-适配器），非编排架构名 |
+| **代码结构** | 契约优先的双核心端口-适配器架构 / CFDCPAA | 代码分层组织（stable + dynamic 双核心域 + 端口-适配器），非编排架构名 |
 
-> "六边形架构"和"端口-适配器架构"是同一模式的两个名字（Alistair Cockburn, 2005）：几何视角 → Hexagonal Architecture；实现视角 → Ports and Adapters Architecture。本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典六边形架构的核心增强；该结构用于代码组织，项目的编排架构统一为「双态编排（DualState Orch）」。
+> 端口-适配器架构（Ports and Adapters Architecture）由 Alistair Cockburn 于 2005 年提出：核心域居中定义 Port 协议，外围各方向由 Adapter 实现对接。本项目 Domain Core 按变化速率拆分为 stable + dynamic 双核心，是对经典端口-适配器架构的核心增强；该结构用于代码组织，项目的编排架构统一为「双态编排（DualState Orch）」。
 
 ### 术语与缩写
 
-本文档英文名词统一遵循「先展示英文全称，再使用缩写」：各缩写的英文全称首次出现于下表（编排架构「双态编排 / DualState Orch」、代码结构 CFDCHA 见上一节），正文随后使用缩写。
+本文档英文名词统一遵循「先展示英文全称，再使用缩写」：各缩写的英文全称首次出现于下表（编排架构「双态编排 / DualState Orch」、代码结构 CFDCPAA 见上一节），正文随后使用缩写。
 
 | 缩写 | 英文全称 | 中文说明 |
 |------|---------|---------|
@@ -87,14 +87,14 @@
 
 ---
 
-## 一、项目架构 — 契约优先的双核心六边形（CFDCHA）
+## 一、项目架构 — 契约优先的双核心端口-适配器（CFDCPAA）
 
-> 代码组织架构的完整设计见 [docs/HEXAGONAL.md](docs/HEXAGONAL.md)（分层模型 / 双核心 / 端口-适配器 / 十条铁律）；项目架构全景（核心机制 / 协议栈 / 部署 / 技术栈 / I-O 契约 / ExecutionMode）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。本节为精简总览。
+> 代码组织架构的完整设计见 [docs/PORT_ADAPTER.md](docs/PORT_ADAPTER.md)（分层模型 / 双核心 / 端口-适配器 / 十条铁律）；项目架构全景（核心机制 / 协议栈 / 部署 / 技术栈 / I-O 契约 / ExecutionMode）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。本节为精简总览。
 
-代码组织采用契约优先的双核心六边形架构：Layer 0-4 严格分层，Domain Core 按变化速率拆分为 **stable**（季度/年度级，唯一对外 Facade）与 **dynamic**（周/日/运行时级，4 组 Port 聚合 Bundle）双核心，由 `architecture_boundary_checker.py` 十条铁律在 CI / pre-commit 静态强制边界。
+代码组织采用契约优先的双核心端口-适配器架构：Layer 0-4 严格分层，Domain Core 按变化速率拆分为 **stable**（季度/年度级，唯一对外 Facade）与 **dynamic**（周/日/运行时级，4 组 Port 聚合 Bundle）双核心，由 `architecture_boundary_checker.py` 十条铁律在 CI / pre-commit 静态强制边界。
 
 ```
-AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
+AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 │
 ├── Layer 0  跨包契约层  contracts/ + shared/  （地基层，变化最慢）
 │     contracts/ports.py = 跨层 Port Group Protocol；先定义 Protocol 再实现 Adapter
@@ -139,7 +139,7 @@ AgentPortCore（契约优先的双核心六边形架构 CFDCHA）
 | **1** | 领域核心层 | `domain/stable/`、`domain/dynamic/`、`domain/ports/`、`domain/entities/` | stable=季度, dynamic=周/日 | Rule 7-9 |
 | **0** | 跨包契约层 | `contracts/`、`shared/` | 跨包级（最慢） | Rule 10 |
 
-依赖方向：`Layer 4 → 3 → 2 → 1 → 0`（单调递减）。完整目录结构、端口-适配器落地与十条铁律细则见 [docs/HEXAGONAL.md](docs/HEXAGONAL.md)；核心机制（CAS Lease / LISTEN-NOTIFY / Kahn Wave / 加权共识 / 统一恢复）与部署架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+依赖方向：`Layer 4 → 3 → 2 → 1 → 0`（单调递减）。完整目录结构、端口-适配器落地与十条铁律细则见 [docs/PORT_ADAPTER.md](docs/PORT_ADAPTER.md)；核心机制（CAS Lease / LISTEN-NOTIFY / Kahn Wave / 加权共识 / 统一恢复）与部署架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ---
 
@@ -740,7 +740,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 | 文档 | 内容 | 目标读者 |
 |------|------|---------|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 项目架构全景（核心机制 / 协议栈 / 部署 / 技术栈 / I-O 契约 / ExecutionMode） | 所有开发者 |
-| [docs/HEXAGONAL.md](docs/HEXAGONAL.md) | 契约优先的双核心六边形（端口-适配器）：分层模型 / 双核心 / 端口-适配器 / 十条铁律 | 架构师 / 资深后端 |
+| [docs/PORT_ADAPTER.md](docs/PORT_ADAPTER.md) | 契约优先的双核心端口-适配器：分层模型 / 双核心 / 端口-适配器 / 十条铁律 | 架构师 / 资深后端 |
 | [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) | 双态编排架构（外层主骨架 + 四级阶梯规划） | 后端 / 架构师 |
 | [docs/PERMISSION.md](docs/PERMISSION.md) | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 + IAM 管理面 | 后端 / 安全 |
 | [docs/MEMORY.md](docs/MEMORY.md) | 六层认知记忆架构 + 协调器 + 质量安全流水线 | 后端 |

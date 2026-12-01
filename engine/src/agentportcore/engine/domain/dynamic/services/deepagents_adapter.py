@@ -1,4 +1,4 @@
-"""DeepAgents 深度 Agent Framework 集成 — 双核心六边形架构 (DCHA) Layer 1 领域核心动态域增强。
+"""DeepAgents 深度 Agent Framework 集成 — 双核心端口-适配器架构 (DCPAA) Layer 1 领域核心动态域增强。
 
 DeepAgents SDK (v0.7.29) 提供:
   - create_deep_agent: 主入口，构建 LangGraph CompiledStateGraph

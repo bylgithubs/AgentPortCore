@@ -1,6 +1,6 @@
 """Port-Adapter 合约验证测试
 
-六边形架构铁律②：所有 Protocol 必须过契约测试
+端口-适配器架构铁律②：所有 Protocol 必须过契约测试
 
 三重验证：
   ① isinstance() 运行时检查 — adapter 必须是 Protocol 子类实例
