@@ -18,6 +18,21 @@ from agentportcore.engine.config.settings import get_settings
 router = APIRouter(prefix="/swarm", tags=["swarm"])
 
 
+def _effective_swarm_mode() -> tuple[str, int]:
+    """与 core.py create_run 对齐的实际生效 mode / canary 百分比.
+
+    灰度总开关 swarm_gray_enabled=False 时, canary/shadow 回退为 on (未分流),
+    此时 canary 百分比固定为 0, 避免监控面板展示与运行时实际行为不一致.
+    """
+    s = get_settings()
+    mode = getattr(s, "swarm_mode", "off")
+    gray = getattr(s, "swarm_gray_enabled", False)
+    if not gray and mode in ("canary", "shadow"):
+        mode = "on"
+    canary_pct = getattr(s, "swarm_canary_percent", 10) if mode == "canary" else 0
+    return mode, canary_pct
+
+
 class SwarmStatusResponse(BaseModel):
     mode: str
     canary_percent: int
@@ -42,10 +57,7 @@ class AgentInfo(BaseModel):
 
 @router.get("/status")
 async def get_swarm_status() -> SwarmStatusResponse:
-    s = get_settings()
-
-    mode = getattr(s, "swarm_mode", "off")
-    canary_pct = getattr(s, "swarm_canary_percent", 10)
+    mode, canary_pct = _effective_swarm_mode()
 
     local_slugs = ["chatbot", "legal_reviewer", "risk_assessor", "critic",
                    "deep_researcher", "subagent", "deep_agent"]
@@ -148,9 +160,7 @@ class CanaryBucketStat(BaseModel):
 
 @router.get("/canary")
 async def get_canary_stats() -> dict[str, Any]:
-    s = get_settings()
-    mode = getattr(s, "swarm_mode", "off")
-    pct = getattr(s, "swarm_canary_percent", 10)
+    mode, pct = _effective_swarm_mode()
 
     buckets = []
     for i in range(100):
