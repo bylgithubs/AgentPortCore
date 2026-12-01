@@ -167,7 +167,7 @@ AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 │   └── application/use_cases/dag_plan.py :: build_plan_tiered
 │         ├── tier1  PlanMemory 缓存命中 ──► source="plan_memory"   [确定态]
 │         ├── tier2  固定 DAG 模板（模板优先）──► source="fixed_template" [确定态]
-│         ├── tier3  Swarm V20 多 Agent 自主 ──► source="swarm_v20" [动态态]
+│         ├── tier3  Swarm 多 Agent 自主 ──► source="swarm" [动态态]
 │         └── tier4  强制固定模板保底 ──► source="fixed_template" + warnings [确定态]
 │
 ├── 确定态组件
@@ -176,7 +176,7 @@ AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 │   └── application/dag_executor.py :: DagExecutor  Kahn wave 并行执行
 │
 ├── 动态态组件
-│   ├── SwarmV20Agent（agents/）  StateGraph(SwarmState) 自主规划
+│   ├── SwarmAgent（agents/）  StateGraph(SwarmState) 自主规划
 │   ├── domain/dynamic/services/tiered_blackboard.py  多 Agent 黑板协作
 │   └── domain/dynamic/services/capability_graph.py   Agent 能力图谱 + 心跳
 │
@@ -460,23 +460,24 @@ AgentPortCore（契约优先的双核心端口-适配器架构 CFDCPAA）
 
 ---
 
-## 八、Swarm V20 — 双态编排的动态自主态执行组件
+## 八、Swarm — 双态编排的动态自主态执行组件
 
-SwarmV20Agent 是**双态编排的动态自主态执行组件**（tier3：当 tier2 固定模板不适用时，由 `build_plan_tiered` dispatch 委托执行），不再作为独立编排架构存在；外层 Workflow-Led 外壳（security_gate / approval / quality_gate / closure）对其统一收口。核心设计是"配置即路由"：路由决策完全由 PostgreSQL 中的配置表驱动。
+SwarmAgent 是**双态编排的动态自主态执行组件**（tier3：当 tier2 固定模板不适用时，由 `build_plan_tiered` dispatch 委托执行），不再作为独立编排架构存在；外层 Workflow-Led 外壳（security_gate / approval / quality_gate / closure）对其统一收口。核心设计是"配置即路由"：路由决策完全由 PostgreSQL 中的配置表驱动。
 
 ```
-Swarm V20（动态自主态执行组件）
+Swarm（动态自主态执行组件）
 │
-├── 启用与灰度（AGENTPORTCORE_SWARM_V20_MODE）
-│   ├── on       100% 请求走 SwarmV20Agent（默认）
-│   ├── canary   按 thread_id hash % 100 < canary_percent 分流
-│   ├── shadow   主路径 + 后台异步双轨 diff（预发验证）
-│   └── off      回滚旧单 Agent
+├── 启用与灰度（AGENTPORTCORE_SWARM_MODE / AGENTPORTCORE_SWARM_GRAY_ENABLED）
+│   ├── on       100% 请求走 SwarmAgent（默认，双态编排主路径）
+│   ├── canary   按 thread_id hash % 100 < canary_percent 分流（需 GRAY_ENABLED=true）
+│   ├── shadow   主路径 + 后台异步双轨 diff（需 GRAY_ENABLED=true）
+│   ├── off      禁用 Swarm
+│   └── 灰度总开关 GRAY_ENABLED 默认 false：canary/shadow 不生效，统一走 on 主路径
 │
 ├── 配置驱动三张核心表（PG）
-│   ├── swarm_v20_settings       全局调度 / 并行 / 热重载开关
-│   ├── parallel_groups_v20      Agent 并行分组 + tool_acl 裁剪
-│   └── agent_prompts_v20        每个 Agent 的动态 prompt 模板
+│   ├── tool_acl            Agent 工具权限裁剪（block_tools / allow_tools）
+│   ├── parallel_groups      Agent 并行分组 + tool_acl 裁剪
+│   └── agent_prompts        每个 Agent 的动态 prompt 模板
 │
 ├── 四种路由场景（按复杂度）
 │   ├── L1  简单对话    create_react_agent 单 Agent
@@ -485,7 +486,7 @@ Swarm V20（动态自主态执行组件）
 │   └── L4  深度编排    DeepAgentsOrchestrator 适配器 + deep_agent（complexity ≥ deep）
 │
 ├── 热重载管道（PG LISTEN/NOTIFY）
-│   PUT /v1/parallel-groups/{id} → db 写入 → NOTIFY swarm_v20_config_changed
+│   PUT /v1/parallel-groups/{id} → db 写入 → NOTIFY swarm_config_changed
 │   → 所有 worker config_hotloader 监听 → 30s TTL 缓存失效 → 下次 run 生效（无重启）
 │
 └── 状态查询 API（/v1/swarm）
@@ -495,8 +496,9 @@ Swarm V20（动态自主态执行组件）
 ### 启用方式
 
 ```bash
-export AGENTPORTCORE_SWARM_V20_MODE=on   # on（默认）/ canary / shadow / off
-# 启动后所有 /v1/runs/create 请求自动路由到 SwarmV20Agent
+export AGENTPORTCORE_SWARM_MODE=on   # on（默认）/ canary / shadow / off
+export AGENTPORTCORE_SWARM_GRAY_ENABLED=false  # 默认 false：关闭 canary/shadow 灰度，统一走双态编排主路径
+# 启动后所有 /v1/runs/create 请求自动路由到 SwarmAgent
 ```
 
 ---
@@ -702,7 +704,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 | **observability** | `/v1/otel` `/v1/metrics` `/v1/blackboard` `/v1/hitl` | Trace/Span 查询、Prometheus 导出、Blackboard 快照、人工审批 | OpenTelemetry + HITL 护栏 |
 | **advanced** | `/v1/market` `/v1/evaluations` `/v1/federation` | 市场匹配、评估运行、联邦节点注册/远程调用 | Agent 市场、离线评估、跨引擎联邦 |
 | **supervisor** | `/v1/supervisor` | 监督器状态 / 干预 | 运行时监督与干预 |
-| **swarm_status** | `/v1/swarm` | status / agents / federation / canary / checkpoints | Swarm V20 运行时状态查询 |
+| **swarm_status** | `/v1/swarm` | status / agents / federation / canary / checkpoints | Swarm 运行时状态查询 |
 | **protocol** | `/mcp` `/a2a` | MCP 协议入口 (Streamable HTTP) + A2A Task 协议 | 开放协议生态 |
 | **dag_canvas** | `/v1/dag-canvas` | DAG 画布操作（需开关启用） | 前端可视化 DAG 编排 |
 | **a2a_tasks** | `/a2a` | A2A Task API（需 `enable_a2a_protocol_v1` 启用） | A2A 任务协议 |

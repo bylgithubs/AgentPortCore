@@ -45,7 +45,7 @@ class PlanNodeOutput:
     """PLAN 节点输出 — 内核规划的产物 (外壳仅消费此物)."""
 
     plan: DagPlan | None
-    source: Literal["plan_memory", "fixed_template", "swarm_v20"] = "fixed_template"
+    source: Literal["plan_memory", "fixed_template", "swarm"] = "fixed_template"
     matched_plan_id: int | None = None
     similarity: float | None = None
     compile_warnings: list[str] = field(default_factory=list)

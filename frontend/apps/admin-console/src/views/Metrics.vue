@@ -206,7 +206,7 @@ const waterfallData = computed(() => {
     const w = width * WATERFALL_WIDTH
     const color = s.status === 'ERROR' ? '#ef4444' : s.attributes?.['agentportcore.success'] === false ? '#f59e0b' : '#3b82f6'
     const isRunSpan = s.name.startsWith('run.')
-    const isAgentSpan = /swarm_v20\.route/.test(s.name) || s.name.includes('.agent')
+    const isAgentSpan = /swarm\.route/.test(s.name) || s.name.includes('.agent')
     return { span: s, x, y, w, dur, color, isRunSpan, isAgentSpan, idx }
   })
 

@@ -14,7 +14,7 @@
 | 维度 | 静态确定态 | 动态自主态 |
 |------|-----------|-----------|
 | 触发 | 任务有历史最优解 / 匹配固定模板 | 任务开放、复杂、未见过，模板不适用 |
-| 规划来源 | PlanMemory 缓存 or 固定 DAG 模板 | Swarm V20 多 Agent 自主规划 |
+| 规划来源 | PlanMemory 缓存 or 固定 DAG 模板 | Swarm 多 Agent 自主规划 |
 | 延迟 | 低（复用） | 较高（实时规划） |
 | 可预测性 | 高（行为确定、可审计、可回放） | 中（每次规划可能不同） |
 | 成本 | 低 | 高 |
@@ -45,7 +45,7 @@
 │   │  按复杂度/Agent 配置匹配预制模板                      │                   │
 │   └───────────────────┬────────────────────────────────┘                   │
 │              不适用     ▼                                                   │
-│   ┌─ tier3  Swarm V20 多 Agent 自主规划 ────────────────┐ 动态态          │
+│   ┌─ tier3  Swarm 多 Agent 自主规划 ────────────────┐ 动态态          │
 │   │  StateGraph(SwarmState) 多 Agent 自主 route + 协商   │                   │
 │   └───────────────────┬────────────────────────────────┘                   │
 │              不可用     ▼                                                   │
@@ -89,7 +89,7 @@ skeleton_order = [
 
 ## 4. 内核：四级阶梯规划（build_plan_tiered）
 
-`application/use_cases/dag_plan.py::build_plan_tiered`，输入 `complexity_level` / `sub_agents` / `plan_type` 等，输出 `(plan, source, compile_warnings)`，`source ∈ {plan_memory, fixed_template, swarm_v20}`。
+`application/use_cases/dag_plan.py::build_plan_tiered`，输入 `complexity_level` / `sub_agents` / `plan_type` 等，输出 `(plan, source, compile_warnings)`，`source ∈ {plan_memory, fixed_template, swarm}`。
 
 ### tier1 — PlanMemory 缓存命中（确定态）
 
@@ -100,18 +100,18 @@ skeleton_order = [
 
 ### tier2 — 固定 DAG 模板（确定态，与 tier3 同级二选一，模板优先）
 
-`_fixed_template_applicable(complexity_level, sub_agents, ...)` 判断是否适用预制模板（如 L2 simple_plan、L3 full_plan 的标准 wave 结构）。适用则按模板编译 DagPlan。
+`_fixed_template_applicable(complexity_level, sub_agents, complexity_confidence, ...)` 判断是否适用预制模板（如 L2 simple_plan、L3 full_plan 的标准 wave 结构）。退化（无可用 distinct sub_agents）或复杂度置信度低于 `fixed_template_min_confidence`（默认 0.65，边界模糊）时不适用，下放 tier3 Swarm；适用则按模板编译 DagPlan。
 
-- 配置：`fixed_template_enabled`（默认 true）
+- 配置：`fixed_template_enabled`（默认 true）、`fixed_template_min_confidence`（默认 0.65，置信度低于此值视为边界模糊 → 下放 tier3 Swarm，扩大放权触发面）
 - 命中 → `source = "fixed_template"`
 - **不适用则不降级到保底，而是下放给 tier3 Swarm**（避免复杂任务被强行套模板退化为单 Agent 串行，失去确定性复用价值）
 
-### tier3 — Swarm V20 多 Agent 自主规划（动态态）
+### tier3 — Swarm 多 Agent 自主规划（动态态）
 
-模板不适用时，`source` 保持 `None`，执行层按 `source = "swarm_v20"` 分流到 `SwarmV20Agent`：基于 LangGraph `StateGraph(SwarmState)` 的多 Agent 自主规划，Agent 间通过黑板（`tiered_blackboard.py`）共享中间结果、自主 route 与协商。
+模板不适用时，`source` 保持 `None`，执行层按 `source = "swarm"` 分流到 `SwarmAgent`：基于 LangGraph `StateGraph(SwarmState)` 的多 Agent 自主规划，Agent 间通过黑板（`tiered_blackboard.py`）共享中间结果、自主 route 与协商。
 
-- 前置：`_swarm_v20_available()`（`mode != off`）
-- Swarm 模式：`off` / `shadow`（双轨 diff，不接管主路径）/ `auto`（接管），便于灰度切流验证
+- 前置：`_swarm_available()`（`mode != off`）
+- Swarm 模式：`off`（禁用）/ `on`（全量，双态编排主路径，默认）/ `canary`（按百分比灰度）/ `shadow`（双轨 diff，不接管主路径）；canary/shadow 需同时开启 `swarm_gray_enabled`（默认 false），否则回退为 on
 
 ### tier4 — 强制固定模板（保底，确定态）
 
@@ -120,7 +120,7 @@ skeleton_order = [
 ```
 规划产出不变量：
   任意 tier 产出的 plan 都可被 execute 节点消费
-  source ∈ {plan_memory, fixed_template, swarm_v20} 三选一
+  source ∈ {plan_memory, fixed_template, swarm} 三选一
   tier4 是最终兜底，绝不会向上返回 None
 ```
 
@@ -133,7 +133,7 @@ skeleton_order = [
 | plan_source | 执行器 | 说明 |
 |-------------|--------|------|
 | `plan_memory` / `fixed_template` | `DagExecutor`（`application/dag_executor.py`） | Kahn 拓扑排序 → wave 并行（`Command(goto=list[Send])` 派发），wave 间严格依赖 |
-| `swarm_v20` | `SwarmV20Agent` | 多 Agent 自主规划 + 黑板协作，运行时动态决定子任务 |
+| `swarm` | `SwarmAgent` | 多 Agent 自主规划 + 黑板协作，运行时动态决定子任务 |
 | 单 Agent / chat | `ChatbotAgent` / `create_react_agent` | 不走 DAG，单 Agent 串行 |
 
 中断恢复：LangGraph `AsyncPostgresSaver` checkpoint 持久化，`UnifiedReconciler` 扫描 Lease 过期 / checkpoint 中断 / 队列卡壳三类异常并恢复。
@@ -184,7 +184,7 @@ Run 状态机覆盖主骨架六个阶段的流转与异常分支：
 |------|------|
 | `plan_memory_match_enabled` | tier1 PlanMemory 缓存匹配开关 |
 | `fixed_template_enabled` | tier2 固定模板开关 |
-| `swarm_*` 相关 | tier3 Swarm V20 模式（off/shadow/auto）、Agent 配置 |
+| `swarm_*` 相关 | tier3 Swarm 模式（off/shadow/auto）、Agent 配置 |
 | `security_gate_*` | 四层安全闸门各层开关 |
 | `hitl_*` | 人工审批（approval 节点）开关与阈值 |
 
@@ -210,7 +210,7 @@ Run 状态机覆盖主骨架六个阶段的流转与异常分支：
 │   └── application/use_cases/dag_plan.py :: build_plan_tiered
 │         ├── tier1  PlanMemory 缓存命中 ──► source="plan_memory"   [确定态]
 │         ├── tier2  固定 DAG 模板（模板优先）──► source="fixed_template" [确定态]
-│         ├── tier3  Swarm V20 多 Agent 自主 ──► source="swarm_v20" [动态态]
+│         ├── tier3  Swarm 多 Agent 自主 ──► source="swarm" [动态态]
 │         └── tier4  强制固定模板保底 ──► source="fixed_template" + warnings [确定态]
 │
 ├── 确定态组件
@@ -219,7 +219,7 @@ Run 状态机覆盖主骨架六个阶段的流转与异常分支：
 │   └── application/dag_executor.py :: DagExecutor  Kahn wave 并行执行
 │
 ├── 动态态组件
-│   ├── SwarmV20Agent（agents/）  StateGraph(SwarmState) 自主规划
+│   ├── SwarmAgent（agents/）  StateGraph(SwarmState) 自主规划
 │   ├── domain/dynamic/services/tiered_blackboard.py  多 Agent 黑板协作
 │   └── domain/dynamic/services/capability_graph.py   Agent 能力图谱 + 心跳
 │

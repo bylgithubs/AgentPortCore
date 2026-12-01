@@ -315,11 +315,19 @@ search_path = "$user", public
   └─ init-postgres.sql CREATE SCHEMA agentportcore
   └─ Alembic/SQLAlchemy create_all 自动建到 agentportcore schema
 
-init-postgres.sql 幂等:
+init-postgres.sql 幂等（仅做 alembic 不负责的初始化，业务表由 alembic 建）:
   - CREATE SCHEMA IF NOT EXISTS agentportcore
-  - CREATE EXTENSION IF NOT EXISTS vector / pg_search
+  - CREATE EXTENSION IF NOT EXISTS vector / pg_search / pg_trgm / pg_cron
   - pg_jieba / zhparser 自动探测: pg_available_extensions 查后跳过
     (ParadeDB pg18 不带中文分词扩展)
+  - 创建 langfuse 独立 database（与主业务库物理隔离）
+  - 注册 pg_cron 定时任务（alembic 主迁移不负责 cron，此处为唯一注册点）
+
+pg_cron 部署约定（ParadeDB 镜像）:
+  - compose postgres 服务追加 command: postgres -c cron.database_name=$POSTGRES_DB
+  - 挂载 scripts/paradedb-bootstrap.sh 覆盖镜像内置 10_bootstrap_paradedb.sh，
+    移除其在 postgres 库预建 pg_cron 的逻辑，避免与 cron.database_name 冲突报错
+  - pg_cron 扩展由 init-postgres.sql 在业务库创建，cron.job 表随之落在业务库
 
 env.py 零导入原则:
   - env.py 只 import logging, sqlalchemy, alembic — 零业务依赖

@@ -64,7 +64,7 @@ async def _seed_default_instances() -> None:
             "config_overrides": {},
         },
         {
-            "manifest_slug": "SwarmV20Agent",
+            "manifest_slug": "SwarmAgent",
             "tenant_shared": True,
             "is_default": False,
             "config_overrides": {},

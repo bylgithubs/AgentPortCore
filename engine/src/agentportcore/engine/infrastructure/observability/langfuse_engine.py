@@ -5,7 +5,7 @@ A/B 对比：新旧 Agent 配置并行跑相同 baseline，candidate 不劣于 b
 
 设计：
   * target_fn 由调用方注入（接受 inputs dict，返回 dict），不硬编码编排入口，
-    兼容 LangGraph Server / swarm_v20 / 自研 orchestrator。
+    兼容 LangGraph Server / swarm / 自研 orchestrator。
   * 底层复用 ``agentportcore.evaluation`` 的 Langfuse 客户端与 scorer 注册表，
     评测维度与离线评测共享同一套口径，避免双轨。
   * 未配置 Langfuse（缺公钥/私钥或鉴权失败）时，所有方法 best-effort 降级返回

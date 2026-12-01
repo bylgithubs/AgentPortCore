@@ -169,7 +169,7 @@ onMounted(() => {
         </el-card>
       </el-tab-pane>
 
-      <el-tab-pane label="Swarm V20 — Parallel Groups" name="parallel-groups">
+      <el-tab-pane label="Swarm — Parallel Groups" name="parallel-groups">
         <el-card>
           <template #header>
             <div class="toolbar">
@@ -236,7 +236,7 @@ onMounted(() => {
         </el-dialog>
       </el-tab-pane>
 
-      <el-tab-pane label="Swarm V20 — Agent Prompts" name="prompts">
+      <el-tab-pane label="Swarm — Agent Prompts" name="prompts">
         <el-card>
           <template #header>
             <div class="toolbar">

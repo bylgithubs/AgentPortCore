@@ -1,7 +1,7 @@
 """DeepAgentBuilder — deepagents.create_deep_agent 封装.
 
 场景 4: L4 超复杂度深度编排 — 内部 planner → search ↔ reflect → synthesis 自循环.
-返回 CompiledStateGraph, 作为 swarm_v20 的第 7 个 subgraph node.
+返回 CompiledStateGraph, 作为 swarm 的第 7 个 subgraph node.
 
 Phase 4 增强:
   注入本地通用 Agent 作为 deep_agent 的 subagents, 让 deep_agent 能通过 task 工具
@@ -36,8 +36,8 @@ def _build_subagent_specs(
     domain 专用 Agent (legal_reviewer / risk_assessor) 由 swarm 层 Send 并行调度,
     不需要 deep_agent 内部再嵌套.
 
-    数据源: agent_registry 中的 Skeleton (swarm_v20 运行时已注册).
-    如果 agent_registry 为空 (swarm_v20_mode=off 或尚未启动), 优雅返回空列表.
+    数据源: agent_registry 中的 Skeleton (swarm 运行时已注册).
+    如果 agent_registry 为空 (swarm_mode=off 或尚未启动), 优雅返回空列表.
     """
     try:
         from agentportcore.engine.agents.registry import agent_registry

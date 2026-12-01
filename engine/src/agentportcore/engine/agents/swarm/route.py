@@ -36,7 +36,7 @@ _pg_config_cache: dict[str, Any] = {"data": None, "loaded_at": 0.0}
 
 
 async def _load_parallel_groups_from_pg() -> list[dict[str, Any]]:
-    """查询 parallel_groups_v20 表, 返回启用的并行分组配置.
+    """查询 parallel_groups 表, 返回启用的并行分组配置.
 
     30s TTL 内存缓存 — 热加载触发时 invalidate. PG 不可用时返回空列表.
     """
@@ -63,14 +63,14 @@ async def _load_parallel_groups_from_pg() -> list[dict[str, Any]]:
                 await cur.execute(
                     """
                     SELECT name, strategy, agent_slugs, tool_acl
-                    FROM agentportcore.parallel_groups_v20
+                    FROM agentportcore.parallel_groups
                     WHERE enabled = TRUE
                     ORDER BY priority ASC, updated_at DESC
                     """
                 )
                 rows = await cur.fetchall()
     except Exception as exc:
-        logger.debug(f"[swarm_v20] parallel_groups_v20 query failed (fallback defaults): {exc}")
+        logger.debug(f"[swarm] parallel_groups query failed (fallback defaults): {exc}")
         return []
 
     groups = []
@@ -166,7 +166,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
     try:
         from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
         _route_span = tracer.start_span(
-            "swarm_v20.route.route_node",
+            "swarm.route.route_node",
             trace_id=trace_id,
             attributes={"query": user_query[:200] if user_query else ""},
         )
@@ -181,7 +181,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
     try:
         decision = await meta_router.route(user_query)
     except Exception as e:
-        logger.warning(f"[swarm_v20] MetaAgentRouterV2.route failed, fallback to {default_agent}: {e}")
+        logger.warning(f"[swarm] MetaAgentRouterV2.route failed, fallback to {default_agent}: {e}")
         if _route_span is not None:
             _route_span.set_attribute("route.success", False)
             _route_span.set_attribute("route.error", str(e)[:300])
@@ -197,7 +197,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
     complexity = decision.complexity_level or "L1"
 
     if _is_l4(complexity):
-        logger.info(f"[swarm_v20] route → deep_agent (complexity={complexity}, mode=deep)")
+        logger.info(f"[swarm] route → deep_agent (complexity={complexity}, mode=deep)")
         if _route_span is not None:
             _route_span.set_attribute("route.success", True)
             _route_span.set_attribute("route.target", "deep_agent")
@@ -211,7 +211,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
 
     if primary_slug not in enabled_slugs:
         logger.debug(
-            f"[swarm_v20] primary_agent '{decision.primary_agent}' → slug '{primary_slug}' "
+            f"[swarm] primary_agent '{decision.primary_agent}' → slug '{primary_slug}' "
             f"not in enabled swarm nodes, fallback to {default_agent}"
         )
         primary_slug = default_agent
@@ -226,7 +226,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
 
     if complexity in ("L1", "simple") or len(pending) == 1:
         target = pending[0] if pending else default_agent
-        logger.info(f"[swarm_v20] route → {target} (complexity={complexity}, mode=single)")
+        logger.info(f"[swarm] route → {target} (complexity={complexity}, mode=single)")
         if _route_span is not None:
             _route_span.set_attribute("route.success", True)
             _route_span.set_attribute("route.target", target)
@@ -252,7 +252,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
             for slug in pending
         ]
         logger.info(
-            f"[swarm_v20] route → Send parallel({','.join(pending)}) "
+            f"[swarm] route → Send parallel({','.join(pending)}) "
             f"(complexity={complexity}, handoff_tools blocked to avoid goto conflict, trace_id={_send_trace_id})"
         )
         if _route_span is not None:
@@ -269,7 +269,7 @@ async def route_node(state: SwarmState, config: RunnableConfig | None = None) ->
             },
         )
 
-    logger.info(f"[swarm_v20] route → {default_agent} (complexity={complexity}, fallback)")
+    logger.info(f"[swarm] route → {default_agent} (complexity={complexity}, fallback)")
     if _route_span is not None:
         _route_span.set_attribute("route.success", True)
         _route_span.set_attribute("route.target", default_agent)

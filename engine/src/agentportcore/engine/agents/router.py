@@ -132,13 +132,13 @@ class MetaAgentRouterV2:
 
     async def route(self, user_query: str, available_agents: list[dict[str, Any]] | None = None) -> RouteDecision:
         import traceback as _tb
-        _inside_swarm_v20 = any(
-            "swarm_v20" in f.filename and not f.filename.endswith("agents/router.py")
+        _inside_swarm = any(
+            "swarm" in f.filename and not f.filename.endswith("agents/router.py")
             for f in _tb.extract_stack()
         )
-        if not _inside_swarm_v20:
+        if not _inside_swarm:
             logger.debug(
-                "[MetaAgentRouterV2] called outside swarm_v20 route_node — "
+                "[MetaAgentRouterV2] called outside swarm route_node — "
                 "MetaAgentRouterV2 is the complexity-judgment core (L1/L3/L4), "
                 "NOT deprecated. The OLD swarm.router.SwarmRouter is permanently deprecated since 2026-11-03."
             )

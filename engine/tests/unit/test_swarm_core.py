@@ -1,4 +1,4 @@
-"""swarm_v20 核心组件测试
+"""swarm 核心组件测试
 
 覆盖:
 1. base.py swarm_mode + handoff_targets → 自动注入 handoff tools
@@ -104,7 +104,7 @@ class TestShadowModeRouting:
         from agentportcore.engine.server.routers import core as core_mod
 
         src = inspect.getsource(core_mod.create_run)
-        assert 'swarm_v20_mode == "shadow"' in src, \
+        assert 'swarm_mode == "shadow"' in src, \
             "shadow mode branch must exist in create_run"
         assert "shadow_swarm" in src, \
             "shadow mode must spawn background swarm run"
@@ -116,8 +116,8 @@ class TestShadowModeRouting:
         from agentportcore.engine.server.routers import core as core_mod
 
         src = inspect.getsource(core_mod.create_run)
-        assert 'swarm_v20_mode == "on"' in src
-        assert 'SwarmV20Agent' in src
+        assert 'swarm_mode == "on"' in src
+        assert 'SwarmAgent' in src
 
 
 class TestCanaryTrafficSplit:
@@ -127,18 +127,18 @@ class TestCanaryTrafficSplit:
 
     def test_canary_uses_thread_id_first(self):
         from agentportcore.engine.config.settings import get_settings
-        with patch.object(get_settings(), "swarm_v20_mode", "canary"):
-            with patch.object(get_settings(), "swarm_v20_canary_percent", 10):
+        with patch.object(get_settings(), "swarm_mode", "canary"):
+            with patch.object(get_settings(), "swarm_canary_percent", 10):
                 s = get_settings()
-                assert s.swarm_v20_mode == "canary"
-                assert s.swarm_v20_canary_percent == 10
+                assert s.swarm_mode == "canary"
+                assert s.swarm_canary_percent == 10
 
     def test_canary_key_priority_in_core(self):
         import inspect
         from agentportcore.engine.server.routers import core as core_mod
         src = inspect.getsource(core_mod.create_run)
-        assert "_canary_key = req.thread_id or req.run_id or req.uid or \"anon\"" in src, \
-            "canary key must prefer thread_id > run_id > uid > anon"
+        assert "_canary_key = req.thread_id or req.run_id or effective_uid or \"anon\"" in src, \
+            "canary key must prefer thread_id > run_id > effective_uid > anon"
 
     def test_canary_split_deterministic_for_same_key(self):
         for key in ["thread-abc-123", "run-xyz-789", "user-001"]:
@@ -171,7 +171,7 @@ class TestCanaryTrafficSplit:
         import inspect
         from agentportcore.engine.server.routers import core as core_mod
         src = inspect.getsource(core_mod.create_run)
-        assert 'swarm_v20_mode == "canary"' in src
+        assert 'swarm_mode == "canary"' in src
         assert "_canary_bucket" in src
         assert "_canary_pct" in src
         assert "_canary_bucket < _canary_pct" in src

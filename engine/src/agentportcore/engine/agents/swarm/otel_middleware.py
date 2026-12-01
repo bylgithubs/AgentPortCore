@@ -1,24 +1,24 @@
-"""OTel middleware for LangGraph swarm_v20 — with_listeners 适配层.
+"""OTel middleware for LangGraph swarm — with_listeners 适配层.
 
 通过 LangGraph CompiledStateGraph.with_listeners(on_start/on_end/on_error)
-在 swarm_v20 整个 graph 执行前后自动创建 OTel Span.
+在 swarm 整个 graph 执行前后自动创建 OTel Span.
 
 ⚠️ LangGraph 1.2+ with_listeners 限制:
   with_listeners 只在最顶层 chain ("LangGraph") 触发, 内部 node (route / subgraph agent)
   不会单独触发 listener — 这是 LangGraph 的设计行为.
   本模块为 graph 级 run 提供根 Span; node 级别 Span 需在 route.py 的 route_node() 内
-  手动用 tracer.start_span / end_span 包裹 (见 swarm_v20/route.py 的 route_node 实现).
+  手动用 tracer.start_span / end_span 包裹 (见 swarm/route.py 的 route_node 实现).
 
 Span 层级 (实际):
-  swarm_v20.node.chain.LangGraph  (根 Span — 每次完整 run 一个)
-    └─ [route.py 内手动 start_span("swarm_v20.route.{agent}") for each agent dispatch]
+  swarm.node.chain.LangGraph  (根 Span — 每次完整 run 一个)
+    └─ [route.py 内手动 start_span("swarm.route.{agent}") for each agent dispatch]
 
 依赖:
   - agentportcore.engine.infrastructure.observability.otel_tracer.tracer (已有单例)
   - LangGraph 1.2+ with_listeners API
 
 Usage:
-  from agentportcore.engine.agents.swarm_v20.otel_middleware import attach_otel_listeners
+  from agentportcore.engine.agents.swarm.otel_middleware import attach_otel_listeners
   compiled = await build_swarm_graph()
   compiled_with_otel = attach_otel_listeners(compiled)
 """
@@ -38,7 +38,7 @@ def attach_otel_listeners(compiled_graph: Any) -> Any:
       on_error(run_obj: Run, config: RunnableConfig | None = None)
 
     Span 命名:
-      swarm_v20.node.{run_type}.{node_name}  —  route / subgraph agent / deep_agent 各自区分
+      swarm.node.{run_type}.{node_name}  —  route / subgraph agent / deep_agent 各自区分
     """
     try:
         from langchain_core.tracers.schemas import Run
@@ -55,7 +55,7 @@ def attach_otel_listeners(compiled_graph: Any) -> Any:
             try:
                 node_name = run_obj.name or "unknown"
                 run_type = run_obj.run_type or "unknown"
-                span_name = f"swarm_v20.node.{run_type}.{node_name}"
+                span_name = f"swarm.node.{run_type}.{node_name}"
 
                 attrs = {
                     "node.name": node_name,

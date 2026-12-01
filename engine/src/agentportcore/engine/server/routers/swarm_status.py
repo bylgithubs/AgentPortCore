@@ -1,4 +1,4 @@
-"""swarm_v20 状态查询 API —— 供前端 SwarmMonitor 面板使用.
+"""swarm 状态查询 API —— 供前端 SwarmMonitor 面板使用.
 
 GET /v1/swarm/status       → 整体配置 + 运行时状态
 GET /v1/swarm/agents      → 已注册 agent 列表 + subagent capability
@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from agentportcore.engine.config.settings import get_settings
 
-router = APIRouter(prefix="/swarm", tags=["swarm_v20"])
+router = APIRouter(prefix="/swarm", tags=["swarm"])
 
 
 class SwarmStatusResponse(BaseModel):
@@ -44,15 +44,15 @@ class AgentInfo(BaseModel):
 async def get_swarm_status() -> SwarmStatusResponse:
     s = get_settings()
 
-    mode = getattr(s, "swarm_v20_mode", "off")
-    canary_pct = getattr(s, "swarm_v20_canary_percent", 10)
+    mode = getattr(s, "swarm_mode", "off")
+    canary_pct = getattr(s, "swarm_canary_percent", 10)
 
     local_slugs = ["chatbot", "legal_reviewer", "risk_assessor", "critic",
                    "deep_researcher", "subagent", "deep_agent"]
 
     remote_slugs: list[str] = []
     try:
-        from agentportcore.engine.agents.swarm_v20.remote_handoff import scan_remote_agents
+        from agentportcore.engine.agents.swarm.remote_handoff import scan_remote_agents
         remote_slugs = scan_remote_agents()
     except Exception:
         pass
@@ -61,7 +61,7 @@ async def get_swarm_status() -> SwarmStatusResponse:
     checkpointer_type = "none"
     cleanup_running = False
     try:
-        from agentportcore.engine.agents.swarm_v20.swarm import _last_checkpointer_resolve
+        from agentportcore.engine.agents.swarm.swarm import _last_checkpointer_resolve
         info = _last_checkpointer_resolve()
         checkpoint_enabled = info.get("connected", False)
         checkpointer_type = info.get("type", "unknown")
@@ -69,14 +69,14 @@ async def get_swarm_status() -> SwarmStatusResponse:
         pass
 
     try:
-        from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import _cleanup_state
+        from agentportcore.engine.agents.swarm.checkpoint_cleanup import _cleanup_state
         cleanup_running = _cleanup_state.get("running", False)
     except Exception:
         pass
 
     active_parallel = 0
     try:
-        from agentportcore.engine.agents.swarm_v20.swarm import _active_parallel_groups
+        from agentportcore.engine.agents.swarm.swarm import _active_parallel_groups
         active_parallel = len(_active_parallel_groups)
     except Exception:
         pass
@@ -103,7 +103,7 @@ async def list_swarm_agents() -> list[AgentInfo]:
 
     remote_slugs: list[str] = []
     try:
-        from agentportcore.engine.agents.swarm_v20.remote_handoff import scan_remote_agents
+        from agentportcore.engine.agents.swarm.remote_handoff import scan_remote_agents
         remote_slugs = scan_remote_agents()
     except Exception:
         pass
@@ -134,7 +134,7 @@ async def list_swarm_agents() -> list[AgentInfo]:
 @router.get("/federation")
 async def get_federation_detail() -> dict[str, Any]:
     try:
-        from agentportcore.engine.agents.swarm_v20.remote_handoff import get_federation_status
+        from agentportcore.engine.agents.swarm.remote_handoff import get_federation_status
         return get_federation_status()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Federation status unavailable: {exc}")
@@ -149,12 +149,12 @@ class CanaryBucketStat(BaseModel):
 @router.get("/canary")
 async def get_canary_stats() -> dict[str, Any]:
     s = get_settings()
-    mode = getattr(s, "swarm_v20_mode", "off")
-    pct = getattr(s, "swarm_v20_canary_percent", 10)
+    mode = getattr(s, "swarm_mode", "off")
+    pct = getattr(s, "swarm_canary_percent", 10)
 
     buckets = []
     for i in range(100):
-        target = "swarm_v20" if i < pct else "legacy"
+        target = "swarm" if i < pct else "legacy"
         buckets.append(CanaryBucketStat(bucket_id=i, hit_count=0, target=target))
 
     canary_stats: dict[str, Any] = {
@@ -181,7 +181,7 @@ async def get_checkpoint_stats() -> dict[str, Any]:
     }
 
     try:
-        from agentportcore.engine.agents.swarm_v20.swarm import _last_checkpointer_resolve
+        from agentportcore.engine.agents.swarm.swarm import _last_checkpointer_resolve
         info = _last_checkpointer_resolve()
         stats["checkpointer_type"] = info.get("type", "unknown")
         stats["connected"] = info.get("connected", False)
@@ -189,14 +189,14 @@ async def get_checkpoint_stats() -> dict[str, Any]:
         pass
 
     try:
-        from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import _cleanup_state
+        from agentportcore.engine.agents.swarm.checkpoint_cleanup import _cleanup_state
         stats["cleanup_task_running"] = _cleanup_state.get("running", False)
         stats["last_cleanup_cycle"] = _cleanup_state.get("last_cycle")
     except Exception:
         pass
 
     try:
-        from agentportcore.engine.agents.swarm_v20.swarm import _active_parallel_groups
+        from agentportcore.engine.agents.swarm.swarm import _active_parallel_groups
         stats["total_threads_tracked"] = len(_active_parallel_groups)
     except Exception:
         pass

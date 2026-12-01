@@ -1,4 +1,4 @@
-"""SwarmV20 checkpoint cleanup — 定期 prune 过期 checkpoint.
+"""Swarm checkpoint cleanup — 定期 prune 过期 checkpoint.
 
 问题:
   AsyncPostgresSaver 每次 run 都会写入多条 checkpoint (Send 并行 → 多 step 写入).
@@ -16,10 +16,10 @@
   4. 通过 build_swarm_graph 返回的 graph.checkpointer 获取 AsyncPostgresSaver 实例
 
 配置 (settings.py):
-  - swarm_v20_checkpoint_cleanup_enabled: bool (默认 True)
-  - swarm_v20_checkpoint_cleanup_interval_seconds: int (默认 3600)
-  - swarm_v20_checkpoint_ttl_hours: int (默认 72, keep_latest 阈值)
-  - swarm_v20_checkpoint_delete_hours: int (默认 168, delete 阈值, 7 天)
+  - swarm_checkpoint_cleanup_enabled: bool (默认 True)
+  - swarm_checkpoint_cleanup_interval_seconds: int (默认 3600)
+  - swarm_checkpoint_ttl_hours: int (默认 72, keep_latest 阈值)
+  - swarm_checkpoint_delete_hours: int (默认 168, delete 阈值, 7 天)
 
 ⚠️ 注意:
   SwarmState / OrchestratorState 均已启用 DeltaChannel (messages / completed_agents / subagent_runs / artifacts / conversation_history / task_results / nested_results 字段).
@@ -27,7 +27,7 @@
   keep_latest 仅保留最新 checkpoint, async delete 走 SQL CASCADE, 不会留下孤儿 writes, 安全.
 
 Usage:
-  from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import start_checkpoint_cleanup
+  from agentportcore.engine.agents.swarm.checkpoint_cleanup import start_checkpoint_cleanup
   cleanup_task = await start_checkpoint_cleanup(checkpointer_instance)
 """
 
@@ -95,9 +95,9 @@ async def _run_single_cleanup_cycle(checkpointer: Any) -> None:
         from agentportcore.engine.config.settings import get_settings
 
         s = get_settings()
-        ttl = getattr(s, "swarm_v20_checkpoint_ttl_hours", _MAX_THREAD_TTL_HOURS)
-        delete_h = getattr(s, "swarm_v20_checkpoint_delete_hours", _MAX_THREAD_DELETE_HOURS)
-        interval = getattr(s, "swarm_v20_checkpoint_cleanup_interval_seconds", _CHECKUP_INTERVAL_SECONDS)
+        ttl = getattr(s, "swarm_checkpoint_ttl_hours", _MAX_THREAD_TTL_HOURS)
+        delete_h = getattr(s, "swarm_checkpoint_delete_hours", _MAX_THREAD_DELETE_HOURS)
+        interval = getattr(s, "swarm_checkpoint_cleanup_interval_seconds", _CHECKUP_INTERVAL_SECONDS)
     except Exception:
         ttl, delete_h, interval = _MAX_THREAD_TTL_HOURS, _MAX_THREAD_DELETE_HOURS, _CHECKUP_INTERVAL_SECONDS
 
@@ -148,8 +148,8 @@ async def start_checkpoint_cleanup(checkpointer: Any) -> asyncio.Task | None:
         from agentportcore.engine.config.settings import get_settings
 
         s = get_settings()
-        enabled = getattr(s, "swarm_v20_checkpoint_cleanup_enabled", True)
-        interval = getattr(s, "swarm_v20_checkpoint_cleanup_interval_seconds", _CHECKUP_INTERVAL_SECONDS)
+        enabled = getattr(s, "swarm_checkpoint_cleanup_enabled", True)
+        interval = getattr(s, "swarm_checkpoint_cleanup_interval_seconds", _CHECKUP_INTERVAL_SECONDS)
     except Exception:
         enabled, interval = True, _CHECKUP_INTERVAL_SECONDS
 
@@ -173,5 +173,5 @@ async def start_checkpoint_cleanup(checkpointer: Any) -> asyncio.Task | None:
                 logger.warning(f"[checkpoint_cleanup] cycle error: {exc}")
             await asyncio.sleep(interval)
 
-    task = asyncio.create_task(_cleanup_loop(), name="swarm_v20-checkpoint-cleanup")
+    task = asyncio.create_task(_cleanup_loop(), name="swarm-checkpoint-cleanup")
     return task

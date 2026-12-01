@@ -1,4 +1,4 @@
-"""swarm_v20 E2E 集成测试
+"""swarm E2E 集成测试
 
 覆盖 4 种核心路由场景:
   1. L1 simple → 单个默认 Agent
@@ -11,7 +11,7 @@
   - Command.PARENT handoff 串行链
   - tool_acl BLOCK_HANDOFF 在 Send 并行时生效
   - OTel _trace_id 注入 Send 并行
-  - 种子数据 (agent_prompts_v20 / tool_acl_v20) 生效
+  - 种子数据 (agent_prompts / tool_acl) 生效
 """
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ from langchain_core.messages import HumanMessage
 
 
 @pytest.mark.asyncio
-class TestSwarmV20L1:
+class TestSwarmL1:
     async def test_simple_request_routes_to_chatbot(self):
-        from agentportcore.engine.agents.swarm_v20.swarm import build_swarm_graph
+        from agentportcore.engine.agents.swarm.swarm import build_swarm_graph
         compiled = await build_swarm_graph()
         thread_id = f"e2e-l1-{uuid.uuid4().hex[:6]}"
         result = await compiled.ainvoke(
@@ -37,11 +37,11 @@ class TestSwarmV20L1:
 
 
 @pytest.mark.asyncio
-class TestSwarmV20L3:
+class TestSwarmL3:
     async def test_send_parallel_triggers_on_l3_request(self):
-        import agentportcore.engine.agents.swarm_v20.route as route_mod
+        import agentportcore.engine.agents.swarm.route as route_mod
         from agentportcore.engine.agents.router import RouteDecision
-        from agentportcore.engine.agents.swarm_v20.route import route_node
+        from agentportcore.engine.agents.swarm.route import route_node
 
         captured_sends = []
         original_send = None
@@ -77,7 +77,7 @@ class TestSwarmV20L3:
             route_mod.meta_router.route = None
 
     async def test_send_parallel_tool_acl_blocks_handoff(self):
-        from agentportcore.engine.agents.swarm_v20.route import BLOCK_HANDOFF
+        from agentportcore.engine.agents.swarm.route import BLOCK_HANDOFF
         assert BLOCK_HANDOFF is not None
         assert isinstance(BLOCK_HANDOFF, dict), f"BLOCK_HANDOFF must be dict, got {type(BLOCK_HANDOFF)}"
         assert "block_tools" in BLOCK_HANDOFF
@@ -86,11 +86,11 @@ class TestSwarmV20L3:
 
 
 @pytest.mark.asyncio
-class TestSwarmV20L4:
+class TestSwarmL4:
     async def test_deep_agent_routes_on_l4(self):
-        import agentportcore.engine.agents.swarm_v20.route as route_mod
+        import agentportcore.engine.agents.swarm.route as route_mod
         from agentportcore.engine.agents.router import RouteDecision
-        from agentportcore.engine.agents.swarm_v20.route import route_node
+        from agentportcore.engine.agents.swarm.route import route_node
 
         async def mock_route(query):
             return RouteDecision(
@@ -116,7 +116,7 @@ class TestSwarmV20L4:
 
 
 @pytest.mark.asyncio
-class TestSwarmV20SeedData:
+class TestSwarmSeedData:
     async def test_seed_prompts_exist(self):
         from agentportcore.engine.config.settings import get_settings
         s = get_settings()
@@ -125,21 +125,21 @@ class TestSwarmV20SeedData:
 
         async with await AsyncConnection.connect(psycopg_url) as conn:
             cur = conn.cursor()
-            await cur.execute("SELECT count(*) FROM agent_prompts_v20 WHERE swarm_enabled = TRUE")
+            await cur.execute("SELECT count(*) FROM agent_prompts WHERE swarm_enabled = TRUE")
             cnt = (await cur.fetchone())[0]
             assert cnt >= 7, f"expected >= 7 agent prompts seeded, got {cnt}"
 
-            await cur.execute("SELECT count(*) FROM tool_acl_v20")
+            await cur.execute("SELECT count(*) FROM tool_acl")
             cnt2 = (await cur.fetchone())[0]
             assert cnt2 >= 7, f"expected >= 7 tool_acl rows seeded, got {cnt2}"
 
-            await cur.execute("SELECT count(*) FROM parallel_groups_v20 WHERE enabled = TRUE")
+            await cur.execute("SELECT count(*) FROM parallel_groups WHERE enabled = TRUE")
             cnt3 = (await cur.fetchone())[0]
             assert cnt3 >= 1, f"expected >= 1 parallel_groups enabled, got {cnt3}"
 
 
 @pytest.mark.asyncio
-class TestSwarmV20HotloaderGraceful:
+class TestSwarmHotloaderGraceful:
     async def test_hotloader_handles_missing_redis(self):
         from agentportcore.engine.config.settings import get_settings
         from agentportcore.engine.config_loader import start_pg_hotloader
@@ -150,9 +150,9 @@ class TestSwarmV20HotloaderGraceful:
 
 
 @pytest.mark.asyncio
-class TestSwarmV20FullRun:
+class TestSwarmFullRun:
     async def test_full_swarm_run_no_crash(self):
-        from agentportcore.engine.agents.swarm_v20.swarm import build_swarm_graph
+        from agentportcore.engine.agents.swarm.swarm import build_swarm_graph
         from langchain_core.messages import HumanMessage
 
         compiled = await build_swarm_graph()

@@ -193,9 +193,9 @@ def _verify_schema(dsn: str) -> None:
     from psycopg.sql import SQL, Identifier
 
     EXPECTED_TABLES = {
-        "agent_capabilities", "agent_prompts_v20", "agent_template_v20",
+        "agent_capabilities", "agent_prompts", "agent_template_v20",
         "audit_log", "audit_log_v20", "circuit_breaker_state_v20",
-        "parallel_groups_v20", "plan_feedback_v20", "plan_memory_archive_v20",
+        "parallel_groups", "plan_feedback_v20", "plan_memory_archive_v20",
         "plan_memory_v20",
         "plan_memory_v20_p0", "plan_memory_v20_p1", "plan_memory_v20_p2",
         "plan_memory_v20_p3", "plan_memory_v20_p4", "plan_memory_v20_p5",
@@ -204,7 +204,7 @@ def _verify_schema(dsn: str) -> None:
         "plan_memory_v20_p12", "plan_memory_v20_p13", "plan_memory_v20_p14",
         "plan_memory_v20_p15",
         "rate_limit_state_v20", "skill_usage_v20", "skills_config_v20",
-        "task_progress", "tool_acl_v20", "tool_result_index",
+        "task_progress", "tool_acl", "tool_result_index",
         "unified_config", "unified_runtime_config",
     }
 

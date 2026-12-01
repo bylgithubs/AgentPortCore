@@ -58,9 +58,14 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     secrets:
       - db_password
+    command:
+      - postgres
+      - -c
+      - cron.database_name=agentportcore_prod
     volumes:
       - pgdata-prod:/var/lib/postgresql
       - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql:ro
+      - ./scripts/paradedb-bootstrap.sh:/docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh:ro
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:

@@ -215,10 +215,10 @@ async def execute_run(run_id: str) -> None:
                 )
             elif plan_type and plan_type == "handoff":
                 logger.warning(
-                    f"[run_executor] plan_type=handoff (old SwarmRouter v1) → redirecting to SwarmV20Agent "
+                    f"[run_executor] plan_type=handoff (old SwarmRouter v1) → redirecting to SwarmAgent "
                     f"(DEPRECATED since 2026-11-03)"
                 )
-                run.agent_slug = "SwarmV20Agent"
+                run.agent_slug = "SwarmAgent"
                 agent_context["plan_type"] = None
                 async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
                     if event is None:
@@ -231,12 +231,12 @@ async def execute_run(run_id: str) -> None:
                         break
             else:
                 use_swarm = bool(agent_context.get("use_swarm", False))
-                if use_swarm and run.agent_slug != "SwarmV20Agent":
+                if use_swarm and run.agent_slug != "SwarmAgent":
                     logger.warning(
-                        f"[run_executor] use_swarm=True on {run.agent_slug} → redirecting to SwarmV20Agent "
+                        f"[run_executor] use_swarm=True on {run.agent_slug} → redirecting to SwarmAgent "
                         f"(old SwarmRouter v1 is DEPRECATED since 2026-11-03)"
                     )
-                    run.agent_slug = "SwarmV20Agent"
+                    run.agent_slug = "SwarmAgent"
                     agent_context["use_swarm"] = False
                 async for event in stream_agent_with_cancel(run, messages, ctx, agent_context):
                         if event is None:
@@ -423,7 +423,7 @@ async def _execute_swarm_run(
 ) -> str:
     raise NotImplementedError(
         "[DEPRECATED 2026-11-03] Old SwarmRouter v1 is permanently removed. "
-        "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
+        "All swarm execution goes through SwarmAgent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
 
 async def _stream_summarize_results(
@@ -784,10 +784,10 @@ async def _execute_handoff_plan(
 ) -> str:
     raise NotImplementedError(
         "[DEPRECATED 2026-11-03] Old SwarmRouter v1 is permanently removed. "
-        "All swarm execution goes through SwarmV20Agent → build_swarm_graph() → LangGraph Send + Command.PARENT."
+        "All swarm execution goes through SwarmAgent → build_swarm_graph() → LangGraph Send + Command.PARENT."
     )
 
-async def _execute_swarm_v20_fused(
+async def _execute_swarm_fused(
     *,
     run,
     run_id: str,
@@ -796,13 +796,13 @@ async def _execute_swarm_v20_fused(
     ctx,
     dag_span,
 ) -> tuple[str, dict[str, Any]]:
-    """tier3 兜底执行: 委托 Swarm V20 动态编排, 仅承担融合外壳的 execute 阶段。
+    """tier3 兜底执行: 委托 Swarm 动态编排, 仅承担融合外壳的 execute 阶段。
 
     security_gate/approval 由调用方在前置串接, quality_gate/closure 由调用方在
-    后置共享执行; 本函数只负责把 execute 交给 SwarmV20Agent 并收集最终输出。
+    后置共享执行; 本函数只负责把 execute 交给 SwarmAgent 并收集最终输出。
     """
     _original_agent_slug = run.agent_slug
-    run.agent_slug = "SwarmV20Agent"
+    run.agent_slug = "SwarmAgent"
     agent_context = dict(agent_context)
     agent_context["plan_type"] = None
     agent_context["use_swarm"] = False
@@ -826,7 +826,7 @@ async def _execute_swarm_v20_fused(
     finally:
         run.agent_slug = _original_agent_slug
         try:
-            dag_span.set_attribute("swarm_v20_fused", True)
+            dag_span.set_attribute("swarm_fused", True)
         except Exception:
             pass
 
@@ -838,9 +838,9 @@ async def _execute_swarm_v20_fused(
         except Exception:
             pass
 
-    dag_results: dict[str, Any] = {"swarm_v20": {"final_output": final_output}}
+    dag_results: dict[str, Any] = {"swarm": {"final_output": final_output}}
     logger.info(
-        f"[swarm_v20_fused] run={run_id} delegated to SwarmV20Agent, output_len={len(final_output)}"
+        f"[swarm_fused] run={run_id} delegated to SwarmAgent, output_len={len(final_output)}"
     )
     return final_output, dag_results
 

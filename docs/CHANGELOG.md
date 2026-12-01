@@ -8,6 +8,18 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🐛 Bug 修复：ParadeDB 镜像 pg_cron 初始化失败 + init-postgres.sql 与 alembic schema 脱节
+
+- **pg_cron 初始化失败根因**：ParadeDB 镜像内置 `/docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh` 会在 `postgres` 库预创建 pg_cron 扩展并预设 `cron.database_name='postgres'`；当 compose 追加 `-c cron.database_name=agentportcore` 后，`postgres` 库残留的 pg_cron 与目标库不一致，触发 `can only create extension in database agentportcore`，导致 entrypoint 初始化失败、容器退出。修复：新增 `scripts/paradedb-bootstrap.sh` 覆盖镜像内置 bootstrap（移除在 postgres 库创建 pg_cron 的逻辑，保留 ParadeDB 扩展初始化与硬件自动调优），pg_cron 统一由 `init-postgres.sql` 在业务库创建；`docker-compose.yml` / `docker-compose.dev.yml` / `docker-compose.prod.yml` 三个文件的 postgres 服务均追加 `postgres -c cron.database_name=<POSTGRES_DB>` 启动参数并挂载该定制 bootstrap。已端到端验证：4 个 cron job 正常注册、launcher 进程运行、心跳任务实际执行成功。
+- **init-postgres.sql 与 alembic 主迁移 schema 脱节**：init 脚本重复定义业务表（`plan_memory_v20` 等），且已严重过时——`user_input_enc GENERATED ALWAYS AS (pgp_sym_encrypt(...))` 触发 `generation expression is not immutable`、表缺 `embedding` 列、分区表主键不含分区键、RLS 引用表中不存在的 `tenant_id` 列、`unified_config` 主键含可空列等，会导致全新部署 entrypoint 失败；与 alembic 的 `CREATE TABLE IF NOT EXISTS` 叠加时还会采用 init 的过时定义。修复：精简 `init-postgres.sql`，仅保留 schema 创建、扩展初始化（含 pg_cron）、`langfuse` 库创建、cron job 注册；业务表 / 视图 / 函数 / 触发器 / RLS / 种子数据全部交由 alembic 主迁移负责（已确认主迁移 `c1d2e3f4a5b6_v20` 等完整覆盖），与 `docs/deployment.md §9.5` 定义的 init 职责一致。
+- **docker-compose.dev.yml 数据卷挂载点**：PG18+ 镜像要求挂载到 `/var/lib/postgresql`（数据位于 `18/main` 子目录），原挂载 `/var/lib/postgresql/data` 不兼容会导致容器启动失败，已修正并与主 compose / prod 对齐。
+
+### 🔧 重构：Swarm 品牌统一 + 双态编排固化为主路径 + tier3 放权面扩大
+
+- **品牌命名统一**：全项目 `Swarm V20` / `swarm_v20` / `SwarmV20Agent` 统一为 `Swarm` / `swarm` / `SwarmAgent`，覆盖 DB schema 表名（`parallel_groups` / `agent_prompts` / `tool_acl`）、NOTIFY 频道（`swarm_config_changed`）、PG 触发器函数（`swarm_pg_notify_trigger`）与索引；新增 alembic 迁移 `v47_swarm_schema_rename` 完成重命名，历史迁移文件保留原貌作为已执行审计记录（不可修改，否则破坏全新部署可重现性）。
+- **删除「纯动态态」新路径命题**：项目仅保留「双态编排架构」作为唯一主路径（tier1 缓存 / tier2 模板 → 确定态；tier3 Swarm 自主 / tier4 兜底模板 → 动态态）。新增 `swarm_gray_enabled` 灰度总开关（默认 false），关闭后 canary/shadow 回退为 on，统一走双态编排主路径；灰度功能代码完整保留，置 true 即可重新启用。
+- **扩大 tier3 放权触发面**：`_fixed_template_applicable` 新增 `complexity_confidence` 门控，低于 `fixed_template_min_confidence`（默认 0.65）视为边界模糊 → 模板不适用 → 下放 tier3 Swarm。遵循「缓存 > 模板 >= swarm」优先级：tier1 PlanMemory 缓存门槛（final_score 0.5）不动，仅收窄模板适用判定。
+
 ### ✨ 新增：用户组 CRUD 与 ABAC 约束动态管理（手动测试可视化）
 
 - **用户组完整 CRUD**：此前组生命周期约定由 SSO/SCIM 同步写入，`/v1/iam/groups` 仅提供只读查询；现新增 `POST /groups`、`PATCH /groups/{group_id}`、`DELETE /groups/{group_id}`、`POST /groups/{group_id}/members`、`DELETE /groups/{group_id}/members/{uid}`，写入 PG `groups` / `group_members` 后由现有同步逻辑自动维护 SpiceDB `group#parent` / `group#member` 关系边，组递归授权立即生效；统一使用 `require_system_action("user:manage")` 权限门控。修复 `GroupMember` 插入未显式生成 `id` 导致的非空约束违反（对齐 `user_sync.py` 的 `uuid.uuid4().hex` 约定）。
@@ -35,7 +47,7 @@
 ### 🔧 重构：主运行路径接入 Workflow-Led 主骨架（消除文档与实现偏差）
 
 - **主路径调度外壳替换**：`run_executor.py::_execute_dag_plan` 原约 600 行内联顺序编排（trigger→plan→security_gate→approval→execute→closure 全部硬编码在函数体内）整体删除，替换为委托主路径专属骨架调度器 `MainSkeletonRunner`（`application/use_cases/main_skeleton_runner.py`）：加载 `MainWorkflowBuilder` 构建的固定 `FlowDefinition` 骨架，按其 `node_order` 驱动节点，handler 绑定固定 node_id。
-- **运行时行为零漂移**：各节点 handler 逐行搬迁原内联逻辑并复用已验证实现——`security_gate` / `approval` / `closure` 复用 `workflow_nodes.py` 现成节点处理器；`plan`（澄清 / 模型路由 / 四级阶梯规划）、`execute`（SLA 启动 / Federation 路由 / SwarmV20 兜底 / DAG 执行 / 质量门控）复用 `run_executor` 原逻辑；`execute_run(run_id)` 签名、事件总线事件、终态行为及模块级辅助函数（`_build_dag_run_result` / `_record_dag_outcome_post_hooks` / `_produce_degraded_output` 等）保持不变。
+- **运行时行为零漂移**：各节点 handler 逐行搬迁原内联逻辑并复用已验证实现——`security_gate` / `approval` / `closure` 复用 `workflow_nodes.py` 现成节点处理器；`plan`（澄清 / 模型路由 / 四级阶梯规划）、`execute`（SLA 启动 / Federation 路由 / Swarm 兜底 / DAG 执行 / 质量门控）复用 `run_executor` 原逻辑；`execute_run(run_id)` 签名、事件总线事件、终态行为及模块级辅助函数（`_build_dag_run_result` / `_record_dag_outcome_post_hooks` / `_produce_degraded_output` 等）保持不变。
 - **不复用自定义 Flow 调度器**：主路径未复用 `FlowRunUseCase`（后者自带四层门禁、记忆固化、`flow_*` 终态事件，与主路径外层职责重复），新建主路径专属 `MainSkeletonRunner` 仅承担骨架调度外壳，避免新旧两套并存。
 - **死代码激活**：`deps.py::get_main_workflow()` 工厂此前全仓无调用方，现由主骨架调度器使用。
 - **测试**：全量 `engine/tests/unit` 912 passed / 0 failed；同步更新 `test_phase11_17_llm_e2e.py` 中耦合实现文件位置的静态源码扫描断言，扫描范围覆盖新的主路径文件（断言意图不变）。

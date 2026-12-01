@@ -1,6 +1,6 @@
-"""swarm_v20 Federation 远程 Agent 集成.
+"""swarm Federation 远程 Agent 集成.
 
-让 swarm_v20 能调用 FederationPlanDispatcherV2 调度远程 Agent.
+让 swarm 能调用 FederationPlanDispatcherV2 调度远程 Agent.
 
 核心设计:
   - RemoteHandoffTool: 包装 FederationPlanDispatcherV2.dispatch_v2 的 LangChain Tool
@@ -13,7 +13,7 @@
 
 TODO (Phase 26 完整实现):
   - DagPlan 构建: 将 L3+ sub_agents 拆为本地 Send + 远程 DagNode 混合执行
-  - 结果回填: A2A Task 完成后通过 callback 回填 swarm_v20 state
+  - 结果回填: A2A Task 完成后通过 callback 回填 swarm state
   - OTel 关联: inject_tracecontext_to_a2a() 已在 FederationPlanDispatcherV2 中实现
 """
 
@@ -42,7 +42,7 @@ def scan_remote_agents() -> list[str]:
             if getattr(r, "is_remote", False)
         ]
     except Exception as e:
-        logger.warning(f"[swarm_v20_federation] scan_remote_agents failed: {e}")
+        logger.warning(f"[swarm_federation] scan_remote_agents failed: {e}")
         return []
 
 
@@ -86,15 +86,15 @@ def build_remote_handoff_tool(target_slug: str, *, remote_endpoint: str | None =
                     depends_on=[],
                 )
                 result = await dispatcher.dispatch_v2(
-                    plan_id=f"swarm_v20_federation_{target_slug}_{abs(hash(query)) % 10000}",
-                    source_engine_id="swarm_v20",
+                    plan_id=f"swarm_federation_{target_slug}_{abs(hash(query)) % 10000}",
+                    source_engine_id="swarm",
                     target_engine_id=remote_endpoint or "auto_discover",
                     nodes=[node],
                 )
                 text = (
                     f"[Federation dispatched] agent={target_slug}, "
                     f"task={result.a2a_task_id}, status={result.task_status}, "
-                    f"reason={reason or 'swarm_v20 automatic handoff'}"
+                    f"reason={reason or 'swarm automatic handoff'}"
                 )
                 return ok(
                     text=text,
@@ -122,16 +122,16 @@ def build_remote_handoff_tool(target_slug: str, *, remote_endpoint: str | None =
             name=f"handoff_to_{target_slug}",
             description=(
                 f"[远程 Agent] 将请求 handoff 到 {target_slug} (运行在 Federation 远程引擎上). "
-                f"适用场景: 该 Agent 的能力不在本地 swarm_v20 中可用, 需要跨引擎调度."
+                f"适用场景: 该 Agent 的能力不在本地 swarm 中可用, 需要跨引擎调度."
             ),
             response_format="content_and_artifact",
         )
         _remote_tool_cache[cache_key] = tool
-        logger.info(f"[swarm_v20_federation] built remote handoff tool → {target_slug}")
+        logger.info(f"[swarm_federation] built remote handoff tool → {target_slug}")
         return tool
 
     except Exception as e:
-        logger.warning(f"[swarm_v20_federation] build_remote_handoff_tool({target_slug}) failed: {e}")
+        logger.warning(f"[swarm_federation] build_remote_handoff_tool({target_slug}) failed: {e}")
         return None
 
 
@@ -183,7 +183,7 @@ def build_federation_dispatch_node(target_slug: str):
             last_user_content = "(remote dispatch without user context)"
 
         plan_id = (
-            f"swarm_v20_federation_{target_slug}_"
+            f"swarm_federation_{target_slug}_"
             f"{abs(hash(last_user_content + str(config.get('configurable', {}).get('thread_id', '')))) % 10_000}"
         )
 
@@ -197,7 +197,7 @@ def build_federation_dispatch_node(target_slug: str):
             )
             result = await dispatcher.dispatch_v2(
                 plan_id=plan_id,
-                source_engine_id="swarm_v20",
+                source_engine_id="swarm",
                 target_engine_id="auto_discover",
                 nodes=[node],
             )
@@ -205,14 +205,14 @@ def build_federation_dispatch_node(target_slug: str):
                 f"[Federation] agent={target_slug}, task={result.task_id}, "
                 f"status={result.status}, plan_id={plan_id}"
             )
-            logger.info(f"[swarm_v20_federation] {status_info}")
+            logger.info(f"[swarm_federation] {status_info}")
             return {
                 "messages": [AIMessage(content=status_info)],
                 "completed_agents": [target_slug],
             }
         except Exception as exc:
             err_info = f"[Federation] agent={target_slug} FAILED: {exc}, plan_id={plan_id}"
-            logger.warning(f"[swarm_v20_federation] {err_info}")
+            logger.warning(f"[swarm_federation] {err_info}")
             return {
                 "messages": [AIMessage(content=err_info)],
                 "completed_agents": [target_slug],
@@ -226,7 +226,7 @@ def register_mock_remote_agents(*slugs: str) -> list[str]:
     """注册 mock 远程 Agent 到 AgentMarketRepository —— 开发/测试用.
 
     生产环境应通过 /v1/federation/agents 注册真实远程 Agent,
-    此函数用于本地 E2E 验证 swarm_v20 + Send 并行 + Federation 混合调度链路.
+    此函数用于本地 E2E 验证 swarm + Send 并行 + Federation 混合调度链路.
 
     Args:
         *slugs: 远程 agent 的 slug, 默认注册 ("financial_advisor", "hr_policy_expert")
@@ -254,16 +254,16 @@ def register_mock_remote_agents(*slugs: str) -> list[str]:
                 endpoint=f"http://mock-remote-{slug}:8080/a2a",
                 owner="federation-mock",
                 is_remote=True,
-                tags=["mock", "federation", "swarm_v20"],
+                tags=["mock", "federation", "swarm"],
             )
             agent_market_repository.register(record)
             registered.append(slug)
-            logger.info(f"[swarm_v20_federation] registered mock remote agent → {slug}")
+            logger.info(f"[swarm_federation] registered mock remote agent → {slug}")
 
         return registered
 
     except Exception as e:
-        logger.warning(f"[swarm_v20_federation] register_mock_remote_agents failed: {e}")
+        logger.warning(f"[swarm_federation] register_mock_remote_agents failed: {e}")
         return []
 
 

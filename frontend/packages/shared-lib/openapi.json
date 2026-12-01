@@ -1024,6 +1024,11 @@
         ],
         "summary": "List Threads",
         "operationId": "list_threads_v1_threads_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "uid",
@@ -1089,6 +1094,11 @@
         ],
         "summary": "Create Thread",
         "operationId": "create_thread_v1_threads_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1130,6 +1140,11 @@
         ],
         "summary": "Delete Thread",
         "operationId": "delete_thread_v1_threads__thread_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -1170,6 +1185,11 @@
         ],
         "summary": "Rename Thread",
         "operationId": "rename_thread_v1_threads__thread_id__rename_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -1222,6 +1242,11 @@
         ],
         "summary": "List Runs",
         "operationId": "list_runs_v1_runs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "uid",
@@ -1319,6 +1344,11 @@
         ],
         "summary": "Create Run",
         "operationId": "create_run_v1_runs_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1401,6 +1431,11 @@
         ],
         "summary": "Get Run",
         "operationId": "get_run_v1_runs__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1443,6 +1478,11 @@
         ],
         "summary": "Cancel Run",
         "operationId": "cancel_run_v1_runs__run_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1485,6 +1525,11 @@
         ],
         "summary": "Resume Run",
         "operationId": "resume_run_v1_runs__run_id__resume_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1537,6 +1582,11 @@
         ],
         "summary": "Stream Run Events",
         "operationId": "stream_run_events_v1_runs__run_id__events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -1596,6 +1646,11 @@
         ],
         "summary": "List Thread Runs",
         "operationId": "list_thread_runs_v1_threads__thread_id__runs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -1638,6 +1693,11 @@
         ],
         "summary": "List Thread Messages",
         "operationId": "list_thread_messages_v1_threads__thread_id__messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -1680,6 +1740,11 @@
         ],
         "summary": "Delete Thread Message",
         "operationId": "delete_thread_message_v1_threads__thread_id__messages__message_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -1729,6 +1794,11 @@
         ],
         "summary": "Rollback Thread",
         "operationId": "rollback_thread_v1_threads__thread_id__rollback_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "thread_id",
@@ -2572,6 +2642,11 @@
         "summary": "Stream Run Events Agui",
         "description": "AG-UI \u6807\u51c6\u4e8b\u4ef6\u6d41\uff08SSE\uff09",
         "operationId": "stream_run_events_agui_v1_runs__run_id__events_ag_ui_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2629,6 +2704,11 @@
         "summary": "Replan Dag Run",
         "description": "\u624b\u52a8\u89e6\u53d1 DAG \u91cd\u89c4\u5212\uff08\u8c03\u8bd5/\u8fd0\u7ef4\u7528\uff09",
         "operationId": "replan_dag_run_v1_runs__run_id__replan_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2670,6 +2750,11 @@
         "summary": "Get Dag State",
         "description": "\u83b7\u53d6 Run \u7684 DAG \u6267\u884c\u72b6\u6001\uff08\u6301\u4e45\u5316\u72b6\u6001\uff09",
         "operationId": "get_dag_state_v1_runs__run_id__dag_state_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2711,6 +2796,11 @@
         "summary": "Replay Run Events",
         "description": "\u56de\u653e Run \u7684\u4e8b\u4ef6\u6d41\uff08replay / debug \u7528\uff09.\n\n\u6570\u636e\u6e90: PgPersistentEventBus (run_events \u8868) \u6216 MemoryEventBus (\u5185\u5b58\u5386\u53f2)",
         "operationId": "replay_run_events_v1_runs__run_id__events_replay_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2791,6 +2881,11 @@
         "summary": "Get Execution Tree",
         "description": "Run \u6267\u884c\u6811\u8ffd\u6eaf \u2014 \u7236 Run \u2192 \u5b50 Run \u94fe + subagent \u7ebf\u7a0b\u5173\u8054.\n\n\u67e5\u8be2\u4f18\u5148\u7ea7:\n1. agent_runs \u8868 execution_tree JSONB \uff08Postgres \u6709\u6570\u636e\u65f6\uff09\n2. DagSessionAdapter \u5185\u5b58\u6001 fallback \uff08\u5f00\u53d1\u6a21\u5f0f\u65e0 Postgres\uff09",
         "operationId": "get_execution_tree_v1_runs__run_id__execution_tree_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2846,6 +2941,11 @@
         "summary": "Get Wave Progress",
         "description": "DAG \u5f53\u524d wave \u8fdb\u5ea6 \u2014 \u5df2\u5b8c\u6210/\u8fdb\u884c\u4e2d/\u5f85\u6267\u884c\u8282\u70b9.\n\n\u6570\u636e\u6e90: agent_runs.execution_tree.dag_nodes + plan_data.waves",
         "operationId": "get_wave_progress_v1_runs__run_id__wave_progress_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -2888,6 +2988,11 @@
         ],
         "summary": "List Run Steps",
         "operationId": "list_run_steps_v1_runs__run_id__steps_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -3051,6 +3156,11 @@
         "summary": "List Run Checkpoints",
         "description": "Phase 8/9: \u5217\u51fa Run \u7684\u6240\u6709 Checkpoint \u5feb\u7167.",
         "operationId": "list_run_checkpoints_v1_api_v1_dag_runs__run_id__checkpoints_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -3092,6 +3202,11 @@
         "summary": "Rollback Run To Snapshot",
         "description": "Phase 8/9: \u5c06 Run \u56de\u6eda\u5230\u6307\u5b9a Checkpoint \u7248\u672c.",
         "operationId": "rollback_run_to_snapshot_v1_api_v1_dag_runs__run_id__rollback_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -11514,6 +11629,51 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Create Group",
+        "description": "\u521b\u5efa\u7528\u6237\u7ec4. \u5199 PG \u540e\u540c\u6b65 SpiceDB group#parent \u7ed3\u6784\u8fb9 (\u4fbf\u4e8e ReBAC \u7ec4\u6388\u6743\u7acb\u5373\u751f\u6548).",
+        "operationId": "create_group_v1_iam_groups_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMeta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/iam/groups/{group_id}/members": {
@@ -11566,6 +11726,545 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Add Group Member",
+        "description": "\u6dfb\u52a0\u7ec4\u6210\u5458. \u5199 PG group_members \u540e\u540c\u6b65 SpiceDB group#member \u8fb9.",
+        "operationId": "add_group_member_v1_iam_groups__group_id__members_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupMemberAdd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/groups/{group_id}": {
+      "patch": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Update Group",
+        "description": "\u66f4\u65b0\u7ec4\u540d / \u7236\u7ec4. \u6539\u7236\u7ec4\u65f6\u540c\u6b65\u589e\u5220 SpiceDB group#parent \u8fb9.",
+        "operationId": "update_group_v1_iam_groups__group_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMeta"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Delete Group",
+        "description": "\u8f6f\u5220\u9664\u7ec4 + \u6e05\u6210\u5458 + \u6e05 SpiceDB \u7ec4\u7ed3\u6784\u8fb9.",
+        "operationId": "delete_group_v1_iam_groups__group_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Group V1 Iam Groups  Group Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/groups/{group_id}/members/{uid}": {
+      "delete": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Remove Group Member",
+        "description": "\u79fb\u9664\u7ec4\u6210\u5458 + \u540c\u6b65\u5220 SpiceDB group#member \u8fb9.",
+        "operationId": "remove_group_member_v1_iam_groups__group_id__members__uid__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Remove Group Member V1 Iam Groups  Group Id  Members  Uid  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/abac/policy": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Get Abac Policy",
+        "description": "\u83b7\u53d6 OPA \u5f53\u524d\u751f\u6548\u7684 rego \u7b56\u7565\u6587\u672c.",
+        "operationId": "get_abac_policy_v1_iam_abac_policy_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbacPolicyResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Update Abac Policy",
+        "description": "\u63a8\u9001\u65b0 rego \u7b56\u7565\u5230 OPA, \u70ed\u751f\u6548 (\u65e0\u9700\u91cd\u542f).",
+        "operationId": "update_abac_policy_v1_iam_abac_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbacPolicyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbacPolicyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/abac/policy/reload": {
+      "post": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Reload Abac Policy",
+        "description": "\u7528\u5f15\u64ce\u5185\u7f6e OPA_POLICY (schema.py) \u8986\u76d6 OPA, \u6062\u590d\u9ed8\u8ba4\u7b56\u7565.",
+        "operationId": "reload_abac_policy_v1_iam_abac_policy_reload_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbacPolicyResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/abac/mode": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Get Abac Mode",
+        "description": "\u83b7\u53d6\u5f53\u524d ABAC \u8fd0\u884c\u6a21\u5f0f (off/log_only/enforce).",
+        "operationId": "get_abac_mode_v1_iam_abac_mode_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbacModeResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Set Abac Mode",
+        "description": "\u52a8\u6001\u5207\u6362 ABAC \u8fd0\u884c\u6a21\u5f0f, \u7acb\u5373\u751f\u6548 (\u65e0\u9700\u91cd\u542f).",
+        "operationId": "set_abac_mode_v1_iam_abac_mode_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbacModeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbacModeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/abac/risk-profiles": {
+      "get": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "List Risk Profiles",
+        "description": "\u5217\u51fa\u4e3b\u4f53\u98ce\u9669\u753b\u50cf (ABAC \u4e3b\u4f53\u5c5e\u6027\u4f9b\u7ed9).",
+        "operationId": "list_risk_profiles_v1_iam_abac_risk_profiles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RiskProfileRecord"
+                  },
+                  "type": "array",
+                  "title": "Response List Risk Profiles V1 Iam Abac Risk Profiles Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/iam/abac/risk-profiles/{subject_type}/{subject_id}": {
+      "put": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Upsert Risk Profile",
+        "description": "\u624b\u52a8\u8bbe\u7f6e\u4e3b\u4f53 risk_level (\u53ef\u5347\u53ef\u964d), \u4fbf\u4e8e\u6d4b\u8bd5 ABAC \u98ce\u9669\u6536\u7d27.",
+        "operationId": "upsert_risk_profile_v1_iam_abac_risk_profiles__subject_type___subject_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "subject_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subject Type"
+            }
+          },
+          {
+            "name": "subject_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subject Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RiskProfileUpsert"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskProfileRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/iam/abac/classification": {
+      "put": {
+        "tags": [
+          "iam"
+        ],
+        "summary": "Set Resource Classification",
+        "description": "\u8bbe\u7f6e\u8d44\u6e90\u5bc6\u7ea7 (kb/project), \u9a71\u52a8 ABAC \u6570\u636e\u7b56\u7565\u6536\u7d27.",
+        "operationId": "set_resource_classification_v1_iam_abac_classification_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassificationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Set Resource Classification V1 Iam Abac Classification Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/memory/status": {
@@ -11846,6 +12545,57 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/otel/traces": {
+      "get": {
+        "tags": [
+          "observability"
+        ],
+        "summary": "Otel List Traces",
+        "operationId": "otel_list_traces_v1_otel_traces_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -14248,7 +14998,7 @@
     "/v1/swarm/status": {
       "get": {
         "tags": [
-          "swarm_v20"
+          "swarm"
         ],
         "summary": "Get Swarm Status",
         "operationId": "get_swarm_status_v1_swarm_status_get",
@@ -14269,7 +15019,7 @@
     "/v1/swarm/agents": {
       "get": {
         "tags": [
-          "swarm_v20"
+          "swarm"
         ],
         "summary": "List Swarm Agents",
         "operationId": "list_swarm_agents_v1_swarm_agents_get",
@@ -14294,7 +15044,7 @@
     "/v1/swarm/federation": {
       "get": {
         "tags": [
-          "swarm_v20"
+          "swarm"
         ],
         "summary": "Get Federation Detail",
         "operationId": "get_federation_detail_v1_swarm_federation_get",
@@ -14317,7 +15067,7 @@
     "/v1/swarm/canary": {
       "get": {
         "tags": [
-          "swarm_v20"
+          "swarm"
         ],
         "summary": "Get Canary Stats",
         "operationId": "get_canary_stats_v1_swarm_canary_get",
@@ -14340,7 +15090,7 @@
     "/v1/swarm/checkpoints": {
       "get": {
         "tags": [
-          "swarm_v20"
+          "swarm"
         ],
         "summary": "Get Checkpoint Stats",
         "operationId": "get_checkpoint_stats_v1_swarm_checkpoints_get",
@@ -14972,6 +15722,94 @@
   },
   "components": {
     "schemas": {
+      "AbacModeResponse": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "log_only",
+              "enforce"
+            ],
+            "title": "Mode"
+          },
+          "default_mode": {
+            "type": "string",
+            "title": "Default Mode",
+            "default": ""
+          },
+          "applied": {
+            "type": "boolean",
+            "title": "Applied",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "AbacModeResponse"
+      },
+      "AbacModeUpdate": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "log_only",
+              "enforce"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "AbacModeUpdate"
+      },
+      "AbacPolicyResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "raw": {
+            "type": "string",
+            "title": "Raw"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "opa",
+              "builtin"
+            ],
+            "title": "Source",
+            "default": "opa"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "raw"
+        ],
+        "title": "AbacPolicyResponse"
+      },
+      "AbacPolicyUpdate": {
+        "properties": {
+          "policy": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Policy",
+            "description": "\u5b8c\u6574 rego \u7b56\u7565\u6587\u672c (package agentportcore.authz)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy"
+        ],
+        "title": "AbacPolicyUpdate"
+      },
       "AdminStatsResponse": {
         "properties": {
           "total_runs": {
@@ -15827,6 +16665,40 @@
           "content"
         ],
         "title": "ChunkAddRequest"
+      },
+      "ClassificationUpdate": {
+        "properties": {
+          "resource_type": {
+            "type": "string",
+            "enum": [
+              "kb",
+              "project"
+            ],
+            "title": "Resource Type"
+          },
+          "resource_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Resource Id"
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "restricted"
+            ],
+            "title": "Classification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_type",
+          "resource_id",
+          "classification"
+        ],
+        "title": "ClassificationUpdate"
       },
       "CollaborationStartRequest": {
         "properties": {
@@ -17347,6 +18219,53 @@
         ],
         "title": "GraphTraverseResponse"
       },
+      "GroupCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id",
+            "description": "\u4e3a\u7a7a\u65f6\u53d6\u5f53\u524d\u7528\u6237\u79df\u6237",
+            "default": ""
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id",
+            "description": "\u7236\u7ec4 ID, \u4e3a\u7a7a\u8868\u793a\u9876\u7ea7\u7ec4"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "GroupCreate"
+      },
+      "GroupMemberAdd": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Uid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "title": "GroupMemberAdd"
+      },
       "GroupMemberRecord": {
         "properties": {
           "uid": {
@@ -17419,7 +18338,38 @@
           "tenant_id"
         ],
         "title": "GroupMeta",
-        "description": "\u7528\u6237\u7ec4\u5143\u6570\u636e (\u6570\u636e\u6e90: groups \u8868, \u7531 SCIM/SSO \u540c\u6b65\u5199\u5165).\n\n\u4f5c\u4e3a ReBAC \u6388\u6743\u7684 group \u4e3b\u4f53\u53ef\u9009\u5217\u8868, \u4ec5\u53ea\u8bfb\u5c55\u793a, \u4e0d\u63d0\u4f9b CRUD (\u7ec4\u751f\u547d\u5468\u671f\u7531 IdP \u7ba1\u7406)."
+        "description": "\u7528\u6237\u7ec4\u5143\u6570\u636e (\u6570\u636e\u6e90: groups \u8868).\n\n\u7ec4\u53ef\u7531 SSO/SCIM \u540c\u6b65\u5199\u5165, \u4e5f\u53ef\u7531\u63a7\u5236\u53f0\u624b\u52a8 CRUD (\u4fbf\u4e8e\u6d4b\u8bd5\u4e0e\u672c\u5730\u7ba1\u7406);\n\u4f5c\u4e3a ReBAC \u6388\u6743\u7684 group \u4e3b\u4f53\u53ef\u9009\u5217\u8868."
+      },
+      "GroupUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id",
+            "description": "\u7236\u7ec4 ID; \u4f20\u7a7a\u5b57\u7b26\u4e32 '' \u8868\u793a\u6e05\u7a7a\u7236\u7ec4"
+          }
+        },
+        "type": "object",
+        "title": "GroupUpdate"
       },
       "HTTPValidationError": {
         "properties": {
@@ -19984,6 +20934,78 @@
           "subject_id"
         ],
         "title": "RevokeRequest"
+      },
+      "RiskProfileRecord": {
+        "properties": {
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type"
+          },
+          "subject_id": {
+            "type": "string",
+            "title": "Subject Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "risk_level": {
+            "type": "string",
+            "title": "Risk Level"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "subject_type",
+          "subject_id",
+          "tenant_id",
+          "risk_level"
+        ],
+        "title": "RiskProfileRecord"
+      },
+      "RiskProfileUpsert": {
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "elevated",
+              "high"
+            ],
+            "title": "Risk Level"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "\u624b\u52a8\u8c03\u6574\u539f\u56e0",
+            "default": "manual_adjust"
+          },
+          "subject_type": {
+            "type": "string",
+            "title": "Subject Type",
+            "default": "user"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "risk_level"
+        ],
+        "title": "RiskProfileUpsert"
       },
       "RoleMeta": {
         "properties": {

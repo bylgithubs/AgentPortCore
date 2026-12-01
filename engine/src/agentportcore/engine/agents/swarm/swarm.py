@@ -14,7 +14,7 @@ from langgraph.graph import StateGraph, START
 from loguru import logger
 
 from agentportcore.engine.agents.state import SwarmState
-from agentportcore.engine.agents.swarm_v20.route import ALL_AGENT_SLUGS
+from agentportcore.engine.agents.swarm.route import ALL_AGENT_SLUGS
 
 
 async def _resolve_checkpointer(database_url: str | None):
@@ -42,10 +42,10 @@ async def _resolve_checkpointer(database_url: str | None):
             )
             checkpointer = AsyncPostgresSaver(conn=conn)
             await checkpointer.setup()
-            logger.info("[swarm_v20] AsyncPostgresSaver connected + setup ✅")
+            logger.info("[swarm] AsyncPostgresSaver connected + setup ✅")
             return checkpointer
     except Exception as exc:
-        logger.warning(f"[swarm_v20] AsyncPostgresSaver unavailable, fallback MemorySaver: {exc}")
+        logger.warning(f"[swarm] AsyncPostgresSaver unavailable, fallback MemorySaver: {exc}")
 
     return MemorySaver()
 
@@ -62,7 +62,7 @@ def get_agent_instances() -> dict[str, Any]:
     from agentportcore.engine.agents.critic.graph import CriticAgent
     from agentportcore.engine.agents.researcher.graph import DeepResearcherAgent
     from agentportcore.engine.agents.subagent.graph import SubAgent
-    from agentportcore.engine.agents.swarm_v20.deep_agent import DeepAgentBuilder
+    from agentportcore.engine.agents.swarm.deep_agent import DeepAgentBuilder
 
     return {
         "chatbot": ChatbotAgent(),
@@ -113,7 +113,7 @@ async def build_swarm_graph(
     *,
     parent_context: dict[str, Any] | None = None,
 ) -> Any:
-    """构建并编译 Swarm V20 StateGraph.
+    """构建并编译 Swarm StateGraph.
 
     架构:
       StateGraph(SwarmState)
@@ -140,7 +140,7 @@ async def build_swarm_graph(
     """
     from langgraph.checkpoint.memory import MemorySaver
     from agentportcore.engine.config.settings import get_settings
-    from agentportcore.engine.agents.swarm_v20.route import route_node
+    from agentportcore.engine.agents.swarm.route import route_node
 
     s = get_settings()
 
@@ -148,7 +148,7 @@ async def build_swarm_graph(
 
     parent_ctx = dict(parent_context or {})
     try:
-        from agentportcore.engine.agents.swarm_v20.remote_handoff import scan_remote_agents
+        from agentportcore.engine.agents.swarm.remote_handoff import scan_remote_agents
 
         remote_slugs = scan_remote_agents()
         if remote_slugs:
@@ -158,12 +158,12 @@ async def build_swarm_graph(
                     existing.add(rslug)
             parent_ctx["handoff_targets"] = list(existing)
             logger.info(
-                f"[swarm_v20] Federation: scanned {len(remote_slugs)} remote agents → "
+                f"[swarm] Federation: scanned {len(remote_slugs)} remote agents → "
                 f"added to handoff_targets ({remote_slugs})"
             )
     except Exception as _fed_err:
         remote_slugs = []
-        logger.debug(f"[swarm_v20] Federation scan skipped: {_fed_err}")
+        logger.debug(f"[swarm] Federation scan skipped: {_fed_err}")
 
     subgraphs = await _build_agent_subgraphs(agent_instances, parent_ctx)
 
@@ -176,19 +176,19 @@ async def build_swarm_graph(
     _registered_slugs = list(ALL_AGENT_SLUGS)
     try:
         if remote_slugs:
-            from agentportcore.engine.agents.swarm_v20.remote_handoff import build_federation_dispatch_node
+            from agentportcore.engine.agents.swarm.remote_handoff import build_federation_dispatch_node
 
             for rslug in remote_slugs:
                 if rslug not in _registered_slugs:
                     _dispatch_fn = build_federation_dispatch_node(rslug)
                     swarm.add_node(rslug, _dispatch_fn)
                     _registered_slugs.append(rslug)
-                    logger.info(f"[swarm_v20] Federation: registered dispatch node → {rslug}")
+                    logger.info(f"[swarm] Federation: registered dispatch node → {rslug}")
     except Exception as _reg_err:
-        logger.warning(f"[swarm_v20] Federation node registration failed: {_reg_err}")
+        logger.warning(f"[swarm] Federation node registration failed: {_reg_err}")
 
     try:
-        import agentportcore.engine.agents.swarm_v20.route as _route_mod
+        import agentportcore.engine.agents.swarm.route as _route_mod
 
         _route_mod._REGISTERED_SWARM_SLUGS = _registered_slugs
     except Exception:
@@ -206,27 +206,27 @@ async def build_swarm_graph(
 
     compiled = swarm.compile(checkpointer=checkpointer)
     logger.info(
-        f"[swarm_v20] compiled: {len(ALL_AGENT_SLUGS)} agents as subgraphs, "
+        f"[swarm] compiled: {len(ALL_AGENT_SLUGS)} agents as subgraphs, "
         f"1 explicit edge (START→route), Command.PARENT handoff mode, "
         f"checkpointer={type(checkpointer).__name__}"
     )
 
     try:
-        from agentportcore.engine.agents.swarm_v20.otel_middleware import attach_otel_listeners
+        from agentportcore.engine.agents.swarm.otel_middleware import attach_otel_listeners
 
         compiled = attach_otel_listeners(compiled)
-        logger.info("[swarm_v20] OTel listeners attached ✅")
+        logger.info("[swarm] OTel listeners attached ✅")
     except Exception as exc:
-        logger.debug(f"[swarm_v20] OTel listeners skipped: {exc}")
+        logger.debug(f"[swarm] OTel listeners skipped: {exc}")
 
     try:
-        from agentportcore.engine.agents.swarm_v20.checkpoint_cleanup import start_checkpoint_cleanup
+        from agentportcore.engine.agents.swarm.checkpoint_cleanup import start_checkpoint_cleanup
 
         cleanup_task = await start_checkpoint_cleanup(checkpointer)
         if cleanup_task:
-            logger.info("[swarm_v20] checkpoint cleanup background task started ✅")
+            logger.info("[swarm] checkpoint cleanup background task started ✅")
     except Exception as exc:
-        logger.debug(f"[swarm_v20] checkpoint cleanup skipped: {exc}")
+        logger.debug(f"[swarm] checkpoint cleanup skipped: {exc}")
 
     return compiled
 

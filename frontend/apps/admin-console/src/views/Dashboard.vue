@@ -52,7 +52,7 @@ const statCards = computed(() => [
   { key: 'total_agents', label: t('dashboard.totalAgents'), icon: '📦', color: '#8e44ad' },
 ])
 
-const swarmModeOn = computed(() => platformConfig.value?.swarm_v20_mode === 'on')
+const swarmModeOn = computed(() => platformConfig.value?.swarm_mode === 'on')
 const routerStrategy = computed(() => platformConfig.value?.router_strategy ?? '—')
 
 const recentActivities = ref<any[]>([])
@@ -84,7 +84,7 @@ onMounted(async () => {
         <div class="banner-item">
           <span class="banner-label">编排引擎</span>
           <el-tag :type="swarmModeOn ? 'success' : 'info'" effect="dark" round>
-            {{ swarmModeOn ? 'Swarm V20' : 'Legacy' }}
+            {{ swarmModeOn ? 'Swarm' : 'Legacy' }}
           </el-tag>
         </div>
         <div class="banner-item">

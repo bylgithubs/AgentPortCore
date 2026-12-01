@@ -8,9 +8,14 @@ services:
       POSTGRES_PASSWORD: agentportcore
     ports:
     - 5432:5432
+    command:
+    - postgres
+    - -c
+    - cron.database_name=agentportcore
     volumes:
     - pgdata:/var/lib/postgresql
     - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/1-init.sql
+    - ./scripts/paradedb-bootstrap.sh:/docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh:ro
     healthcheck:
       test:
       - CMD-SHELL

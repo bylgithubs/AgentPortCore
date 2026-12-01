@@ -129,7 +129,7 @@ async def preprocess_content_blocks(content_blocks: Any) -> Any:
 
     某些模型（如 dashscope 兼容端点）不支持 OpenAI file/image_url content block，
     直接透传会导致 400 且异常被上层吞掉、返回空答案。在消息构造层统一把附件
-    展开为纯文本，覆盖所有 agent 路径（含 SwarmV20 子图），不依赖各 graph 的中间件注册。
+    展开为纯文本，覆盖所有 agent 路径（含 Swarm 子图），不依赖各 graph 的中间件注册。
     解析失败时降级为提示文本 block，确保不会把非法 block 发给模型。
     图片按 mime/扩展名识别（兼容前端误标为 document 的情况），统一走 OCR，
     避免二进制被当作文本 decode 产生乱码。

@@ -212,7 +212,7 @@ class UnifiedReconciler:
 
 ### 解决方案
 
-`MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建外层确定性 `FlowDefinition` 骨架，内核 DagPlan 由 `build_plan_tiered` 四级阶梯生成，在 `execute` 节点按 source 分流委托 `execute_dag_with_replan` 或 `SwarmV20Agent` 运行：
+`MainWorkflowBuilder`（`domain/dynamic/services/main_workflow.py`）构建外层确定性 `FlowDefinition` 骨架，内核 DagPlan 由 `build_plan_tiered` 四级阶梯生成，在 `execute` 节点按 source 分流委托 `execute_dag_with_replan` 或 `SwarmAgent` 运行：
 
 ```
 trigger → plan → security_gate → approval ──approved──→ execute → closure → end

@@ -1,4 +1,4 @@
-"""Swarm V20 — LangGraph Command.PARENT 官方 Handoff 多 Agent 编排.
+"""Swarm — LangGraph Command.PARENT 官方 Handoff 多 Agent 编排.
 
 核心特性:
   - StateGraph(SwarmState) + 7 × subgraph node 直嵌

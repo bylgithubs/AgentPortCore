@@ -166,7 +166,7 @@ uv run python -m agentportcore.engine.architecture_boundary_checker .
 
 ## Workflow-Led 主骨架 + DagPlan 内核
 
-外层确定性 `FlowDefinition` 骨架，内层动态 DagPlan（`build_plan_tiered` 四级阶梯生成），在 `execute` 节点按 source 分流委托 `execute_dag_with_replan` 或 `SwarmV20Agent` 运行：
+外层确定性 `FlowDefinition` 骨架，内层动态 DagPlan（`build_plan_tiered` 四级阶梯生成），在 `execute` 节点按 source 分流委托 `execute_dag_with_replan` 或 `SwarmAgent` 运行：
 
 ```
 trigger → plan → security_gate → approval ──approved──→ execute → closure → end

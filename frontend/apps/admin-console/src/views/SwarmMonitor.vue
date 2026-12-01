@@ -108,7 +108,7 @@ onUnmounted(() => stopAutoRefresh())
         <template #header>
           <div class="card-header">
             <el-icon><Connection /></el-icon>
-            <span>Swarm V20 运行状态</span>
+            <span>Swarm 运行状态</span>
             <el-tag v-if="status" :type="modeTagType(status.mode)" effect="dark" class="mode-tag">
               {{ modeLabel(status.mode) }}
             </el-tag>
@@ -175,7 +175,7 @@ onUnmounted(() => stopAutoRefresh())
           </div>
           <div class="canary-bar">
             <div class="canary-segment canary-on" :style="{ width: canary.canary_percent + '%' }">
-              swarm_v20 ({{ canary.canary_percent }}%)
+              swarm ({{ canary.canary_percent }}%)
             </div>
             <div class="canary-segment legacy-on" :style="{ width: (100 - canary.canary_percent) + '%' }">
               legacy ({{ 100 - canary.canary_percent }}%)
@@ -320,7 +320,7 @@ onUnmounted(() => stopAutoRefresh())
           </el-button>
           <el-divider />
           <div class="api-endpoints">
-            <div class="endpoint-title">Swarm V20 API Endpoints</div>
+            <div class="endpoint-title">Swarm API Endpoints</div>
             <code>/v1/swarm/status</code>
             <code>/v1/swarm/agents</code>
             <code>/v1/swarm/federation</code>

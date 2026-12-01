@@ -2,20 +2,20 @@
 
 ⚠️ 迁移说明 (2026-11-03, Phase 5):
   SubagentExecutor 是 Phase 11 DAG 流水线架构的核心组件.
-  已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
+  已被 swarm (LangGraph Command.PARENT + Send 并行) 取代作为主架构.
 
-  swarm_v20 的 BaseAgent.handoff_to() → langgraph_swarm.create_handoff_tool()
+  swarm 的 BaseAgent.handoff_to() → langgraph_swarm.create_handoff_tool()
   内部直接返回 Command(goto=target, graph=Command.PARENT),
   LangGraph 自动停止当前 subgraph、路由 parent graph 的 target node,
   不再需要 SubagentExecutor 的 child_thread_id / 独立 Sandbox / 7 项隔离设计.
 
   本模块保留用于:
-  1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑, settings.swarm_v20_mode=off)
+  1. DagPlan 手动执行场景 (用户显式指定 DAG 拓扑, settings.swarm_mode=off)
   2. FederationPlanDispatcherV2 远程 Agent 编排 (Phase 26)
   3. as_tool() 委派模式 (与 handoff_to 互补, 非场景下仍有效)
 
-  新功能开发请优先使用 swarm_v20 架构:
-    - 本地多 Agent 协作: swarm_v20/swarm.py build_swarm_graph()
+  新功能开发请优先使用 swarm 架构:
+    - 本地多 Agent 协作: swarm/swarm.py build_swarm_graph()
     - SubAgent handoff: base.py handoff_to() → Command.PARENT
     - 并行 dispatch: route_node → langgraph.types.Send
 """
@@ -59,11 +59,11 @@ class SubagentExecutor:
     """DAG node 在 ISOLATED 模式下的 run_handler — 子 Agent 运行服务.
 
     ⚠️ DEPRECATED (2026-11-03, Phase 5):
-      SubagentExecutor 已被 swarm_v20 (LangGraph Command.PARENT + Send 并行) 取代.
-      swarm_v20 BaseAgent.handoff_to() → Command(goto=target, graph=Command.PARENT)
+      SubagentExecutor 已被 swarm (LangGraph Command.PARENT + Send 并行) 取代.
+      swarm BaseAgent.handoff_to() → Command(goto=target, graph=Command.PARENT)
       不再需要 child_thread_id / 独立 Sandbox / 7 项隔离设计.
 
-      保留用于: DagPlan 手动执行 (swarm_v20_mode=off), FederationPlanDispatcherV2 (Phase 26).
+      保留用于: DagPlan 手动执行 (swarm_mode=off), FederationPlanDispatcherV2 (Phase 26).
 
     完整生产级隔离设计:
     1. 确定性 child_thread_id = SHA256(parent_thread + node_id + tool_call_id)[:24] → 幂等
@@ -80,7 +80,7 @@ class SubagentExecutor:
     def __init__(self, run_repo: Any | None = None) -> None:
         import warnings
         warnings.warn(
-            "SubagentExecutor is DEPRECATED — use swarm_v20 handoff_to() instead. "
+            "SubagentExecutor is DEPRECATED — use swarm handoff_to() instead. "
             "See notes/20261103-2-LangGraph-Command.PARENT官方Handoff多Agent编排终极实施方案.md",
             DeprecationWarning,
             stacklevel=2,

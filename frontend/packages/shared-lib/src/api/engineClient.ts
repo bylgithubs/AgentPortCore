@@ -8,7 +8,7 @@ export interface PlatformConfig {
   router_strategy: string
   router_embedding_weight: number
   router_keyword_weight: number
-  swarm_v20_mode: 'on' | 'off'
+  swarm_mode: 'on' | 'off'
   hybrid_search_enabled: boolean
   checkpoint_enabled: boolean
   checkpoint_store: string

@@ -130,7 +130,7 @@ async def get_config(_=Depends(require_min_role("ops"))):
         "router_strategy": settings.router_strategy,
         "router_embedding_weight": settings.router_embedding_weight,
         "router_keyword_weight": settings.router_keyword_weight,
-        "swarm_v20_mode": settings.swarm_v20_mode,
+        "swarm_mode": settings.swarm_mode,
         "hybrid_search_enabled": True,
         "checkpoint_enabled": settings.checkpoint_enabled,
         "checkpoint_store": settings.checkpoint_store,
@@ -148,7 +148,7 @@ async def get_config(_=Depends(require_min_role("ops"))):
 
 
 # ═══════════════════════════════════════════════════════════
-# Swarm V20 动态路由配置管理接口
+# Swarm 动态路由配置管理接口
 # ═══════════════════════════════════════════════════════════
 
 
@@ -157,7 +157,7 @@ async def list_parallel_groups(_=Depends(require_min_role("ops"))):
     async with db_manager.session() as db:
         rows = (await db.execute(text(
             "SELECT id, name, description, strategy, agent_slugs, tool_acl, enabled, priority, created_at, updated_at "
-            "FROM agentportcore.parallel_groups_v20 ORDER BY priority DESC, name ASC"
+            "FROM agentportcore.parallel_groups ORDER BY priority DESC, name ASC"
         ))).mappings().all()
         return [dict(r) for r in rows]
 
@@ -200,7 +200,7 @@ async def update_parallel_group(group_id: str, payload: dict, _=Depends(require_
         raise HTTPException(status_code=400, detail="No fields to update")
 
     sets.append("updated_at = now()")
-    sql = f"UPDATE agentportcore.parallel_groups_v20 SET {', '.join(sets)} WHERE id = :id RETURNING *"
+    sql = f"UPDATE agentportcore.parallel_groups SET {', '.join(sets)} WHERE id = :id RETURNING *"
 
     async with db_manager.session() as db:
         row = (await db.execute(text(sql), params)).mappings().first()
@@ -222,7 +222,7 @@ async def list_agent_prompts(_=Depends(require_min_role("ops"))):
         rows = (await db.execute(text(
             "SELECT id, agent_slug, system_prompt AS prompt_template, "
             "swarm_enabled AS is_active, updated_at "
-            "FROM agentportcore.agent_prompts_v20 ORDER BY agent_slug ASC"
+            "FROM agentportcore.agent_prompts ORDER BY agent_slug ASC"
         ))).mappings().all()
         return [dict(r) for r in rows]
 
@@ -246,7 +246,7 @@ async def update_agent_prompt(prompt_id: str, payload: dict, _=Depends(require_s
 
     sets.append("updated_at = now()")
     sql = (
-        "UPDATE agentportcore.agent_prompts_v20 SET "
+        "UPDATE agentportcore.agent_prompts SET "
         + ", ".join(sets)
         + " WHERE id = :id "
         + "RETURNING id, agent_slug, system_prompt AS prompt_template, "

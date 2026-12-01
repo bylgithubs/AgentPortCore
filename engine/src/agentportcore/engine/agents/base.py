@@ -267,7 +267,7 @@ _pg_acl_cache: dict[str, Any] = {}
 
 
 async def _load_prompt_from_pg(agent_slug: str) -> str | None:
-    """从 agent_prompts_v20 表加载指定 agent 的 system_prompt.
+    """从 agent_prompts 表加载指定 agent 的 system_prompt.
 
     30s TTL 内存缓存; PG 不可用时返回 None (fallback 模板/DEFAULT).
     """
@@ -292,7 +292,7 @@ async def _load_prompt_from_pg(agent_slug: str) -> str | None:
         async with await AsyncConnection.connect(psycopg_url) as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT system_prompt FROM agentportcore.agent_prompts_v20 "
+                    "SELECT system_prompt FROM agentportcore.agent_prompts "
                     "WHERE agent_slug = %s AND swarm_enabled = TRUE",
                     (agent_slug,),
                 )
@@ -307,7 +307,7 @@ async def _load_prompt_from_pg(agent_slug: str) -> str | None:
 
 
 async def _load_tool_acl_from_pg(agent_slug: str) -> dict[str, list[str]]:
-    """从 tool_acl_v20 表加载指定 agent 的 block_tools / allow_tools.
+    """从 tool_acl 表加载指定 agent 的 block_tools / allow_tools.
 
     30s TTL 内存缓存; PG 不可用时返回空 {}.
     """
@@ -332,7 +332,7 @@ async def _load_tool_acl_from_pg(agent_slug: str) -> dict[str, list[str]]:
         async with await AsyncConnection.connect(psycopg_url) as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT block_tools, allow_tools FROM agentportcore.tool_acl_v20 "
+                    "SELECT block_tools, allow_tools FROM agentportcore.tool_acl "
                     "WHERE agent_slug = %s",
                     (agent_slug,),
                 )
@@ -398,7 +398,7 @@ async def prepare_runtime_context(
       - BaseContext: 转 to_runtime_dict() 后, 再用 configurable 默认值补齐
 
     归一化内容:
-    1. system_prompt — 优先 context 值, 然后 PG agent_prompts_v20, 然后模板系统, 最后 DEFAULT
+    1. system_prompt — 优先 context 值, 然后 PG agent_prompts, 然后模板系统, 最后 DEFAULT
     2. model / temperature / max_tokens — 兜底默认值
     3. tools / knowledges / subagents — 归一化为 list
     4. is_subagent / subagent_depth — 注入运行时标记
@@ -849,7 +849,7 @@ class BaseAgent:
             _remote_count = 0
             _local_slugs: set[str] = set()
             try:
-                from agentportcore.engine.agents.swarm_v20.swarm import ALL_AGENT_SLUGS
+                from agentportcore.engine.agents.swarm.swarm import ALL_AGENT_SLUGS
 
                 _local_slugs = set(ALL_AGENT_SLUGS)
             except Exception:
@@ -870,7 +870,7 @@ class BaseAgent:
                             _is_local = False
                     if not _is_local:
                         try:
-                            from agentportcore.engine.agents.swarm_v20.remote_handoff import (
+                            from agentportcore.engine.agents.swarm.remote_handoff import (
                                 build_remote_handoff_tool,
                             )
                             _tool = build_remote_handoff_tool(target)

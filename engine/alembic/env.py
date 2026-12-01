@@ -7,8 +7,8 @@ Migration revision ID 规范 (v1+):
 
   历史遗留 revision 格式 (不修改, 仅参考):
   - 7a2086e8e70d — Phase 25 baseline (hash)
-  - v20_swarm_pg — SwarmV20 种子数据 (STRING, 不可变)
-  - 0f6a3b99ce6d — SwarmV21 PG triggers (hash)
+  - v20_swarm_pg — Swarm 种子数据 (STRING, 不可变)
+  - 0f6a3b99ce6d — Swarm PG triggers (hash)
 """
 from logging.config import fileConfig
 import os
