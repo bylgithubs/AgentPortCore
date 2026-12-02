@@ -28,6 +28,8 @@ from loguru import logger
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from agentportcore.engine.domain.entities.task_result import TaskResult
+
 
 class AgentEventType(str, Enum):
     LOADING = "loading"
@@ -162,8 +164,8 @@ class AgentStreamService:
         settings = get_settings()
         max_messages = settings.memory_session_recent_window
 
-        from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
         from agentportcore.engine.agents.memory.semantic_store import SemanticMemoryStore
+        from agentportcore.engine.agents.memory.session_memory import SessionMemoryService
         from langchain_core.messages import SystemMessage
 
         uid = getattr(run, "uid", "default")
@@ -215,13 +217,13 @@ class AgentStreamService:
             complexity = cl.value if hasattr(cl, "value") else str(cl)
         complexity = complexity or str(agent_context.get("complexity_level", "L2"))
 
-        from agentportcore.engine.config_loader import AgentFactory
         from agentportcore.engine.agents.domain_tools import (
             get_knowledge_tools,
             get_sandbox_tools,
             get_web_search_tools,
         )
         from agentportcore.engine.agents.memory.tools import get_memory_tools
+        from agentportcore.engine.config_loader import AgentFactory
 
         uid = getattr(run, "uid", "default-user")
         ctx_kb_ids = agent_context.get("kb_ids")
@@ -388,7 +390,7 @@ class AgentStreamService:
         thread_id: str,
         uid: str,
         agent: Any | None = None,
-    ) -> "TaskResult":
+    ) -> TaskResult:
         if agent is None:
             complexity = str(agent_context.get("complexity_level", "L2"))
             user_query = agent_context.get("user_query", "")

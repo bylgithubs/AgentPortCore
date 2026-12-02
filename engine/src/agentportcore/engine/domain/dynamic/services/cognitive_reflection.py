@@ -246,7 +246,6 @@ class CognitiveReflectionLoop:
     ) -> list[CognitiveInsight]:
         """Phase 29: 从执行历史提取模式化洞察 (启发式, LLM 可增强)."""
         insights: list[CognitiveInsight] = []
-        node_map = getattr(dag_plan, "node_map", None) or {}
 
         # 模式 1: 连续失败的节点 → agent_mismatch
         consecutive_failures: dict[str, int] = {}
@@ -316,13 +315,9 @@ class CognitiveReflectionLoop:
             if not insight.node_id or insight.node_id not in node_map:
                 continue
 
-            node = node_map[insight.node_id]
             node_patch = DagNodePatch(node_id=insight.node_id, patch_reason=insight.evidence[:200])
 
-            if insight.category == "agent_mismatch":
-                node_patch.status = "pending"
-                patch.modified_nodes[insight.node_id] = node_patch
-            elif insight.category == "structure_flaw":
+            if insight.category == "agent_mismatch" or insight.category == "structure_flaw":
                 node_patch.status = "pending"
                 patch.modified_nodes[insight.node_id] = node_patch
             elif insight.category == "latency_anomaly":

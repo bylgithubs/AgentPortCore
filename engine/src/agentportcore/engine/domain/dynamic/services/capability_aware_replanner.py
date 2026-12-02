@@ -211,7 +211,7 @@ class CapabilityAwareReplanner:
                     candidate_slug=slug,
                     match_type="semantic_fallback",
                     capability_score=float(score),
-                    reason=f"Phase 4 capability_graph semantic similarity",
+                    reason="Phase 4 capability_graph semantic similarity",
                 ))
             return results
         except Exception as exc:

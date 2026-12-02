@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 # 7.18 Agent 身份与委托授权: 调用上下文携带 delegator_uid(发起用户) + acting_agent_id(执行的 Agent 实例)
 # 通过 ContextVar 传递, PermissionPort 签名不变 (业务零改动); 任一缺失则走普通 user 校验 (fail-close 语义)

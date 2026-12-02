@@ -785,17 +785,7 @@ class Settings(BaseSettings):
     # ── Phase 28: OTel 全链路追踪 ──────────────────────────────────
     enable_otel_full_chain_trace: bool = Field(
         default=False,
-        description="Phase 28: 启用 OTel 六层 Span (Run→Supervisor→Wave→Node→Replanner→Reflection)",
-    )
-    otel_span_run: bool = Field(default=True, description="Phase 28: Run Span (根 Span)")
-    otel_span_supervisor: bool = Field(default=True, description="Phase 28: Supervisor Loop Span")
-    otel_span_wave: bool = Field(default=True, description="Phase 28: Wave 级 Span")
-    otel_span_node: bool = Field(default=True, description="Phase 28: Node 执行 Span")
-    otel_span_replanner: bool = Field(default=True, description="Phase 28: Replanner Span")
-    otel_span_reflection: bool = Field(default=True, description="Phase 28: Reflection Span")
-    otel_baggage_propagation: bool = Field(
-        default=False,
-        description="Phase 28: OTel Baggage 传播 (run_id / session_id / user_id 跨 Span 传递)",
+        description="Phase 28: 启用 OTel 全链路 Node Span 埋点 (以 run_id 为 trace_id, 供评测 trace 取数按 run 聚合)",
     )
 
     # ── Phase 29: Cognitive Reflection + Plan Mutation ──────────────
@@ -1351,6 +1341,10 @@ class Settings(BaseSettings):
     eval_aggregate_weight_l1: float = Field(default=0.3)
     eval_aggregate_weight_l2: float = Field(default=0.4)
     eval_aggregate_weight_l3: float = Field(default=0.3)
+    auto_eval_otel_enabled: bool = Field(
+        default=True,
+        description="run 结束后自动对 OTel adapter 维度（auditability/latency/token_cost）评分并镜像到 Langfuse；不触发 L1/L2（L2 为夜间非阻塞）",
+    )
 
     # ── Blackboard ─────────────────────────────────────────────────────
     blackboard_persistence_enabled: bool = Field(default=True)
@@ -1491,7 +1485,6 @@ def get_settings() -> Settings:
 # 向后兼容: get_settings() 返回 Settings (已用默认值), 新层 SettingsPriorityResolver 覆盖
 
 import os as _os
-import re as _re
 from logging import getLogger
 from pathlib import Path as _Path
 
@@ -1531,7 +1524,7 @@ class SettingsPriorityResolver:
     # ── 工厂 ────────────────────────────────────────────────
 
     @classmethod
-    def from_default(cls, cli_overrides: dict[str, Any] | None = None) -> "SettingsPriorityResolver":
+    def from_default(cls, cli_overrides: dict[str, Any] | None = None) -> SettingsPriorityResolver:
         """从项目根目录自动定位 pyproject.toml / .env."""
         root = _Path(__file__).resolve().parent.parent.parent.parent.parent
         return cls(
@@ -1602,16 +1595,17 @@ class SettingsPriorityResolver:
         if self._dotenv_path is None or not self._dotenv_path.exists():
             return result
         try:
-            for raw in open(self._dotenv_path, encoding="utf-8"):
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key = key.strip()
-                if not key.startswith(_ENV_PREFIX):
-                    continue
-                field_name = key[len(_ENV_PREFIX):].lower()
-                result[field_name] = self._coerce_value(val.strip())
+            with open(self._dotenv_path, encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, val = line.partition("=")
+                    key = key.strip()
+                    if not key.startswith(_ENV_PREFIX):
+                        continue
+                    field_name = key[len(_ENV_PREFIX):].lower()
+                    result[field_name] = self._coerce_value(val.strip())
         except Exception as exc:
             logger.debug("SettingsPriorityResolver .env load skipped: %s", exc)
         return result

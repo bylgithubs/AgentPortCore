@@ -3,20 +3,19 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from loguru import logger
-
+from agentportcore.engine.config_loader.agent_factory import AgentFactory
 from agentportcore.engine.config_loader.loader import (
     ConfigDomainLoader,
     ConfigDomainLoaderV5,
     LoaderConfig,
 )
-from agentportcore.engine.config_loader.agent_factory import AgentFactory
 from agentportcore.engine.config_loader.pg_redis_relay import (
     PgRedisRelay,
     WorkerCacheInvalidator,
 )
-from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
 from agentportcore.engine.config_loader.plan_learning import PlanLearningMiddleware
+from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+from loguru import logger
 
 
 async def start_pg_hotloader(database_url: str | None = None) -> asyncio.Task[Any] | None:
@@ -64,14 +63,14 @@ async def trigger_pg_notify(
 
 
 __all__ = [
+    "AgentFactory",
     "ConfigDomainLoader",
     "ConfigDomainLoaderV5",
     "LoaderConfig",
-    "AgentFactory",
     "PgRedisRelay",
-    "WorkerCacheInvalidator",
-    "PlanMemoryRetriever",
     "PlanLearningMiddleware",
+    "PlanMemoryRetriever",
+    "WorkerCacheInvalidator",
     "start_pg_hotloader",
     "trigger_pg_notify",
 ]

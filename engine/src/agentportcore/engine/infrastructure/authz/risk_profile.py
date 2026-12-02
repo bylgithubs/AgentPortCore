@@ -96,10 +96,9 @@ def _metrics_incr(name: str, labels: dict[str, str]) -> None:
 
 async def _read_profile_pg(subject_id: str, subject_type: str) -> str | None:
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import RiskProfile
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             row = await db.execute(
@@ -120,10 +119,9 @@ async def _write_profile_pg(
     try:
         from datetime import datetime, timezone
 
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import RiskProfile
+        from sqlalchemy import select
 
         async with db_manager.session() as db:
             row = await db.execute(
@@ -350,10 +348,9 @@ async def get_resource_classification(resource_type: str, resource_id: str) -> s
     if not resource_id or resource_type not in ("kb", "project"):
         return "internal"
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import KnowledgeBase, Project
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             if resource_type == "kb":
@@ -387,10 +384,9 @@ async def _user_system_role(uid: str) -> str:
     if not uid:
         return ""
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AppUser
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             row = await db.execute(select(AppUser.role).where(AppUser.uid == uid))

@@ -16,16 +16,15 @@ from starlette.middleware.base import BaseHTTPMiddleware
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from agentportcore.engine.infrastructure.postgres.models import AppUser
     from fastapi import Request
     from starlette.responses import Response
 
-    from agentportcore.engine.infrastructure.postgres.models import AppUser
-
 current_tenant: ContextVar[Tenant] = ContextVar("current_tenant")
-current_user: ContextVar["AppUser | None"] = ContextVar("current_user", default=None)
+current_user: ContextVar[AppUser | None] = ContextVar("current_user", default=None)
 
 
-def get_current_user() -> "AppUser | None":
+def get_current_user() -> AppUser | None:
     """读取当前请求认证用户 (由 deps/auth 写入), 供 DB session 注入 RLS 上下文 (7.6.1)."""
     return current_user.get()
 
@@ -134,7 +133,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return bucket.acquire()
 
     @staticmethod
-    def _resolve_limit_key(request: "Request", client_ip: str) -> str:
+    def _resolve_limit_key(request: Request, client_ip: str) -> str:
         """7.13: 速率限制维度从 IP 改为 tenant_id + uid (IP 兜底), 与租户配额关联.
 
         tenant_id 取自 TenantContextMiddleware 注入的 current_tenant ContextVar;

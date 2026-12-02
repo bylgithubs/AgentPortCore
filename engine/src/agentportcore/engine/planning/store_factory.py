@@ -46,9 +46,8 @@ def create_store() -> Any:
     dsn = _get_dsn()
     if dsn:
         try:
-            from langgraph.store.postgres import PostgresStore
-
             from agentportcore.engine.infrastructure.postgres.connection import psycopg_connect
+            from langgraph.store.postgres import PostgresStore
 
             conn = psycopg_connect(dsn, autocommit=True)
             _active_connections.append(conn)

@@ -6,7 +6,6 @@ from typing import Any
 
 from loguru import logger
 
-
 TOOL_RESULT_TEXT_MAX_CHARS = 2000
 TOOL_RESULT_TEXT_MAX_TOKENS = 500
 

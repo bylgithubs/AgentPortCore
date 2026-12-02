@@ -108,9 +108,8 @@ async def health_ready():
 
 @app.get("/v1/metrics/prometheus")
 async def worker_metrics_prometheus():
-    from fastapi.responses import PlainTextResponse
-
     from agentportcore.engine.infrastructure.observability.metrics_prometheus import render_all
+    from fastapi.responses import PlainTextResponse
 
     return PlainTextResponse(content=render_all(metrics), media_type="text/plain; version=0.0.4")
 

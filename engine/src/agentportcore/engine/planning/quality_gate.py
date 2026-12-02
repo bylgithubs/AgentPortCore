@@ -17,9 +17,8 @@ import logging
 import re
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.domain.entities.task_result import TaskStatus, task_result_to_text, task_status_of
+from loguru import logger
 
 logger = logging.getLogger(__name__)
 

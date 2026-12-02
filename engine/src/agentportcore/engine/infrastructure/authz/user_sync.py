@@ -104,11 +104,10 @@ async def sync_user_group_membership(
     identifiers = [g for g in (group_external_ids or []) if isinstance(g, str) and g]
     if not identifiers:
         return
-    from sqlalchemy import select
-    from sqlalchemy.dialects.postgresql import insert
-
     from agentportcore.engine.infrastructure.postgres.database import db_manager
     from agentportcore.engine.infrastructure.postgres.models import Group, GroupMember
+    from sqlalchemy import select
+    from sqlalchemy.dialects.postgresql import insert
 
     try:
         async with db_manager.session(uid=uid) as db:

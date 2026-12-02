@@ -139,7 +139,7 @@ async def grant_minio_owner(bucket: str, prefix: str, uid: str) -> None:
             granted_by=uid,
             tenant_id=tenant_id,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning(f"grant_minio_owner failed (bucket={bucket}, prefix={prefix}, uid={uid}): {exc}")
 
 

@@ -95,7 +95,7 @@ class ConflictManager:
         def _dfs(node: str) -> None:
             if node in stack:
                 idx = stack.index(node)
-                cycles.append(stack[idx:] + [node])
+                cycles.append([*stack[idx:], node])
                 return
             if node in visited:
                 return
@@ -203,4 +203,4 @@ def get_conflict_manager() -> ConflictManager:
     return _manager_instance
 
 
-__all__ = ["Conflict", "ConflictResolution", "ConflictManager", "get_conflict_manager"]
+__all__ = ["Conflict", "ConflictManager", "ConflictResolution", "get_conflict_manager"]

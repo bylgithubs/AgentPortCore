@@ -10,11 +10,10 @@ Phase 4: 切换 AsyncPostgresSaver (psycopg 驱动, 见 build_swarm_graph 注释
 import asyncio
 from typing import Any
 
-from langgraph.graph import StateGraph, START
-from loguru import logger
-
 from agentportcore.engine.agents.state import SwarmState
 from agentportcore.engine.agents.swarm.route import ALL_AGENT_SLUGS
+from langgraph.graph import START, StateGraph
+from loguru import logger
 
 
 async def _resolve_checkpointer(database_url: str | None):
@@ -28,9 +27,9 @@ async def _resolve_checkpointer(database_url: str | None):
     from langgraph.checkpoint.memory import MemorySaver
 
     try:
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
         from psycopg import AsyncConnection
         from psycopg.rows import dict_row
-        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
         if database_url:
             psycopg_url = database_url.replace("postgresql+asyncpg://", "postgresql://")
@@ -57,10 +56,10 @@ def get_agent_instances() -> dict[str, Any]:
     DeepAgentBuilder 通过 async build() 直接返回 deepagents.create_deep_agent 的 graph.
     """
     from agentportcore.engine.agents.chatbot.graph import ChatbotAgent
-    from agentportcore.engine.agents.legal.graph import LegalReviewerAgent
-    from agentportcore.engine.agents.risk.graph import RiskAssessorAgent
     from agentportcore.engine.agents.critic.graph import CriticAgent
+    from agentportcore.engine.agents.legal.graph import LegalReviewerAgent
     from agentportcore.engine.agents.researcher.graph import DeepResearcherAgent
+    from agentportcore.engine.agents.risk.graph import RiskAssessorAgent
     from agentportcore.engine.agents.subagent.graph import SubAgent
     from agentportcore.engine.agents.swarm.deep_agent import DeepAgentBuilder
 
@@ -138,9 +137,9 @@ async def build_swarm_graph(
     Returns:
         CompiledStateGraph — swarm 编排引擎
     """
-    from langgraph.checkpoint.memory import MemorySaver
-    from agentportcore.engine.config.settings import get_settings
     from agentportcore.engine.agents.swarm.route import route_node
+    from agentportcore.engine.config.settings import get_settings
+    from langgraph.checkpoint.memory import MemorySaver
 
     s = get_settings()
 

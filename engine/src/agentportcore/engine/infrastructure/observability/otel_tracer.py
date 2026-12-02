@@ -455,7 +455,12 @@ class RunTraceContext:
         self._run_span: SimpleSpan | None = None
 
     async def __aenter__(self) -> RunTraceContext:
-        attrs = {"run_id": self.run_id, "agent_slug": self.agent_slug or "unknown", **self.attributes}
+        attrs = {
+            "phase": Phase28SixLayerSpanBuilder.SPAN_LAYER_RUN,
+            "run_id": self.run_id,
+            "agent_slug": self.agent_slug or "unknown",
+            **self.attributes,
+        }
         self._run_span = tracer.start_span(f"run.{self.run_id}", trace_id=self.run_id, attributes=attrs)
         return self
 
@@ -624,11 +629,17 @@ def extract_tracecontext_from_a2a(headers: dict[str, Any]) -> dict[str, str | No
 
 
 class Phase28SixLayerSpanBuilder:
-    """Phase 28: Run→Supervisor→Wave→Node→Replanner→Reflection 六层 Span 构建器.
+    """Phase 28: 全链路 Span 构建器.
 
-    与 OTelTracer (Phase 24 已存在) 协同工作:
+    与 OTelTracer 协同工作:
       - OTelTracer 负责底层 SimpleSpan 创建/结束/trace context 管理
-      - 本类负责 Phase 28 六层 Span 的标准化命名/属性/baggage 传播
+      - 本类负责契约层 Span 的标准化命名与属性
+
+    契约层常量 (SPAN_LAYER_*) 供 eval_trace_collector 识别 trace 中属于
+    六层完备性契约的 span (run/supervisor/wave/node/replanner/reflection);
+    当前仅 Node 层在生产中实际发射 (受 enable_otel_full_chain_trace 开关控制),
+    Run 根 span 由常驻的 RunTraceContext 发射并以 run_id 作为 trace_id,
+    其余层为契约预留、暂未接通埋点.
     """
 
     SPAN_LAYER_RUN = "run"
@@ -638,148 +649,24 @@ class Phase28SixLayerSpanBuilder:
     SPAN_LAYER_REPLANNER = "replanner"
     SPAN_LAYER_REFLECTION = "reflection"
 
-    _LAYER_ORDER: tuple[str, ...] = (
-        SPAN_LAYER_RUN,
-        SPAN_LAYER_SUPERVISOR,
-        SPAN_LAYER_WAVE,
-        SPAN_LAYER_NODE,
-        SPAN_LAYER_REPLANNER,
-        SPAN_LAYER_REFLECTION,
-    )
-
     def __init__(
         self,
         *,
         enabled: bool = True,
-        baggage_propagation: bool = False,
         active_layers: set[str] | None = None,
     ) -> None:
         self.enabled = enabled
-        self.baggage_propagation = baggage_propagation
-        self.active_layers = active_layers or set(self._LAYER_ORDER)
-        self._run_span: SimpleSpan | None = None
-        self._supervisor_span: SimpleSpan | None = None
-        self._wave_spans: dict[int, SimpleSpan] = {}
+        self.active_layers = active_layers or {self.SPAN_LAYER_NODE}
         self._node_spans: dict[str, SimpleSpan] = {}
-        self._replanner_spans: dict[int, SimpleSpan] = {}
-        self._reflection_spans: dict[int, SimpleSpan] = {}
-        self._baggage: dict[str, str] = {}
 
     def _should_create(self, layer: str) -> bool:
         return self.enabled and layer in self.active_layers
-
-    def start_run_span(
-        self,
-        run_id: str,
-        *,
-        user_id: str | None = None,
-        session_id: str | None = None,
-        complexity_level: str = "L2",
-        attributes: dict[str, Any] | None = None,
-    ) -> SimpleSpan | None:
-        if not self._should_create(self.SPAN_LAYER_RUN):
-            return None
-        attrs = {
-            "phase": self.SPAN_LAYER_RUN,
-            "run_id": run_id,
-            "user_id": user_id or "anonymous",
-            "session_id": session_id or run_id,
-            "complexity_level": complexity_level,
-        }
-        if attributes:
-            attrs.update(attributes)
-        span = tracer.start_span(f"phase28.run.{run_id}", trace_id=run_id, attributes=attrs)
-        self._run_span = span
-        if self.baggage_propagation:
-            self._baggage = {"run_id": run_id, "session_id": session_id or run_id}
-        return span
-
-    def end_run_span(self, success: bool, error: str | None = None) -> None:
-        if self._run_span is None:
-            return
-        self._run_span.set_attribute("run.success", success)
-        if error:
-            self._run_span.set_attribute("run.error", error[:500])
-        tracer.end_span(self._run_span)
-        self._run_span = None
-
-    def start_supervisor_span(
-        self,
-        *,
-        iteration: int,
-        decision: str | None = None,
-        attributes: dict[str, Any] | None = None,
-    ) -> SimpleSpan | None:
-        if not self._should_create(self.SPAN_LAYER_SUPERVISOR):
-            return None
-        attrs = {
-            "phase": self.SPAN_LAYER_SUPERVISOR,
-            "iteration": iteration,
-            "decision": decision or "pending",
-        }
-        if attributes:
-            attrs.update(attributes)
-        span = tracer.start_span(f"phase28.supervisor.iter{iteration}", attributes=attrs)
-        self._supervisor_span = span
-        return span
-
-    def end_supervisor_span(
-        self,
-        *,
-        decision: str,
-        rationale: str = "",
-        replan_count: int = 0,
-    ) -> None:
-        if self._supervisor_span is None:
-            return
-        self._supervisor_span.set_attribute("decision", decision)
-        self._supervisor_span.set_attribute("replan_count", replan_count)
-        self._supervisor_span.add_event("supervisor_decision", {"decision": decision, "rationale": rationale[:200]})
-        tracer.end_span(self._supervisor_span)
-        self._supervisor_span = None
-
-    def start_wave_span(
-        self,
-        wave_index: int,
-        *,
-        node_ids: list[str] | None = None,
-        attributes: dict[str, Any] | None = None,
-    ) -> SimpleSpan | None:
-        if not self._should_create(self.SPAN_LAYER_WAVE):
-            return None
-        attrs = {
-            "phase": self.SPAN_LAYER_WAVE,
-            "wave_index": wave_index,
-            "node_count": len(node_ids) if node_ids else 0,
-        }
-        if attributes:
-            attrs.update(attributes)
-        span = tracer.start_span(f"phase28.wave.{wave_index}", attributes=attrs)
-        self._wave_spans[wave_index] = span
-        return span
-
-    def end_wave_span(
-        self,
-        wave_index: int,
-        *,
-        completed: int = 0,
-        failed: int = 0,
-        skipped: int = 0,
-        elapsed_ms: float = 0.0,
-    ) -> None:
-        span = self._wave_spans.pop(wave_index, None)
-        if span is None:
-            return
-        span.set_attribute("wave.completed", completed)
-        span.set_attribute("wave.failed", failed)
-        span.set_attribute("wave.skipped", skipped)
-        span.set_attribute("wave.elapsed_ms", elapsed_ms)
-        tracer.end_span(span)
 
     def start_node_span(
         self,
         node_id: str,
         *,
+        run_id: str | None = None,
         agent_slug: str = "",
         execution_mode: str = "",
         wave_index: int = 0,
@@ -794,9 +681,11 @@ class Phase28SixLayerSpanBuilder:
             "execution_mode": execution_mode,
             "wave_index": wave_index,
         }
+        if run_id:
+            attrs["run_id"] = run_id
         if attributes:
             attrs.update(attributes)
-        span = tracer.start_span(f"phase28.node.{node_id}", attributes=attrs)
+        span = tracer.start_span(f"phase28.node.{node_id}", trace_id=run_id, attributes=attrs)
         self._node_spans[node_id] = span
         return span
 
@@ -819,104 +708,3 @@ class Phase28SixLayerSpanBuilder:
         if output_key:
             span.set_attribute("node.output_key", output_key)
         tracer.end_span(span)
-
-    def start_replanner_span(
-        self,
-        *,
-        iteration: int,
-        strategy: str = "",
-        failure_node_ids: list[str] | None = None,
-        attributes: dict[str, Any] | None = None,
-    ) -> SimpleSpan | None:
-        if not self._should_create(self.SPAN_LAYER_REPLANNER):
-            return None
-        attrs = {
-            "phase": self.SPAN_LAYER_REPLANNER,
-            "iteration": iteration,
-            "strategy": strategy,
-            "failure_count": len(failure_node_ids) if failure_node_ids else 0,
-        }
-        if attributes:
-            attrs.update(attributes)
-        span = tracer.start_span(f"phase28.replanner.iter{iteration}", attributes=attrs)
-        self._replanner_spans[iteration] = span
-        return span
-
-    def end_replanner_span(
-        self,
-        iteration: int,
-        *,
-        patch_count: int = 0,
-        conflict_count: int = 0,
-        applied: bool = False,
-        elapsed_ms: float = 0.0,
-    ) -> None:
-        span = self._replanner_spans.pop(iteration, None)
-        if span is None:
-            return
-        span.set_attribute("replanner.patch_count", patch_count)
-        span.set_attribute("replanner.conflict_count", conflict_count)
-        span.set_attribute("replanner.applied", applied)
-        span.set_attribute("replanner.elapsed_ms", elapsed_ms)
-        tracer.end_span(span)
-
-    def start_reflection_span(
-        self,
-        *,
-        iteration: int,
-        reflection_type: str = "cognitive",
-        attributes: dict[str, Any] | None = None,
-    ) -> SimpleSpan | None:
-        if not self._should_create(self.SPAN_LAYER_REFLECTION):
-            return None
-        attrs = {
-            "phase": self.SPAN_LAYER_REFLECTION,
-            "iteration": iteration,
-            "reflection_type": reflection_type,
-        }
-        if attributes:
-            attrs.update(attributes)
-        span = tracer.start_span(f"phase28.reflection.iter{iteration}", attributes=attrs)
-        self._reflection_spans[iteration] = span
-        return span
-
-    def end_reflection_span(
-        self,
-        iteration: int,
-        *,
-        insight_count: int = 0,
-        plan_patch_generated: bool = False,
-        elapsed_ms: float = 0.0,
-    ) -> None:
-        span = self._reflection_spans.pop(iteration, None)
-        if span is None:
-            return
-        span.set_attribute("reflection.insight_count", insight_count)
-        span.set_attribute("reflection.plan_patch_generated", plan_patch_generated)
-        span.set_attribute("reflection.elapsed_ms", elapsed_ms)
-        tracer.end_span(span)
-
-    def get_baggage_headers(self) -> dict[str, str]:
-        if not self.baggage_propagation or not self._baggage:
-            return {}
-        return {f"otel-baggage-{k}": str(v)[:255] for k, v in self._baggage.items()}
-
-    def cleanup(self) -> None:
-        for span_list in (
-            list(self._wave_spans.values()),
-            list(self._node_spans.values()),
-            list(self._replanner_spans.values()),
-            list(self._reflection_spans.values()),
-        ):
-            for s in span_list:
-                tracer.end_span(s)
-        if self._supervisor_span:
-            tracer.end_span(self._supervisor_span)
-        if self._run_span:
-            tracer.end_span(self._run_span)
-        self._wave_spans.clear()
-        self._node_spans.clear()
-        self._replanner_spans.clear()
-        self._reflection_spans.clear()
-        self._supervisor_span = None
-        self._run_span = None

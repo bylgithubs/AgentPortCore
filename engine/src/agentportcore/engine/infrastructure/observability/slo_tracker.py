@@ -5,14 +5,13 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.alert_service import (
     AlertCategory,
     AlertSeverity,
     fire_and_forget_alert,
 )
 from agentportcore.engine.infrastructure.observability.metrics_alert import check_slo_breach_alert
+from loguru import logger
 
 
 @dataclass
@@ -30,6 +29,7 @@ SLO_DEFINITIONS: dict[str, SloDefinition] = {
     "l3_success_rate": SloDefinition("l3_success_rate", "L3任务成功率", 0.90, "%"),
     "l1_p95_latency": SloDefinition("l1_p95_latency", "L1响应时延P95", 10.0, "s", lower_is_better=True),
     "l2_p95_latency": SloDefinition("l2_p95_latency", "L2响应时延P95", 60.0, "s", lower_is_better=True),
+    "l3_p95_latency": SloDefinition("l3_p95_latency", "L3响应时延P95", 180.0, "s", lower_is_better=True),
     "replan_convergence_rate": SloDefinition("replan_convergence_rate", "重规划收敛率", 0.85, "%"),
     "oscillation_rate": SloDefinition("oscillation_rate", "震荡率", 0.03, "%", lower_is_better=True),
     "config_hot_apply_latency": SloDefinition("config_hot_apply_latency", "配置热生效时延", 3.0, "s", lower_is_better=True),
@@ -56,6 +56,7 @@ class SloTracker:
     DEFAULT_WINDOW_SECONDS = 300
     DEFAULT_CONSECUTIVE_BREACHES_FOR_ROLLBACK = 3
     DEFAULT_EVALUATION_INTERVAL_SECONDS = 60
+    DEFAULT_BREACH_HISTORY_LIMIT = 2000
 
     def __init__(
         self,
@@ -66,7 +67,9 @@ class SloTracker:
         self._rollback_threshold = consecutive_breaches_for_rollback
         self._samples: dict[str, deque[_SloSample]] = {name: deque() for name in SLO_DEFINITIONS}
         self._consecutive_breaches: dict[str, int] = {name: 0 for name in SLO_DEFINITIONS}
-        self._breach_history: dict[str, list[dict[str, Any]]] = {name: [] for name in SLO_DEFINITIONS}
+        self._breach_history: dict[str, deque[dict[str, Any]]] = {
+            name: deque(maxlen=self.DEFAULT_BREACH_HISTORY_LIMIT) for name in SLO_DEFINITIONS
+        }
         self._last_rollback_at: dict[str, float] = {}
 
     def record_success(self, level: str, success: bool) -> None:
@@ -188,9 +191,9 @@ class SloTracker:
             extra={"slo": name, "measured": result["measured"], "target": result["target"]},
         )
         try:
-            from agentportcore.engine.config_loader.config_rollback import auto_rollback_on_slo_breach
-
             import asyncio
+
+            from agentportcore.engine.config_loader.config_rollback import auto_rollback_on_slo_breach
             try:
                 loop = asyncio.get_running_loop()
                 loop.create_task(auto_rollback_on_slo_breach("runtime", name, consecutive_breaches=self._rollback_threshold))
@@ -201,7 +204,7 @@ class SloTracker:
 
     def get_breach_history(self, name: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         if name:
-            return list(reversed(self._breach_history.get(name, [])))[:limit]
+            return list(reversed(self._breach_history.get(name, deque())))[:limit]
         all_breaches = []
         for n in self._breach_history:
             all_breaches.extend(self._breach_history[n])

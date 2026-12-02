@@ -3,14 +3,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.domain.entities.flow import (
     FlowDefinition,
     FlowEdge,
     FlowNode,
     FlowNodeType,
 )
+from loguru import logger
 
 
 def flow_to_dict(flow: FlowDefinition) -> dict[str, Any]:

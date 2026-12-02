@@ -227,12 +227,12 @@ def detect_cycles_with_edge_types(cg: CausalGraph) -> CycleResult:
                 idx = path.index(v) if v in path else -1
                 if idx >= 0:
                     result.has_cycle = True
-                    result.cycle_path = path[idx:] + [v]
+                    result.cycle_path = [*path[idx:], v]
                     result.edge_types = [parent_edge_type.get(n, "depends_on") for n in result.cycle_path[:-1]] + [etype]
                     return True
             elif color.get(v, WHITE) == WHITE:
                 parent_edge_type[v] = etype
-                if dfs(v, path + [u]):
+                if dfs(v, [*path, u]):
                     return True
         color[u] = BLACK
         return False

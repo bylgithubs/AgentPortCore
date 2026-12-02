@@ -118,8 +118,6 @@ class KnowledgeFileService:
         """7.13: kb 文档写入前强校验租户 max_storage_mb, 超限 fail-close."""
         if not incoming_bytes:
             return
-        from sqlalchemy import func
-
         from agentportcore.engine.domain.stable.services.quota_enforcer import (
             QuotaExceededError,
             check_max_storage_mb,
@@ -127,6 +125,7 @@ class KnowledgeFileService:
         from agentportcore.engine.infrastructure.postgres.tenant_repository import (
             tenant_repository,
         )
+        from sqlalchemy import func
 
         tenant = await tenant_repository.get_by_id(tenant_id)
         if tenant is None:

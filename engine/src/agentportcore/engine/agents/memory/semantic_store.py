@@ -110,7 +110,7 @@ async def _persist_to_pg(
         logger.debug(f"semantic memory persist to pg failed: {exc}")
 
 
-async def _seed_from_pg(store: "SemanticMemoryStore", uid: str | None) -> int:
+async def _seed_from_pg(store: SemanticMemoryStore, uid: str | None) -> int:
     try:
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentMemoryEntry

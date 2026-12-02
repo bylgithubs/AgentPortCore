@@ -38,9 +38,9 @@ async def _is_trusted(uid: str, capability: str, resource_id: str) -> bool:
 
 async def _resolve_user_tenant(uid: str) -> str:
     try:
-        from sqlalchemy import select
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AppUser
+        from sqlalchemy import select
 
         async with db_manager.read_session() as db:
             row = await db.execute(select(AppUser.tenant_id).where(AppUser.uid == uid))

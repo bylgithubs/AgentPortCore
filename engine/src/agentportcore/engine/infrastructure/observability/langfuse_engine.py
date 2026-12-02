@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import inspect
 import logging
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from agentportcore.evaluation import langfuse_client
 from agentportcore.evaluation.scorers import run_scorers
@@ -32,7 +33,7 @@ TargetFn = Callable[[dict[str, Any]], Any] | Callable[[dict[str, Any]], Awaitabl
 
 def _item_inputs(item: Any) -> dict[str, Any]:
     """把 Langfuse 数据集条目适配为 target_fn 期望的 inputs dict。"""
-    inp = langfuse_client._item_field(item, "input")  # noqa: SLF001 - 同体系复用
+    inp = langfuse_client._item_field(item, "input")
     if isinstance(inp, dict):
         return dict(inp)
     return {"input": inp, "message": inp}
@@ -48,10 +49,10 @@ def _make_task(target_fn: TargetFn) -> Callable[..., Any]:
     """构造 Langfuse task：``task(*, item, **kwargs)``，兼容 sync/async target_fn。"""
     name = getattr(target_fn, "__name__", "target")
     if inspect.iscoroutinefunction(target_fn):
-        async def task(*, item: Any, **_kwargs: Any) -> Any:  # noqa: ANN001
+        async def task(*, item: Any, **_kwargs: Any) -> Any:
             return await target_fn(_item_inputs(item))  # type: ignore[misc]
     else:
-        def task(*, item: Any, **_kwargs: Any) -> Any:  # noqa: ANN001
+        def task(*, item: Any, **_kwargs: Any) -> Any:
             return target_fn(_item_inputs(item))  # type: ignore[misc]
     task.__name__ = name  # type: ignore[attr-defined]
     return task
@@ -228,8 +229,8 @@ def ensure_dataset(
 
 
 __all__ = [
-    "EXPERIMENT_DATASET",
     "DEFAULT_PASS_THRESHOLD",
+    "EXPERIMENT_DATASET",
     "ab_compare",
     "accuracy_evaluator",
     "ensure_dataset",

@@ -61,10 +61,9 @@ async def backfill_existing_skills_grants() -> int:
     返回回填数量.
     """
     try:
-        from sqlalchemy import select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentSkill, ResourcePermission
+        from sqlalchemy import select
 
         adapter = _adapter()
         backfilled = 0

@@ -5,7 +5,6 @@ from typing import Any
 
 from loguru import logger
 
-
 CRITIC_SYSTEM_PROMPT = """你是一个记忆质量审查员。评估给定记忆条目的质量，判断其是否应保留、归档或删除。
 
 输入是一条记忆（JSON），输出是审查结果 JSON：

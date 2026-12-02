@@ -44,7 +44,7 @@ class FederationRemoteClient:
         self,
         task_type: str,
         input_data: dict[str, Any],
-        caller_thread_id: Optional[str] = None,
+        caller_thread_id: str | None = None,
     ) -> str:
         """A2A task/submit — 返回 task_id."""
         http = await self._get_http()
@@ -112,7 +112,7 @@ class FederationRemoteClient:
         self,
         task_type: str,
         input_data: dict[str, Any],
-        caller_thread_id: Optional[str] = None,
+        caller_thread_id: str | None = None,
     ) -> dict[str, Any]:
         """submit + poll 一体化."""
         task_id = await self.submit_task(task_type, input_data, caller_thread_id)
@@ -158,9 +158,9 @@ class FederationRouter:
         slug: str,
         task_type: str,
         input_data: dict[str, Any],
-        caller_thread_id: Optional[str] = None,
+        caller_thread_id: str | None = None,
         **kw: Any,
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """路由执行: 有远程client则走A2A, 无则返回None让调用方fallback到本地."""
         client = self._clients.get(slug)
         if not client:
@@ -174,7 +174,7 @@ class FederationRouter:
     def has_remote(self, slug: str) -> bool:
         return slug in self._clients
 
-    def get_client(self, slug: str) -> Optional[FederationRemoteClient]:
+    def get_client(self, slug: str) -> FederationRemoteClient | None:
         return self._clients.get(slug)
 
     async def close_all(self) -> None:

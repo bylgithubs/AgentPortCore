@@ -3,17 +3,17 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, TypedDict
-
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import interrupt
-from loguru import logger
 
 from agentportcore.engine.planning.risk_governance import (
     RiskLevel,
     get_risk_governance_engine,
     load_governance_config_from_pg,
 )
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+from loguru import logger
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,28 @@ def _build_dangerous_patterns(high_risk_actions: list[str]) -> list[re.Pattern]:
     return patterns if patterns else list(_DEFAULT_DANGEROUS_TASK_PATTERNS)
 
 
+_PATTERNS_CACHE_TTL_SECONDS = 60.0
+_patterns_cache: list[re.Pattern] | None = None
+_patterns_cache_ts: float = 0.0
+
+
+def _get_dangerous_patterns() -> list[re.Pattern]:
+    """返回编译后的危险模式，带 60s TTL 缓存，避免每次调用都查 Postgres.
+
+    unified_runtime_config 可能在运行期变更，TTL 保证配置在 60s 内传播，
+    同时消除高频调用下的重复连接/编译开销。
+    """
+    global _patterns_cache, _patterns_cache_ts
+    now = time.monotonic()
+    if _patterns_cache is not None and (now - _patterns_cache_ts) < _PATTERNS_CACHE_TTL_SECONDS:
+        return _patterns_cache
+    cfg = _load_security_config()
+    patterns = _build_dangerous_patterns(cfg.get("high_risk_actions", []))
+    _patterns_cache = patterns
+    _patterns_cache_ts = now
+    return patterns
+
+
 class SecurityGateState(TypedDict, total=False):
     plan: dict[str, Any]
     uid: str
@@ -100,8 +122,7 @@ def _detect_high_risk_tasks(
     patterns: list[re.Pattern] | None = None,
 ) -> list[str]:
     if patterns is None:
-        sec_cfg = _load_security_config()
-        patterns = _build_dangerous_patterns(sec_cfg.get("high_risk_actions", []))
+        patterns = _get_dangerous_patterns()
     tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     high_risk: list[str] = []
     for task in tasks:
@@ -402,9 +423,9 @@ def build_security_gate() -> Any:
 __all__ = [
     "SecurityGateState",
     "build_security_gate",
-    "risk_assess_node",
     "high_risk_detect_node",
-    "pii_mask_node",
-    "permission_check_node",
     "human_review_node",
+    "permission_check_node",
+    "pii_mask_node",
+    "risk_assess_node",
 ]

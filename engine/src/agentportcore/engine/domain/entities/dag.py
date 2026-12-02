@@ -269,7 +269,7 @@ def validate_subflow_chain(
             f"子流程嵌套深度 {depth} 超过上限 {max_depth}"
         )
     if subflow_id in visited:
-        cycle = " → ".join(visited + [subflow_id])
+        cycle = " → ".join([*visited, subflow_id])
         raise SubflowCycleError(f"检测到子流程循环调用: {cycle}")
 
 

@@ -5,7 +5,6 @@ from typing import Any
 
 from loguru import logger
 
-
 AGENT_MEMORY_POLICY_HINT = """你有长期记忆能力，可读写个人/会话/Agent 记忆。
 记忆分四类：
 - semantic：事实、偏好、约束（带有效期）
@@ -236,7 +235,8 @@ class CognitiveMemoryOrchestrator:
 
             _sanitize = ExecutionService.sanitize_pii
         except Exception:
-            _sanitize = lambda x: x
+            def _sanitize(x):
+                return x
 
         if action == "create_semantic":
             store = SemanticMemoryStore(uid=_uid)

@@ -61,7 +61,7 @@ class PlanTree:
     created_at: float = field(default_factory=time.time)
 
     @classmethod
-    def from_dag_plan(cls, dag_plan: Any, *, max_depth: int = 3) -> "PlanTree":
+    def from_dag_plan(cls, dag_plan: Any, *, max_depth: int = 3) -> PlanTree:
         """Phase 22: DagPlan → PlanTree 初始化 —— 单层树, 无子 Plan."""
         plan_id = getattr(dag_plan, "plan_id", None) or f"root_{id(dag_plan)}"
         tree = cls(root_plan=dag_plan, tree_id=plan_id, max_depth=max_depth)
@@ -162,7 +162,7 @@ class PlanTree:
         """
         import copy as _copy
         try:
-            from agentportcore.engine.domain.entities.dag import DagPlan, DagNode
+            from agentportcore.engine.domain.entities.dag import DagNode, DagPlan
         except Exception:
             return None
 

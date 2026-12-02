@@ -25,8 +25,8 @@ async def init_agents() -> None:
 
 
 async def _seed_default_instances() -> None:
-    from agentportcore.engine.application.deps import get_agent_config_service
     from agentportcore.engine.agents.registry import agent_registry
+    from agentportcore.engine.application.deps import get_agent_config_service
 
     DEFAULT_TENANT = "default-tenant"
     DEFAULT_USER = "default-user"
@@ -120,7 +120,6 @@ async def _seed_default_instances() -> None:
 
 
 async def init_domain_services() -> None:
-    from agentportcore.evaluation import eval_engine
     from agentportcore.engine.agents.registry import agent_registry
     from agentportcore.engine.application.deps import logger as _app_logger
     from agentportcore.engine.domain.dynamic import execution_blackboard
@@ -129,6 +128,7 @@ async def init_domain_services() -> None:
     from agentportcore.engine.domain.stable import set_logger as set_manifest_logger
     from agentportcore.engine.domain.stable import set_logger as set_quota_logger
     from agentportcore.engine.infrastructure.postgres.agent_stats_repository import get_agent_stats_repository
+    from agentportcore.evaluation import eval_engine
 
     agent_market.set_registry_provider(lambda: agent_registry)
     agent_market.set_stats_repo_provider(get_agent_stats_repository)
@@ -152,6 +152,9 @@ async def init_domain_services() -> None:
         )
 
     eval_engine.set_l2_verifier(_eval_l2_verifier_adapter)
+    from agentportcore.engine.infrastructure.observability.eval_trace_collector import build_adapter_raw
+
+    eval_engine.set_adapter_raw_collector(build_adapter_raw)
 
     await agent_market.initialize()
     logger.info("Domain services wired: providers + logger injected")

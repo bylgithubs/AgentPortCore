@@ -3,8 +3,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from agentportcore.engine.infrastructure.observability.metrics import (
+    MAX_IN_MEMORY_RUN_METRICS,
     LatencyTracker,
     MetricsCollector,
     TokenCounter,
@@ -121,6 +121,15 @@ class TestMetricsCollector:
         assert s["total_token_usage"] == 150
         assert s["total_calls"] == 1
         assert s["tracked_runs"] == 1
+
+    def test_run_metrics_evicted_when_over_capacity(self):
+        mc = MetricsCollector()
+        cap = MAX_IN_MEMORY_RUN_METRICS
+        for i in range(cap + 5):
+            mc.start_run(f"r-{i}")
+        assert len(mc._run_metrics) == cap
+        assert "r-0" not in mc._run_metrics
+        assert f"r-{cap + 4}" in mc._run_metrics
 
 
 class TestMetricsAlert:
@@ -259,11 +268,10 @@ class TestMetricsPrometheusAdapter:
         assert "agentportcore_run_result_total 1" in text
 
     def test_render_prometheus_histograms(self):
+        from agentportcore.engine.infrastructure.observability.metrics import MetricsCollector
         from agentportcore.engine.infrastructure.observability.metrics_prometheus import (
             MetricsPrometheusAdapter,
         )
-
-        from agentportcore.engine.infrastructure.observability.metrics import MetricsCollector
 
         adapter = MetricsPrometheusAdapter()
         mc = MetricsCollector()

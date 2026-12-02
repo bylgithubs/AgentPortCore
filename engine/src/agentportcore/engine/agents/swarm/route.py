@@ -10,15 +10,13 @@
 import re
 from typing import Any
 
-from langgraph.types import Command, Send
+from agentportcore.engine.agents.router import router as meta_router
+from agentportcore.engine.agents.state import SwarmState
+from agentportcore.engine.config.settings import get_settings
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command, Send
 from loguru import logger
-
-from agentportcore.engine.agents.state import SwarmState
-from agentportcore.engine.agents.router import router as meta_router
-from agentportcore.engine.config.settings import get_settings
-
 
 ALL_AGENT_SLUGS: list[str] = [
     "chatbot", "legal_reviewer", "risk_assessor", "critic",
@@ -58,17 +56,16 @@ async def _load_parallel_groups_from_pg() -> list[dict[str, Any]]:
     try:
         from psycopg import AsyncConnection
 
-        async with await AsyncConnection.connect(psycopg_url) as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
+        async with await AsyncConnection.connect(psycopg_url) as conn, conn.cursor() as cur:
+            await cur.execute(
+                """
                     SELECT name, strategy, agent_slugs, tool_acl
                     FROM agentportcore.parallel_groups
                     WHERE enabled = TRUE
                     ORDER BY priority ASC, updated_at DESC
                     """
-                )
-                rows = await cur.fetchall()
+            )
+            rows = await cur.fetchall()
     except Exception as exc:
         logger.debug(f"[swarm] parallel_groups query failed (fallback defaults): {exc}")
         return []

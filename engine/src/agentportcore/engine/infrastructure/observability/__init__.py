@@ -1,3 +1,11 @@
+from agentportcore.engine.infrastructure.observability.langfuse_engine import (
+    EXPERIMENT_DATASET,
+    ab_compare,
+    accuracy_evaluator,
+    ensure_dataset,
+    latency_evaluator,
+    run_regression,
+)
 from agentportcore.engine.infrastructure.observability.metrics import (
     LatencyTracker,
     MetricsCollector,
@@ -15,14 +23,6 @@ from agentportcore.engine.infrastructure.observability.otel_tracer import (
     reset_langfuse_run_trace,
     setup_langfuse,
     tracer,
-)
-from agentportcore.engine.infrastructure.observability.langfuse_engine import (
-    EXPERIMENT_DATASET,
-    accuracy_evaluator,
-    ab_compare,
-    ensure_dataset,
-    latency_evaluator,
-    run_regression,
 )
 
 __all__ = [

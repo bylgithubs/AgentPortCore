@@ -197,6 +197,7 @@ class PlanLearningMiddleware:
         try:
             import asyncio
             import os
+
             import asyncpg
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")

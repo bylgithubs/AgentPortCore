@@ -1006,7 +1006,7 @@ class GroupChatExecutor:
 
         try:
             # Phase 28: Node Span 埋点 —— 每个 wave 内 node 执行前后创建 node 级 span
-            _node_spans: list[tuple[str, Any, Any]] = []
+            _node_spans: list[tuple[str, Any]] = []
             try:
                 from agentportcore.engine.infrastructure.observability.otel_tracer import Phase28SixLayerSpanBuilder
                 _s = getattr(self, "_phase28_span_builder", None)
@@ -1016,7 +1016,7 @@ class GroupChatExecutor:
                         _ss = _gs()
                         if getattr(_ss, "enable_otel_full_chain_trace", False):
                             _s = Phase28SixLayerSpanBuilder()
-                            setattr(self, "_phase28_span_builder", _s)
+                            self._phase28_span_builder = _s
                     except Exception:
                         pass
                 if _s is not None:
@@ -1024,25 +1024,33 @@ class GroupChatExecutor:
                     for _node in wave_nodes:
                         _nid = getattr(_node, "node_id", "")
                         _agent = getattr(_node, "agent_slug", "")
-                        _span_ctx, _span = _s.start_node_span(
-                            run_id=run_id, node_id=_nid, agent_slug=_agent, wave_index=wave_index,
+                        _span = _s.start_node_span(
+                            _nid, run_id=run_id, agent_slug=_agent, wave_index=wave_index,
                         )
-                        _node_spans.append((_nid, _span_ctx, _span))
+                        if _span is not None:
+                            _node_spans.append((_nid, _span))
             except Exception:
                 _node_spans = []
 
             await self.execute_wave(wave_nodes, context=ctx)
 
             # Phase 28: 收尾 Node Span
-            for _nid, _span_ctx, _span in _node_spans:
+            for _nid, _span in _node_spans:
                 try:
                     _node_status = "pending"
+                    _node_latency = 0.0
                     for _n in wave_nodes:
                         if getattr(_n, "node_id", "") == _nid:
                             _node_status = getattr(_n, "status", "pending")
+                            _node_latency = float(getattr(_n, "latency_ms", 0) or 0)
                             break
                     if _s is not None:
-                        _s.end_node_span(_span_ctx, node_id=_nid, status=_node_status)
+                        _s.end_node_span(
+                            _nid,
+                            success=(_node_status == "success"),
+                            latency_ms=_node_latency,
+                            error=None if _node_status == "success" else _node_status,
+                        )
                 except Exception:
                     pass
         except _asyncio.CancelledError:
@@ -1095,7 +1103,9 @@ class GroupChatExecutor:
                 if getattr(_ss2, "enable_reflection_database", False):
                     async def _pg_record_wave():
                         try:
-                            from agentportcore.engine.domain.dynamic.services.reflection_database import ReflectionDatabase
+                            from agentportcore.engine.domain.dynamic.services.reflection_database import (
+                                ReflectionDatabase,
+                            )
                             _rd = ReflectionDatabase(enabled=True, run_store_enabled=True, wave_store_enabled=True, vector_backend='pgvector')
                             await _rd.record_wave_execution(
                                 run_id=str(_run_id), wave_index=wave_index, iteration=0,
@@ -1180,7 +1190,8 @@ class GroupChatExecutor:
 
         try:
             from agentportcore.engine.domain.dynamic.services.chaos_and_cost import (
-                DagChaosRunner, FaultScenario,
+                DagChaosRunner,
+                FaultScenario,
             )
 
             existing = context.get('chaos_runner')

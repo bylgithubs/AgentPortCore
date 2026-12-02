@@ -7,14 +7,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.domain.entities.dag import (
     SubflowCycleError,
     SubflowDepthExceededError,
     SubflowNode,
     validate_subflow_chain,
 )
+from loguru import logger
 
 
 def build_subflow_input(
@@ -90,9 +89,6 @@ async def execute_subflow(
     subflow_run_id = f"subflow_{node.subflow_id}_{node.node_id}"
 
     try:
-        from agentportcore.engine.infrastructure.event_bus.pg_event_bus import MemoryEventBus
-
-        subflow_bus = MemoryEventBus()
         output_data = await _run_subflow_nodes(
             flow=subflow_def,
             input_data=subflow_input,

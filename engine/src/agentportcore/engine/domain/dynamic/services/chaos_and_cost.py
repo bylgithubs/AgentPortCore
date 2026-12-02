@@ -19,7 +19,6 @@ from typing import Any, Literal
 
 from loguru import logger
 
-
 FaultType = Literal["timeout", "agent_unavailable", "intermittent", "dependency_corruption", "blackboard_staleness"]
 
 

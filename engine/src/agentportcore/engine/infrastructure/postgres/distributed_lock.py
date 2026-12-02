@@ -4,8 +4,9 @@ import asyncio
 import hashlib
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any
 
 from loguru import logger
 
@@ -291,11 +292,11 @@ def get_deadlock_detector(
 
 
 __all__ = [
-    "pg_advisory_lock",
-    "SplitBrainProtector",
-    "get_split_brain_protector",
-    "TaskClaimManager",
     "DeadlockDetector",
-    "get_task_claim_manager",
+    "SplitBrainProtector",
+    "TaskClaimManager",
     "get_deadlock_detector",
+    "get_split_brain_protector",
+    "get_task_claim_manager",
+    "pg_advisory_lock",
 ]

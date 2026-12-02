@@ -69,7 +69,7 @@ class TimeTravelService:
             return self._compute_diff(None, None)
 
     def _compute_diff(
-        self, old: Optional[dict[str, Any]], new: Optional[dict[str, Any]]
+        self, old: dict[str, Any] | None, new: dict[str, Any] | None
     ) -> dict[str, Any]:
         diff: dict[str, list[dict[str, Any]]] = {"added": [], "removed": [], "modified": []}
         old_keys = set(old.keys()) if old else set()

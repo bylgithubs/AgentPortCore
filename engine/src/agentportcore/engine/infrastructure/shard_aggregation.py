@@ -115,4 +115,4 @@ def get_shard_aggregator() -> ShardAggregator:
     return _aggregator_instance
 
 
-__all__ = ["ShardResult", "AggregationResult", "ShardAggregator", "get_shard_aggregator"]
+__all__ = ["AggregationResult", "ShardAggregator", "ShardResult", "get_shard_aggregator"]

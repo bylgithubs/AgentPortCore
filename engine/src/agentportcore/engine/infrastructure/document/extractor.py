@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import re
+from typing import Any
 from urllib.parse import urlparse
 
 _MIME_PDF = "application/pdf"

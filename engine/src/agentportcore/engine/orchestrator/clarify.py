@@ -4,10 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from loguru import logger
-
 from agentportcore.engine.planning.llm_gateway import llm_gateway
-
+from loguru import logger
 
 ClarityLevel = Literal["clear", "ambiguous", "too_vague"]
 

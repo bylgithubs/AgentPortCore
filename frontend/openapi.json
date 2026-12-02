@@ -12642,6 +12642,47 @@
         }
       }
     },
+    "/v1/trace-view/{trace_id}": {
+      "get": {
+        "tags": [
+          "observability"
+        ],
+        "summary": "Trace View Links",
+        "description": "给定 trace_id 生成三大追踪体系的 deep link，消除跨系统手动跳转的心智负担。\n\n本项目约定：业务侧 trace_id 统一等于 run_id（Langfuse / 自研审计直接使用 run_id\n定位）；OTel(Tempo) 因 trace_id 必须为 32-hex，使用 run_id_to_trace_id_hex(run_id)\n的确定性映射（见 otel_tracer.start_span 根 span 与 A2A traceparent 注入），\n因此同一 run_id 可在三个系统中定位到同一请求上下文，无需额外关联查询。",
+        "operationId": "trace_view_links_v1_trace_view__trace_id__get",
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/metrics": {
       "get": {
         "tags": [
@@ -13314,47 +13355,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/evaluations/run": {
-      "post": {
-        "tags": [
-          "advanced"
-        ],
-        "summary": "Evaluate Run",
-        "operationId": "evaluate_run_v1_evaluations_run_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EvaluateRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluateRunResponse"
-                }
               }
             }
           },
@@ -17170,113 +17170,6 @@
           "uid"
         ],
         "title": "CreateThreadResponse"
-      },
-      "EvaluateRunRequest": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "title": "Run Id"
-          },
-          "suite_id": {
-            "type": "string",
-            "title": "Suite Id"
-          },
-          "run_output": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Run Output"
-          },
-          "llm_judge": {
-            "type": "boolean",
-            "title": "Llm Judge",
-            "default": true
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_id",
-          "suite_id",
-          "run_output"
-        ],
-        "title": "EvaluateRunRequest"
-      },
-      "EvaluateRunResponse": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "title": "Run Id"
-          },
-          "suite_id": {
-            "type": "string",
-            "title": "Suite Id"
-          },
-          "results": {
-            "items": {
-              "$ref": "#/components/schemas/EvaluationResultSchema"
-            },
-            "type": "array",
-            "title": "Results"
-          },
-          "aggregate_score": {
-            "type": "number",
-            "title": "Aggregate Score",
-            "default": 0.0
-          },
-          "overall_pass": {
-            "type": "boolean",
-            "title": "Overall Pass",
-            "default": false
-          },
-          "pending_l3_count": {
-            "type": "integer",
-            "title": "Pending L3 Count",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_id",
-          "suite_id"
-        ],
-        "title": "EvaluateRunResponse"
-      },
-      "EvaluationResultSchema": {
-        "properties": {
-          "criterion_id": {
-            "type": "string",
-            "title": "Criterion Id"
-          },
-          "level": {
-            "type": "string",
-            "title": "Level"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message",
-            "default": ""
-          },
-          "details": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Details"
-          }
-        },
-        "type": "object",
-        "required": [
-          "criterion_id",
-          "level",
-          "score",
-          "status"
-        ],
-        "title": "EvaluationResultSchema"
       },
       "ExecutionTraceResponse": {
         "properties": {

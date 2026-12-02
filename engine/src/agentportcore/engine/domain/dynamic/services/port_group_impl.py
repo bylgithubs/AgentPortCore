@@ -22,11 +22,11 @@ from agentportcore.engine.domain.dynamic.ports.port_groups import (
 )
 from agentportcore.engine.domain.dynamic.services.blackboard import ExecutionBlackboard
 from agentportcore.engine.domain.dynamic.services.bounded_collaboration import BoundedCollaborationOrchestrator
-from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
-from agentportcore.evaluation import HumanReviewQueue, eval_engine
 from agentportcore.engine.domain.dynamic.services.federation_router import FederationRouter
 from agentportcore.engine.domain.dynamic.services.replanner import Replanner
 from agentportcore.engine.domain.entities.plan import PlanEntity, PlanStatus, PlanStep, StepStatus
+from agentportcore.engine.orchestrator.complexity_evaluator import ComplexityEvaluator
+from agentportcore.evaluation import HumanReviewQueue, eval_engine
 from loguru import logger
 
 
@@ -958,23 +958,18 @@ class SemanticPortImpl(SemanticPort):
 class InterventionPortImpl(InterventionPort):
     """InterventionPort 默认实现 — 三层评审调用链。
 
-    调用链 (evaluate_run 内部):
-      ┌────────────────────────────────────────────────────────────┐
-      │ evaluate_run(run_id, query, result, step_traces, complexity) │
-      │   │                                                        │
-      │   ├─ L1: evaluate_l1_rules(suite_id, run_output)          │
-      │   │     → suite.evaluate_l1(run_output)   # 规则匹配引擎    │
-      │   │                                                        │
-      │   ├─ L2: (可选) LLM Judge — 通过 llm_judge=True 触发        │
-      │   │     → suite.evaluate_l2_with_llm(run_output, context)  │
-      │   │                                                        │
-      │   └─ L3: (可选) 人工评审 submit_l3_human_review()           │
-      │         → HumanReviewQueue.submit_review()                 │
-      │                                                             │
-      │ 结果聚合:                                                    │
-      │   get_aggregate_score(run_id)   → eval_engine              │
-      │   get_run_evaluations(run_id)   → eval_engine              │
-      └────────────────────────────────────────────────────────────┘
+    调用链 (统一走 eval_engine 主路径，维度分经 emit_dimension_score 写入 Langfuse):
+      ┌───────────────────────────────────────────────────────────────┐
+      │ evaluate_run(run_id, query, result, step_traces, complexity)   │
+      │   → eval_engine.evaluate_run(...)                              │
+      │       ├─ L1 规则判定 (exact_match)                             │
+      │       ├─ L2 LLM Judge (可选，注入 verifier)                    │
+      │       └─ L3 人工评审 submit_l3_human_review()                  │
+      │           → HumanReviewQueue.submit()                          │
+      │ 结果聚合/查询:                                                 │
+      │   get_aggregate_score(run_id) / get_run_evaluations(run_id)    │
+      │     → eval_engine                                              │
+      └───────────────────────────────────────────────────────────────┘
 
     数据源: agentportcore.evaluation.eval_engine
     """
@@ -998,7 +993,6 @@ class InterventionPortImpl(InterventionPort):
         self._cb_open_until: dict[str, float] = {}
         self._cb_probes_open: dict[str, bool] = {}
         self._traces: dict[str, dict[str, Any]] = {}
-        self._eval_suites: dict[str, Any] = {}
 
     def _cb_state(self, level_key: str) -> str:
         now = time.time()
@@ -1171,67 +1165,6 @@ class InterventionPortImpl(InterventionPort):
         for sid in traces_for_plan:
             del self._traces[sid]
         return True
-
-    def _ensure_default_suite(self, suite_id: str, name: str = "default"):
-        from agentportcore.evaluation import EvaluationSuite
-
-        suite = self._eval_suites.get(suite_id)
-        if suite:
-            return suite
-        s = EvaluationSuite(suite_id=suite_id, name=name)
-        s.add_l1_rule("non_empty_output", "output should be non-empty", lambda o: 1.0 if o else 0.0, threshold=1.0)
-        s.add_l1_rule(
-            "has_content", "output should have meaningful content", lambda o: 1.0 if len(str(o)) > 5 else 0.0, threshold=1.0
-        )
-        self._eval_suites[suite_id] = s
-        return s
-
-    async def evaluate_l1_rules(
-        self, suite_id: str, run_output: Any, run_id: str = "", llm_judge: bool = False
-    ) -> dict[str, Any]:
-        import contextlib
-
-
-        suite = self._ensure_default_suite(suite_id, suite_id)
-        l1_results = suite.evaluate_l1(run_output)
-
-        l2_results = []
-        if llm_judge:
-            with contextlib.suppress(Exception):
-                l2_results = await suite.evaluate_l2(run_output)
-
-        all_results = l1_results + l2_results
-        pending_l3 = suite.pending_l3()
-
-        pending_tickets = []
-        for criterion in pending_l3:
-            ticket = self._human_queue.submit(
-                run_id=run_id,
-                suite_id=suite_id,
-                criterion_id=criterion.criterion_id,
-                description=criterion.description,
-                run_output=run_output,
-            )
-            pending_tickets.append(ticket.ticket_id)
-
-        return {
-            "run_id": run_id,
-            "suite_id": suite_id,
-            "results": [
-                {
-                    "criterion_id": r.criterion_id,
-                    "level": r.level.value,
-                    "score": r.score,
-                    "status": r.status.value,
-                    "message": r.message,
-                    "details": r.details,
-                }
-                for r in all_results
-            ],
-            "aggregate_score": round(suite.aggregate(all_results), 4),
-            "overall_pass": suite.is_overall_pass(all_results),
-            "pending_l3_count": len(pending_tickets),
-        }
 
     def list_pending_reviews(self, limit: int = 50, assigned_to: str | None = None) -> list[dict[str, Any]]:
         tickets = self._human_queue.list_pending(limit=limit, assigned_to=assigned_to)

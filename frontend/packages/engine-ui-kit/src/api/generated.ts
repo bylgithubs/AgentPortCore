@@ -3577,6 +3577,229 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/iam/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Groups
+         * @description 列出用户组 (数据源 groups 表, 由 SCIM/SSO 同步写入).
+         *
+         *     仅只读展示: 组生命周期由 IdP 管理, 控制台不提供组 CRUD.
+         *     member_count 为该组直属成员数 (group_members 表).
+         */
+        get: operations["list_groups_v1_iam_groups_get"];
+        put?: never;
+        /**
+         * Create Group
+         * @description 创建用户组. 写 PG 后同步 SpiceDB group#parent 结构边 (便于 ReBAC 组授权立即生效).
+         */
+        post: operations["create_group_v1_iam_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/groups/{group_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Group Members
+         * @description 列出指定用户组的直属成员 (数据源 group_members 表).
+         */
+        get: operations["list_group_members_v1_iam_groups__group_id__members_get"];
+        put?: never;
+        /**
+         * Add Group Member
+         * @description 添加组成员. 写 PG group_members 后同步 SpiceDB group#member 边.
+         */
+        post: operations["add_group_member_v1_iam_groups__group_id__members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Group
+         * @description 软删除组 + 清成员 + 清 SpiceDB 组结构边.
+         */
+        delete: operations["delete_group_v1_iam_groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Group
+         * @description 更新组名 / 父组. 改父组时同步增删 SpiceDB group#parent 边.
+         */
+        patch: operations["update_group_v1_iam_groups__group_id__patch"];
+        trace?: never;
+    };
+    "/v1/iam/groups/{group_id}/members/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Group Member
+         * @description 移除组成员 + 同步删 SpiceDB group#member 边.
+         */
+        delete: operations["remove_group_member_v1_iam_groups__group_id__members__uid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/abac/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Abac Policy
+         * @description 获取 OPA 当前生效的 rego 策略文本.
+         */
+        get: operations["get_abac_policy_v1_iam_abac_policy_get"];
+        /**
+         * Update Abac Policy
+         * @description 推送新 rego 策略到 OPA, 热生效 (无需重启).
+         */
+        put: operations["update_abac_policy_v1_iam_abac_policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/abac/policy/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reload Abac Policy
+         * @description 用引擎内置 OPA_POLICY (schema.py) 覆盖 OPA, 恢复默认策略.
+         */
+        post: operations["reload_abac_policy_v1_iam_abac_policy_reload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/abac/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Abac Mode
+         * @description 获取当前 ABAC 运行模式 (off/log_only/enforce).
+         */
+        get: operations["get_abac_mode_v1_iam_abac_mode_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Abac Mode
+         * @description 动态切换 ABAC 运行模式, 立即生效 (无需重启).
+         */
+        patch: operations["set_abac_mode_v1_iam_abac_mode_patch"];
+        trace?: never;
+    };
+    "/v1/iam/abac/risk-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Risk Profiles
+         * @description 列出主体风险画像 (ABAC 主体属性供给).
+         */
+        get: operations["list_risk_profiles_v1_iam_abac_risk_profiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/abac/risk-profiles/{subject_type}/{subject_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upsert Risk Profile
+         * @description 手动设置主体 risk_level (可升可降), 便于测试 ABAC 风险收紧.
+         */
+        put: operations["upsert_risk_profile_v1_iam_abac_risk_profiles__subject_type___subject_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/abac/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Resource Classification
+         * @description 设置资源密级 (kb/project), 驱动 ABAC 数据策略收紧.
+         */
+        put: operations["set_resource_classification_v1_iam_abac_classification_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memory/status": {
         parameters: {
             query?: never;
@@ -3713,6 +3936,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/otel/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Otel List Traces */
+        get: operations["otel_list_traces_v1_otel_traces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/otel/traces/{trace_id}": {
         parameters: {
             query?: never;
@@ -3722,6 +3962,31 @@ export interface paths {
         };
         /** Otel Get Trace */
         get: operations["otel_get_trace_v1_otel_traces__trace_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/trace-view/{trace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Trace View Links
+         * @description 给定 trace_id 生成三大追踪体系的 deep link，消除跨系统手动跳转的心智负担。
+         *
+         *     本项目约定：业务侧 trace_id 统一等于 run_id（Langfuse / 自研审计直接使用 run_id
+         *     定位）；OTel(Tempo) 因 trace_id 必须为 32-hex，使用 run_id_to_trace_id_hex(run_id)
+         *     的确定性映射（见 otel_tracer.start_span 根 span 与 A2A traceparent 注入），
+         *     因此同一 run_id 可在三个系统中定位到同一请求上下文，无需额外关联查询。
+         */
+        get: operations["trace_view_links_v1_trace_view__trace_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4042,23 +4307,6 @@ export interface paths {
         put?: never;
         /** Agent Market Match */
         post: operations["agent_market_match_v1_market_agents_match_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/evaluations/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Evaluate Run */
-        post: operations["evaluate_run_v1_evaluations_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5260,6 +5508,53 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AbacModeResponse */
+        AbacModeResponse: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "off" | "log_only" | "enforce";
+            /**
+             * Default Mode
+             * @default
+             */
+            default_mode: string;
+            /**
+             * Applied
+             * @default true
+             */
+            applied: boolean;
+        };
+        /** AbacModeUpdate */
+        AbacModeUpdate: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "off" | "log_only" | "enforce";
+        };
+        /** AbacPolicyResponse */
+        AbacPolicyResponse: {
+            /** Id */
+            id: string;
+            /** Raw */
+            raw: string;
+            /**
+             * Source
+             * @default opa
+             * @enum {string}
+             */
+            source: "opa" | "builtin";
+        };
+        /** AbacPolicyUpdate */
+        AbacPolicyUpdate: {
+            /**
+             * Policy
+             * @description 完整 rego 策略文本 (package agentportcore.authz)
+             */
+            policy: string;
+        };
         /** AdminStatsResponse */
         AdminStatsResponse: {
             /**
@@ -5728,6 +6023,21 @@ export interface components {
             /** Chunk Index */
             chunk_index?: number | null;
         };
+        /** ClassificationUpdate */
+        ClassificationUpdate: {
+            /**
+             * Resource Type
+             * @enum {string}
+             */
+            resource_type: "kb" | "project";
+            /** Resource Id */
+            resource_id: string;
+            /**
+             * Classification
+             * @enum {string}
+             */
+            classification: "public" | "internal" | "confidential" | "restricted";
+        };
         /** CollaborationStartRequest */
         CollaborationStartRequest: {
             /** Task */
@@ -5918,66 +6228,6 @@ export interface components {
             thread_id: string;
             /** Uid */
             uid: string;
-        };
-        /** EvaluateRunRequest */
-        EvaluateRunRequest: {
-            /** Run Id */
-            run_id: string;
-            /** Suite Id */
-            suite_id: string;
-            /** Run Output */
-            run_output: {
-                [key: string]: unknown;
-            };
-            /**
-             * Llm Judge
-             * @default true
-             */
-            llm_judge: boolean;
-        };
-        /** EvaluateRunResponse */
-        EvaluateRunResponse: {
-            /** Run Id */
-            run_id: string;
-            /** Suite Id */
-            suite_id: string;
-            /** Results */
-            results?: components["schemas"]["EvaluationResultSchema"][];
-            /**
-             * Aggregate Score
-             * @default 0
-             */
-            aggregate_score: number;
-            /**
-             * Overall Pass
-             * @default false
-             */
-            overall_pass: boolean;
-            /**
-             * Pending L3 Count
-             * @default 0
-             */
-            pending_l3_count: number;
-        };
-        /** EvaluationResultSchema */
-        EvaluationResultSchema: {
-            /** Criterion Id */
-            criterion_id: string;
-            /** Level */
-            level: string;
-            /** Score */
-            score: number;
-            /** Status */
-            status: string;
-            /**
-             * Message
-             * @default
-             */
-            message: string;
-            /** Details */
-            details?: {
-                [key: string]: unknown;
-            };
         };
         /** ExecutionTraceResponse */
         ExecutionTraceResponse: {
@@ -6405,6 +6655,70 @@ export interface components {
             }[];
             /** Start Id */
             start_id: string;
+        };
+        /** GroupCreate */
+        GroupCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Tenant Id
+             * @description 为空时取当前用户租户
+             * @default
+             */
+            tenant_id: string;
+            /**
+             * Parent Id
+             * @description 父组 ID, 为空表示顶级组
+             */
+            parent_id?: string | null;
+        };
+        /** GroupMemberAdd */
+        GroupMemberAdd: {
+            /** Uid */
+            uid: string;
+        };
+        /** GroupMemberRecord */
+        GroupMemberRecord: {
+            /** Uid */
+            uid: string;
+            /** Username */
+            username: string;
+            /** Tenant Id */
+            tenant_id: string;
+        };
+        /**
+         * GroupMeta
+         * @description 用户组元数据 (数据源: groups 表).
+         *
+         *     组可由 SSO/SCIM 同步写入, 也可由控制台手动 CRUD (便于测试与本地管理);
+         *     作为 ReBAC 授权的 group 主体可选列表.
+         */
+        GroupMeta: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Tenant Id */
+            tenant_id: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** External Id */
+            external_id?: string | null;
+            /**
+             * Member Count
+             * @default 0
+             */
+            member_count: number;
+        };
+        /** GroupUpdate */
+        GroupUpdate: {
+            /** Name */
+            name?: string | null;
+            /**
+             * Parent Id
+             * @description 父组 ID; 传空字符串 '' 表示清空父组
+             */
+            parent_id?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -7432,6 +7746,51 @@ export interface components {
             subject_type: "user" | "group" | "tenant" | "agent";
             /** Subject Id */
             subject_id: string;
+        };
+        /** RiskProfileRecord */
+        RiskProfileRecord: {
+            /** Subject Type */
+            subject_type: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Tenant Id */
+            tenant_id: string;
+            /** Risk Level */
+            risk_level: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+        };
+        /** RiskProfileUpsert */
+        RiskProfileUpsert: {
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "elevated" | "high";
+            /**
+             * Reason
+             * @description 手动调整原因
+             * @default manual_adjust
+             */
+            reason: string;
+            /**
+             * Subject Type
+             * @default user
+             */
+            subject_type: string;
+            /**
+             * Tenant Id
+             * @default
+             */
+            tenant_id: string;
         };
         /** RoleMeta */
         RoleMeta: {
@@ -15465,6 +15824,456 @@ export interface operations {
             };
         };
     };
+    list_groups_v1_iam_groups_get: {
+        parameters: {
+            query?: {
+                /** @description 租户 ID, 为空时取当前用户租户 */
+                tenant_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_group_v1_iam_groups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMeta"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_group_members_v1_iam_groups__group_id__members_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_group_member_v1_iam_groups__group_id__members_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupMemberAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_group_v1_iam_groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_group_v1_iam_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMeta"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_group_member_v1_iam_groups__group_id__members__uid__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_abac_policy_v1_iam_abac_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbacPolicyResponse"];
+                };
+            };
+        };
+    };
+    update_abac_policy_v1_iam_abac_policy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbacPolicyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbacPolicyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reload_abac_policy_v1_iam_abac_policy_reload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbacPolicyResponse"];
+                };
+            };
+        };
+    };
+    get_abac_mode_v1_iam_abac_mode_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbacModeResponse"];
+                };
+            };
+        };
+    };
+    set_abac_mode_v1_iam_abac_mode_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbacModeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbacModeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_risk_profiles_v1_iam_abac_risk_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskProfileRecord"][];
+                };
+            };
+        };
+    };
+    upsert_risk_profile_v1_iam_abac_risk_profiles__subject_type___subject_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject_type: string;
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RiskProfileUpsert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskProfileRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_resource_classification_v1_iam_abac_classification_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassificationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     memory_status_v1_memory_status_get: {
         parameters: {
             query?: never;
@@ -15672,7 +16481,70 @@ export interface operations {
             };
         };
     };
+    otel_list_traces_v1_otel_traces_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     otel_get_trace_v1_otel_traces__trace_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trace_view_links_v1_trace_view__trace_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -16231,39 +17103,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    evaluate_run_v1_evaluations_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EvaluateRunRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EvaluateRunResponse"];
                 };
             };
             /** @description Validation Error */

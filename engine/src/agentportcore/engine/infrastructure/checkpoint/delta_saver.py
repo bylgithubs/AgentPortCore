@@ -3,13 +3,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from agentportcore.engine.infrastructure.checkpoint.delta_checkpoint import DeltaCheckpointStore, diff_states
+from langchain_core.runnables.config import RunnableConfig
 from langgraph.checkpoint.base import (
     BaseCheckpointSaver,
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
 )
-from langchain_core.runnables.config import RunnableConfig
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

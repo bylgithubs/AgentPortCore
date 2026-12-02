@@ -234,7 +234,8 @@ async def list_reflection_runs(
     limit: int = 30,
 ) -> list[dict]:
     """Phase 31: 前端 ReflectionInsightsPanel 查询 reflection_run_experience."""
-    import os, json
+    import os
+    import json
     db_url = (
         os.environ.get("AGENTPORTCORE_DATABASE_URL")
         or os.environ.get("DATABASE_URL", "")

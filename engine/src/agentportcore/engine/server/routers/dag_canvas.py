@@ -213,7 +213,8 @@ async def _assemble_dag_canvas(run_id: str) -> dict[str, Any] | None:
 async def _assemble_supervisor_timeline(run_id: str) -> dict[str, Any] | None:
     """Supervisor 时间线 —— Phase 27 WaveExecutionRecord (PG 优先 > 内存)."""
     try:
-        import os, json as _json
+        import os
+        import json as _json
         db_url = (
             os.environ.get("AGENTPORTCORE_DATABASE_URL")
             or os.environ.get("DATABASE_URL", "")
@@ -347,7 +348,8 @@ async def _assemble_plan_diff(run_id: str) -> dict[str, Any] | None:
 async def _assemble_wave_gantt(run_id: str) -> dict[str, Any] | None:
     """Wave Gantt —— Phase 27 WaveExecutionRecord (PG 优先 > 内存)."""
     try:
-        import os, json as _json
+        import os
+        import json as _json
         db_url = (
             os.environ.get("AGENTPORTCORE_DATABASE_URL")
             or os.environ.get("DATABASE_URL", "")
@@ -405,7 +407,8 @@ async def _assemble_wave_gantt(run_id: str) -> dict[str, Any] | None:
 async def _assemble_reflection_insights(run_id: str) -> dict[str, Any] | None:
     """Phase 29 洞察 —— Phase 27 PlanMemoryStore (PG 优先 > 内存)."""
     try:
-        import os, json as _json
+        import os
+        import json as _json
         db_url = (
             os.environ.get("AGENTPORTCORE_DATABASE_URL")
             or os.environ.get("DATABASE_URL", "")
@@ -432,18 +435,18 @@ async def _assemble_reflection_insights(run_id: str) -> dict[str, Any] | None:
                     if row["initial_plan_json"]:
                         initial_plan = _json.loads(row["initial_plan_json"])
                         insights.append({"type": "initial_plan", "content": initial_plan})
-                    
+
                     plan_adaptations = _json.loads(row["plan_adaptations_json"]) if row["plan_adaptations_json"] else []
                     replan_rounds = _json.loads(row["replan_rounds_json"]) if row["replan_rounds_json"] else []
                     wave_results = _json.loads(row["wave_results_json"]) if row["wave_results_json"] else []
-                    
+
                     if plan_adaptations:
                         insights.append({"type": "adaptation", "content": plan_adaptations})
                     if replan_rounds:
                         insights.append({"type": "replan_rounds", "content": replan_rounds})
                     if wave_results:
                         insights.append({"type": "wave_results", "content": wave_results})
-                    
+
                     summary = {
                         "total_latency_ms": row["total_latency_ms"],
                         "success": row["success"],
@@ -452,7 +455,7 @@ async def _assemble_reflection_insights(run_id: str) -> dict[str, Any] | None:
                         "waves_count": len(wave_results) if isinstance(wave_results, list) else 0,
                         "plan_diff": _plan_node_diff(initial_plan, final_plan),
                     }
-                    
+
                     return {
                         "run_id": run_id,
                         "insights": insights,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 from datetime import UTC, datetime
 
 from agentportcore.engine.domain.entities.tenant import Quota, Tenant, UsageBucket
@@ -8,8 +9,6 @@ from agentportcore.engine.domain.ports.tenant_repository import TenantRepository
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import TenantRecord
 from loguru import logger
-import secrets
-
 from sqlalchemy import or_, select
 
 

@@ -3,9 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
 from agentportcore.engine.domain.value_objects.roles import is_at_least
@@ -16,6 +13,8 @@ from agentportcore.engine.infrastructure.postgres.permission_adapter import (
 )
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.middleware import current_user as _current_user_ctx
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 if TYPE_CHECKING:
     from agentportcore.engine.domain.stable.services.auth_service import AuthService

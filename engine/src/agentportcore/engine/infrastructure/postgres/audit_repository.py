@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
-
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import AuditLog
+from sqlalchemy import select
 
 
 class AuditRepository:
@@ -68,7 +67,6 @@ class AuditRepository:
                 stmt = stmt.where(AuditLog.resource_type == resource_type)
             if action:
                 stmt = stmt.where(AuditLog.action == action)
-            count_stmt = select(AuditLog.id).with_only_columns(AuditLog.id)
             # 用同条件计数
             from sqlalchemy import func
 

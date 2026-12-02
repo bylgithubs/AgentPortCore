@@ -116,10 +116,9 @@ class PostgresAgentConfigInstanceRepo:
         if not self._db_available and self._auto_fallback:
             return await self._fallback.count_by_tenant(tenant_id)
 
-        from sqlalchemy import func, select
-
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentConfigInstance as DBModel
+        from sqlalchemy import func, select
 
         async with db_manager.session() as db:
             result = await db.execute(

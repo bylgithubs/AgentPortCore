@@ -66,7 +66,8 @@ def _collect_security_findings(settings) -> tuple[list[str], list[str]]:
             fatal.append("pgcrypto app.key 不可用 (无 PG_APP_KEY 且无 secret_master_key), prod 拒绝启动 (7.6)")
     except Exception as exc:
         fatal.append(f"pgcrypto app.key 解析失败: {exc} (7.6)")
-    from agentportcore.engine.infrastructure.secret_manager import _ADAPTERS, is_prod as _is_prod_env
+    from agentportcore.engine.infrastructure.secret_manager import _ADAPTERS
+    from agentportcore.engine.infrastructure.secret_manager import is_prod as _is_prod_env
     impl = getattr(settings, "secret_manager_impl", "local") or "local"
     if impl not in _ADAPTERS:
         fatal.append(f"secret_manager_impl={impl!r} 未注册, 可选: {sorted(_ADAPTERS)}")
@@ -344,7 +345,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 from fastapi.exceptions import RequestValidationError as _RequestValidationError
 from starlette.exceptions import HTTPException as _HTTPException
 
-
 _PYDANTIC_MSG_MAP = {
     "Field required": "该字段必填",
     "Input should be a valid string": "请输入有效的字符串",
@@ -511,9 +511,9 @@ async def health_live() -> HealthResponse:
 
 @app.get("/health/ready", response_model=HealthResponse)
 async def health_ready():
-    from fastapi.responses import JSONResponse
     from agentportcore.engine.infrastructure.object_store.factory import get_object_store_status
     from agentportcore.engine.server.schemas.health_schemas import ObjectStoreStatus
+    from fastapi.responses import JSONResponse
 
     os_status = ObjectStoreStatus(**get_object_store_status())
 

@@ -32,7 +32,7 @@ class RunInputPayload(BaseModel):
         return self.agent_context.get("plan_type")
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "RunInputPayload":
+    def from_dict(cls, data: dict[str, Any] | None) -> RunInputPayload:
         """从 dict 安全构造，缺失字段使用默认值。"""
         if not data:
             return cls()

@@ -27,7 +27,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from loguru import logger
 
@@ -146,7 +146,7 @@ class TopologyValidator:
             for v in adj.get(u, []):
                 if color.get(v, WHITE) == GRAY:
                     cycle_start = path.index(v) if v in path else 0
-                    errors.append(f"cycle detected: {' -> '.join(path[cycle_start:] + [v])}")
+                    errors.append(f"cycle detected: {' -> '.join([*path[cycle_start:], v])}")
                 elif color.get(v, WHITE) == WHITE:
                     _dfs(v, path)
             path.pop()
@@ -194,8 +194,7 @@ class AgentCapabilityValidator:
             mode = getattr(node, "execution_mode", None)
             supported_modes = getattr(manifest, "supported_execution_modes", []) or []
             if mode and supported_modes:
-                from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
-                mode_val = mode if isinstance(mode, ExecutionMode) else mode
+                mode_val = mode
                 if supported_modes and mode_val not in supported_modes:
                     errors.append(
                         f"node '{nid}' execution_mode={mode_val} not supported by agent '{slug}' "
@@ -283,11 +282,6 @@ class SecurityValidator:
 
     def validate(self, dag_plan: Any) -> list[str]:
         errors: list[str] = []
-        try:
-            from agentportcore.engine.domain.entities.execution_mode import ExecutionMode
-        except Exception:
-            return errors
-
         nodes = getattr(dag_plan, "nodes", []) or []
         for node in nodes:
             nid = getattr(node, "node_id", "")
@@ -297,7 +291,7 @@ class SecurityValidator:
             if mode is None:
                 continue
 
-            mode_val = mode if isinstance(mode, ExecutionMode) else mode
+            mode_val = mode
             mode_str = str(mode_val).upper() if hasattr(mode_val, "upper") else str(mode_val)
 
             manifest = self._get_manifest(slug)
@@ -305,14 +299,14 @@ class SecurityValidator:
                 continue
 
             if (
-                hasattr(mode_val, "value") and mode_val.value == "ISOLATED"
+                (hasattr(mode_val, "value") and mode_val.value == "ISOLATED")
                 or mode_str == "ISOLATED"
             ):
                 supported = getattr(manifest, "supported_execution_modes", []) or []
                 for sm in supported:
-                    sm_val = sm if isinstance(sm, ExecutionMode) else sm
+                    sm_val = sm
                     sm_str = str(sm_val).upper()
-                    if hasattr(sm_val, "value") and sm_val.value == "FEDERATED" or sm_str == "FEDERATED":
+                    if (hasattr(sm_val, "value") and sm_val.value == "FEDERATED") or sm_str == "FEDERATED":
                         errors.append(
                             f"security S1: node '{nid}' uses ISOLATED execution_mode "
                             f"but agent '{slug}' declares FEDERATED support (mutually exclusive)"
@@ -355,7 +349,6 @@ class WaveBalancer:
         target = max(int(avg_per_wave * self.target_balance_ratio), 1)
 
         balanced_waves: list[list[str]] = []
-        remaining_ready: set[str] = set()
         completed: set[str] = set()
 
         indeg: dict[str, int] = {}

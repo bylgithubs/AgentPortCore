@@ -23,7 +23,6 @@ from typing import Any, Literal
 
 from loguru import logger
 
-
 ComplexityLevel = Literal["L1", "L2", "L3", "L4"]
 
 

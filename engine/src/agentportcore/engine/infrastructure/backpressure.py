@@ -103,4 +103,4 @@ def configure_backpressure(**kwargs: Any) -> BackpressureController:
     return _backpressure_instance
 
 
-__all__ = ["BackpressureController", "get_backpressure", "configure_backpressure"]
+__all__ = ["BackpressureController", "configure_backpressure", "get_backpressure"]

@@ -204,7 +204,7 @@ class ReflectionDatabase:
             self._pg_backend_available = False
             return None
 
-    async def _pg_write_run_experience(self, exp: "RunExperience") -> None:
+    async def _pg_write_run_experience(self, exp: RunExperience) -> None:
         """Fire-and-forget write RunExperience to PG (pgvector embedding + JSON payload)."""
         conn = await self._ensure_pg_conn()
         if conn is None:
@@ -237,7 +237,7 @@ class ReflectionDatabase:
         except Exception as exc:
             logger.debug("ReflectionDatabase PG write run_experience failed: %s", exc)
 
-    async def _pg_write_wave_execution(self, rec: "WaveExecutionRecord") -> None:
+    async def _pg_write_wave_execution(self, rec: WaveExecutionRecord) -> None:
         conn = await self._ensure_pg_conn()
         if conn is None:
             return

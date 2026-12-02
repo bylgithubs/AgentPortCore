@@ -53,7 +53,7 @@ class TaskPlan(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def depends_on_refs_exist(self) -> "TaskPlan":
+    def depends_on_refs_exist(self) -> TaskPlan:
         all_ids = {t.task_id for t in self.tasks}
         for t in self.tasks:
             missing = set(t.depends_on) - all_ids
@@ -62,7 +62,7 @@ class TaskPlan(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def no_cyclic_dependency(self) -> "TaskPlan":
+    def no_cyclic_dependency(self) -> TaskPlan:
         all_ids = {t.task_id for t in self.tasks}
         indeg = {t.task_id: len(t.depends_on) for t in self.tasks}
         graph: dict[str, list[str]] = {tid: [] for tid in all_ids}
@@ -83,7 +83,7 @@ class TaskPlan(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def synthesis_valid(self) -> "TaskPlan":
+    def synthesis_valid(self) -> TaskPlan:
         all_ids = {t.task_id for t in self.tasks}
         if self.synthesis_task_id not in all_ids:
             raise ValueError(f"synthesis_task_id '{self.synthesis_task_id}' not found in tasks")
@@ -93,14 +93,13 @@ class TaskPlan(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def agent_slugs_not_empty(self) -> "TaskPlan":
+    def agent_slugs_not_empty(self) -> TaskPlan:
         for t in self.tasks:
             if not t.agent_slug or not t.agent_slug.strip():
                 raise ValueError(f"Task {t.task_id} has empty agent_slug")
         return self
 
     def topo_order(self) -> list[str]:
-        all_ids = {t.task_id for t in self.tasks}
         indeg = {t.task_id: len(t.depends_on) for t in self.tasks}
         graph: dict[str, list[str]] = {t.task_id: [] for t in self.tasks}
         for t in self.tasks:

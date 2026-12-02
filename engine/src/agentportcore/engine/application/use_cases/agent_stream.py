@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from agentportcore.engine.domain.entities.run import Run
+    from agentportcore.engine.domain.entities.task_result import TaskResult
 
 
 async def build_langchain_messages(run: Run) -> list:
@@ -74,7 +75,7 @@ async def run_dag_node(
     inputs: dict,
     thread_id: str,
     uid: str,
-) -> "TaskResult":
+) -> TaskResult:
     return await agent_stream_service.run_dag_node(
         run_id=run_id,
         node=node,

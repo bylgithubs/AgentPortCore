@@ -142,7 +142,7 @@ class FederationRegistry:
             return
         try:
             agents_list = [
-                {k: v for k, v in info.items() if k != "last_heartbeat" or True}
+                {k: v for k, v in info.items() if k != "last_heartbeat"}
                 for info in self._agents.values()
             ]
             async with self.pg_pool.acquire() as conn:

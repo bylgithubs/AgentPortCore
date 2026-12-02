@@ -6,7 +6,11 @@ from agentportcore.engine.agents.memory.critic import MemoryCritic, memory_criti
 from agentportcore.engine.agents.memory.dedup_service import MemoryDedupService, memory_dedup_service
 from agentportcore.engine.agents.memory.distiller import MemoryDistiller, memory_distiller
 from agentportcore.engine.agents.memory.episodic_store import EpisodicMemoryEntry, EpisodicMemoryStore
-from agentportcore.engine.agents.memory.orchestrator import AGENT_MEMORY_POLICY, CognitiveMemoryOrchestrator, cognitive_orchestrator
+from agentportcore.engine.agents.memory.orchestrator import (
+    AGENT_MEMORY_POLICY,
+    CognitiveMemoryOrchestrator,
+    cognitive_orchestrator,
+)
 from agentportcore.engine.agents.memory.poisoning_guard import PoisoningCheckResult, check_poisoning_risk
 from agentportcore.engine.agents.memory.procedural_store import (
     ProceduralMemoryEntry,
@@ -34,8 +38,8 @@ __all__ = [
     "HybridRetriever",
     "MemoryAuditService",
     "MemoryCritic",
-    "MemoryDiffTool",
     "MemoryDedupService",
+    "MemoryDiffTool",
     "MemoryDistiller",
     "MemoryQualityService",
     "MemorySearchTool",

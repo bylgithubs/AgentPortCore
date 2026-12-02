@@ -211,8 +211,9 @@ class DeepResearcherAgent(BaseAgent):
         web_search = get_web_search_tools()[0]
         memory_tools = get_memory_tools(uid="default-user")
 
-        from langchain_core.tools import StructuredTool
         import functools
+
+        from langchain_core.tools import StructuredTool
 
         async def knowledge_search(query: str, top_k: int = 5):
             """在内部知识库中检索相关文档片段。"""

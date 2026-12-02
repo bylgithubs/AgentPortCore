@@ -42,6 +42,7 @@ from agentportcore.engine.domain.value_objects.step import StepType
 from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
 
 if TYPE_CHECKING:
+    from agentportcore.engine.domain.entities.task_result import TaskResult
     from agentportcore.engine.domain.value_objects.run_context import RunContext
 
 
@@ -67,7 +68,7 @@ async def execute_run(run_id: str) -> None:
     async with RunTraceContext(
         run_id=run_id,
         agent_slug=run.agent_slug,
-        attributes={"run_type": str(run.run_type)},
+        attributes={"run_type": str(run.run_type), "complexity_level": str(run.complexity_level)},
     ):
         _run_id_token = _current_run_id.set(run_id)
         _langfuse_token = enter_langfuse_run_trace(run_id)
@@ -80,6 +81,7 @@ async def execute_run(run_id: str) -> None:
         _agent_token = None
         _token_acc_token: Any = None
         _token_acc: dict | None = None
+        _terminal_status: str | None = None
         try:
             ctx = lease_manager.create_run_context(run_id)
             _run_start = time.time()
@@ -111,6 +113,7 @@ async def execute_run(run_id: str) -> None:
                 metrics.incr("agentportcore_run_security_violation", labels={"level": security_result.level})
                 metrics.observe("agentportcore_run_duration_seconds", time.time() - _run_start)
                 metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "security_blocked"})
+                _terminal_status = "failed"
                 await lease_manager.mark_run_terminal(
                     run_id,
                     "failed",
@@ -253,8 +256,8 @@ async def execute_run(run_id: str) -> None:
                 )
             elif plan_type and plan_type == "handoff":
                 logger.warning(
-                    f"[run_executor] plan_type=handoff (old SwarmRouter v1) → redirecting to SwarmAgent "
-                    f"(DEPRECATED since 2026-11-03)"
+                    "[run_executor] plan_type=handoff (old SwarmRouter v1) → redirecting to SwarmAgent "
+                    "(DEPRECATED since 2026-11-03)"
                 )
                 run.agent_slug = "SwarmAgent"
                 agent_context["plan_type"] = None
@@ -300,15 +303,8 @@ async def execute_run(run_id: str) -> None:
             sla_degraded = bool(isinstance(dag_run_result, dict) and dag_run_result.get("degraded"))
             is_user_cancel = ctx.is_cancelled() and not ctx.lease_lost and not sla_degraded
 
-            if is_user_cancel:
-                await lease_manager.mark_run_terminal(run_id, "cancelled")
-                await event_bus.publish(
-                    run_id,
-                    "run_cancelled",
-                    {"duration_ms": int((time.time() - _run_start) * 1000)},
-                )
-                metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "cancelled"})
-            elif ctx.lease_lost and not has_output:
+            if is_user_cancel or (ctx.lease_lost and not has_output):
+                _terminal_status = "cancelled"
                 await lease_manager.mark_run_terminal(run_id, "cancelled")
                 await event_bus.publish(
                     run_id,
@@ -322,6 +318,7 @@ async def execute_run(run_id: str) -> None:
                         f"run {run_id} lease lost but output generated ({len(final_output)} chars), "
                         "marking as completed"
                     )
+                _terminal_status = "completed"
                 await lease_manager.mark_run_terminal(
                     run_id,
                     "completed",
@@ -389,6 +386,7 @@ async def execute_run(run_id: str) -> None:
             logger.error("run {} execution error: {}\n{}", run_id, repr(exc), _tb_str)
             metrics.observe("agentportcore_run_duration_seconds", time.time() - _run_start)
             metrics.incr("agentportcore_run_result", labels={"agent": run.agent_slug, "result": "failed"})
+            _terminal_status = "failed"
             await lease_manager.mark_run_terminal(
                 run_id,
                 "failed",
@@ -441,8 +439,22 @@ async def execute_run(run_id: str) -> None:
             if _agent_token is not None:
                 current_acting_agent_id.reset(_agent_token)
             if _token_acc_token is not None:
-                metrics.record_token_usage(snapshot_token_usage(_token_acc))
+                metrics.record_token_usage(snapshot_token_usage(_token_acc), run_id=run_id)
                 reset_token_usage_accumulation(_token_acc_token)
+            try:
+                metrics.end_run(run_id, _terminal_status or "failed")
+            except Exception as _me:
+                logger.debug(f"run {run_id} metrics.end_run error: {_me}")
+
+    try:
+        from agentportcore.engine.config.settings import get_settings
+
+        if get_settings().auto_eval_otel_enabled:
+            from agentportcore.evaluation import eval_engine
+
+            eval_engine.evaluate_run_otel(run_id)
+    except Exception as _ae:
+        logger.debug(f"run {run_id} auto otel eval error: {_ae}")
 
 
 async def _setup_tenant_isolation(*, run_id: str, uid: str) -> None:
@@ -750,7 +762,7 @@ async def _execute_group_chat_plan(
         group_chat_orchestrator=orchestrator,
     )
 
-    async def _gc_run_handler(node: Any, inputs: dict) -> "TaskResult":
+    async def _gc_run_handler(node: Any, inputs: dict) -> TaskResult:
         from agentportcore.engine.agents.registry import agent_registry
         from agentportcore.engine.domain.entities.task_result import TaskResult, task_error, task_ok
         from langchain_core.messages import AIMessage, HumanMessage

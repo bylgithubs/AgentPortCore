@@ -212,7 +212,7 @@ class FailurePredictor:
         if action == "pre_use_cached_or_degrade":
             cached = context.get("cached_result")
             if cached is not None:
-                logger.info(f"[failure_prediction] using cached result")
+                logger.info("[failure_prediction] using cached result")
                 return {"executed": True, "action": action,
                         "detail": "using cached result", "fallback": cached}
             degrade_mode = context.get("degrade_mode", "basic")

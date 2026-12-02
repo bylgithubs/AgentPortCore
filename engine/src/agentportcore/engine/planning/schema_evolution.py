@@ -131,4 +131,4 @@ def get_schema_watcher() -> ToolSchemaWatcher:
     return _watcher_instance
 
 
-__all__ = ["ToolSchemaWatcher", "get_schema_watcher", "_schema_hash"]
+__all__ = ["ToolSchemaWatcher", "_schema_hash", "get_schema_watcher"]

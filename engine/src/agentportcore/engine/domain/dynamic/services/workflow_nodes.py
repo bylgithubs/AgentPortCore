@@ -153,7 +153,7 @@ async def approval_node(
                 tool_name="workflow_approval_critical",
                 tool_args={"risk_level": level},
                 risk_level=level,
-                reason=f"CRITICAL risk task requires multi-level approval",
+                reason="CRITICAL risk task requires multi-level approval",
                 requester_uid=requester_uid,
             )
             logger.info(

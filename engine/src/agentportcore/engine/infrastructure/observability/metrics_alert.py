@@ -2,13 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.infrastructure.observability.alert_service import (
     AlertCategory,
     AlertSeverity,
     fire_and_forget_alert,
 )
+from loguru import logger
 
 
 def check_error_rate_alert(total: int, errors: int) -> None:

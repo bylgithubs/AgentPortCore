@@ -608,7 +608,7 @@ class FlowRunUseCase:
                 uid=uid,
             )
         except Exception as _mem_exc:
-            logger.debug(f"flow_run {state.run_id} memory consolidation failed: {_mem_exc}")
+            deps.logger.debug(f"flow_run {state.run_id} memory consolidation failed: {_mem_exc}")
 
         return state
 

@@ -10,6 +10,12 @@ from typing import Any
 
 from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
 
+# 进程内保留的 run 级评测结果 / 已自动镜像标记上限，对齐 engine 侧
+# MetricsCollector.MAX_IN_MEMORY_RUN_METRICS / OTelTracer.MAX_IN_MEMORY_TRACES 的
+# 2000 量级；手动 evaluate_run 与 L3 HITL 结果只写不清理会无界累积，超出后按插入
+# 顺序淘汰最旧 run，避免长期运行内存泄漏。
+MAX_IN_MEMORY_RUN_EVALUATIONS = 2000
+
 
 class EvaluationLevel(StrEnum):
     L1_RULE = "l1_rule"
@@ -237,9 +243,27 @@ class _LegacyEvalEngine:
         self._logger: Any = _NullLogger()
         self._rule_overrides: dict[str, list[str]] = {}
         self._run_evaluations: dict[str, list[JudgeEvalResult]] = {}
+        # 已被在线自动评测（evaluate_run_otel）镜像到 Langfuse 的 run_id 集合
+        # （用保序 dict 当有序集合，便于超限时按插入顺序淘汰最旧）。
+        self._otel_mirrored_runs: dict[str, None] = {}
         self._eval_l1_enabled = eval_l1_enabled
         self._eval_l2_enabled = eval_l2_enabled
         self._l2_verifier: L2Verifier | None = None
+        self._adapter_raw_collector: Callable[[str], dict[str, dict[str, Any]]] | None = None
+
+    def _evict_old_run_evaluations(self) -> None:
+        # 按插入顺序（dict 保序）淘汰最旧 run 的评测结果，避免无界累积。
+        while len(self._run_evaluations) > MAX_IN_MEMORY_RUN_EVALUATIONS:
+            oldest = next(iter(self._run_evaluations))
+            self._run_evaluations.pop(oldest, None)
+
+    def _mark_otel_mirrored(self, run_id: str) -> None:
+        # 标记 run 已被在线自动评测镜像过（供 evaluate_run 去重，避免重复发射
+        # adapter 维度分到 Langfuse）；自身同样受容量上限约束。
+        self._otel_mirrored_runs[run_id] = None
+        while len(self._otel_mirrored_runs) > MAX_IN_MEMORY_RUN_EVALUATIONS:
+            oldest = next(iter(self._otel_mirrored_runs))
+            self._otel_mirrored_runs.pop(oldest, None)
 
     @property
     def _weights(self) -> dict[EvalLevel, float]:
@@ -255,6 +279,16 @@ class _LegacyEvalEngine:
     def set_l2_verifier(self, verifier: L2Verifier | None) -> None:
         """注入 L2 LLM-judge 实现（engine 侧的 run_verifier.verify）。"""
         self._l2_verifier = verifier
+
+    def set_adapter_raw_collector(
+        self, collector: Callable[[str], dict[str, dict[str, Any]]] | None
+    ) -> None:
+        """注入 adapter 维度原始数据取数器（engine 侧按 run_id 采集 trace/metrics）。
+
+        取数器返回 ``{slug: raw_dict}``；仅包含有可用数据源的维度，缺失维度由
+        评分端跳过。未注入时在线评测不产出 adapter 维度分（向后兼容）。
+        """
+        self._adapter_raw_collector = collector
 
     def register_rule(self, category: str, patterns: list[str]) -> None:
         self._rule_overrides[category] = patterns
@@ -314,9 +348,79 @@ class _LegacyEvalEngine:
             except Exception as exc:
                 self._logger.warning(f"L2 eval failed: {exc}")
 
+        adapter_result = self._evaluate_adapter_dimensions(run_id)
+        if adapter_result is not None:
+            results.append(adapter_result)
+
         self._run_evaluations.setdefault(run_id, []).extend(results)
-        self._mirror_eval_results_to_langfuse(run_id, results)
+        self._evict_old_run_evaluations()
+
+        # 已被在线自动评测（evaluate_run_otel）镜像过的 run，不再重复发射 adapter
+        # 维度分到 Langfuse（单一事实来源去重，避免同一 run 同维度产生重复 score）；
+        # L1/L2 结果仍正常镜像，内存缓存也保留 adapter_result 以供 API 查询聚合分。
+        mirror_results = results
+        if run_id in self._otel_mirrored_runs and adapter_result is not None:
+            mirror_results = [r for r in results if r is not adapter_result]
+        self._mirror_eval_results_to_langfuse(run_id, mirror_results)
         return results
+
+    def evaluate_run_otel(self, run_id: str) -> JudgeEvalResult | None:
+        """在线自动闭环：仅对 OTel 取数的 adapter 维度评分并 best-effort 镜像到 Langfuse。
+
+        由 run_executor 在 run 结束（RunTraceContext 退出、run 根 span 已 end）后调用，
+        覆盖 auditability/latency/token_cost 三个确定性维度。不触发 L1 规则 / L2
+        LLM-judge（L2 按 docs/EVALUATION.md 为夜间非阻塞）。取数器未注入或无数据时
+        返回 None（best-effort 降级）。结果仅镜像到 Langfuse（单一事实来源），不写入
+        内存缓存，避免与手动 evaluate_run 重复存储。
+        """
+        result = self._evaluate_adapter_dimensions(run_id)
+        if result is not None:
+            self._mirror_eval_results_to_langfuse(run_id, [result])
+            self._mark_otel_mirrored(run_id)
+        return result
+
+    def _evaluate_adapter_dimensions(self, run_id: str) -> JudgeEvalResult | None:
+        """对 OTel 取数的 adapter 维度（auditability/latency/token_cost）评分。
+
+        经注入的取数器采集 ``adapter_raw``，逐维走 ``score_adapter_dimension``
+        归一化；结果以 L2 层 ``JudgeEvalResult`` 承载，dimensions 经现有
+        ``_mirror_eval_results_to_langfuse`` 落库（单一事实来源，不新增发射路径）。
+        取数器未注入、无数据或全部失败时返回 None（best-effort 降级）。
+        """
+        if self._adapter_raw_collector is None:
+            return None
+        try:
+            adapter_raw = self._adapter_raw_collector(run_id) or {}
+        except Exception as exc:  # noqa: BLE001
+            self._logger.debug("adapter_raw collect failed: %s", exc)
+            return None
+        if not adapter_raw:
+            return None
+
+        from agentportcore.evaluation.metrics.official_runner import score_adapter_dimension
+
+        dimensions: dict[str, float] = {}
+        notes: list[str] = []
+        for slug, raw in adapter_raw.items():
+            try:
+                ds = score_adapter_dimension(slug, raw)
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{slug}: adapter skipped ({exc})")
+                continue
+            if ds.score is not None:
+                dimensions[slug] = round(float(ds.score), 3)
+        if not dimensions:
+            return None
+        avg = round(sum(dimensions.values()) / len(dimensions), 3)
+        return JudgeEvalResult(
+            run_id=run_id,
+            level=EvalLevel.L2_LLM_JUDGE,
+            passed=avg >= 0.6,
+            quality_score=avg,
+            dimensions=dimensions,
+            notes=notes,
+            judge_mode="otel_adapter",
+        )
 
     def _l1_rule_based(self, run_id: str, query: str, result: str) -> JudgeEvalResult:
         rules: dict[str, Any] = {**L1_EXACT_MATCH_RULES, **self._rule_overrides}
@@ -436,6 +540,7 @@ class _LegacyEvalEngine:
             judge_mode=f"human_review@{reviewer_id}",
         )
         self._run_evaluations.setdefault(run_id, []).append(result)
+        self._evict_old_run_evaluations()
         self._mirror_eval_results_to_langfuse(run_id, [result])
         try:
             self._logger.info(f"L3 HITL review submitted: run={run_id} reviewer={reviewer_id} score={quality_score}")

@@ -5,9 +5,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.planning.llm_gateway import llm_gateway
+from loguru import logger
 
 
 @dataclass
@@ -236,7 +235,7 @@ class PlanValidator:
         return plan, False
 
     def _pick_fallback(self, registered: set[str], exclude: str = "") -> str:
-        if self.FALLBACK_AGENT in registered and self.FALLBACK_AGENT != exclude:
+        if self.FALLBACK_AGENT in registered and exclude != self.FALLBACK_AGENT:
             return self.FALLBACK_AGENT
         candidates = [s for s in registered if s != exclude]
         if candidates:
@@ -461,6 +460,7 @@ class PlanValidator:
             pass
         try:
             import os
+
             import asyncpg
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")

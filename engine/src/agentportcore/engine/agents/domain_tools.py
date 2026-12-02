@@ -4,10 +4,10 @@ import functools
 import os
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from agentportcore.engine.domain.entities.tool_result import ToolResult, estimate_tokens, fail, ok
-
 
 _web_search_cache: dict[str, tuple[float, ToolResult]] = {}
 _web_search_run_stats: dict[str, dict[str, Any]] = {}

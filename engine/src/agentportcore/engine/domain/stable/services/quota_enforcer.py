@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 from agentportcore.engine.domain.entities.tenant import Tenant
 from agentportcore.engine.domain.ports.logger import LoggerPort
 

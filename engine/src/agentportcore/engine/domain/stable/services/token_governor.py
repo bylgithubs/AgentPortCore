@@ -9,6 +9,12 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
+# 进程内保留的 run 级 token budget 上限，对齐 MetricsCollector.MAX_IN_MEMORY_RUN_METRICS
+# 与 OTelTracer.MAX_IN_MEMORY_TRACES；每个触发工具调用的 run 都会懒加载创建一个 budget，
+# 而 release() 并非主路径必调，超出后按插入顺序淘汰最旧记录，避免长期运行 _budgets
+# 只增不减导致内存泄漏。容量足够大，刚结束 run 的 budget 在评测取数完成前不会被误淘汰。
+MAX_IN_MEMORY_BUDGETS = 2000
+
 
 def _estimate_tokens(text: str) -> int:
     """粗估 token 数：中文 1 字 ≈ 1.5 token，英文 4 字符 ≈ 1 token。"""
@@ -59,6 +65,10 @@ class TokenGovernor:
         self._budgets: dict[str, TokenBudget] = {}
         self._default_budget = default_budget
 
+    @property
+    def default_budget(self) -> int:
+        return self._default_budget
+
     def create_budget(
         self, run_id: str, total: int | None = None, category_ratios: dict[str, float] | None = None
     ) -> TokenBudget:
@@ -67,7 +77,14 @@ class TokenGovernor:
             category_ratios=category_ratios or TokenBudget(total=1).category_ratios,
         )
         self._budgets[run_id] = budget
+        self._evict_old_budgets()
         return budget
+
+    def _evict_old_budgets(self) -> None:
+        # 按插入顺序（dict 保序）淘汰最旧记录，对齐 MetricsCollector._evict_old_run_metrics。
+        while len(self._budgets) > MAX_IN_MEMORY_BUDGETS:
+            oldest = next(iter(self._budgets))
+            self._budgets.pop(oldest, None)
 
     def get_budget(self, run_id: str) -> TokenBudget | None:
         return self._budgets.get(run_id)

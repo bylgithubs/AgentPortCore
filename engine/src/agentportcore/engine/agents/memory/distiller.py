@@ -5,7 +5,6 @@ from typing import Any
 
 from loguru import logger
 
-
 DISTILL_SYSTEM_PROMPT = """你是一个记忆蒸馏器。你的任务是从对话中提取关键信息，生成结构化的记忆条目。
 
 输出必须是 JSON 数组，每个元素代表一条记忆：

@@ -12642,6 +12642,47 @@
         }
       }
     },
+    "/v1/trace-view/{trace_id}": {
+      "get": {
+        "tags": [
+          "observability"
+        ],
+        "summary": "Trace View Links",
+        "description": "\u7ed9\u5b9a trace_id \u751f\u6210\u4e09\u5927\u8ffd\u8e2a\u4f53\u7cfb\u7684 deep link\uff0c\u6d88\u9664\u8de8\u7cfb\u7edf\u624b\u52a8\u8df3\u8f6c\u7684\u5fc3\u667a\u8d1f\u62c5\u3002\n\n\u672c\u9879\u76ee\u7ea6\u5b9a\uff1a\u4e1a\u52a1\u4fa7 trace_id \u7edf\u4e00\u7b49\u4e8e run_id\uff08Langfuse / \u81ea\u7814\u5ba1\u8ba1\u76f4\u63a5\u4f7f\u7528 run_id\n\u5b9a\u4f4d\uff09\uff1bOTel(Tempo) \u56e0 trace_id \u5fc5\u987b\u4e3a 32-hex\uff0c\u4f7f\u7528 run_id_to_trace_id_hex(run_id)\n\u7684\u786e\u5b9a\u6027\u6620\u5c04\uff08\u89c1 otel_tracer.start_span \u6839 span \u4e0e A2A traceparent \u6ce8\u5165\uff09\uff0c\n\u56e0\u6b64\u540c\u4e00 run_id \u53ef\u5728\u4e09\u4e2a\u7cfb\u7edf\u4e2d\u5b9a\u4f4d\u5230\u540c\u4e00\u8bf7\u6c42\u4e0a\u4e0b\u6587\uff0c\u65e0\u9700\u989d\u5916\u5173\u8054\u67e5\u8be2\u3002",
+        "operationId": "trace_view_links_v1_trace_view__trace_id__get",
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/metrics": {
       "get": {
         "tags": [
@@ -13314,47 +13355,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/evaluations/run": {
-      "post": {
-        "tags": [
-          "advanced"
-        ],
-        "summary": "Evaluate Run",
-        "operationId": "evaluate_run_v1_evaluations_run_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EvaluateRunRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluateRunResponse"
-                }
               }
             }
           },
@@ -17170,113 +17170,6 @@
           "uid"
         ],
         "title": "CreateThreadResponse"
-      },
-      "EvaluateRunRequest": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "title": "Run Id"
-          },
-          "suite_id": {
-            "type": "string",
-            "title": "Suite Id"
-          },
-          "run_output": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Run Output"
-          },
-          "llm_judge": {
-            "type": "boolean",
-            "title": "Llm Judge",
-            "default": true
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_id",
-          "suite_id",
-          "run_output"
-        ],
-        "title": "EvaluateRunRequest"
-      },
-      "EvaluateRunResponse": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "title": "Run Id"
-          },
-          "suite_id": {
-            "type": "string",
-            "title": "Suite Id"
-          },
-          "results": {
-            "items": {
-              "$ref": "#/components/schemas/EvaluationResultSchema"
-            },
-            "type": "array",
-            "title": "Results"
-          },
-          "aggregate_score": {
-            "type": "number",
-            "title": "Aggregate Score",
-            "default": 0.0
-          },
-          "overall_pass": {
-            "type": "boolean",
-            "title": "Overall Pass",
-            "default": false
-          },
-          "pending_l3_count": {
-            "type": "integer",
-            "title": "Pending L3 Count",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_id",
-          "suite_id"
-        ],
-        "title": "EvaluateRunResponse"
-      },
-      "EvaluationResultSchema": {
-        "properties": {
-          "criterion_id": {
-            "type": "string",
-            "title": "Criterion Id"
-          },
-          "level": {
-            "type": "string",
-            "title": "Level"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message",
-            "default": ""
-          },
-          "details": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Details"
-          }
-        },
-        "type": "object",
-        "required": [
-          "criterion_id",
-          "level",
-          "score",
-          "status"
-        ],
-        "title": "EvaluationResultSchema"
       },
       "ExecutionTraceResponse": {
         "properties": {

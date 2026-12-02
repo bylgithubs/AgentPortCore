@@ -107,6 +107,11 @@ def init_deps() -> None:
         from agentportcore.engine.agents.registry import agent_registry as _unified_agent_registry
         from agentportcore.engine.application.runtime_config import set_runtime_config as _set_runtime_config
         from agentportcore.engine.config.settings import get_settings as _get_settings
+        from agentportcore.engine.config_loader.agent_factory import AgentFactory
+        from agentportcore.engine.config_loader.loader import ConfigDomainLoaderV5, LoaderConfig
+        from agentportcore.engine.config_loader.plan_learning import PlanLearningMiddleware
+        from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
+        from agentportcore.engine.federation.remote import FederationRouter
         from agentportcore.engine.infrastructure import PostgresRunRepository, get_llm_gateway
         from agentportcore.engine.infrastructure.asyncio_scheduler.scheduler import scheduler as _inf_scheduler
         from agentportcore.engine.infrastructure.embeddings.adapter import get_embeddings_adapter
@@ -134,14 +139,8 @@ def init_deps() -> None:
         from agentportcore.engine.infrastructure.postgres.security_gateway_adapter import PostgresSecurityGateway
         from agentportcore.engine.infrastructure.postgres.skill_repository_adapter import PostgresSkillRepository
         from agentportcore.engine.infrastructure.sandbox.adapter import get_sandbox_adapter
-        from loguru import logger
-
-        from agentportcore.engine.config_loader.loader import ConfigDomainLoaderV5, LoaderConfig
-        from agentportcore.engine.config_loader.agent_factory import AgentFactory
-        from agentportcore.engine.config_loader.plan_memory import PlanMemoryRetriever
-        from agentportcore.engine.config_loader.plan_learning import PlanLearningMiddleware
-        from agentportcore.engine.federation.remote import FederationRouter
         from agentportcore.engine.orchestrator.time_travel import TimeTravelService
+        from loguru import logger
 
         class _SettingsRuntimeConfigAdapter:
             def __init__(self) -> None:
@@ -486,7 +485,7 @@ def get_context_registry():
 
     if not hasattr(get_context_registry, "_instance"):
         object.__setattr__(get_context_registry, "_instance", _InMemoryContextRegistry())
-    return getattr(get_context_registry, "_instance")
+    return get_context_registry._instance
 
 
 def get_agent_config_instance_repo():
@@ -496,7 +495,7 @@ def get_agent_config_instance_repo():
 
     if not hasattr(get_agent_config_instance_repo, "_instance"):
         object.__setattr__(get_agent_config_instance_repo, "_instance", PostgresAgentConfigInstanceRepo())
-    return getattr(get_agent_config_instance_repo, "_instance")
+    return get_agent_config_instance_repo._instance
 
 
 def get_agent_config_service():

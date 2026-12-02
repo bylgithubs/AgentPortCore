@@ -76,6 +76,7 @@ class AuditLogger:
             pass
         try:
             import os
+
             import asyncpg
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")

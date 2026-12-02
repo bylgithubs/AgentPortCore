@@ -20,8 +20,8 @@ TODO (Phase 26 完整实现):
 import logging
 from typing import Any
 
-from langchain_core.tools import BaseTool
 from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool
 
 logger = logging.getLogger(__name__)
 
@@ -65,16 +65,16 @@ def build_remote_handoff_tool(target_slug: str, *, remote_endpoint: str | None =
         return _remote_tool_cache[cache_key]
 
     try:
-        from langchain_core.tools import StructuredTool
         import functools
 
         from agentportcore.engine.domain.entities.tool_result import ToolResult, fail, ok
+        from langchain_core.tools import StructuredTool
 
         async def _remote_execute(query: str, *, reason: str = ""):
             """执行远程 Agent 调用 via FederationPlanDispatcherV2."""
             from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
-                FederationPlanDispatcherV2,
                 DagNode,
+                FederationPlanDispatcherV2,
             )
 
             try:
@@ -162,11 +162,11 @@ def build_federation_dispatch_node(target_slug: str):
 
     async def _dispatch_node(state: dict, config: RunnableConfig | None = None) -> dict:
         """LangGraph node: 调度远程 agent via FederationPlanDispatcherV2."""
-        from langchain_core.messages import AIMessage
         from agentportcore.engine.domain.dynamic.services.federation_plan_dispatcher import (
-            FederationPlanDispatcherV2,
             DagNode,
+            FederationPlanDispatcherV2,
         )
+        from langchain_core.messages import AIMessage
 
         messages = state.get("messages", [])
         last_user_content = ""
@@ -239,8 +239,8 @@ def register_mock_remote_agents(*slugs: str) -> list[str]:
 
     try:
         from agentportcore.engine.infrastructure.postgres.agent_market_repository import (
-            agent_market_repository,
             AgentRecord,
+            agent_market_repository,
         )
 
         registered: list[str] = []

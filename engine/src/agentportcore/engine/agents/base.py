@@ -289,14 +289,13 @@ async def _load_prompt_from_pg(agent_slug: str) -> str | None:
     try:
         from psycopg import AsyncConnection
 
-        async with await AsyncConnection.connect(psycopg_url) as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "SELECT system_prompt FROM agentportcore.agent_prompts "
-                    "WHERE agent_slug = %s AND swarm_enabled = TRUE",
-                    (agent_slug,),
-                )
-                row = await cur.fetchone()
+        async with await AsyncConnection.connect(psycopg_url) as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT system_prompt FROM agentportcore.agent_prompts "
+                "WHERE agent_slug = %s AND swarm_enabled = TRUE",
+                (agent_slug,),
+            )
+            row = await cur.fetchone()
     except Exception as exc:
         logger.debug(f"[_load_prompt_from_pg] failed: {exc}")
         return None
@@ -329,14 +328,13 @@ async def _load_tool_acl_from_pg(agent_slug: str) -> dict[str, list[str]]:
     try:
         from psycopg import AsyncConnection
 
-        async with await AsyncConnection.connect(psycopg_url) as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "SELECT block_tools, allow_tools FROM agentportcore.tool_acl "
-                    "WHERE agent_slug = %s",
-                    (agent_slug,),
-                )
-                row = await cur.fetchone()
+        async with await AsyncConnection.connect(psycopg_url) as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT block_tools, allow_tools FROM agentportcore.tool_acl "
+                "WHERE agent_slug = %s",
+                (agent_slug,),
+            )
+            row = await cur.fetchone()
     except Exception as exc:
         logger.debug(f"[_load_tool_acl_from_pg] failed: {exc}")
         return {}
@@ -603,10 +601,10 @@ class BaseAgent:
                 f"as_tool() called on non-subagent-capable skeleton: {self.id}"
             )
 
-        from langchain_core.tools import StructuredTool
         import functools
 
         from agentportcore.engine.domain.entities.tool_result import ToolResult, fail, ok
+        from langchain_core.tools import StructuredTool
 
         _skel_id = self.id
         _skel_name = self.name

@@ -281,7 +281,7 @@ class FederationPlanDispatcher:
 # ═══════════════════════════════════════════════════════════════════
 # Phase 26: FederationPlanDispatcher V2 — A2A 1.0 标准协议驱动升级
 # ═══════════════════════════════════════════════════════════════════
-# 
+#
 # V2 vs V1 (Phase 10) 区别:
 #   V1: 简单 node dispatch + 自定义 FederationGateway payload
 #   V2: A2A Task API V1 协议 + auto_delegate 策略 + Push Notifications
@@ -291,7 +291,8 @@ class FederationPlanDispatcher:
 
 import json as _json
 import time as _time
-from typing import Any, Literal as _Literal
+from typing import Any
+from typing import Literal as _Literal
 
 from loguru import logger
 

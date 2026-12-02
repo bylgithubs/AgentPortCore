@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+
 @dataclass
 class NodeFailure:
     """Phase 12: Replanner 消费的节点故障事件."""

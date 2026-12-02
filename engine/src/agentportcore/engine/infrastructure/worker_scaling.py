@@ -67,8 +67,8 @@ class WorkerScalingManager:
             clean_url = db_url.replace("postgresql+asyncpg://", "postgresql://")
             clean_url = clean_url.replace("postgresql+psycopg://", "postgresql://")
 
-            from psycopg import AsyncConnection
             from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+            from psycopg import AsyncConnection
 
             async with await AsyncConnection.connect(
                 clean_url, cursor_factory=_SlowQueryAsyncCursor
@@ -99,8 +99,8 @@ class WorkerScalingManager:
             return False
 
         try:
-            from psycopg import AsyncConnection
             from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+            from psycopg import AsyncConnection
 
             async with await AsyncConnection.connect(
                 conn_info, cursor_factory=_SlowQueryAsyncCursor
@@ -125,21 +125,20 @@ class WorkerScalingManager:
             return self.get_alive_workers()
 
         try:
-            from psycopg import AsyncConnection
             from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+            from psycopg import AsyncConnection
 
             async with await AsyncConnection.connect(
                 conn_info, cursor_factory=_SlowQueryAsyncCursor
-            ) as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        "SELECT worker_id FROM worker_heartbeats "
-                        "WHERE last_heartbeat > NOW() - (%s || ' seconds')::interval "
-                        "AND status = 'alive'",
-                        (str(ttl),),
-                    )
-                    rows = await cur.fetchall()
-                    return [r[0] for r in rows]
+            ) as conn, conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT worker_id FROM worker_heartbeats "
+                    "WHERE last_heartbeat > NOW() - (%s || ' seconds')::interval "
+                    "AND status = 'alive'",
+                    (str(ttl),),
+                )
+                rows = await cur.fetchall()
+                return [r[0] for r in rows]
         except Exception as exc:
             logger.warning(f"[WorkerScaling] get_alive_workers_pg failed: {exc}")
             return self.get_alive_workers()
@@ -152,20 +151,19 @@ class WorkerScalingManager:
             return self.get_expired_workers()
 
         try:
-            from psycopg import AsyncConnection
             from agentportcore.engine.infrastructure.postgres.connection import _SlowQueryAsyncCursor
+            from psycopg import AsyncConnection
 
             async with await AsyncConnection.connect(
                 conn_info, cursor_factory=_SlowQueryAsyncCursor
-            ) as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        "SELECT worker_id FROM worker_heartbeats "
-                        "WHERE last_heartbeat <= NOW() - (%s || ' seconds')::interval",
-                        (str(ttl),),
-                    )
-                    rows = await cur.fetchall()
-                    return [r[0] for r in rows]
+            ) as conn, conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT worker_id FROM worker_heartbeats "
+                    "WHERE last_heartbeat <= NOW() - (%s || ' seconds')::interval",
+                    (str(ttl),),
+                )
+                rows = await cur.fetchall()
+                return [r[0] for r in rows]
         except Exception as exc:
             logger.warning(f"[WorkerScaling] get_expired_workers_pg failed: {exc}")
             return self.get_expired_workers()

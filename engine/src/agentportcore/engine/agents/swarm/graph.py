@@ -7,9 +7,8 @@
 
 from typing import Any
 
-from loguru import logger
-
 from agentportcore.engine.agents.base import BaseAgent
+from loguru import logger
 
 
 class SwarmAgent(BaseAgent):

@@ -9,12 +9,17 @@ import re
 import time
 from typing import Any
 
+from agentportcore.engine.domain.entities.task_result import (
+    TaskResult,
+    task_error,
+    task_ok,
+    task_result_to_text,
+    task_skipped,
+)
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Send
 from loguru import logger
-
-from agentportcore.engine.domain.entities.task_result import TaskResult, task_error, task_ok, task_result_to_text, task_skipped
 
 logger = logging.getLogger(__name__)
 
@@ -407,9 +412,8 @@ class ExecutionService:
 
     @staticmethod
     def _wrap_single_tool(tool: Any) -> Any:
-        from langchain_core.tools import StructuredTool
-
         from agentportcore.engine.domain.entities.tool_result import coerce_to_tool_result
+        from langchain_core.tools import StructuredTool
 
         original_name = getattr(tool, "name", "tool")
         original_desc = getattr(tool, "description", "")
@@ -550,9 +554,7 @@ class ExecutionService:
             await _emit("degraded", reason="token_budget_exhausted", token_used=token_used, token_budget=token_budget)
             return {task_id: task_skipped(text=f"token budget exhausted ({token_used}/{token_budget}), task skipped")}
 
-        degraded_mode = False
         if token_budget is not None and token_used >= int(token_budget * 0.8):
-            degraded_mode = True
             logger.info(
                 f"[ExecutionService] token budget near limit: used={token_used}/{token_budget}, "
                 f"task={task_id} running in degraded mode"

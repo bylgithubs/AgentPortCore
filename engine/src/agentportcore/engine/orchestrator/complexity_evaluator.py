@@ -82,13 +82,11 @@ class ComplexityEvaluator:
         pg_pool: Any | None = None,
     ) -> ComplexityAssessment:
         """增强版: 先查 PlanMemory Hybrid Search, 辅助复杂度评估."""
-        thresholds = await self._load_dynamic_thresholds()
+        await self._load_dynamic_thresholds()
 
-        plan_memory_cfg = {}
         try:
             if self._cl is not None:
-                cfg = await self._cl.load_all()
-                plan_memory_cfg = cfg.get("hybrid_search", {})
+                await self._cl.load_all()
         except Exception:
             pass
 
@@ -148,7 +146,7 @@ class ComplexityEvaluator:
         agent_caps = await self._get_agent_capabilities()
         llm = self._llm_gateway.get_chat_model(temperature=0.0)
 
-        from langchain_core.messages import SystemMessage, HumanMessage
+        from langchain_core.messages import HumanMessage, SystemMessage
         prompt_text = COMPLEXITY_SYSTEM_PROMPT.format(agent_capabilities=agent_caps)
         messages = [
             SystemMessage(content=prompt_text),
@@ -169,7 +167,8 @@ class ComplexityEvaluator:
 
     @staticmethod
     def _extract_json(text: str) -> dict | None:
-        import json, re
+        import json
+        import re
         text = text.strip()
         if text.startswith("```"):
             lines = text.split("\n")

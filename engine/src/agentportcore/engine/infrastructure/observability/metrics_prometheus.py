@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable
-
-from loguru import logger
+from collections.abc import Iterable
+from typing import Any
 
 from agentportcore.engine.infrastructure.observability.metrics import MetricsCollector, metrics
+from loguru import logger
 
 _METRIC_PREFIX = "agentportcore_"
 
@@ -59,7 +59,7 @@ class MetricsPrometheusAdapter:
 
     def enable_prometheus(self) -> bool:
         try:
-            import prometheus_client  # noqa: F401
+            import prometheus_client
 
             self._prometheus_imported = True
             self._enabled = True
@@ -71,7 +71,7 @@ class MetricsPrometheusAdapter:
 
     def enable_otel_metrics(self, endpoint: str = "http://localhost:4317") -> bool:
         try:
-            from opentelemetry import metrics  # noqa: F401
+            from opentelemetry import metrics
 
             self._otel_imported = True
             self._otlp_endpoint = endpoint

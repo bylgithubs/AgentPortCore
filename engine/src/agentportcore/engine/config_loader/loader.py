@@ -110,6 +110,7 @@ class ConfigDomainLoaderV5:
             return self.cfg.pg_pool
         try:
             import os
+
             import asyncpg
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")
@@ -278,7 +279,7 @@ class ConfigDomainLoaderV5:
 
         snapshot = {
             "domain": domain,
-            "complexity": complexity,
+            "complexity_level": complexity,
             "tenant_id": tenant_id or "default",
             "created_at": time.time(),
             "runtime": copy.deepcopy(all_cfg.get("runtime", {})),

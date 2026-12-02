@@ -93,9 +93,9 @@ _COMPLEXITY_RISK_MAP = {
 class RiskGovernanceEngine:
     """HITL 三层风险治理引擎 (单例)."""
 
-    _instance: "RiskGovernanceEngine | None" = None
+    _instance: RiskGovernanceEngine | None = None
 
-    def __new__(cls) -> "RiskGovernanceEngine":
+    def __new__(cls) -> RiskGovernanceEngine:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
@@ -284,10 +284,10 @@ async def load_governance_config_from_pg() -> dict[str, Any]:
 
 
 __all__ = [
-    "RiskLevel",
     "RiskAssessment",
-    "TaskRiskAssessment",
     "RiskGovernanceEngine",
+    "RiskLevel",
+    "TaskRiskAssessment",
     "get_risk_governance_engine",
     "load_governance_config_from_pg",
 ]

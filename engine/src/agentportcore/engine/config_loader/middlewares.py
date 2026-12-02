@@ -358,7 +358,7 @@ class PlanValidMiddleware(AgentMiddleware):
             state_flag = visited.get(node, 0)
             if state_flag == 1:
                 cycle_start = path.index(node)
-                return " -> ".join(path[cycle_start:] + [node])
+                return " -> ".join([*path[cycle_start:], node])
             if state_flag == 2:
                 return None
             visited[node] = 1
@@ -509,8 +509,9 @@ class RequestDedupMiddleware(AgentMiddleware):
 
     def _get_cache(self, key: str) -> Any:
         try:
-            from agentportcore.engine.infrastructure.cache.redis_cache import cache_get
             import asyncio
+
+            from agentportcore.engine.infrastructure.cache.redis_cache import cache_get
 
             try:
                 cached = asyncio.run(cache_get(f"dedup:{key}", ttl=self._ttl))
@@ -523,8 +524,9 @@ class RequestDedupMiddleware(AgentMiddleware):
     def _set_cache(self, key: str, value: Any) -> None:
         self._local_cache[key] = value
         try:
-            from agentportcore.engine.infrastructure.cache.redis_cache import cache_set
             import asyncio
+
+            from agentportcore.engine.infrastructure.cache.redis_cache import cache_set
 
             try:
                 asyncio.run(cache_set(f"dedup:{key}", value, ttl=self._ttl))
@@ -568,8 +570,8 @@ class MultiTenantIsolationMiddleware(AgentMiddleware):
                 state["namespace"] = self._namespace
             else:
                 try:
-                    setattr(state, "tenant_id", self._tenant_id)
-                    setattr(state, "namespace", self._namespace)
+                    state.tenant_id = self._tenant_id
+                    state.namespace = self._namespace
                 except Exception:
                     pass
 
@@ -582,5 +584,5 @@ class MultiTenantIsolationMiddleware(AgentMiddleware):
             ]
             if other_tenants:
                 logger.warning(
-                    f"[MultiTenantIsolationMiddleware] cross-tenant data detected in response"
+                    "[MultiTenantIsolationMiddleware] cross-tenant data detected in response"
                 )

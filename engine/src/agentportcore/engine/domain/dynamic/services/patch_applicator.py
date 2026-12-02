@@ -274,7 +274,6 @@ class DagPlanPatchApplicatorV2:
         current = dag_plan
         before_version = self.get_or_init_plan_version(dag_plan)
         total_conflicts = 0
-        last_audit: PatchAuditLog | None = None
 
         if self.atomic_apply:
             initial_copy = copy.deepcopy(dag_plan)
@@ -386,8 +385,10 @@ class DagPlanPatchApplicatorV2:
         while len(self._audit_trail) > self._max_audit:
             self._audit_trail.pop(0)
         try:
-            import os, logging as _logging
-            from datetime import datetime, timezone as _tz
+            import logging as _logging
+            import os
+            from datetime import datetime
+            from datetime import timezone as _tz
             _log = _logging.getLogger("patch_applicator")
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")

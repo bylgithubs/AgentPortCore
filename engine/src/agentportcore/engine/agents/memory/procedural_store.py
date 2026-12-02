@@ -8,7 +8,6 @@ from typing import Any
 
 from loguru import logger
 
-
 _DAG_DISTILL_PROMPT = (
     "你是一个执行流程提炼专家。给定一个 DAG 工作流的执行步骤序列，"
     "请提炼出可复用的'隐性流程'描述：包括关键决策点、工具调用顺序、"
@@ -124,7 +123,7 @@ async def _persist_to_pg(
         logger.debug(f"procedural memory persist to pg failed: {exc}")
 
 
-async def _seed_from_pg(store: "ProceduralMemoryStore", uid: str | None) -> int:
+async def _seed_from_pg(store: ProceduralMemoryStore, uid: str | None) -> int:
     try:
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.models import AgentProceduralEntry

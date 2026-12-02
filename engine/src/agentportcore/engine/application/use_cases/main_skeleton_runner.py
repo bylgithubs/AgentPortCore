@@ -34,7 +34,7 @@ class MainSkeletonRunner:
         run_id: str,
         plan_type: str,
         agent_context: dict,
-        ctx: "RunContext",
+        ctx: RunContext,
     ) -> None:
         self.run_obj = run
         self.run_id = run_id
@@ -114,7 +114,7 @@ class MainSkeletonRunner:
                         user_query=self.user_query,
                         success=False,
                     )
-                    setattr(exc, "dag_run_result", failed_dag_run_result)
+                    exc.dag_run_result = failed_dag_run_result
                 except Exception as _build_exc:
                     _re.logger.debug(f"build failed dag_run_result skipped: {_build_exc}")
             raise
@@ -484,7 +484,7 @@ class MainSkeletonRunner:
             for n in self.dag_plan.nodes:
                 await _re.dag_state_repository.persist_node_state(self.run_id, n.node_id, "pending")
 
-            async def _dag_run_handler(node: Any, inputs: dict) -> "Any":
+            async def _dag_run_handler(node: Any, inputs: dict) -> Any:
                 await _re.dag_state_repository.persist_node_state(self.run_id, node.node_id, "running")
                 return await _re.run_dag_node(
                     run_id=self.run_id,

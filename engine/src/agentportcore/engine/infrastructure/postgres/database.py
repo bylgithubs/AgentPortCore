@@ -22,7 +22,7 @@ class Base(DeclarativeBase):
     pass
 
 
-async def _apply_rls_context(session: "AsyncSession", uid: str | None) -> None:
+async def _apply_rls_context(session: AsyncSession, uid: str | None) -> None:
     """7.6.1 注入 RLS / 租户隔离上下文到当前 DB 会话 (仅 PostgreSQL 生效).
 
     - 显式传入 uid 时优先使用 (兼容现有调用方);

@@ -146,6 +146,7 @@ class MetaAgentRouterV2:
             try:
                 import importlib
                 import pkgutil
+
                 import agentportcore.engine.agents as agents_pkg
 
                 for finder, mod_name, is_pkg in pkgutil.walk_packages(

@@ -14,7 +14,7 @@ from agentportcore.engine.infrastructure.observability.slo_tracker import (
 def test_slo_definitions_complete():
     expected = {
         "l1_success_rate", "l2_success_rate", "l3_success_rate",
-        "l1_p95_latency", "l2_p95_latency",
+        "l1_p95_latency", "l2_p95_latency", "l3_p95_latency",
         "replan_convergence_rate", "oscillation_rate", "config_hot_apply_latency",
     }
     assert set(SLO_DEFINITIONS.keys()) == expected

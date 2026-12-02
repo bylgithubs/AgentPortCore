@@ -168,8 +168,8 @@ async def _send_email_alert(
         return False
 
     import smtplib
-    from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
 
     severity_label = {
         AlertSeverity.INFO: "INFO",

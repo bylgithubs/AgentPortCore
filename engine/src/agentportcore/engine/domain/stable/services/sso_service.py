@@ -6,9 +6,9 @@ from typing import Any
 
 import httpx
 import jwt
-from authlib.integrations.httpx_client import AsyncOAuth2Client
 from agentportcore.engine.config.settings import get_settings
 from agentportcore.engine.domain.stable.services.auth_service import get_auth_service
+from authlib.integrations.httpx_client import AsyncOAuth2Client
 from loguru import logger
 
 _STATE_TTL_SECONDS = 600

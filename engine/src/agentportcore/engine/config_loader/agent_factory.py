@@ -65,6 +65,7 @@ class AgentFactory:
             pass
         try:
             import os
+
             import asyncpg
             db_url = (
                 os.environ.get("AGENTPORTCORE_DATABASE_URL")
@@ -108,6 +109,7 @@ class AgentFactory:
         try:
             from pathlib import Path
 
+            from agentportcore.engine.config.settings import get_settings
             from deepagents.backends import (
                 CompositeBackend,
                 FilesystemBackend,
@@ -115,8 +117,6 @@ class AgentFactory:
                 StateBackend,
                 StoreBackend,
             )
-
-            from agentportcore.engine.config.settings import get_settings
 
             settings = get_settings()
 

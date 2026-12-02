@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from loguru import logger
 
@@ -98,7 +99,7 @@ class PlanMemoryService:
         plan_learning: Any | None = None,
         embedder: Callable[[str], Any] | None = None,
         redis_client: Any | None = None,
-    ) -> "PlanMemoryService":
+    ) -> PlanMemoryService:
         """从 PG unified_runtime_config.plan_memory 加载配置创建实例.
 
         配置加载失败时回退到默认值 (min_similarity=0.85, top_k=50).

@@ -12,7 +12,6 @@ from typing import Any
 
 from deepagents import create_deep_agent
 
-
 DEFAULT_DEEP_AGENT_PROMPT = (
     "你是 DeepAgent — 一个擅长复杂任务深度研究和自主规划的超级 Agent.\n"
     "你可以:\n"

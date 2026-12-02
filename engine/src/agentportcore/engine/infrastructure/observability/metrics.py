@@ -5,6 +5,15 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+# 进程内保留的 run 级指标上限，对齐 OTelTracer.MAX_IN_MEMORY_TRACES；超出后按
+# 插入顺序淘汰最旧记录，避免长期运行 _run_metrics 只增不减导致内存泄漏。
+MAX_IN_MEMORY_RUN_METRICS = 2000
+
+# 每个 histogram 保留的最近样本数上限；observe 高频调用（HTTP 请求 / run / 心跳 /
+# checkpoint）下 list 只 append 不淘汰会无界膨胀，超出后截断保留最新 N 个，
+# 对齐 LatencyTracker.window_size 的滑动窗口模式。
+MAX_IN_MEMORY_HISTOGRAM_SAMPLES = 1000
+
 
 @dataclass
 class LatencyTracker:
@@ -92,7 +101,11 @@ class MetricsCollector:
         self._gauges[name] = value
 
     def observe(self, name: str, value: float, *, labels: dict[str, str] | None = None) -> None:
-        self._histograms.setdefault(name, []).append(value)
+        samples = self._histograms.setdefault(name, [])
+        samples.append(value)
+        if len(samples) > MAX_IN_MEMORY_HISTOGRAM_SAMPLES:
+            # 截断保留最新 N 个样本，避免高频 observe 下无界内存泄漏。
+            self._histograms[name] = samples[-MAX_IN_MEMORY_HISTOGRAM_SAMPLES:]
 
     def get_counter(self, name: str, labels: dict[str, str] | None = None) -> int:
         return self._counters.get(self._compose_key(name, labels), 0)
@@ -130,13 +143,16 @@ class MetricsCollector:
             "status": "running",
             "steps": 0,
         }
+        self._evict_old_run_metrics()
         self._sync_active_gauges()
 
     def end_run(self, run_id: str, status: str) -> None:
         if run_id in self._run_metrics:
-            duration_ms = (time.time() - self._run_metrics[run_id]["start_time"]) * 1000
-            self._run_metrics[run_id]["status"] = status
-            self._run_metrics[run_id]["duration_ms"] = duration_ms
+            run_metrics = self._run_metrics[run_id]
+            start_time = run_metrics.get("start_time") or time.time()
+            duration_ms = (time.time() - start_time) * 1000
+            run_metrics["status"] = status
+            run_metrics["duration_ms"] = duration_ms
             self._sync_active_gauges()
 
             from agentportcore.engine.infrastructure.observability.metrics_alert import (
@@ -159,7 +175,7 @@ class MetricsCollector:
             if token_usage:
                 self._run_metrics[run_id]["tokens"]["completion"] += token_usage
 
-    def record_token_usage(self, usage: dict | None) -> None:
+    def record_token_usage(self, usage: dict | None, run_id: str | None = None) -> None:
         if not usage:
             return
         prompt = int(usage.get("input_tokens") or 0)
@@ -171,6 +187,11 @@ class MetricsCollector:
         self.token_counter.completion_tokens += completion
         self.token_counter.total_tokens += prompt + completion
         self.token_counter.calls_count += calls
+        if run_id:
+            run_tokens = self._run_metrics.setdefault(run_id, {}).setdefault("tokens", {})
+            run_tokens["input_tokens"] = int(run_tokens.get("input_tokens", 0) or 0) + prompt
+            run_tokens["output_tokens"] = int(run_tokens.get("output_tokens", 0) or 0) + completion
+            self._evict_old_run_metrics()
 
     def run_stats(self, run_id: str) -> dict[str, Any]:
         return self._run_metrics.get(run_id, {})
@@ -188,6 +209,13 @@ class MetricsCollector:
     def _sync_active_gauges(self) -> None:
         active = sum(1 for m in self._run_metrics.values() if m.get("status") == "running")
         self._gauges["runs_active"] = float(active)
+
+    def _evict_old_run_metrics(self) -> None:
+        # 按插入顺序（dict 保序）淘汰最旧记录，对齐 OTelTracer._evict_old_traces。
+        # 已结束 run 的指标在评测取数完成前不会被立即删除（由容量上限统一回收）。
+        while len(self._run_metrics) > MAX_IN_MEMORY_RUN_METRICS:
+            oldest = next(iter(self._run_metrics))
+            self._run_metrics.pop(oldest, None)
 
 
 metrics = MetricsCollector()

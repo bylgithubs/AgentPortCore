@@ -3,9 +3,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-
 from agentportcore.engine.config.settings import get_settings
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 PHONE_PATTERN = re.compile(r"^1[3-9]\d{9}$")
 CLIENT_PATTERN = re.compile(r"^(console|product-[a-z0-9][a-z0-9-]*)$")

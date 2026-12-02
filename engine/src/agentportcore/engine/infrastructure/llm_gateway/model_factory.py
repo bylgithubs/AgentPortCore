@@ -4,7 +4,6 @@ from typing import Any
 
 from loguru import logger
 
-
 _PROVIDER_ALIAS: dict[str, str] = {
     "openai": "openai",
     "anthropic": "anthropic",
