@@ -10,9 +10,6 @@ from agentportcore.engine.infrastructure.postgres.agent_market_repository import
 from agentportcore.engine.server.schemas import (
     AgentMatchRequest,
     AgentRegisterRequest,
-    EvaluateRunRequest,
-    EvaluateRunResponse,
-    EvaluationResultSchema,
     HumanReviewRejectRequest,
     HumanReviewResolveRequest,
 )
@@ -165,71 +162,9 @@ async def agent_market_match(req: AgentMatchRequest):
 # v1.1.0 新增：评估框架 + L3 人工评审端点
 # ═══════════════════════════════════════════════════════════
 
-import contextlib
+from agentportcore.engine.domain.dynamic import HumanReviewQueue, get_dynamic_bundle
 
-from agentportcore.engine.domain.dynamic import EvaluationSuite, HumanReviewQueue, get_dynamic_bundle
-
-_eval_suites: dict[str, EvaluationSuite] = {}
 _review_queue = HumanReviewQueue()
-
-
-def _default_suite(suite_id: str, name: str = "default") -> EvaluationSuite:
-    suite = _eval_suites.get(suite_id)
-    if suite:
-        return suite
-    s = EvaluationSuite(suite_id=suite_id, name=name)
-    s.add_l1_rule("non_empty_output", "output should be non-empty", lambda o: 1.0 if o else 0.0, threshold=1.0)
-    s.add_l1_rule(
-        "has_content", "output should have meaningful content", lambda o: 1.0 if len(str(o)) > 5 else 0.0, threshold=1.0
-    )
-    _eval_suites[suite_id] = s
-    return s
-
-
-@router.post("/evaluations/run", response_model=EvaluateRunResponse)
-async def evaluate_run(req: EvaluateRunRequest) -> EvaluateRunResponse:
-    suite = _default_suite(req.suite_id, req.suite_id)
-    l1_results = suite.evaluate_l1(req.run_output)
-
-    l2_results = []
-    if req.llm_judge:
-        with contextlib.suppress(Exception):
-            l2_results = await suite.evaluate_l2(req.run_output)
-
-    all_results = l1_results + l2_results
-    pending_l3 = suite.pending_l3()
-
-    pending_tickets = []
-    for criterion in pending_l3:
-        ticket = _review_queue.submit(
-            run_id=req.run_id,
-            suite_id=req.suite_id,
-            criterion_id=criterion.criterion_id,
-            description=criterion.description,
-            run_output=req.run_output,
-        )
-        pending_tickets.append(ticket.ticket_id)
-
-    metrics.incr("evaluation_runs")
-
-    return EvaluateRunResponse(
-        run_id=req.run_id,
-        suite_id=req.suite_id,
-        results=[
-            EvaluationResultSchema(
-                criterion_id=r.criterion_id,
-                level=r.level.value,
-                score=r.score,
-                status=r.status.value,
-                message=r.message,
-                details=r.details,
-            )
-            for r in all_results
-        ],
-        aggregate_score=round(suite.aggregate(all_results), 4),
-        overall_pass=suite.is_overall_pass(all_results),
-        pending_l3_count=len(pending_tickets),
-    )
 
 
 @router.get("/reviews/pending")

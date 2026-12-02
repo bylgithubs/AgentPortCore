@@ -198,9 +198,6 @@ class InterventionPort(Protocol):
     async def evaluate(self, output: Any, level: str = "l1") -> dict[str, Any]: ...
 
     # ── Eval Engine 三层评审 ──
-    async def evaluate_l1_rules(
-        self, suite_id: str, run_output: Any, run_id: str = "", llm_judge: bool = False
-    ) -> dict[str, Any]: ...
     async def evaluate_run(
         self, run_id: str, query: str = "", result: str = "", step_traces: Any = None, complexity: str = "L3"
     ) -> list[Any]: ...

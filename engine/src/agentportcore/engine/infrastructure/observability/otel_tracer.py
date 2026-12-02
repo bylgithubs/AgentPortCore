@@ -23,6 +23,7 @@ OTel 优势：
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import os
 import time
 from typing import Any
@@ -33,6 +34,43 @@ _current_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("
 _current_span_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("span_id", default=None)
 
 _current_run_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_run_id", default=None)
+
+_current_otel_span: contextvars.ContextVar[Any] = contextvars.ContextVar("current_otel_span", default=None)
+
+MAX_IN_MEMORY_TRACES = 2000
+
+
+def run_id_to_trace_id_hex(run_id: str) -> str:
+    """将任意 run_id/trace_id 字符串映射为 OTel W3C 32-hex trace_id。
+
+    全项目唯一映射来源：OTel Span 根 trace_id、A2A traceparent 注入、
+    Tempo 跳转查询必须共用此函数，保证 Tempo / Langfuse / 审计三系统可互相关联
+    （OTel trace_id 不允许任意字符串，run_id 仅作为业务标识与 span attribute）。
+    """
+    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:32]
+
+
+def _normalize_otlp_endpoint(default: str = "http://localhost:4317") -> tuple[str, bool]:
+    """统一读取并规范化 OTLP endpoint，返回 (host:port, insecure)。
+
+    生产 setup 路径与 dev/console fallback 路径共用，消除两套 endpoint 解析与
+    insecure 策略漂移（grpc exporter 期望 host:port，scheme 需剥离）。
+    """
+    raw = (
+        os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+        or os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        or default
+    )
+    endpoint = raw.replace("http://", "").replace("https://", "")
+    insecure = os.environ.get("OTEL_EXPORTER_OTLP_INSECURE", "true").lower() in ("1", "true", "yes")
+    return endpoint, insecure
+
+
+def _build_otel_resource():
+    """构造统一 OTel Resource，保证所有导出模式下 span 都带 service.name。"""
+    from opentelemetry.sdk.resources import Resource
+
+    return Resource.create({"service.name": os.environ.get("OTEL_SERVICE_NAME", "agentportcore")})
 
 
 class SimpleSpan:
@@ -121,7 +159,7 @@ class OTelTracer:
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
-        provider = TracerProvider()
+        provider = TracerProvider(resource=_build_otel_resource())
 
         if exporter == "console":
             provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
@@ -129,15 +167,10 @@ class OTelTracer:
             try:
                 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 
-                _endpoint = (
-                    os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
-                    or os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-                    or "http://localhost:4317"
-                )
-                _insecure = os.environ.get("OTEL_EXPORTER_OTLP_INSECURE", "true").lower() in ("1", "true", "yes")
-                otlp_exporter = OTLPSpanExporter(endpoint=_endpoint, insecure=_insecure)
+                endpoint, insecure = _normalize_otlp_endpoint()
+                otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=insecure)
                 provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
-                logger.info(f"OTLP trace exporter initialized: endpoint={_endpoint}, insecure={_insecure}")
+                logger.info(f"OTLP trace exporter initialized: endpoint={endpoint}, insecure={insecure}")
             except ImportError:
                 logger.warning("opentelemetry-exporter-otlp not installed, falling back to ConsoleSpanExporter")
                 provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
@@ -167,7 +200,11 @@ class OTelTracer:
         span._token2 = token2
         self._span_stack.append(span)
         self._spans.setdefault(span.trace_id, []).append(span)
+        self._evict_old_traces()
 
+        span._otel_span, span._otel_token = self._start_otel_span(
+            name, trace_id=span.trace_id, attributes=attributes
+        )
         return span
 
     def end_span(self, span: SimpleSpan) -> None:
@@ -184,11 +221,13 @@ class OTelTracer:
                 pass
         if self._span_stack and self._span_stack[-1] is span:
             self._span_stack.pop()
+        self._end_otel_span(span, reset_context=True)
 
     def end_span_safe(self, span: SimpleSpan) -> None:
         """Context-unsafe end — 跳过 ContextVar reset (用于跨 context 回调)."""
         span.end()
         self._span_stack = [s for s in self._span_stack if s is not span]
+        self._end_otel_span(span, reset_context=False)
 
     def get_current_trace_id(self) -> str | None:
         return _current_trace_id.get()
@@ -227,8 +266,95 @@ class OTelTracer:
         self._mode = mode
         self._enabled = True
 
+    def _otel_active(self) -> bool:
+        return self._mode in ("otlp", "jaeger", "console")
+
+    @staticmethod
+    def _sanitize_otel_attributes(attributes: dict[str, Any] | None) -> dict[str, Any]:
+        if not attributes:
+            return {}
+        safe: dict[str, Any] = {}
+        for k, v in attributes.items():
+            if v is None or isinstance(v, (str, bool, int, float)):
+                safe[k] = v
+            elif isinstance(v, (list, tuple)):
+                safe[k] = [str(x) for x in v][:50]
+            else:
+                safe[k] = str(v)[:1000]
+        return safe
+
+    def _start_otel_span(
+        self, name: str, *, trace_id: str | None, attributes: dict[str, Any] | None
+    ) -> tuple[Any, Any]:
+        if not self._otel_active():
+            return None, None
+        try:
+            from opentelemetry import trace as otrace
+            from opentelemetry.trace import SpanContext, TraceFlags
+
+            ot = otrace.get_tracer("agentportcore")
+            attrs = self._sanitize_otel_attributes(attributes)
+            parent = _current_otel_span.get()
+            if parent is not None:
+                ctx = otrace.set_span_in_context(parent)
+                os_ = ot.start_span(name, context=ctx, attributes=attrs or None)
+            elif trace_id:
+                tid_hex = run_id_to_trace_id_hex(trace_id)
+                root_sc = SpanContext(
+                    trace_id=int(tid_hex, 16),
+                    span_id=int.from_bytes(os.urandom(8), "big"),
+                    is_remote=False,
+                    trace_flags=TraceFlags(TraceFlags.SAMPLED),
+                )
+                ctx = otrace.set_span_in_context(otrace.NonRecordingSpan(root_sc))
+                os_ = ot.start_span(name, context=ctx, attributes=attrs or None)
+            else:
+                os_ = ot.start_span(name, attributes=attrs or None)
+            token = _current_otel_span.set(os_)
+            return os_, token
+        except Exception:
+            logger.exception("OTel span create failed; falling back to in-memory only")
+            return None, None
+
+    def _end_otel_span(self, span: SimpleSpan, *, reset_context: bool) -> None:
+        os_ = getattr(span, "_otel_span", None)
+        if os_ is None:
+            return
+        try:
+            from opentelemetry.trace import Status, StatusCode
+
+            if span.status == "ERROR":
+                os_.set_status(Status(StatusCode.ERROR, str(span.attributes.get("error.message", ""))))
+            for k, v in span.attributes.items():
+                try:
+                    os_.set_attribute(k, self._sanitize_otel_attributes({k: v})[k])
+                except Exception:
+                    pass
+            os_.end()
+        except Exception:
+            pass
+        if reset_context:
+            token = getattr(span, "_otel_token", None)
+            if token is not None:
+                try:
+                    _current_otel_span.reset(token)
+                except Exception:
+                    pass
+
+    def _evict_old_traces(self) -> None:
+        while len(self._spans) > MAX_IN_MEMORY_TRACES:
+            oldest = next(iter(self._spans))
+            self._spans.pop(oldest, None)
+
     def flush(self) -> None:
-        pass
+        try:
+            from opentelemetry import trace as otrace
+
+            provider = otrace.get_tracer_provider()
+            if hasattr(provider, "force_flush"):
+                provider.force_flush()
+        except Exception:
+            pass
 
 
 tracer = OTelTracer()
@@ -394,24 +520,17 @@ class OpenTelemetrySetup:
     @staticmethod
     def setup(app: Any | None = None) -> bool:
         try:
-            import os
-
             from opentelemetry import trace
             from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-            from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor
         except ImportError:
             return False
 
         try:
-            service_name = os.environ.get("OTEL_SERVICE_NAME", "agentportcore")
-            endpoint = (os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "otel-collector:4317").replace(
-                "http://", ""
-            ).replace("https://", "")
-            resource = Resource.create({"service.name": service_name})
-            provider = TracerProvider(resource=resource)
-            provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True)))
+            endpoint, insecure = _normalize_otlp_endpoint("otel-collector:4317")
+            provider = TracerProvider(resource=_build_otel_resource())
+            provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=insecure)))
             trace.set_tracer_provider(provider)
 
             try:
@@ -429,7 +548,7 @@ class OpenTelemetrySetup:
             except ImportError:
                 pass
 
-            logger.info(f"OTel full-chain initialized: service={service_name}, endpoint={endpoint}")
+            logger.info(f"OTel full-chain initialized: endpoint={endpoint}, insecure={insecure}")
             return True
         except Exception as exc:
             logger.warning(f"OTel setup failed: {exc}")
@@ -478,11 +597,10 @@ def inject_tracecontext_to_a2a(headers: dict[str, Any], trace_id: str | None = N
 
     run_id/trace_id 可能是任意字符串, 这里统一 hash 转 32 位 hex 满足 OTel 标准。
     """
-    import hashlib
     import uuid
 
     raw = trace_id or uuid.uuid4().hex
-    tid = hashlib.sha256(raw.encode()).hexdigest()[:32]
+    tid = run_id_to_trace_id_hex(raw)
     sid = uuid.uuid4().hex[:16]
     headers["traceparent"] = f"00-{tid}-{sid}-01"
     headers["tracestate"] = f"agentportcore=v1;run={raw[:24]}"

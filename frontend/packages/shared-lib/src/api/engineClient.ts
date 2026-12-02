@@ -301,6 +301,7 @@ export const portApi = {
       .get<{
         trace_id: string
         run_id: string
+        otel_trace_id: string
         exists_in_tracer: boolean
         links: Record<string, string>
       }>(`/v1/trace-view/${traceId}`)

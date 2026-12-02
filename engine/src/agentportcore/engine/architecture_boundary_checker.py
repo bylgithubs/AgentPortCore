@@ -87,7 +87,7 @@ ALLOWED_ADAPTER_DYNAMIC_REEXPORTS = {
     "CollaborationPortImpl", "InterventionPortImpl", "PlanningPortImpl", "SemanticPortImpl",
     "DynamicPortBundle",
     "get_dynamic_bundle", "get_circuit_breaker_store",
-    "EvaluationSuite", "HumanReviewQueue",
+    "HumanReviewQueue",
     "BlackboardEntry", "execution_blackboard",
     "CircuitBreakerStateStore",
     "BuildPlanInput", "CollaborationState",

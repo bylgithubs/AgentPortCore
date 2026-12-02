@@ -74,7 +74,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 
 > A1 单一事实来源：所有维度分必须经 `emit_dimension_score` 写入 Langfuse，禁止双发射与本地自留副本；`latest.json` / `snapshots/*.json` 仅为 L1 的离线缓存镜像，漂移 / 回归 / 看板均读同一源。
 
-> 在线评审入口并存说明：`framework.py` 中 `_LegacyEvalEngine`（`eval_engine` 单例）与 `EvaluationSuite` 是**两条并存入口，非委托关系**——前者服务 engine 在线 port intervention 主路径（自包含 L1/L2 判定 + 三层加权聚合 + 经 `emit_dimension_score` 落库），后者服务 `/evaluations/run` HTTP API（无状态、调用方注入规则、不发射 Langfuse）。两者不做"二选一删除"：前者是在线核心不可删，后者是对外 API 契约不可直接删。收敛作为长期专项（待明确该 API 业务定位后决策），详见实施文档风险点 3。
+> 在线评审入口已收敛为单一来源：`framework.py` 中 `_LegacyEvalEngine`（`eval_engine` 单例）是唯一在线评测入口，服务 engine 在线 port intervention 主路径（自包含 L1/L2 判定 + 三层加权聚合 + 经 `emit_dimension_score` 落库）。原 `EvaluationSuite` 及其 `/evaluations/run` HTTP API（无状态、调用方注入规则、不发射 Langfuse，违反 A1）因无仓外调用方已收敛移除，评测统一走 `eval_engine` 主路径。
 
 ### 2.2 物理目录结构
 
@@ -112,7 +112,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │
 ├── evaluation/  agentportcore.evaluation 能力评分引擎（官方框架 14 维）
 │   ├── pipeline.py      ★ EvaluationPipeline（L3 统一编排入口：run / run_regression / run_capacity）
-│   ├── framework.py     EvaluationLevel（L1_RULE/L2_LLM_JUDGE/L3_HUMAN）· EvaluationSuite · EvaluationCriterion
+│   ├── framework.py     EvaluationLevel（L1_RULE/L2_LLM_JUDGE/L3_HUMAN）· _LegacyEvalEngine（eval_engine 单例，唯一在线入口）· HumanReviewQueue
 │   ├── dimensions.py    ★ 14 维能力维度 + 4 种 score_type + 归一化（单一事实来源）
 │   ├── severity.py      CSA RiskRubric V2 风格 A–D 严重度 → 分数映射
 │   ├── scorers/         base · llm_judge · dag_scorer · rag_scorer · safety_scorer · adapter_scorers

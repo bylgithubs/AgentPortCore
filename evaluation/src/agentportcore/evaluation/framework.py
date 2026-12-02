@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import time
 import uuid
@@ -25,199 +23,6 @@ class EvaluationStatus(StrEnum):
     FAILED = "failed"
     SKIPPED = "skipped"
     REVIEW_REQUIRED = "review_required"
-
-
-@dataclass
-class EvaluationCriterion:
-    criterion_id: str
-    level: EvaluationLevel
-    description: str
-    threshold: float | None = None
-    judge_model: str | None = None
-    rule_checker: Callable[[dict[str, Any]], float] | None = None
-    llm_judge_prompt: str | None = None
-
-
-@dataclass
-class EvaluationResult:
-    criterion_id: str
-    level: EvaluationLevel
-    score: float
-    status: EvaluationStatus
-    message: str = ""
-    details: dict[str, Any] = field(default_factory=dict)
-    reviewer: str | None = None
-
-
-@dataclass
-class EvaluationSuite:
-    suite_id: str
-    name: str
-    description: str = ""
-    criteria: list[EvaluationCriterion] = field(default_factory=list)
-    overall_threshold: float = 0.7
-
-    def add_l1_rule(
-        self,
-        criterion_id: str,
-        description: str,
-        checker: Callable[[dict[str, Any]], float],
-        threshold: float = 1.0,
-    ) -> None:
-        self.criteria.append(
-            EvaluationCriterion(
-                criterion_id=criterion_id,
-                level=EvaluationLevel.L1_RULE,
-                description=description,
-                threshold=threshold,
-                rule_checker=checker,
-            )
-        )
-
-    def add_l2_llm_judge(
-        self,
-        criterion_id: str,
-        description: str,
-        judge_model: str = "gpt-4o-mini",
-        threshold: float = 0.7,
-        judge_prompt: str | None = None,
-    ) -> None:
-        default_prompt = (
-            "You are an AI evaluator. Score the following output on a scale of 0.0 to 1.0 "
-            "based on the criterion: {description}.\n\n"
-            "Output: {output}\n\n"
-            'Respond with ONLY a JSON object: {{"score": <float>, "reason": "<brief reason>"}}'
-        )
-        self.criteria.append(
-            EvaluationCriterion(
-                criterion_id=criterion_id,
-                level=EvaluationLevel.L2_LLM_JUDGE,
-                description=description,
-                threshold=threshold,
-                judge_model=judge_model,
-                llm_judge_prompt=judge_prompt or default_prompt,
-            )
-        )
-
-    def add_l3_human(
-        self,
-        criterion_id: str,
-        description: str,
-        threshold: float = 0.8,
-    ) -> None:
-        self.criteria.append(
-            EvaluationCriterion(
-                criterion_id=criterion_id,
-                level=EvaluationLevel.L3_HUMAN,
-                description=description,
-                threshold=threshold,
-            )
-        )
-
-    def evaluate_l1(self, run_output: dict[str, Any]) -> list[EvaluationResult]:
-        results: list[EvaluationResult] = []
-        for criterion in self.criteria:
-            if criterion.level != EvaluationLevel.L1_RULE or criterion.rule_checker is None:
-                continue
-            try:
-                score = criterion.rule_checker(run_output)
-                passed = criterion.threshold is None or score >= criterion.threshold
-                results.append(
-                    EvaluationResult(
-                        criterion_id=criterion.criterion_id,
-                        level=EvaluationLevel.L1_RULE,
-                        score=score,
-                        status=EvaluationStatus.PASSED if passed else EvaluationStatus.FAILED,
-                        message="" if passed else f"score {score} < threshold {criterion.threshold}",
-                    )
-                )
-            except Exception as exc:
-                results.append(
-                    EvaluationResult(
-                        criterion_id=criterion.criterion_id,
-                        level=EvaluationLevel.L1_RULE,
-                        score=0.0,
-                        status=EvaluationStatus.FAILED,
-                        message=f"rule_checker error: {exc}",
-                    )
-                )
-        return results
-
-    async def evaluate_l2(
-        self,
-        run_output: dict[str, Any],
-        llm_gateway: Any = None,
-    ) -> list[EvaluationResult]:
-        results: list[EvaluationResult] = []
-        l2_criteria = [c for c in self.criteria if c.level == EvaluationLevel.L2_LLM_JUDGE]
-
-        if not l2_criteria:
-            return results
-
-        if llm_gateway is None:
-            for criterion in l2_criteria:
-                results.append(
-                    EvaluationResult(
-                        criterion_id=criterion.criterion_id,
-                        level=EvaluationLevel.L2_LLM_JUDGE,
-                        score=0.0,
-                        status=EvaluationStatus.SKIPPED,
-                        message="LLM gateway not available, skipped",
-                    )
-                )
-            return results
-
-        async def _judge_one(criterion: EvaluationCriterion) -> EvaluationResult:
-            prompt = criterion.llm_judge_prompt or ""
-            output_str = json.dumps(run_output, ensure_ascii=False)[:4000]
-            formatted = prompt.replace("{description}", criterion.description).replace("{output}", output_str)
-            try:
-                raw = await llm_gateway.chat(
-                    model=criterion.judge_model,
-                    messages=[{"role": "user", "content": formatted}],
-                )
-                content = raw.content if hasattr(raw, "content") else str(raw)
-                content = content.strip()
-                if content.startswith("```"):
-                    content = content.split("\n", 1)[1].rsplit("```", 1)[0]
-                parsed = json.loads(content)
-                score = float(parsed.get("score", 0.0))
-                score = max(0.0, min(1.0, score))
-                reason = parsed.get("reason", "")
-                passed = criterion.threshold is None or score >= criterion.threshold
-                return EvaluationResult(
-                    criterion_id=criterion.criterion_id,
-                    level=EvaluationLevel.L2_LLM_JUDGE,
-                    score=score,
-                    status=EvaluationStatus.PASSED if passed else EvaluationStatus.FAILED,
-                    message=reason,
-                    details={"raw_response": content[:200]},
-                )
-            except Exception as exc:
-                return EvaluationResult(
-                    criterion_id=criterion.criterion_id,
-                    level=EvaluationLevel.L2_LLM_JUDGE,
-                    score=0.0,
-                    status=EvaluationStatus.FAILED,
-                    message=f"LLM judge error: {exc}",
-                )
-
-        judged = await asyncio.gather(*[_judge_one(c) for c in l2_criteria])
-        results.extend(judged)
-        return results
-
-    def aggregate(self, results: list[EvaluationResult]) -> float:
-        passed_scores = [r.score for r in results if r.status in (EvaluationStatus.PASSED, EvaluationStatus.FAILED)]
-        if not passed_scores:
-            return 0.0
-        return sum(passed_scores) / len(passed_scores)
-
-    def is_overall_pass(self, results: list[EvaluationResult]) -> bool:
-        aggregate = self.aggregate(results)
-        return aggregate >= self.overall_threshold
-
-    def pending_l3(self) -> list[EvaluationCriterion]:
-        return [c for c in self.criteria if c.level == EvaluationLevel.L3_HUMAN]
 
 
 @dataclass
@@ -415,9 +220,9 @@ class _LegacyEvalEngine:
     自包含 L1 规则判定（exact_match）+ L2 LLM-judge（注入 verifier）+ 全局状态管理
     + 三层加权聚合，结果经 ``emit_dimension_score`` 镜像到 Langfuse。
 
-    注意：本类不委托 EvaluationSuite；两者是并存的两条入口——
-    EvaluationSuite 服务于 ``/evaluations/run`` HTTP API（无状态、调用方注入规则、
-    不发射 Langfuse），本类服务于 engine 在线主路径。架构边界见 docs/EVALUATION.md。
+    本类是评测的唯一在线入口：原 ``/evaluations/run`` HTTP API 及其 EvaluationSuite
+    实现已收敛移除（无调用方、且不入 Langfuse，违反 A1 单一事实来源），所有在线评测
+    统一走本主路径。架构边界见 docs/EVALUATION.md。
 
     依赖倒置：L2 verifier 与 logger 通过 setter 注入，evaluation 包不反向依赖 engine。
     engine 在启动时调用 ``eval_engine.set_l2_verifier(...)`` 注入真实 run_verifier。
@@ -484,7 +289,7 @@ class _LegacyEvalEngine:
                         )
                     except (TypeError, ValueError):
                         continue
-        except Exception as exc:  # noqa: BLE001 - 镜像发射绝不阻断主评测流程
+        except Exception as exc:
             self._logger.debug("langfuse mirror failed: %s", exc)
 
     async def evaluate_run(
@@ -681,16 +486,13 @@ eval_engine = _LegacyEvalEngine()
 ThreeLayerEvalEngine = _LegacyEvalEngine
 
 __all__ = [
+    "L1_EXACT_MATCH_RULES",
     "EvalLevel",
-    "EvaluationCriterion",
     "EvaluationLevel",
-    "EvaluationResult",
     "EvaluationStatus",
-    "EvaluationSuite",
     "HumanReviewQueue",
     "HumanReviewTicket",
     "JudgeEvalResult",
-    "L1_EXACT_MATCH_RULES",
     "ThreeLayerEvalEngine",
     "eval_engine",
 ]

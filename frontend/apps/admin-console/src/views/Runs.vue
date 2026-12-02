@@ -366,6 +366,7 @@ onMounted(() => {
                 <el-dropdown-menu>
                   <el-dropdown-item @click="openTraceExternal(row.id, 'grafana_tempo')">Grafana 链路</el-dropdown-item>
                   <el-dropdown-item @click="openTraceExternal(row.id, 'langfuse')">Langfuse 语义</el-dropdown-item>
+                  <el-dropdown-item @click="openTraceExternal(row.id, 'audit_console')">自研审计</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

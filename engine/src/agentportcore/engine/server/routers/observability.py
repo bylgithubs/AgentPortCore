@@ -125,22 +125,27 @@ async def otel_get_trace(trace_id: str):
 async def trace_view_links(trace_id: str):
     """给定 trace_id 生成三大追踪体系的 deep link，消除跨系统手动跳转的心智负担。
 
-    本项目约定：OTel(Tempo) / Langfuse / 自研审计三者的 trace_id 统一等于 run_id
-    （见 step_span_bridge.start_step_span 与 enter_langfuse_run_trace），因此同一
-    trace_id 可在三个系统中定位到同一请求上下文，无需额外关联查询。
+    本项目约定：业务侧 trace_id 统一等于 run_id（Langfuse / 自研审计直接使用 run_id
+    定位）；OTel(Tempo) 因 trace_id 必须为 32-hex，使用 run_id_to_trace_id_hex(run_id)
+    的确定性映射（见 otel_tracer.start_span 根 span 与 A2A traceparent 注入），
+    因此同一 run_id 可在三个系统中定位到同一请求上下文，无需额外关联查询。
     """
     import json
     import urllib.parse
 
-    from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
+    from agentportcore.engine.infrastructure.observability.otel_tracer import (
+        run_id_to_trace_id_hex,
+        tracer,
+    )
 
     s = get_settings()
     run_id = trace_id
+    otel_trace_id = run_id_to_trace_id_hex(run_id)
     exists_in_tracer = len(tracer.get_trace_spans(trace_id)) > 0
 
     tempo_query = {
         "datasource": "tempo",
-        "queries": [{"query": trace_id, "queryType": "traceId"}],
+        "queries": [{"query": otel_trace_id, "queryType": "traceId"}],
         "range": {"from": "now-6h", "to": "now"},
     }
     grafana_url = (
@@ -165,6 +170,7 @@ async def trace_view_links(trace_id: str):
         content={
             "trace_id": trace_id,
             "run_id": run_id,
+            "otel_trace_id": otel_trace_id,
             "exists_in_tracer": exists_in_tracer,
             "links": {
                 "grafana_tempo": grafana_url,

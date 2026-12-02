@@ -1,4 +1,3 @@
-from agentportcore.evaluation import EvaluationSuite, HumanReviewQueue
 from agentportcore.engine.domain.dynamic.ports.port_groups import (
     CollaborationPort,
     InterventionPort,
@@ -20,7 +19,6 @@ from agentportcore.engine.domain.dynamic.services.circuit_breaker_store import (
     get_circuit_breaker_store,
 )
 from agentportcore.engine.domain.dynamic.services.complexity_estimator import ComplexityAssessment
-from agentportcore.engine.domain.value_objects.planner import BuildPlanInput
 from agentportcore.engine.domain.dynamic.services.federation_router import EngineEndpoint
 from agentportcore.engine.domain.dynamic.services.port_group_impl import (
     CollaborationPortImpl,
@@ -31,6 +29,8 @@ from agentportcore.engine.domain.dynamic.services.port_group_impl import (
     get_dynamic_bundle,
 )
 from agentportcore.engine.domain.value_objects.agent_capability import ComplexityLevel
+from agentportcore.engine.domain.value_objects.planner import BuildPlanInput
+from agentportcore.evaluation import HumanReviewQueue
 
 __all__ = [
     "BlackboardEntry",
@@ -46,7 +46,6 @@ __all__ = [
     "ComplexityLevel",
     "DynamicPortBundle",
     "EngineEndpoint",
-    "EvaluationSuite",
     "HumanReviewQueue",
     "InterventionPort",
     "InterventionPortImpl",
