@@ -296,6 +296,16 @@ export const portApi = {
   getExecutionTrace: (sessionId: string) =>
     engineClient.get<ExecutionTraceResponse>(`/v1/execution-trace/${sessionId}`).then(r => r.data),
 
+  getTraceViewLinks: (traceId: string) =>
+    engineClient
+      .get<{
+        trace_id: string
+        run_id: string
+        exists_in_tracer: boolean
+        links: Record<string, string>
+      }>(`/v1/trace-view/${traceId}`)
+      .then(r => r.data),
+
   rollback: (req: RollbackRequest) =>
     engineClient.post<RollbackResponse>('/v1/rollback', req).then(r => r.data),
 

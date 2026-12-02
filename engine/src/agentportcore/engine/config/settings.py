@@ -364,6 +364,11 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = Field(default=None)
     langfuse_secret_key: SecretStr | None = Field(default=None, description='Secret — auto-masked in repr()')
     langfuse_base_url: str = Field(default="http://localhost:3001")
+    langfuse_project_id: str | None = Field(default=None, description="Langfuse project id, 用于生成 trace deep link; 未配置时回退到 Langfuse trace 列表")
+
+    # ── Observability: Cross-System Deep Links ─────────────────────────
+    grafana_base_url: str = Field(default="http://localhost:3000", description="Grafana 访问基址, 用于生成 Tempo trace 跳转链接")
+    admin_console_base_url: str = Field(default="http://localhost:5173", description="admin-console 前端基址, 用于生成自研审计面板 run 详情跳转链接")
 
     # ── Agent Router ──────────────────────────────────────────────────
     router_strategy: Literal["heuristic", "embedding", "hybrid"] = Field(default="hybrid")

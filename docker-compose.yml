@@ -398,6 +398,15 @@ services:
       LANGFUSE_ENABLE_EXPERIMENT_FEATURES: "true"
       LANGFUSE_DEFAULT_PROJECT_ROLE: ${LANGFUSE_DEFAULT_PROJECT_ROLE:-MEMBER}
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+      # OTel metrics 归一：Langfuse 自身指标经 OTLP → otel-collector(:8889) → Prometheus，
+      # 与 engine 指标在同一 Prometheus/Grafana 视图。traces/logs 显式关闭，避免与
+      # Langfuse 自身 ingestion 路径双写；业务 trace 仍由 Langfuse 写入 ClickHouse。
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+      OTEL_SERVICE_NAME: langfuse-web
     ports:
     - "3001:3000"
     healthcheck:
@@ -441,6 +450,13 @@ services:
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+      # OTel metrics 归一：同 langfuse-web，metrics 经 OTLP → collector → Prometheus
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+      OTEL_SERVICE_NAME: langfuse-worker
   spicedb-db-init:
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
     environment:

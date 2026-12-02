@@ -219,6 +219,10 @@ make obs-down   # 关闭
 #   └── 🔐 安全 & Token: Security Violations / Token 消耗趋势
 ```
 
+**Langfuse 自身指标归一**：Langfuse 无原生 Prometheus 端点，其 web/worker 进程的运行指标（`http_server/client_request_duration_seconds` 等）经 `OTEL_EXPORTER_OTLP_ENDPOINT` 以 OTLP 流入 `otel-collector`，由 collector 的 prometheus exporter 在 `:8889` 暴露，Prometheus 通过 `otel-collector` scrape job 统一抓取（指标带 `exported_job="langfuse-web"` / `"langfuse-worker"` 标签）。已设置 `OTEL_TRACES_EXPORTER=none` / `OTEL_LOGS_EXPORTER=none`，仅导出 metrics，避免与业务 trace/log 双写。
+
+**统一 trace 跳转**：本项目约定 `trace_id = run_id`（OTel/Tempo、Langfuse、自研审计三者同源）。`GET /v1/trace-view/{trace_id}` 一次性返回 Grafana Tempo、Langfuse、自研审计面板的 deep link，前端在 Runs 列表「外链」下拉中调用，无需跨系统手动拼接。
+
 ## 九、DB Migration 管理
 
 ### 9.1 基本命令

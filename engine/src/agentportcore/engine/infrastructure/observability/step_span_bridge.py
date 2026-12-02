@@ -21,11 +21,12 @@ def _get_span_map() -> dict[str, SimpleSpan]:
 
 
 class StepSpanBridge:
-    """IETF Step Trace ↔ OTel Span 双向桥接器
+    """IETF Step Trace → OTel Span 单向导出器（Step 为主源）
 
-    每个 Run Step 自动导出为标准 OTel Span：
-      Step.create() →  start_span() → 写入 IETF Step 字段为 OTel attributes
-      Step.complete() → end_span() → 关联 Step 到 IETF Trace
+    业务审计事实源为 Postgres AgentRunStep，OTel Span 仅为技术链路附属视图。
+    每个 Run Step 单向导出为标准 OTel Span（无 OTel → Step 反向回写）：
+      Step.create()   → start_span() → 写入 IETF Step 字段为 OTel attributes
+      Step.complete() → end_span()   → 结束 Span，业务字段仅从 Step 侧上报
     """
 
     def __init__(self) -> None:

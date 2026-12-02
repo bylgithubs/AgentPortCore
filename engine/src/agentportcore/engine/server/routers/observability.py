@@ -121,6 +121,60 @@ async def otel_get_trace(trace_id: str):
     return JSONResponse(content={"trace_id": trace_id, "span_count": len(spans), "spans": spans})
 
 
+@router.get("/trace-view/{trace_id}")
+async def trace_view_links(trace_id: str):
+    """给定 trace_id 生成三大追踪体系的 deep link，消除跨系统手动跳转的心智负担。
+
+    本项目约定：OTel(Tempo) / Langfuse / 自研审计三者的 trace_id 统一等于 run_id
+    （见 step_span_bridge.start_step_span 与 enter_langfuse_run_trace），因此同一
+    trace_id 可在三个系统中定位到同一请求上下文，无需额外关联查询。
+    """
+    import json
+    import urllib.parse
+
+    from agentportcore.engine.infrastructure.observability.otel_tracer import tracer
+
+    s = get_settings()
+    run_id = trace_id
+    exists_in_tracer = len(tracer.get_trace_spans(trace_id)) > 0
+
+    tempo_query = {
+        "datasource": "tempo",
+        "queries": [{"query": trace_id, "queryType": "traceId"}],
+        "range": {"from": "now-6h", "to": "now"},
+    }
+    grafana_url = (
+        f"{s.grafana_base_url.rstrip('/')}/explore?orgId=1"
+        f"&left={urllib.parse.quote(json.dumps(tempo_query), safe='')}"
+    )
+
+    if s.langfuse_project_id:
+        langfuse_url = (
+            f"{s.langfuse_base_url.rstrip('/')}"
+            f"/project/{s.langfuse_project_id}/traces/{trace_id}"
+        )
+    else:
+        langfuse_url = f"{s.langfuse_base_url.rstrip('/')}/traces?query={urllib.parse.quote(trace_id)}"
+
+    audit_url = (
+        f"{s.admin_console_base_url.rstrip('/')}"
+        f"/admin/runs?trace_id={urllib.parse.quote(trace_id)}"
+    )
+
+    return JSONResponse(
+        content={
+            "trace_id": trace_id,
+            "run_id": run_id,
+            "exists_in_tracer": exists_in_tracer,
+            "links": {
+                "grafana_tempo": grafana_url,
+                "langfuse": langfuse_url,
+                "audit_console": audit_url,
+            },
+        }
+    )
+
+
 @router.get("/metrics")
 async def metrics_json():
 

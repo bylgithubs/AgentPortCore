@@ -261,6 +261,23 @@ async function inspectTrace(runId: string) {
   }
 }
 
+const extLinksCache = ref<Record<string, Record<string, string>>>({})
+
+async function openTraceExternal(runId: string, target: string) {
+  if (!extLinksCache.value[runId]) {
+    try {
+      const res = await portApi.getTraceViewLinks(runId)
+      extLinksCache.value[runId] = res.links || {}
+    } catch (e: any) {
+      ElMessage.error(e?.message || '获取跳转链接失败')
+      return
+    }
+  }
+  const url = extLinksCache.value[runId][target]
+  if (url) window.open(url, '_blank', 'noopener')
+  else ElMessage.warning('该系统未配置跳转链接')
+}
+
 async function handleRollback(runId: string) {
   await ElMessageBox.confirm(`${t('run.confirmRollbackRun', { id: runId.slice(0, 16) })}…`, t('run.confirmTitle'), { type: 'warning' })
   try {
@@ -302,6 +319,8 @@ async function submitFeedback() {
 onMounted(() => {
   const params = new URLSearchParams(window.location.search)
   threadId.value = params.get('thread') || ''
+  const traceId = params.get('trace_id')
+  if (traceId) inspectTrace(traceId)
   loadRuns()
 })
 </script>
@@ -335,12 +354,21 @@ onMounted(() => {
           <template #default="{ row }">{{ row.attempt_count ?? 0 }}</template>
         </el-table-column>
         <el-table-column prop="created_at" :label="$t('common.createTime')" width="220" />
-        <el-table-column :label="$t('common.operation')" width="300">
+        <el-table-column :label="$t('common.operation')" width="400">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="inspectEvents(row.id)">
               {{ $t('common.event') }}
             </el-button>
             <el-button size="small" link type="info" @click="inspectTrace(row.id)">Trace</el-button>
+            <el-dropdown trigger="click">
+              <el-button size="small" link type="primary">外链</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item @click="openTraceExternal(row.id, 'grafana_tempo')">Grafana 链路</el-dropdown-item>
+                  <el-dropdown-item @click="openTraceExternal(row.id, 'langfuse')">Langfuse 语义</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button size="small" link type="warning" @click="handleRollback(row.id)">Rollback</el-button>
             <el-button
               size="small" link type="success"
