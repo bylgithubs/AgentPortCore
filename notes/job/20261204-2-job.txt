@@ -1,53 +1,43 @@
 简历·项目经历
 
-AgentPortCore—分布式多Agent编排平台
+AgentPortCore—分布式多 Agent 编排平台
 
 项目介绍
-AgentPortCore—分布式多Agent编排平台，作为面向企业级Agent落地的分布式多智能体编排平台，解决单Agent能力天花板低、多Agent协作不可控、生产环境缺治理三大痛点。
+AgentPortCore 是面向企业级 Agent 落地的分布式多智能体编排平台，定位为「Agent 运行时 + 平台治理底座」，解决单 Agent 能力天花板低、多 Agent 协作不可控、生产环境缺治理三大痛点。平台以契约优先的双核心端口-适配器架构（Contract-First Dual-Core Ports and Adapters Architecture，CFDCPAA）组织代码，以双态编排（Dual-State Orchestration，DualState Orch）作为唯一编排内核，配套 RBAC + ReBAC + ABAC 组合权限、六层认知记忆、ParadeDB 多策略 RAG（Retrieval-Augmented Generation，检索增强生成）知识库、AAIF（Agent AI Foundation，Agent AI 基金会）三层开放协议与三层质量评测门禁，全部跨边界数据走强类型结构化契约，PostgreSQL 单库承担持久化 + CAS（Compare-And-Swap，比较并交换）Lease + LISTEN/NOTIFY 事件广播，对齐生产就绪标准。
 
 工作描述
-作为项目独立研发与架构设计者，开发整个项目的领域内核、编排运行时、认知记忆、开放协议生态，平台以三层评测体系作为合并门禁，对齐生产就绪标准。
+作为项目独立研发与架构设计者，主导领域内核、编排运行时、权限治理、认知记忆、RAG 知识库、开放协议生态与评测体系的全栈设计与落地；以架构不变量静态检查器 + CI（Continuous Integration，持续集成）/pre-commit 双拦截守护分层边界，以三层评测体系作为 PR（Pull Request，合并请求）合并与周度发布的强制质量门禁。
 
-成果
-1.项目采用”契约优先的双核心六边形架构“：运用领域驱动设计（DDD），先定契约作为整个系统的设计起点与依赖地基，再以”变化速率“拆分领域为稳定域/动态域作为双核心，六边形指端口-适配器模式。
-项目架构分五层Layer0–Layer4，单调依赖，契约层L0→核心层L1→应用层L2→适配器层L3→产品层L4，层级采用Port Protocol通信，配套静态架构检查器+CI/pre-commit双拦截，禁止跨层直接import。
+工作内容和成果
+1. 契约优先的双核心端口-适配器架构（CFDCPAA）——以 DDD（Domain-Driven Design，领域驱动设计）先定契约作为整个系统的设计起点与依赖地基，再以「变化速率」拆分领域核心为 stable（稳定域，季度/年度级变化，唯一对外 Facade，含 Permission/Quota/Consistency/DataModel/EngineService/ToolRisk 六端口组）与 dynamic（动态域，周/日/运行时级变化，含 Planning/Collaboration/Semantic/Intervention 四组端口聚合）双核心；整体分 Layer0–Layer4 五层（跨包契约层→领域核心层→应用门面层→适配器层→产品消费层），依赖方向单调递减 L4→L3→L2→L1→L0，层级间通过 Port Protocol 通信；配套 architecture_boundary_checker 十条铁律在 CI/pre-commit 静态强制边界，禁止跨层直接 import 与核心反向依赖，从机制上保证架构可演进、不腐化。
 
-2.复杂度自适应编排：基于LangGraph StateGraph构建统一编排引擎，L1–L4四级复杂度路由：单Agent直跑→串行子任务→并行fan-out→深度递归嵌套子图，借助Command/Send动态分发；
-覆盖从简单对话到深度自主编排的全场景，在灵活性与推理成本/延迟间取得平衡。
+2. 双态编排（DualState Orch）——平台唯一编排架构，「双态」= 静态确定态（外层固定 Workflow 主骨架 + PlanMemory 缓存 + 固定 DAG（Directed Acyclic Graph，有向无环图）模板）+ 动态自主态（Swarm 多 Agent 自主规划）。外层主骨架固定 6 节点 trigger→plan→security_gate→approval→execute→closure，对全任务类型统一收口、行为确定可审计；内核 build_plan_tiered 四级阶梯规划在两态间按需自动裁决：tier1 PlanMemory 缓存命中→tier2 固定 DAG 模板（模板优先）→tier3 Swarm 多 Agent 自主规划→tier4 强制固定模板保底。核心原则「优先确定态、仅当不适用才放权动态态、动态态失败兜底回确定态」，保证规划永不失败，同时最大化复用、低延迟与可预测性，在灵活性与推理成本/延迟间取得平衡。基于 LangGraph StateGraph + Command/Send 动态派发驱动运行时，AsyncPostgresSaver 做 checkpoint（检查点）持久化。
 
-3.Workflow Leader + DagPlan双层编排：外层采用Workflow确定性主链路，包含节点，触发（trigger）→规划（plan）→安全闸门（security_gate）→审批（approval）→执行（execute）→闭环（closure）→结束（end），SLA后台守护作为辅助，
-在规划（plan）节点中嵌入内层，内层包括，L1-L4复杂度路由分级->PlanMemory缓存->Workflow模板优先/LLM生成DagPlan；节点失败触发带振荡检测的重规划，asyncio实现Wave级并行执行。
-该编排架构兼顾企业流程强约束与Agent自主决策，长任务不悬空、失败可自愈而不死循环。
+3. 复杂度自适应路由与编译期/运行期双降级——ComplexityEvaluator 输出复杂度评估（level/subtask_count/needs_parallel/needs_reflection/needs_deep_search 等），驱动确定态固定模板按复杂度生成拓扑：L1 单节点直跑、L2 串行子任务、L3 分析→实现→集成、L4 规划→分析→并行实现→集成；编译期 LatencyEstimator 预估超 SLA（Service Level Agreement，服务等级协议）阈值自动降级到更简模板，运行期 SLA 超时降级为 L1 并标记 degraded。模板适用判定增设 complexity_confidence 门控，边界模糊（置信度低于阈值）时不强行套模板，而是下放 tier3 Swarm，避免复杂任务退化为单 Agent 串行。性能基准实证：500 节点分层 DAG 拓扑 wave 调度仅 0.405ms（节点数 5× 增长、延迟仅 7.53× 近线性），单节点均摊 0.81µs，最大并行 wave 宽度 22。
 
-4.六层认知记忆：核心记忆、语义记忆、情景记忆、程序记忆、会话记忆、工作记忆，用ParadeDB/pgvector做向量检索，按Agent角色差异化token预算，配套蒸馏、去重、质量衰减与投毒检测。
-达到Agent跨任务持续积累可复用经验效果，从机制上防范记忆污染与安全风险。
+4. 多 Agent 协作、重规划与自愈——动态态下多 Agent 经 TieredBlackboard（三层黑板）共享中间结果、CapabilityGraph（能力图谱 + 心跳注册）发现能力，BoundedCollaboration 以加权共识 8 态状态机完成冲突消解与收敛；节点失败触发 Replanner S1–S4 四级重规划（switch/subgraph/rewrite/replan），内置振荡检测抑制死循环，asyncio 实现 Kahn wave 级并行执行；UnifiedReconciler 统一处理 Lease 过期 / checkpoint 中断 / 队列卡壳等异常，time_travel 支持时间旅行回溯，实现长任务不悬空、失败可自愈而不死循环。
 
-5.双轨编排引擎+配置热更新：采用UnifiedOrchestrator为主、Swarm为辅的双轨机制，经canary分流并存，支持on/canary/shadow/off四档灰度；
-配置下沉到PostgreSQL配置表，配置热更新原理，API更新PG配置表→PG发送通知→经pg_redis中继器->redis监听->redis配置缓存失效，下次配置从PG加载，redis配置缓存设置30s TTL兜底。
-该新引擎在不中断线上服务的前提下安全切换与验证，支持秒级回滚。
+5. RBAC + ReBAC + ABAC 组合授权 + 独立授权服务——权限系统重构为 RBAC（Role-Based Access Control，基于角色的访问控制）+ ReBAC（Relationship-Based Access Control，基于关系的访问控制）+ ABAC（Attribute-Based Access Control，基于属性的访问控制）三段式决策管线，顺序判定、fail-close（失败即关闭）：RBAC 负责系统/租户角色与资源级功能矩阵，ReBAC（SpiceDB）负责组继承、资源层级、Agent 委托等关系型权限推理，ABAC（OPA（Open Policy Agent，开放策略代理）Rego）负责风险画像、资源密级、MFA（Multi-Factor Authentication，多因子认证）校验等动态属性约束。业务层统一通过 PermissionPort 访问，底层适配器可在 postgres（默认，关系存 PG 本地计算）/ authz_service（全栈 SpiceDB + OPA）/ memory（测试）三种模式间切换；新增独立授权服务 authz-service（FastAPI :5052）与独立权限管理面 IAM（Identity and Access Management，身份与访问管理，/v1/iam + 前端），支持权限授予/撤销、组管理（SCIM 同步 + 祖先链继承）、ABAC 策略与风险画像运行时热管理（OPA 原生策略推送热生效，无需重启）。
 
-6.AAIF开放协议生态：落地MCP/A2A/AG-UI三层开放协议与技能市场，遵循Linux FoundationAAIF治理框架，内建JSONSchema校验、权限审计、租户隔离与速率限制。
-平台可无缝对接外部工具、Agent与前端，能力扩展与安全治理同步到位。
+6. 多租户与全链路数据隔离——可见性收敛为四级 private/group/tenant/public（department 重构为 group，对齐企业 IdP（Identity Provider，身份提供方）/SCIM 标准）；数据层纵深防御：10 张表 FORCE RLS（Row Level Security，行级安全）+ 连接级 SET app.tenant_id 行级隔离，叠加审计哈希链（chain_hash）防篡改；SSO（Single Sign-On，单点登录）打通 OIDC（OpenID Connect，开放身份连接）groups claim → group_members 数据汇 → 组祖先链递归授权（带环检测），无数据源时 fail-close 不静默放行；Redis 租户级 + 全局熔断、租户配额限流（tokens/daily_calls/concurrency/execution_time 多维度）。全链路安全：触发节点四层安全门禁（user→project→conversation→run）逐级准入，security_gate 节点风险分级 LOW/MEDIUM/HIGH/CRITICAL，approval 节点 LOW/MEDIUM 自动通过、HIGH+ 阻塞 HITL（Human-In-The-Loop，人在回路）人工审批，closure 节点 PII（Personally Identifiable Information，个人身份信息）脱敏 + 审计日志 + 合规校验。
 
-7.生产级基础设施与可观测：ControlPlane（FastAPI）+ DataPlane（Worker）进程分离，以PostgreSQL CAS Lease承担持久化与分布式租约；接入OpenTelemetry全链路追踪+Prometheus指标，配套租户级与全局熔断、断点恢复。
-实现长任务可靠执行、失联自动收敛效果，具备生产环境所需的可观测性与韧性。
+7. 六层认知记忆——采用 core/semantic/episodic/procedural/session/working 六层认知记忆架构（按持久性递减），由 CognitiveMemoryOrchestrator 统一协调读写，按 Agent 角色（planner/executor/coder/analyst/default）差异化配置各层读写开关、检索优先级与 token 预算；检索走 HybridRetriever 跨层混合检索，共享 ParadeDB pgvector；写入前/巩固时配套质量安全流水线：投毒检测（poisoning_guard）、去重（dedup）、质量评分（quality）、蒸馏（情景→语义）、批判、审计。生命周期 pre_run_boost 检索注入 + 投毒过滤 → Agent 运行 → post_run_consolidation 蒸馏回写各层，达到 Agent 跨任务持续积累可复用经验效果，从机制上防范记忆污染与安全风险。
 
-8.三层评测体系——把质量做成合并门禁：L1确定性黄金轨迹差分（零LLM、零方差）、L2 LLM-Judge生产回放+对抗扩增、L3人工双人交叉评审+8类故障注入，定义评估维度作为唯一事实来源，接入pytest+CI强制门禁。
-累计2565条评测样本，聚合得分0.957，作为PR合并与周度发布强制门禁，让Agent质量可度量、可回归、可持续提升。
+8. ParadeDB 多策略 RAG 知识库——基于 ParadeDB pg18 统一底座（内置 pgvector 向量索引 + pg_search BM25（Best Matching 25，最佳匹配 25）索引），支持 vector/BM25/hybrid/hybrid_rerank/graph 多种检索策略，由 RetrievalEngine 按阶段调度并独立熔断（dense/sparse/graph/trgm 各自熔断降级）；RRF（Reciprocal Rank Fusion，倒数秩融合）做多路结果融合，时序 + 权威重排。完整摄取流水线覆盖多模态解析（pdf/docx/excel/csv/image/audio/video 等，含 OCR/视觉/ASR 抽帧）→ 分块（recursive/parent_child/semantic/ragflow_semantic）→ 嵌入 → 去重 → 版本管理 → LLM 图谱抽取 → 定时清理；向量存储多后端工厂（pgvector 默认 / Milvus / Qdrant），图谱存储支持 Neo4j / PG。知识精准召回与原生多模态能力到位。
 
-9.RAG+多模态——知识精准召回与原生多模态能力：RAG检索链路基于ParadeDB/pgvector，文件管道，知识库，知识图谱；多模态：内置工具集，OCR/视觉分析/表格抽取/图像生成/语音转写。
+9. 生产级基础设施与可靠执行——ControlPlane（控制面，FastAPI）+ DataPlane（数据面，Worker）进程分离，以 PostgreSQL CAS Lease 承担持久化与分布式租约，失联自动收敛；配置下沉到 PG 配置表，配置热更新链路：API 更新 PG 配置表 → PG 发送 NOTIFY → worker config_hotloader 监听 → 30s TTL（Time To Live，生存时间）缓存失效 → 下次运行从 PG 加载生效，无重启、秒级回滚；Swarm 配置支持 on/canary/shadow/off 四档灰度（canary 按 thread_id hash 分流、shadow 后台双轨 diff）。接入 OpenTelemetry（OTel，可观测性标准）全链路追踪（run_id == trace_id 确定性映射，每个骨架节点一个 span，A2A 跨节点 W3C traceparent 传播）+ Prometheus 双轨指标（自研 MetricsCollector + prometheus_client 契约指标）+ Langfuse 数据平面，配套 9 项 SLO 违约告警，同一 SLO 连续 3 次违约触发配置自动回滚；实现长任务可靠执行、断点恢复（checkpoint 回放 / resume），具备生产环境所需的可观测性与韧性。
 
-10.多租户+全链路安全：多租户——四级可见性（私有→部门→租户→公开），数据层PostgreSQL RLS行级安全+租户独立schema物理隔离；Redis租户级+全局熔断；租户配额限流。
-全链路安全——触发节点四层安全门禁（用户user→项目project→会话conversation→运行run）逐级准入；
-安全闸门（security_gate）节点风险分级LOW/MEDIUM/HIGH/CRITICAL；
-审批（approval）节点LOW/MEDIUM自动通过、HIGH+阻塞HITL人工审批；
-闭环（closure）节点PII脱敏+审计日志+合规校验。
+10. 三层开放协议生态 + 技能市场——遵循 Linux Foundation AAIF 治理框架，落地 MCP（Model Context Protocol，模型上下文协议）/A2A（Agent-to-Agent，Agent 间协作协议）/AG-UI（Agent-User Interaction，Agent 与用户交互协议）三层开放协议：MCP 支持 Streamable HTTP/SSE/stdio 三种传输，内置多模态工具（OCR/视觉分析/表格抽取/图像生成/语音转写）；A2A 实现 6 态任务生命周期与跨节点 trace context 传播；AG-UI 将 12 种内部事件归一化为标准事件经 SSE（Server-Sent Events，服务器推送事件）推前端；配套技能市场 SkillRepository（注册/发现/版本管理/执行授权），内建 JSON（JavaScript Object Notation）Schema 校验、权限审计、租户隔离与速率限制。平台可无缝对接外部工具、Agent 与前端，能力扩展与安全治理同步到位。
+
+11. 三层评测体系 + 14 维官方框架评分——把质量做成合并门禁：L1 确定性评测（黄金轨迹差分 / 测试存在性 / 协议契约，零 LLM（Large Language Model，大语言模型）、零方差、≤60s）、L2 LLM-Judge 生产回放 + 对抗扩增、L3 人工双人交叉评审 + 故障注入（阶梯降级断裂 / 重规划振荡等确定性判定）；定义十大评估维度作为唯一事实来源，聚合权重 L1×0.3 + L2×0.4 + L3×0.3，接入 pytest + CI 强制门禁（eval-l1 PR 必过 / eval-l2  nightly / eval-full 周日全量归档）。在此之上增量接入 14 维官方框架能力评分（官方优先、自研兜底）：PyRIT 安全评分、Ragas RAG 质量、opa-py-wasm 租户隔离/访问控制、OTel/混沌/locust 薄适配等；生产闭环经 Langfuse v4 self-hosted 承载 HITL 人工标注（低分样本推入 annotation queue）与漂移检测（近 24h vs 前 24h z-score 判定），形成「评测→标注→回归」闭环。当前累计样本 2504 条（L1 1854 / L2 585 / L3 65），维度覆盖率 1.0，聚合得分 0.9567，作为 PR 合并与周度发布强制门禁，让 Agent 质量可度量、可回归、可持续提升。
+
+12. 跨边界强类型结构化 I-O 契约——重构后所有跨边界数据均通过强类型模型（Pydantic BaseModel / dataclass）传递，替代松散 dict[str, Any]：输入负载 RunInputPayload、多模态内容块 ContentBlock、强类型规划模型 TaskSpec/TaskPlan（内置唯一 ID / 依赖引用存在性 / 无环依赖校验）；Run 实体 input_payload 存原始 dict、经 parsed_input 属性解析为强类型，兼顾存储灵活性与类型安全，从数据层降低协作与集成的不确定性。
 
 技术栈
-Python3.13,FastAPI,LangGraph,LangChain,ParadeDB(pgvector),Alembic,Redis,OpenTelemetry,Prometheus,Vue3,uv
+Python 3.13，FastAPI，LangGraph，LangChain，ParadeDB(pgvector/pg_search)，PostgreSQL，Alembic，Redis，SpiceDB，OPA（Open Policy Agent），OpenTelemetry，Prometheus，Langfuse，Vue3，uv，asyncio，Pydantic，Docker / Kubernetes
 
 专业技能（按目标岗位提炼，供「技能栏」参考）
 求职目标，按优先级降序
-AI/Agent平台工程师：多租户与权限治理、MCP/A2A/AG-UI协议、控制面/数据面分离、配置热路由与灰度发布、技能市场、平台API设计、评测体系与CI质量门禁
-Agent工程师：基于LangGraph的多智能体编排、复杂度自适应路由、自主规划与重规划、Agent协作与冲突消解、子Agent并行、认知记忆架构、工具调用与人机协同审批
-AI/Agent基础设施工程师：六边形架构与契约先行、架构不变量自动化校验、PostgreSQL分布式租约与任务可靠执行、OpenTelemetry/Prometheus全链路可观测、熔断与断点恢复、pgvector向量检索、asyncio/ARQ异步调度
+AI Agent 平台级工程师：契约优先的端口-适配器架构与架构不变量自动化校验、RBAC + ReBAC + ABAC 组合权限与独立授权服务、多租户与 RLS 数据隔离、控制面/数据面分离、CAS Lease 持久化租约与可靠执行、配置热更新与 on/canary/shadow/off 灰度发布、MCP/A2A/AG-UI 协议栈与技能市场、平台 API 设计、OTel/Prometheus/Langfuse 全链路可观测与 SLO 告警回滚、三层评测体系与 CI 质量门禁
+Agent 编排工程师：双态编排（确定态主骨架 + 动态态自主规划）、四级阶梯规划与模板优先复用、复杂度自适应路由与 SLA 双降级、LangGraph StateGraph + Command/Send 动态派发、Kahn wave 并行执行、多 Agent 黑板协作与加权共识、带振荡检测的重规划与自愈、六层认知记忆、工具调用与人机协同审批
+AI Agent 基础设施工程师：六边形/端口-适配器架构与契约先行、PostgreSQL 分布式租约与任务可靠执行、ParadeDB 多策略 RAG 与向量检索、asyncio 异步调度、断点恢复与统一异常恢复、强类型跨边界契约、评测漂移检测与回归守门
