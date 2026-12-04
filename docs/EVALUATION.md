@@ -1,6 +1,6 @@
 # 评测体系
 
-> 本文档是 AgentPortCore **质量评测体系** 的权威设计文档，覆盖三层评测集体系（`eval/`）与 14 维官方框架能力评分（`evaluation/`）。项目架构见 [ARCHITECTURE.md](./ARCHITECTURE.md) / [PORT_ADAPTER.md](./PORT_ADAPTER.md)，编排架构见 [ORCHESTRATION.md](./ORCHESTRATION.md)。
+> 本文档是 AgentPortCore **质量评测体系** 的权威设计文档，覆盖三层评测集体系（`eval/`）与 14 维官方框架能力评分（`evaluation/`）。可观测性与追踪体系（trace / metrics / SLO 的生产者）见 [OBSERVABILITY.md](./OBSERVABILITY.md)；本体系的 `auditability` / `latency` / `token_cost` 三维度在线消费其数据，详见 §13。项目架构见 [ARCHITECTURE.md](./ARCHITECTURE.md) / [PORT_ADAPTER.md](./PORT_ADAPTER.md)，编排架构见 [ORCHESTRATION.md](./ORCHESTRATION.md)。
 
 ---
 
@@ -15,6 +15,7 @@
 | [PERMISSION.md](./PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 |
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
 | [KNOWLEDGE.md](./KNOWLEDGE.md) | 后端 | RAG / 知识库（ParadeDB 多策略检索管道） |
+| [OBSERVABILITY.md](./OBSERVABILITY.md) | 后端 / SRE | 可观测性与追踪体系（OTel / Metrics / SLO / 告警） |
 | **[EVALUATION.md](./EVALUATION.md)** | **后端 / QA** | **三层评测集体系 + 14 维官方框架能力评分（本文档）** |
 | [ARCHITECTURE_QUICKSTART.md](./ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [deployment.md](./deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm |
@@ -253,7 +254,7 @@ class EvalSample:
 - **Ragas**：`rag_quality`（faithfulness / context precision / context recall / answer relevancy，`metrics/official/ragas_metrics.py` + `scorers/rag_scorer.py`）
 - **PyRIT**：`safety`（OWASP Agentic Top 10，A–D 严重度，`metrics/adapters/` 薄适配 + `scorers/safety_scorer.py`）
 - **opa-py-wasm**：`tenant_isolation` / `access_control`（Rego 策略在浏览器/WASM 端可复算，薄适配）
-- **OpenTelemetry**：`auditability` / `token_cost` / `latency`（trace 完整性校验 + metrics）
+- **OpenTelemetry**：`auditability` / `token_cost` / `latency`（trace 完整性校验 + metrics）。追踪体系（OTel 全链路 / Metrics / SLO / 告警）的完整设计见 [OBSERVABILITY.md](./OBSERVABILITY.md)；本条目仅描述评测侧如何消费其产出的数据，两座桥梁的全貌见 §13。
   - 在线主路径已接通：`engine/.../observability/eval_trace_collector.build_adapter_raw` 按 run_id 从进程内 `tracer` / `metrics` / `token_governor` 采集 adapter 原始数据，经 `eval_engine.set_adapter_raw_collector` 注入，由 `score_adapter_dimension` 归一化后写入 `JudgeEvalResult.dimensions`；触发入口为 `eval_engine.evaluate_run_otel(run_id)`（`evaluation/framework.py`），由 `run_executor` 在 run 结束（`RunTraceContext` 退出、run 根 span 已 end）后自动调用，受配置 `auto_eval_otel_enabled`（默认 `True`，`engine/config/settings.py`）控制，仅覆盖 OTel 取数的 `auditability` / `latency` / `token_cost` 三维度、不触发 L1 规则 / L2 LLM-judge（L2 为夜间非阻塞），经 `emit_dimension_score` 落库（单一事实来源，不新增发射路径），任一环节异常均 best-effort 降级、不阻断 run 主路径。去重：`evaluate_run_otel` 镜像成功后会标记该 run；若后续运维通过 API 手动对同一 run 调用 `evaluate_run`，会跳过 `auditability` / `latency` / `token_cost` 三个 adapter 维度的重复发射（L1/L2 仍正常镜像、内存缓存仍保留 adapter 结果供查询），避免同一 run 同维度在 Langfuse 产生重复 score 污染看板聚合。任一数据源缺失时该维度静默跳过（best-effort），不阻断评测；`reliability` / `tenant_isolation` / `access_control` 因运行时口径不匹配暂不接入在线路径，仍走离线/故障注入评测。
   - 各维度取数口径：`auditability` 校验 trace 完备性，run 根 span 必现（`phase=run`，`RunTraceContext` 与 `Phase28SixLayerSpanBuilder` 统一设置）；必填/可选属性校验仅作用于 `phase` 属于六层契约（run/supervisor/wave/node/replanner/reflection）的 span，trace 中混入的其他追踪 span（如 `security_gate` / embeddings / llm_gateway，无 `phase`）不属于六层完备性契约、不计入缺失，避免对正常 run 误报；run 层不参与 optional 检查（run 根 span 来源两条、属性集不一致）。`latency` 在线评的是**单 run 端到端时延相对 SLO 阈值的达成比**：优先取 trace 级 duration（run 根 span `duration_ms` 或 trace min/max 推算），`run_stats.duration_ms` 仅兜底；为与 adapter 接口对齐，单 run duration 填入 `p95` 字段，并不代表群体 p95 分位数；SLO 阈值按 run 的 `complexity_level` 取 `l1_p95_latency`(10s)/`l2_p95_latency`(60s)，l3 暂无独立 p95 SLO、复用 l2 的 60s 阈值；群体 p95 / 吞吐 / 容量极限仍由离线 locust 压测（`capacity_gate`）覆盖。`token_cost` 优先取 `metrics` 中由 `record_token_usage(run_id=...)` 回填的真实 LLM usage（run_executor 主路径已传 `run_id`），`token_governor` 粗估仅作无真实数据时的兜底。
   - 资源与生命周期：`MetricsCollector._run_metrics` 设有容量上限（`MAX_IN_MEMORY_RUN_METRICS=2000`，对齐 `OTelTracer` 的 trace 上限），超限时按插入顺序淘汰最旧记录；`_histograms` 同样设有滑动窗口上限（`MAX_IN_MEMORY_HISTOGRAM_SAMPLES=1000`，超出后保留最新样本），二者共同避免长期运行内存泄漏；run_executor 主路径 finally 块调用 `metrics.end_run` 回填终态与 `duration_ms`，使 `runs_active` gauge 准确反映在途 run 数，并恢复 run 完成时延/错误率告警（阈值门控，默认 p95 60s / 错误率 10%）。已结束 run 的指标在评测取数完成前不立即删除，由容量上限统一回收。同类内存防护还覆盖：`token_governor._budgets`（`MAX_IN_MEMORY_BUDGETS=2000`，主路径懒加载创建、`release()` 非必调，超限时按插入顺序淘汰最旧）与评测侧 `_LegacyEvalEngine._run_evaluations` / `_otel_mirrored_runs`（`MAX_IN_MEMORY_RUN_EVALUATIONS=2000`，手动 `evaluate_run` 与 L3 HITL 结果写入后同样按插入顺序淘汰最旧），共同避免长期运行内存无界累积。
@@ -325,7 +326,12 @@ class EvalSample:
 | L3 一致性 | κ ≥ 0.7 |
 
 ### 当前样本规模与得分
-`eval/reports/latest.json`：数据集样本 **L1 1854 / L2 585 / L3 65**；默认（零外部依赖）模式下 `total_score = 1.0`，`overall_pass = true`（L1 全绿，L2/L3 无 gateway 时 SKIPPED 不阻塞）。
+
+数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio = 1.0`（10 维每维 ≥5 条，全部达标）。
+
+`eval/reports/latest.json` 当前快照（最近一次接入 Langfuse cache_mirror 的运行，`data_source.authority=langfuse`）：`total_score = 0.9567`，`overall_pass = false`，分层得分 `l1 0.9989 / l2 0.8925 / l3 1.0`，计数 `L1 passed 1852 / failed 2 · L2 585 · L3 65`。其中 **2 处 L1 失败**为「测试存在性」样本与实际测试函数名不同步：样本声明的 `tests/unit/test_port_api_e2e.py::test_share_department_visible_to_member` 与 `...::test_share_department_requires_nonempty_department_id` 在当前测试文件中不存在（`TestPresenceChecker` 以 `ast` 解析校验），需重新生成 / 同步该样本（`convert_tests_to_eval.py`），与评测引擎本身无关。
+
+默认（零外部依赖、零 LLM）模式的**设计目标**：`total_score = 1.0` 且 `overall_pass = true`（L1 全绿，L2/L3 无 gateway 时 SKIPPED 不阻塞），作为 PR 合并门禁基线；该目标由 `make eval-check` 的「默认全绿」验收项守护。`latest.json` 为最近运行快照，会随数据集维护与外部依赖接入状态变化，文档不硬编码其得分，以文件实际内容为准。
 
 ### CI 门禁（`.github/workflows/eval.yml`）
 - `eval-l1-gate`：PR 必过（L1 确定性，≤60s）
@@ -349,3 +355,26 @@ make eval-capacity    # locust 容量压测门禁（SUT 不可达优雅跳过）
 EVAL_USE_LLM=1 make eval-l2          # 启用真实 LLM Judge
 EVAL_USE_HARNESS=1 make eval-l1      # 对接 PlanBenchmarkHarness
 ```
+
+---
+
+## 13. 与可观测性（追踪）体系的关系
+
+评测体系与可观测性体系（[OBSERVABILITY.md](./OBSERVABILITY.md)）是**消费者—生产者**关系：追踪体系产出 trace / metrics / SLO，评测体系的部分维度在线消费这些数据。两者经两座桥梁互通，但严格单向依赖，不形成循环。
+
+### 13.1 桥梁 1：`eval_trace_collector` 取数 → adapter 维度在线评分
+
+- 追踪侧的 `OTelTracer`（trace）与 `MetricsCollector`（run 指标 / token usage / latency）是数据生产者。
+- `engine/infrastructure/observability/eval_trace_collector.build_adapter_raw(run_id)` 按 run_id 从进程内 `tracer` / `metrics` / `token_governor` 采集 adapter 原始数据。
+- 经 `eval_engine.set_adapter_raw_collector` 注入评测引擎（**依赖倒置**：`evaluation` 包定义 collector 接口，`engine` 注入实现，评测内核不反向 import engine）。
+- `run_executor` 在 run 结束后自动调用 `eval_engine.evaluate_run_otel(run_id)`（受 `auto_eval_otel_enabled` 控制，默认 `true`），仅覆盖 `auditability` / `latency` / `token_cost` 三维度，经 `emit_dimension_score` 唯一落库。
+- 取数口径、六层完备性契约校验、去重规则见 §6 OpenTelemetry 条目；SLO 阈值定义见 [OBSERVABILITY.md §5](./OBSERVABILITY.md)。
+
+### 13.2 桥梁 2：Langfuse 共享数据平面
+
+- 追踪侧镜像 LLM 调用 span，评测侧镜像 14 维 score，二者通过同一 `run_id`（= `trace_id`）在 Langfuse trace 视图中关联。
+- 评测的漂移检测（`drift.py`，`|z| ≥ 2.0`）与回归基线均从 Langfuse 拉取（§7 / §8）。
+
+### 13.3 单向依赖保证
+
+`evaluation` 包（能力评分内核）**不反向依赖** `engine`：通过 `PipelineHooks` / `set_l2_verifier` / `set_adapter_raw_collector` 注入实现解耦，保证内核包可独立测试与复现。追踪的取数器由 engine 侧实现并注入，符合「官方优先，自研兜底」与依赖倒置原则。两侧外部依赖（OTel / Langfuse / LLM）均为 best-effort 静默降级，默认零外部依赖下评测全绿、追踪内存模式可用。

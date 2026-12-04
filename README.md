@@ -15,6 +15,7 @@
 | [docs/PERMISSION.md](docs/PERMISSION.md) | 后端 / 安全 | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 + IAM 管理面 |
 | [docs/MEMORY.md](docs/MEMORY.md) | 后端 | 六层认知记忆 + CognitiveMemoryOrchestrator + 质量安全流水线 |
 | [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) | 后端 | RAG / 知识库：ParadeDB 多策略检索管道 |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | 后端 / SRE | 可观测性与追踪体系（OTel / Metrics / SLO / 告警） |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | 后端 / QA | 三层评测集体系 + 14 维官方框架能力评分 |
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [docs/deployment.md](docs/deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm、DB Migration |
@@ -544,7 +545,50 @@ AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框
 
 ---
 
-## 十、评测集体系 (eval/)
+## 十、可观测性与追踪体系 (observability/)
+
+> 完整设计见 [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md)（全链路追踪 + 指标 + SLO + 告警 + A2A 传播）。本节为精简总览。
+
+AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运行时可观测基础设施，是 trace / metrics 的**生产者**；评测体系的 `auditability` / `latency` / `token_cost` 三维度在线消费其数据（见第十一节）。核心目标：**全链路可定位 + 默认零外部依赖不影响主流程**。
+
+```
+可观测性与追踪体系 (observability/)
+│
+├── 全链路追踪（OTel）  otel_tracer.py（709 行）
+│   ├── run_id == trace_id，run_id_to_trace_id_hex 确定性映射到 OTel 32-hex
+│   ├── /trace-view/{id} 一键生成 Tempo / Langfuse / 审计控制台三系统 deep link
+│   ├── Phase28 六层 Span 契约（run/supervisor/wave/node/replanner/reflection）
+│   └── A2A 跨节点 W3C traceparent 传播（A2A_TRACE_CONTEXT_ENABLED 默认 true）
+│
+├── 指标体系（双轨）
+│   ├── 自研 MetricsCollector（/metrics JSON）：counters/gauges/histograms + run 级 + Token/Latency
+│   └── Prometheus（/metrics/prometheus）：契约层 ahex_* 指标，prometheus_client 全局 Registry
+│
+├── SLO 与告警  slo_tracker.py（9 项 SLO）+ alert_service + metrics_alert
+│   └── 同一 SLO 连续 3 次违约触发配置自动回滚（对接 config canary）
+│
+├── 数据平面  Langfuse v4 self-hosted（追踪镜像 LLM span + 评测镜像 score，run_id 关联）
+│
+├── 内存有界  trace 2000 / run 指标 2000 / histogram 1000 / SLO 违约 2000，按插入顺序淘汰最旧
+│
+├── 降级策略  OTel / Langfuse / LLM 任一不可达 best-effort 静默降级，默认零依赖全绿
+│
+└── 部署  docker-compose：otel-collector → tempo · prometheus → grafana · langfuse
+      配置文件见 deploy/observability/
+```
+
+### 关键端点
+
+| 端点 | 用途 |
+|------|------|
+| `GET /trace-view/{trace_id}` | 生成 Tempo / Langfuse / 审计控制台三系统跳转链接 |
+| `GET /metrics` · `/metrics/prometheus` | 自研指标 JSON 快照 / Prometheus 文本导出 |
+| `GET /otel/traces` · `/otel/step-spans` | trace 列表 / 单 trace span 详情 / step 级 span |
+| `GET /slo` · `/slo/breaches` · `POST /slo/evaluate` | SLO 合规状态 / 违约历史 / 触发评估 |
+
+---
+
+## 十一、评测集体系 (eval/)
 
 > 完整设计见 [docs/EVALUATION.md](docs/EVALUATION.md)（三层评测集体系 + 14 维官方框架能力评分）。本节为精简总览。
 
@@ -597,7 +641,9 @@ AgentPortCore 采用 **三层评测集体系**，与 `agentportcore.evaluation.E
 
 ### 当前样本规模
 
-`eval/reports/latest.json`：**L1 1854 / L2 585 / L3 65**，`total_score=1.0`，`overall_pass=true`（默认零外部依赖模式：L1 全绿，L2/L3 无 gateway 时 SKIPPED 不阻塞）。
+数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio=1.0`。
+
+`eval/reports/latest.json` 当前快照：`total_score=0.9567`，`overall_pass=false`（`l1 0.9989 / l2 0.8925 / l3 1.0`；L1 passed 1852 / failed 2）。2 处 L1 失败为「测试存在性」样本与实际测试函数名不同步（`tests/unit/test_port_api_e2e.py` 两个声明函数不存在），需重新同步样本，与引擎无关。默认（零外部依赖、零 LLM）模式的设计目标为 `total_score=1.0` 且 `overall_pass=true`（L1 全绿，L2/L3 SKIPPED 不阻塞），由 `make eval-check` 守护；得分以 `latest.json` 实际内容为准，详见 [docs/EVALUATION.md §11](docs/EVALUATION.md)。
 
 ### Makefile 命令
 
@@ -747,6 +793,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 | [docs/PERMISSION.md](docs/PERMISSION.md) | RBAC + ReBAC + ABAC 组合权限 + 独立授权服务 + IAM 管理面 | 后端 / 安全 |
 | [docs/MEMORY.md](docs/MEMORY.md) | 六层认知记忆架构 + 协调器 + 质量安全流水线 | 后端 |
 | [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) | RAG / 知识库（ParadeDB 多策略检索管道） | 后端 |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | 可观测性与追踪体系（OTel / Metrics / SLO / 告警 / A2A 传播） | 后端 / SRE |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | 三层评测集体系 + 14 维官方框架能力评分 | 后端 / QA |
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 代码示例 + Port 速查表 + 铁律 Checklist | 新开发者 / 快速上手 |
 | [docs/deployment.md](docs/deployment.md) | 部署指南（Docker / K8s / 环境变量） | 运维 / DevOps |

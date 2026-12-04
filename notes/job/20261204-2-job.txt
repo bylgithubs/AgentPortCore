@@ -1,0 +1,53 @@
+简历·项目经历
+
+AgentPortCore—分布式多Agent编排平台
+
+项目介绍
+AgentPortCore—分布式多Agent编排平台，作为面向企业级Agent落地的分布式多智能体编排平台，解决单Agent能力天花板低、多Agent协作不可控、生产环境缺治理三大痛点。
+
+工作描述
+作为项目独立研发与架构设计者，开发整个项目的领域内核、编排运行时、认知记忆、开放协议生态，平台以三层评测体系作为合并门禁，对齐生产就绪标准。
+
+成果
+1.项目采用”契约优先的双核心六边形架构“：运用领域驱动设计（DDD），先定契约作为整个系统的设计起点与依赖地基，再以”变化速率“拆分领域为稳定域/动态域作为双核心，六边形指端口-适配器模式。
+项目架构分五层Layer0–Layer4，单调依赖，契约层L0→核心层L1→应用层L2→适配器层L3→产品层L4，层级采用Port Protocol通信，配套静态架构检查器+CI/pre-commit双拦截，禁止跨层直接import。
+
+2.复杂度自适应编排：基于LangGraph StateGraph构建统一编排引擎，L1–L4四级复杂度路由：单Agent直跑→串行子任务→并行fan-out→深度递归嵌套子图，借助Command/Send动态分发；
+覆盖从简单对话到深度自主编排的全场景，在灵活性与推理成本/延迟间取得平衡。
+
+3.Workflow Leader + DagPlan双层编排：外层采用Workflow确定性主链路，包含节点，触发（trigger）→规划（plan）→安全闸门（security_gate）→审批（approval）→执行（execute）→闭环（closure）→结束（end），SLA后台守护作为辅助，
+在规划（plan）节点中嵌入内层，内层包括，L1-L4复杂度路由分级->PlanMemory缓存->Workflow模板优先/LLM生成DagPlan；节点失败触发带振荡检测的重规划，asyncio实现Wave级并行执行。
+该编排架构兼顾企业流程强约束与Agent自主决策，长任务不悬空、失败可自愈而不死循环。
+
+4.六层认知记忆：核心记忆、语义记忆、情景记忆、程序记忆、会话记忆、工作记忆，用ParadeDB/pgvector做向量检索，按Agent角色差异化token预算，配套蒸馏、去重、质量衰减与投毒检测。
+达到Agent跨任务持续积累可复用经验效果，从机制上防范记忆污染与安全风险。
+
+5.双轨编排引擎+配置热更新：采用UnifiedOrchestrator为主、Swarm为辅的双轨机制，经canary分流并存，支持on/canary/shadow/off四档灰度；
+配置下沉到PostgreSQL配置表，配置热更新原理，API更新PG配置表→PG发送通知→经pg_redis中继器->redis监听->redis配置缓存失效，下次配置从PG加载，redis配置缓存设置30s TTL兜底。
+该新引擎在不中断线上服务的前提下安全切换与验证，支持秒级回滚。
+
+6.AAIF开放协议生态：落地MCP/A2A/AG-UI三层开放协议与技能市场，遵循Linux FoundationAAIF治理框架，内建JSONSchema校验、权限审计、租户隔离与速率限制。
+平台可无缝对接外部工具、Agent与前端，能力扩展与安全治理同步到位。
+
+7.生产级基础设施与可观测：ControlPlane（FastAPI）+ DataPlane（Worker）进程分离，以PostgreSQL CAS Lease承担持久化与分布式租约；接入OpenTelemetry全链路追踪+Prometheus指标，配套租户级与全局熔断、断点恢复。
+实现长任务可靠执行、失联自动收敛效果，具备生产环境所需的可观测性与韧性。
+
+8.三层评测体系——把质量做成合并门禁：L1确定性黄金轨迹差分（零LLM、零方差）、L2 LLM-Judge生产回放+对抗扩增、L3人工双人交叉评审+8类故障注入，定义评估维度作为唯一事实来源，接入pytest+CI强制门禁。
+累计2565条评测样本，聚合得分0.957，作为PR合并与周度发布强制门禁，让Agent质量可度量、可回归、可持续提升。
+
+9.RAG+多模态——知识精准召回与原生多模态能力：RAG检索链路基于ParadeDB/pgvector，文件管道，知识库，知识图谱；多模态：内置工具集，OCR/视觉分析/表格抽取/图像生成/语音转写。
+
+10.多租户+全链路安全：多租户——四级可见性（私有→部门→租户→公开），数据层PostgreSQL RLS行级安全+租户独立schema物理隔离；Redis租户级+全局熔断；租户配额限流。
+全链路安全——触发节点四层安全门禁（用户user→项目project→会话conversation→运行run）逐级准入；
+安全闸门（security_gate）节点风险分级LOW/MEDIUM/HIGH/CRITICAL；
+审批（approval）节点LOW/MEDIUM自动通过、HIGH+阻塞HITL人工审批；
+闭环（closure）节点PII脱敏+审计日志+合规校验。
+
+技术栈
+Python3.13,FastAPI,LangGraph,LangChain,ParadeDB(pgvector),Alembic,Redis,OpenTelemetry,Prometheus,Vue3,uv
+
+专业技能（按目标岗位提炼，供「技能栏」参考）
+求职目标，按优先级降序
+AI/Agent平台工程师：多租户与权限治理、MCP/A2A/AG-UI协议、控制面/数据面分离、配置热路由与灰度发布、技能市场、平台API设计、评测体系与CI质量门禁
+Agent工程师：基于LangGraph的多智能体编排、复杂度自适应路由、自主规划与重规划、Agent协作与冲突消解、子Agent并行、认知记忆架构、工具调用与人机协同审批
+AI/Agent基础设施工程师：六边形架构与契约先行、架构不变量自动化校验、PostgreSQL分布式租约与任务可靠执行、OpenTelemetry/Prometheus全链路可观测、熔断与断点恢复、pgvector向量检索、asyncio/ARQ异步调度
