@@ -1,0 +1,38 @@
+简历·项目经历（平台级/编排岗定制版 · 按关键程度降序）
+
+目标岗位优先级： AI Agent 平台级工程师 / Agent 编排工程师
+
+AgentPortCore—分布式多 Agent 编排平台
+
+项目介绍
+AgentPortCore 是面向企业级 Agent 落地的分布式多智能体编排平台，定位为「Agent 运行时 + 平台治理底座」，解决单 Agent 能力天花板低、多 Agent 协作不可控、生产环境缺治理三大痛点。
+平台以契约优先的双核心端口-适配器架构组织代码，以双态编排作为唯一编排内核，配套 RBAC + ReBAC + ABAC 组合授权、多租户数据隔离、六层认知记忆、RAG/知识库、追踪体系、评测体系，对齐生产就绪标准。
+
+工作内容和成果（按关键程度降序）
+负责独立研发与架构设计以下内容：
+1. 契约优先的双核心端口-适配器架构，以领域驱动设计DDD先定Protocol契约作为系统设计起点与依赖地基，再按「变化速率」拆分领域核心为稳定域（季度/年度级）与动态域（周/日/运行时级）双核心；整体分 Layer0–Layer4 五层（跨包契约层→领域核心层→应用门面层→适配器层→产品消费层），依赖方向单调递减，跨层仅经 Port 通信；配套pre-commit静态强制 import 边界，违规即构建阻塞，从机制上保证架构可演进、不腐化。
+
+2. 双态编排编排架构，「双态」= 静态确定态（外层固定 Workflow 主骨架 + PlanMemory 缓存 + 固定 DAG模板）+ 动态自主态（Swarm 多 Agent 自主规划）。外层主骨架固定 6 节点 trigger→plan→security_gate→approval→execute→closure，全任务类型统一；内核四级阶梯规划PlanMemory 缓存命中→固定 DAG 模板→Swarm 多 Agent 自主规划→强制固定模板保底。运行时基于 LangGraph StateGraph + Command/Send 动态派发。
+
+3. 复杂度自适应路由与编译期/运行期双降级—— 输出复杂度评估，按复杂度生成拓扑：L1 单节点直跑、L2 串行子任务、L3 分析→实现→集成、L4 规划→分析→并行实现→集成；编译期预估超 SLA（服务等级协议）阈值自动降级到更简模板，运行期 SLA 超时降级为 L1 并标记 degraded；SlaMonitor 作为主 Workflow 后台守护节点。
+
+4. 权限系统，RBAC + ReBAC + ABAC 组合授权 + 多租户(uuid+tenant_id透传) + 独立授权服务，权限系统为三段式决策管线、顺序判定、fail-close（失败即关闭）；RBAC（基于角色的访问控制）负责系统/租户角色与资源级功能矩阵；ReBAC（基于关系的访问控制）负责组继承、资源层级、Agent 委托等关系型权限推理；ABAC（基于属性的访问控制）负责风险画像、资源密级、校验等动态属性约束。
+
+5. 控制面/数据面分离与分布式可靠执行，控制面(FastAPI)+数据面(Worker)进程分离、可独立横向扩展；多 Worker通过PG的CAS Lease抢占任务。
+
+6. 六层认知记忆与质量安全流水线——采用 核心 / 语义 / 情景 / 程序 / 会话 / 工作 六层认知记忆架构（按持久性递减），共享 ParadeDB ；配质量安全流水线：投毒检测、去重、质量评分与衰减、蒸馏（情景→语义）、批判、审计。达到 Agent 跨任务持续积累可复用经验效果，从机制上防范记忆污染与安全风险。
+
+7. 基于PG的RAG知识库与原生多模态，以ParadeDB 统一底座，支持文件摄入→解析→清洗→元数据增强→分块 →Embedding → 索引入库 → 检索召回 → 重排 → Agent 生成带引用回答;多模态解析(pdf / docx / excel / csv / image / audio / video 等)
+
+8. 配置热更新与四档灰度发布，配置下沉到 PG 配置表，热更新链路：API 更新 PG 配置表 → PG 发送 NOTIFY → worker 监听 → 30s TTL 缓存失效 → 下次运行从 PG 加载生效，无重启、秒级回滚；Swarm 执行内核支持 on/canary/shadow/off 四档灰度，可安全验证新引擎不中断线上服务。
+
+9. 三层开放协议生态 + 技能市场——遵循 Linux Foundation AAIF 治理框架，落地 MCP / A2A（Agent 间协作协议）/ AG-UI（Agent 与用户交互协议）三层开放协议。
+
+10. 全链路可观测体系+三层评测体系组合：
+观测，OTel-Collector(接收 → 处理 → 转发),Tempo(存数据)，Prometheus（抓取 + 告警），Grafana（指标看板）；
+评测，L1 确定性评测（黄金轨迹差分，零 LLM），L2 LLM-Judge 对抗扩增，L3 人工双人交叉评审 + 故障注入；。当前累计样本 2504 条（L1 1854 / L2 585 / L3 65），维度覆盖率 1.0，聚合得分 0.9567，让 Agent 质量可度量、可回归、可持续提升。
+组合，OTel-Collector + Tempo + Langfuse 数据平面构成在线自动评测（审计、耗时、token成本）构成在线自动评测，三层评测体系构成离线评测（L1、L2、L3）
+
+
+技术栈
+Python，FastAPI，LangGraph，LangChain，ParadeDB(pgvector/pg_search)，PostgreSQL，Alembic，Redis，SpiceDB，OPA，OpenTelemetry，Prometheus，Langfuse，Tempo，Grafana，ClickHouse，Vue3，TypeScript，uv，asyncio，Pydantic，Docker，K8s

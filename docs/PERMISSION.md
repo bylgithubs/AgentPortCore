@@ -2,6 +2,8 @@
 
 > AgentPortCore 的权限系统重构为 **RBAC + ReBAC + ABAC 三层组合模型**，并配套**独立授权服务（authz-service）**与**独立权限管理面（IAM）**。授权决策统一收口在 `PermissionPort` 端口之后，业务代码不直连任何授权实现；上层切换 `postgres` / `authz_service` 两种适配器实现时，端口契约与业务调用零改动。
 
+> **一句话总览**：**RBAC**（Role-Based Access Control，基于角色的访问控制）管**系统级/租户级**粗粒度功能矩阵（`system` / `tenant` 资源，角色→动作映射，命中即短路不查关系图）；**ReBAC**（Relationship-Based Access Control，基于关系的访问控制）管**资源级**细粒度判定，承载组祖先链继承、租户继承、project→资源层级继承，以及 Agent 主体直通 / 工具技能穿透 / 委托两步校验等关系推理；**ABAC**（Attribute-Based Access Control，基于属性的访问控制）作为**叠加约束层**，在 RBAC/ReBAC 通过后按主体风险画像、资源密级、MFA（Multi-Factor Authentication，多因子认证）状态等属性动态收紧，支持 `off` / `log_only` / `enforce` 热切换。任一上游（身份解析 / SpiceDB / OPA）异常一律 **fail-close（拒绝）**。
+
 ## 文档位置
 
 - 本文件：`docs/PERMISSION.md` — 权限系统完整技术文档

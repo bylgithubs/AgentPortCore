@@ -43,8 +43,14 @@ AgentPortCore—分布式多Agent编排平台，作为面向企业级Agent落地
 审批（approval）节点LOW/MEDIUM自动通过、HIGH+阻塞HITL人工审批；
 闭环（closure）节点PII脱敏+审计日志+合规校验。
 
+11.三层组合授权治理（RBAC+ReBAC+ABAC）：RBAC（Role-Based Access Control，基于角色的访问控制）管系统级/租户级功能矩阵，命中即短路不查关系图；
+ReBAC（Relationship-Based Access Control，基于关系的访问控制）管资源级细粒度判定，承载组祖先链继承、租户继承、project→资源层级继承，以及Agent主体直通/工具技能穿透/委托两步校验；
+ABAC（Attribute-Based Access Control，基于属性的访问控制）作为叠加约束层，按主体风险画像、资源密级、MFA（Multi-Factor Authentication，多因子认证）动态收紧，支持off/log_only/enforce热切换；
+统一收口PermissionPort端口，底层postgres/authz_service（SpiceDB+OPA）适配器可热切换、业务调用零改动，任一上游异常fail-close（拒绝）。
+配套独立授权服务authz-service与独立权限管理面IAM，实现agent/tool/skill/mcp等资源的精细化授权与委托执行管控。
+
 技术栈
-Python3.13,FastAPI,LangGraph,LangChain,ParadeDB(pgvector),Alembic,Redis,OpenTelemetry,Prometheus,Vue3,uv
+Python3.13,FastAPI,LangGraph,LangChain,ParadeDB(pgvector),Alembic,Redis,OpenTelemetry,Prometheus,SpiceDB,OPA,Vue3,uv
 
 专业技能（按目标岗位提炼，供「技能栏」参考）
 求职目标，按优先级降序
