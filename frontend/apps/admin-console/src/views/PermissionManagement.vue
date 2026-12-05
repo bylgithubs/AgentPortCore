@@ -604,7 +604,9 @@ async function saveClassification() {
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="created_at" label="创建时间" min-width="160" />
+            <el-table-column label="创建时间" min-width="160">
+              <template #default="{ row }">{{ row.created_at ? new Date(row.created_at).toLocaleString() : '-' }}</template>
+            </el-table-column>
             <el-table-column label="操作" width="100" v-if="permissionStore.canManage()">
               <template #default="{ row }">
                 <el-button type="danger" link size="small" @click="doRevoke(row)">撤权</el-button>

@@ -37,14 +37,3 @@ def get_multimodal_store() -> ObjectStorePort:
         _multimodal_store = LocalObjectStore(base_dir=base)
         logger.info(f"get_multimodal_store: using local store at {base}")
     return _multimodal_store
-
-
-def build_public_url(key: str) -> str:
-    s = get_settings()
-    if s.multimodal_minio_public_base:
-        base = s.multimodal_minio_public_base.rstrip("/")
-        return f"{base}/{key}"
-    if s.multimodal_minio_url:
-        url = s.multimodal_minio_url.rstrip("/")
-        return f"{url}/{s.multimodal_minio_bucket}/{key}"
-    return key

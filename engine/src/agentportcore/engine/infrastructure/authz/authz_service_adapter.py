@@ -295,7 +295,43 @@ class AuthzServiceAdapter(ACLPort):
         except AuthzUpstreamError as exc:
             logger.error(f"[authz] list_permissions fail-close: {exc}")
             return []
-        return list(data or [])
+        items = list(data or [])
+        await self._enrich_created_at(items, resource_type, resource_id)
+        return items
+
+    async def _enrich_created_at(
+        self, items: list[dict], resource_type: str, resource_id: str
+    ) -> None:
+        """SpiceDB 关系不存储创建时间; PG resource_permissions 为唯一可信源, 回填 created_at.
+
+        无 shadow 时也直接读 PG (seed / 启动同步数据均落 PG), 保证已授权列表的授权时间非空.
+        """
+        if not items or all(it.get("created_at") for it in items):
+            return
+        try:
+            pg_adapter = self._shadow
+            if pg_adapter is None:
+                from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+                    _build_postgres_adapter,
+                )
+
+                pg_adapter = _build_postgres_adapter()
+            pg_rows = await pg_adapter.list_permissions(resource_type, resource_id)
+        except Exception as exc:
+            logger.debug(f"[authz] list_permissions enrich created_at skipped: {exc}")
+            return
+        ts_index: dict[tuple, Any] = {}
+        for r in pg_rows:
+            ts = r.get("created_at")
+            if ts is None:
+                continue
+            ts_index[(r.get("subject_type"), r.get("subject_id"), r.get("role"))] = ts
+        for it in items:
+            if it.get("created_at"):
+                continue
+            ts = ts_index.get((it.get("subject_type"), it.get("subject_id"), it.get("role")))
+            if ts is not None:
+                it["created_at"] = ts
 
     async def get_user_resource_access(
         self, uid: str, *, resource_type: str, tenant_id: str

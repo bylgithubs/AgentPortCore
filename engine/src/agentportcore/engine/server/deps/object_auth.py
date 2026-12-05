@@ -1,6 +1,8 @@
 """MinIO 对象存储统一授权入口 (P2-a).
 
-resource_id 约定: "{bucket}:{prefix}" (方案 7.3.8 桶 / 前缀级粒度, 避免单对象 tuple 爆炸).
+resource_id 约定: "{bucket}/{prefix}" (方案 7.3.8 桶 / 前缀级粒度, 避免单对象 tuple 爆炸).
+分隔符用 "/" 而非 ":": SpiceDB object_id 正则 `[a-zA-Z0-9/_|-=+]+` 不允许冒号,
+用 ":" 会导致 write / check / read 三接口全部 400, 授权链路失效.
 前缀包含语义: 授予某前缀 => 其下所有子路径 / 对象均继承, 由 prefix_chain 展开祖先链判定.
 所有检查 fail-close: 无 uid / 解析失败 / 无权限 => 403, 不静默放行.
 内部服务账号白名单绕过与 kb 鉴权保持一致 (审计归因 resource_type=minio).
@@ -20,7 +22,7 @@ RESOURCE_TYPE_MINIO = "minio"
 
 def minio_resource_id(bucket: str, prefix: str) -> str:
     prefix = (prefix or "").strip("/")
-    return f"{bucket}:{prefix}"
+    return f"{bucket}/{prefix}"
 
 
 def prefix_chain(key: str) -> list[str]:
@@ -71,7 +73,7 @@ def _forbid(detail: str = "minio access denied") -> HTTPException:
 
 
 async def require_minio_access(resource_id: str, uid: str, *, capability: str) -> None:
-    """对精确 resource_id (bucket:prefix) 鉴权, fail-close."""
+    """对精确 resource_id (bucket/prefix) 鉴权, fail-close."""
     if await _is_trusted_minio(uid, capability, resource_id):
         return
     if not uid or uid == "default-user":
@@ -136,7 +138,6 @@ async def grant_minio_owner(bucket: str, prefix: str, uid: str) -> None:
             subject_type="user",
             subject_id=uid,
             role="owner",
-            granted_by=uid,
             tenant_id=tenant_id,
         )
     except Exception as exc:

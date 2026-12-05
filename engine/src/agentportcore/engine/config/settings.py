@@ -1091,6 +1091,10 @@ class Settings(BaseSettings):
     multimodal_minio_secret_key: SecretStr | None = Field(default=None)
     multimodal_minio_bucket: str = Field(default="agentportcore-multimodal")
     multimodal_minio_public_base: str | None = Field(default=None, description="Public URL base for uploaded objects (e.g. CDN / proxy)")
+    multimodal_object_proxy_base: str = Field(
+        default="/api/engine",
+        description="前端访问多模态对象的引擎代理前缀 (vite dev / nginx 均为 /api/engine); 配置了 multimodal_minio_public_base 时优先走 CDN",
+    )
     multimodal_minio_upload_dir: str = Field(default="uploads", description="directory / prefix inside the bucket")
 
     multimodal_ocr_mineru_url: str | None = Field(default=None, description="MinerU / MagicPDF HTTP API endpoint for OCR fallback")

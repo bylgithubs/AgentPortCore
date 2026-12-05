@@ -5,6 +5,7 @@ import os
 import time
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -123,6 +124,21 @@ def _mime_to_category(mime: str) -> str:
     return "file"
 
 
+def _object_proxy_url(key: str, actor: str) -> str:
+    """生成多模态对象的预览/下载 URL.
+
+    优先使用 multimodal_minio_public_base (CDN / 公开代理, 可匿名直连);
+    否则走引擎代理 {multimodal_object_proxy_base}/v1/multimodal/object/{key} 并附带 uid 供鉴权.
+    默认不直连 MinIO: private bucket 匿名访问返回 403 AccessDenied, 且无法做权限校验.
+    """
+    s = get_settings()
+    if s.multimodal_minio_public_base:
+        base = s.multimodal_minio_public_base.rstrip("/")
+        return f"{base}/{quote(key, safe='/')}"
+    proxy_base = (s.multimodal_object_proxy_base or "/api/engine").rstrip("/")
+    return f"{proxy_base}/v1/multimodal/object/{quote(key, safe='/')}?uid={quote(actor, safe='')}"
+
+
 def _effective_uid(uid_param: str, current_user: Any) -> str:
     """解析实际操作人 uid: 显式 uid 参数优先 (前端契约), 缺省回退到 Bearer token 解析的真实 uid.
 
@@ -194,7 +210,7 @@ async def upload_file(
 
     category = _mime_to_category(mime)
 
-    from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store, build_public_url
+    from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store
 
     store = get_multimodal_store()
     public_base = s.multimodal_minio_public_base
@@ -236,13 +252,13 @@ async def upload_file(
             thumb = proc.thumbnail(stored_bytes, filename_hint=filename)
             thumb_key = _gen_key(f".{thumb.format.lower()}", prefix=f"{upload_dir}/thumbs")
             await store.put(thumb_key, thumb.data)
-            thumb_url = build_public_url(thumb_key)
+            thumb_url = _object_proxy_url(thumb_key, actor)
         except Exception as exc:
             logger.warning(f"multimodal upload: thumbnail failed for {filename}: {exc}")
 
     return {
         "key": key,
-        "url": build_public_url(key),
+        "url": _object_proxy_url(key, actor),
         "public_base": public_base,
         "filename": filename,
         "mime_type": mime,
@@ -263,7 +279,8 @@ async def list_objects(
     uid: str = Query(""),
     current_user: Any = Depends(get_optional_current_user),
 ) -> list[dict[str, Any]]:
-    from agentportcore.engine.infrastructure.multimodal.storage import build_public_url, get_multimodal_store
+    from agentportcore.engine.infrastructure.multimodal.storage import get_multimodal_store
+    from agentportcore.engine.infrastructure.object_store.base import get_tenant_prefix
 
     actor = _effective_uid(uid, current_user)
     if not actor:
@@ -272,16 +289,30 @@ async def list_objects(
     bucket = get_settings().multimodal_minio_bucket
     items = await store.list(prefix=(folder or prefix))
 
+    # store.list 返回物理 key (带 tenant/{tid}/ 前缀, 由 _tenant_key 注入),
+    # 而授权 grant 用的是逻辑前缀 (upload_dir, 不含 tenant). 需还原为逻辑 key 再做
+    # prefix_chain / 授权匹配, 且返回前端也统一用逻辑 key: 预览走引擎代理、删除传参
+    # 都依赖逻辑 key 与授权前缀对齐, 否则物理 key 带 tenant/ 前缀会导致权限校验
+    # fail-close => 预览 403 / 删除 minio access denied.
+    tenant_prefix = get_tenant_prefix()
+
+    def _logical_key(raw: str) -> str:
+        if tenant_prefix and raw.startswith(tenant_prefix):
+            return raw[len(tenant_prefix):]
+        return raw
+
     all_prefixes: set[str] = {""}
     for it in items:
-        all_prefixes.update(prefix_chain(it.get("key", "")))
+        all_prefixes.update(prefix_chain(_logical_key(it.get("key", ""))))
     allowed = await filter_minio_prefixes(bucket, sorted(all_prefixes), actor)
 
     visible: list[dict[str, Any]] = []
     for it in items:
-        chain = prefix_chain(it.get("key", "")) or [""]
+        logical = _logical_key(it.get("key", ""))
+        chain = prefix_chain(logical) or [""]
         if any(minio_resource_id(bucket, p) in allowed for p in chain):
-            it["url"] = build_public_url(it["key"])
+            it["key"] = logical
+            it["url"] = _object_proxy_url(logical, actor)
             it["public_url"] = it["url"]
             visible.append(it)
     return visible

@@ -4,8 +4,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '@agentportcore/shared-lib'
 import type { KnowledgeBase, KnowledgeFile, KnowledgeIngestTask } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
+import { useAuthStore } from '../stores/auth'
 const loading = ref(false)
 const { t } = useAppI18n()
+const authStore = useAuthStore()
 const kbs = ref<KnowledgeBase[]>([])
 const selectedKbId = ref<string | null>(null)
 
@@ -256,15 +258,26 @@ const selectedKbIds = ref<string[]>([])
 const searchResults = ref<SearchResult[]>([])
 
 const showAclDialog = ref(false)
-const acls = ref<Array<{ kb_id: string; grantee_uid: string; role: string; granted_at?: string }>>([])
+const acls = ref<Array<{ kb_id: string; grantee_uid: string; subject_type?: string; role: string; created_at?: string; granted_at?: string }>>([])
 const aclsLoading = ref(false)
-const aclGrantForm = ref({ grantee_uid: '', role: 'read' })
+const aclGrantForm = ref({ grantee_uid: '', role: 'viewer' })
+const aclSubjectType = ref<'user' | 'group' | 'tenant'>('user')
 const aclGranting = ref(false)
 const aclRoleOptions = [
-  { label: '只读 (read)', value: 'read' },
-  { label: '读写 (write)', value: 'write' },
-  { label: '管理员 (admin)', value: 'admin' },
+  { label: t('knowledge.roleOwner'), value: 'owner' },
+  { label: t('knowledge.roleEditor'), value: 'editor' },
+  { label: t('knowledge.roleViewer'), value: 'viewer' },
 ]
+const aclSubjectTypeOptions = [
+  { label: t('knowledge.subjectUser'), value: 'user' as const },
+  { label: t('knowledge.subjectGroup'), value: 'group' as const },
+  { label: t('knowledge.subjectTenant'), value: 'tenant' as const },
+]
+const aclGrantPlaceholder = computed(() => {
+  if (aclSubjectType.value === 'group') return t('knowledge.grantTargetGid')
+  if (aclSubjectType.value === 'tenant') return t('knowledge.grantTargetTenant')
+  return t('knowledge.grantTargetUid')
+})
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -544,13 +557,25 @@ async function loadAcls() {
 
 async function grantAcl() {
   if (!selectedKbId.value) return
-  const grantee = aclGrantForm.value.grantee_uid.trim()
-  if (!grantee) { ElMessage.warning(t('knowledge.grantTargetUid')); return }
+  const subjectType = aclSubjectType.value
+  let grantee = aclGrantForm.value.grantee_uid.trim()
+  if (subjectType === 'tenant' && !grantee) grantee = authStore.tenantId
+  if (!grantee) {
+    ElMessage.warning(
+      subjectType === 'group'
+        ? t('knowledge.grantTargetGid')
+        : subjectType === 'tenant'
+          ? t('knowledge.grantTargetTenant')
+          : t('knowledge.grantTargetUid'),
+    )
+    return
+  }
   aclGranting.value = true
   try {
-    await knowledgeApi.grantACL(selectedKbId.value, grantee, aclGrantForm.value.role)
+    await knowledgeApi.grantACL(selectedKbId.value, grantee, aclGrantForm.value.role, subjectType)
     ElMessage.success(t('knowledge.grantAuth'))
-    aclGrantForm.value = { grantee_uid: '', role: 'read' }
+    aclGrantForm.value = { grantee_uid: '', role: 'viewer' }
+    aclSubjectType.value = 'user'
     await loadAcls()
   } catch (e: any) {
   } finally {
@@ -558,17 +583,56 @@ async function grantAcl() {
   }
 }
 
-async function revokeAcl(granteeUid: string) {
+async function grantTenantVisibility() {
   if (!selectedKbId.value) return
   try {
-    await ElMessageBox.confirm(`Revoke permission for ${granteeUid}?`, 'Revoke Confirm', {
+    await ElMessageBox.confirm(t('knowledge.tenantVisibleConfirm'), t('knowledge.tenantVisible'), {
+      type: 'warning',
+      confirmButtonText: t('knowledge.grantAuth'),
+      cancelButtonText: t('knowledge.cancel'),
+    })
+  } catch {
+    return
+  }
+  aclGranting.value = true
+  try {
+    await knowledgeApi.grantACL(selectedKbId.value, authStore.tenantId, 'viewer', 'tenant')
+    ElMessage.success(t('knowledge.tenantVisibleDone'))
+    await loadAcls()
+  } catch (e: any) {
+  } finally {
+    aclGranting.value = false
+  }
+}
+
+async function revokeAcl(granteeUid: string, subjectType?: string) {
+  if (!selectedKbId.value) return
+  const st = (subjectType as 'user' | 'group' | 'tenant') || 'user'
+  try {
+    await ElMessageBox.confirm(`Revoke permission for ${st}:${granteeUid}?`, 'Revoke Confirm', {
       type: 'warning', confirmButtonText: t('knowledge.revoke'), cancelButtonText: t('knowledge.cancel'),
     })
-    await knowledgeApi.revokeACL(selectedKbId.value, granteeUid)
+    await knowledgeApi.revokeACL(selectedKbId.value, granteeUid, st)
     ElMessage.success(t('knowledge.revoke'))
     await loadAcls()
   } catch (e: any) {
   }
+}
+
+function aclSubjectLabel(st?: string) {
+  if (st === 'group') return t('knowledge.subjectGroup')
+  if (st === 'tenant') return t('knowledge.subjectTenant')
+  return t('knowledge.subjectUser')
+}
+function aclRoleTagType(role?: string) {
+  if (role === 'owner') return 'danger'
+  if (role === 'editor') return 'warning'
+  return 'info'
+}
+function formatTime(ts?: string | null) {
+  if (!ts) return '-'
+  const d = new Date(ts)
+  return isNaN(d.getTime()) ? ts : d.toLocaleString()
 }
 
 function showChunkDetail(chunk: { id: string; content: string }) {
@@ -1168,7 +1232,6 @@ onUnmounted(() => stopPolling())
               </div>
               <div class="kb-desc" v-if="kb.description">{{ kb.description }}</div>
               <el-button
-                v-if="kb.capabilities?.includes('write')"
                 class="kb-acl"
                 size="small"
                 link
@@ -1704,31 +1767,57 @@ onUnmounted(() => stopPolling())
       width="600px"
       top="8vh"
     >
+      <el-alert
+        :title="$t('knowledge.tenantVisible')"
+        :description="$t('knowledge.tenantVisibleDesc')"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      />
+      <div style="margin-bottom: 12px">
+        <el-button type="primary" size="small" @click="grantTenantVisibility" :loading="aclGranting">
+          {{ $t("knowledge.tenantVisible") }} ({{ authStore.tenantId }})
+        </el-button>
+      </div>
+
       <el-divider content-position="left">{{ $t("knowledge.grantedList") }}</el-divider>
       <el-table :data="acls" v-loading="aclsLoading" stripe size="small" :empty-text="$t('knowledge.noAuthRecords')">
-        <el-table-column prop="grantee_uid" :label="$t('knowledge.userID')" min-width="180" show-overflow-tooltip />
-        <el-table-column :label="$t('knowledge.role')" width="140">
+        <el-table-column :label="$t('knowledge.subjectType')" width="110">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.role === 'admin' ? 'danger' : row.role === 'write' ? 'warning' : 'info'">
-              {{ row.role }}
+            <el-tag size="small" effect="plain" :type="row.subject_type === 'tenant' ? 'success' : row.subject_type === 'group' ? 'warning' : 'info'">
+              {{ aclSubjectLabel(row.subject_type) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="granted_at" :label="$t('knowledge.authTime')" width="180" />
+        <el-table-column prop="grantee_uid" :label="$t('knowledge.userID')" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="$t('knowledge.role')" width="130">
+          <template #default="{ row }">
+            <el-tag size="small" :type="aclRoleTagType(row.role)">{{ row.role }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('knowledge.authTime')" width="180">
+          <template #default="{ row }">{{ formatTime(row.created_at || row.granted_at) }}</template>
+        </el-table-column>
         <el-table-column :label="$t('common.operation')" width="100" fixed="right">
           <template #default="{ row }">
-            <el-button link size="small" type="danger" @click="revokeAcl(row.grantee_uid)">{{ $t("knowledge.revoke") }}</el-button>
+            <el-button link size="small" type="danger" @click="revokeAcl(row.grantee_uid, row.subject_type)">{{ $t("knowledge.revoke") }}</el-button>
           </template>
         </el-table-column>
       </el-table>
 
       <el-divider content-position="left">{{ $t("knowledge.addAuth") }}</el-divider>
       <el-form :inline="true" :model="aclGrantForm">
-        <el-form-item :label="$t('knowledge.userID')">
-          <el-input v-model="aclGrantForm.grantee_uid" :placeholder="$t('knowledge.grantTargetUid')" style="width: 220px" />
+        <el-form-item :label="$t('knowledge.subjectType')">
+          <el-select v-model="aclSubjectType" style="width: 120px">
+            <el-option v-for="opt in aclSubjectTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="aclSubjectType === 'tenant' ? $t('knowledge.subjectTenant') + ' ID' : aclSubjectType === 'group' ? $t('knowledge.subjectGroup') + ' ID' : $t('knowledge.userID')">
+          <el-input v-model="aclGrantForm.grantee_uid" :placeholder="aclGrantPlaceholder" style="width: 220px" />
         </el-form-item>
         <el-form-item :label="$t('knowledge.role')">
-          <el-select v-model="aclGrantForm.role" style="width: 140px">
+          <el-select v-model="aclGrantForm.role" style="width: 160px">
             <el-option v-for="opt in aclRoleOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>

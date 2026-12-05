@@ -561,17 +561,17 @@ export const knowledgeApi = {
       .then(r => r.data),
 
   listACLs: (kbId: string, uid = 'default-user') =>
-    engineClient.get<Array<{ kb_id: string; grantee_uid: string; role: string; granted_at?: string }>>(
+    engineClient.get<Array<{ kb_id: string; grantee_uid: string; subject_type?: string; role: string; created_at?: string; granted_at?: string }>>(
       `/v1/knowledge/kbs/${kbId}/acls`, { params: { uid } }
     ).then(r => r.data),
 
-  grantACL: (kbId: string, granteeUid: string, role: string, uid = 'default-user') =>
-    engineClient.post<{ kb_id: string; grantee_uid: string; role: string }>(
-      `/v1/knowledge/kbs/${kbId}/acls`, { grantee_uid: granteeUid, role, uid }
+  grantACL: (kbId: string, granteeUid: string, role: string, subjectType: 'user' | 'group' | 'tenant' = 'user', uid = 'default-user') =>
+    engineClient.post<{ kb_id: string; grantee_uid: string; subject_type: string; role: string; created_at?: string }>(
+      `/v1/knowledge/kbs/${kbId}/acls`, { grantee_uid: granteeUid, role, subject_type: subjectType, uid }
     ).then(r => r.data),
 
-  revokeACL: (kbId: string, granteeUid: string, uid = 'default-user') =>
-    engineClient.delete(`/v1/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { uid } }).then(r => r.data),
+  revokeACL: (kbId: string, granteeUid: string, subjectType: 'user' | 'group' | 'tenant' = 'user', uid = 'default-user') =>
+    engineClient.delete(`/v1/knowledge/kbs/${kbId}/acls/${granteeUid}`, { params: { subject_type: subjectType, uid } }).then(r => r.data),
 
   previewFile: (kbId: string, fileId: string, maxBytes = 204800, uid = 'default-user') =>
     engineClient.get<{

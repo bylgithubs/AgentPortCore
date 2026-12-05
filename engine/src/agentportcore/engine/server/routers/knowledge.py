@@ -691,19 +691,24 @@ async def list_acls(kb_id: str, uid: str = "default-user") -> list[KnowledgeACLR
             grantee_uid=r["subject_id"],
             subject_type=r["subject_type"],
             role=r["role"],
-            created_at=r["created_at"].isoformat() if r["created_at"] else "",
+            created_at=r.get("created_at").isoformat() if r.get("created_at") else "",
         )
         for r in rows
     ]
 
 
 @router.delete("/kbs/{kb_id}/acls/{grantee_uid}")
-async def revoke_acl(kb_id: str, grantee_uid: str, uid: str = "default-user"):
+async def revoke_acl(
+    kb_id: str,
+    grantee_uid: str,
+    subject_type: Literal["user", "group", "tenant"] = "user",
+    uid: str = "default-user",
+):
     from agentportcore.engine.infrastructure.postgres.permission_adapter import get_permission_adapter
 
-    await get_permission_adapter().revoke("kb", kb_id, "user", grantee_uid)
+    await get_permission_adapter().revoke("kb", kb_id, subject_type, grantee_uid)
     metrics.incr("knowledge_acl_revoked")
-    return {"revoked": True, "grantee_uid": grantee_uid}
+    return {"revoked": True, "grantee_uid": grantee_uid, "subject_type": subject_type}
 
 
 @router.post("/kbs/{kb_id}/folders", response_model=KnowledgeFileResponse)

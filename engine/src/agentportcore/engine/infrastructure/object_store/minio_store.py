@@ -67,20 +67,11 @@ class MinioObjectStore:
 
     def _tenant_key(self, key: str) -> str:
         """7.6.3 对象存储租户前缀隔离: key 前加 tenant/{tid}/ ; 无上下文 / 开关关闭时原样返回 (兼容后台任务)."""
-        try:
-            from agentportcore.engine.config.settings import get_settings
+        from agentportcore.engine.infrastructure.object_store.base import get_tenant_prefix
 
-            if not get_settings().object_store_tenant_prefix_enabled:
-                return key
-            from agentportcore.engine.server.middleware import current_tenant
-
-            tenant = current_tenant.get()
-        except Exception:
+        prefix = get_tenant_prefix()
+        if not prefix:
             return key
-        tid = getattr(tenant, "tenant_id", None)
-        if not tid:
-            return key
-        prefix = f"tenant/{tid}/"
         return key if key.startswith(prefix) else f"{prefix}{key}"
 
     def _get_sse(self):
