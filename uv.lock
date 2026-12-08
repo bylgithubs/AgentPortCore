@@ -327,7 +327,7 @@ all = [
 requires-dist = [
     { name = "agentportcore-contracts", editable = "contracts" },
     { name = "chaostoolkit", marker = "extra == 'all'", specifier = ">=1.21.4" },
-    { name = "langfuse", specifier = ">=2" },
+    { name = "langfuse", specifier = ">=5,<6" },
     { name = "locust", marker = "extra == 'all'", specifier = ">=2.47.0" },
     { name = "opa-py-wasm", marker = "extra == 'all'" },
     { name = "opentelemetry-sdk", marker = "extra == 'all'", specifier = ">=1.45.1" },
