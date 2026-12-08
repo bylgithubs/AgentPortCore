@@ -145,6 +145,25 @@ def test_unknown_route_returns_404(client):
     assert resp.json().get("code") == "HTTP_404"
 
 
+# ── 懒创建契约: 尚未落库的 thread 读消息返回 200 空列表 (非 404) ───────────
+def test_list_messages_lazy_thread_returns_empty(client):
+    """thread 采用懒创建 (首条消息才落库), 读消息时会话可能尚不存在.
+    此时应返回 200 空列表而非 404, 避免前端并发加载历史产生误报与审计噪音."""
+    from types import SimpleNamespace
+
+    from agentportcore.engine.server.deps.auth import get_current_user
+
+    fake_user = SimpleNamespace(uid="test-lazy-thread-user", role="member", tenant_id="global")
+    app = client.app
+    app.dependency_overrides[get_current_user] = lambda: fake_user
+    try:
+        resp = client.get("/v1/threads/thread-product-a-lazy-notexist-xyz123/messages")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"messages": []}
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 # ── 422: 参数校验分支（覆盖 main.py validation_exception_handler） ─────────
 VALIDATION_422_POST = [
     "/v1/knowledge/kbs",

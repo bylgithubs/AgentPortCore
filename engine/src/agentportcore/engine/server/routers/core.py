@@ -96,6 +96,31 @@ async def _enforce_conversation_access(thread_id: str, current_user: Any) -> Non
         _raise_security_gate_failed(result)
 
 
+async def _check_conversation_access(thread_id: str, current_user: Any) -> Any:
+    """与 _enforce_conversation_access 相同的门控, 但对 conversation_not_found 返回 None.
+
+    thread 采用懒创建 (首条消息才落库), 读消息时会话可能尚不存在, 此时应返回空列表
+    而非 404, 避免前端并发加载历史时产生误报与审计噪音. 其余失败 (越权/项目不匹配)
+    仍抛 HTTPException.
+    """
+    if _is_system_actor(current_user):
+        return True
+    uid = _actor_uid(current_user)
+    if not uid:
+        raise HTTPException(
+            status_code=401,
+            detail=StandardError(code="UNAUTHORIZED", message="missing authenticated user identity").model_dump(),
+        )
+    result = await security_gateway.verify_conversation_access(uid, thread_id)
+    if result.passed:
+        return result
+    reason = result.details.get("reason") if isinstance(result.details, dict) else None
+    if reason == "conversation_not_found":
+        return None
+    _raise_security_gate_failed(result)
+    return None
+
+
 @router.get("/agents", response_model=list[AgentInfoResponse])
 async def list_agents() -> list[AgentInfoResponse]:
     results = []
@@ -731,7 +756,8 @@ async def list_thread_runs(thread_id: str, current_user=Depends(get_current_user
 
 @router.get("/threads/{thread_id}/messages", response_model=ListMessagesResponse)
 async def list_thread_messages(thread_id: str, current_user=Depends(get_current_user)) -> ListMessagesResponse:
-    await _enforce_conversation_access(thread_id, current_user)
+    if await _check_conversation_access(thread_id, current_user) is None:
+        return ListMessagesResponse(messages=[])
     messages = await run_service.list_messages(thread_id)
     return ListMessagesResponse(
         messages=[

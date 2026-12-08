@@ -163,7 +163,7 @@ backend-kill: ## 停止所有后端进程
 stop: backend-kill ## 停止后端 + 前端（vite/node/concurrently）
 	-@pkill -f "vite" 2>/dev/null || true
 	-@pkill -f "concurrently" 2>/dev/null || true
-	-@for port in $(API_PORT) $(WORKER_PORT) $(PRODUCTA_PORT) $(FRONTEND_PORT) 5173 5174 5181 5175 5176; do \
+	-@for port in $(API_PORT) $(WORKER_PORT) $(AUTHZ_PORT) $(PRODUCTA_PORT) $(FRONTEND_PORT) 5173 5174 5181 5175 5176; do \
 		pids=$$(lsof -ti :$$port 2>/dev/null); \
 		if [ -n "$$pids" ]; then kill -9 $$pids 2>/dev/null || true; fi; \
 	done
