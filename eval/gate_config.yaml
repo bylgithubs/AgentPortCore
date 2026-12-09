@@ -26,6 +26,29 @@ weights:
   L2: 0.35
   L3: 0.25
 
+# ── RAG 检索质量门禁（hits@k / recall@k / MRR / NDCG） ─────────────────────
+# 独立维度门禁，由 eval/scripts/run_rag_eval.py 专用入口执行，复用统一 v4 测量
+# 管线与本配置（不与 L1/L2/L3 加权总分合并，决策模型不同）。阈值为各指标实验级
+# 均值下限，任一阻断指标不达标即 BLOCK；其余指标仅报告展示。
+# 此前阈值内联在 CI retrieval-ragas-eval 任务中（hits@1>=0.25 / hits@5>=0.55），
+# 现收敛为单一事实来源，CI 与本地同口径。
+rag:
+  strategy: hybrid_rerank           # 检索策略
+  top_k: 10                         # 召回 top-k
+  max_questions: 20                 # 动态生成 benchmark QA 对数上限（CI 用）
+  seed: 42                          # benchmark 生成随机种子
+  uid: eval-user
+  blocking_thresholds:              # 阻断指标：均值低于阈值即 BLOCK
+    hits_at_1: 0.25
+    hits_at_5: 0.55
+  report_metrics:                   # 报告展示指标（不阻断，仅落库/留痕）
+    - hits_at_3
+    - hits_at_10
+    - recall_at_10
+    - mrr
+    - ndcg_at_10
+  experiment_name: "agentportcore-rag-eval"   # v4 experiment 名（与主门禁隔离）
+
 # ── 硬门禁规则：任一不满足即阻断（exit 1） ──────────────────────────────────
 # 客观指标（latency / token_cost）阈值：仅当生产回放样本携带真实数据时才判定，
 # 合成/golden 样本无数据则显式跳过，避免无数据误阻断（追踪-评测一体化维度）。

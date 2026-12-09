@@ -168,11 +168,22 @@ def run_platform_measurement(
     items: list[dict[str, Any]],
     *,
     run_name: str | None = None,
+    task: Any = None,
+    evaluators: list[Any] | None = None,
+    run_evaluators: list[Any] | None = None,
+    max_concurrency: int = 10,
+    experiment_name: str | None = None,
+    source_tag: str = "agentportcore-run_experiment",
 ) -> tuple[bool, Any, str | None]:
     """调用 Langfuse v4 run_experiment。返回 (ok, result_or_None, error_msg_or_None)。
 
     成功判定必须满足：健康检查通过 + run_experiment 不抛异常 + 返回的
     experiment_url 非空（SDK 在 auth 失败时会静默降级返回空 url，不能算成功）。
+
+    平台测量管线单一事实来源：L1/L2/L3 主门禁与 RAG 检索质量门禁共用本函数，
+    仅通过 ``task`` / ``evaluators`` / ``run_evaluators`` 注入各自的测量逻辑，
+    健康检查、超时守护、降级判定完全一致，禁止双轨。默认参数对齐主门禁
+    （离线回放 task + L1/L2/L3 evaluator）。
     """
     try:
         from langfuse import Langfuse
@@ -188,7 +199,7 @@ def run_platform_measurement(
     if not ok:
         return False, None, f"platform unreachable: {err}"
 
-    experiment_name = lf_cfg.get("experiment_name", "agentportcore-eval")
+    experiment_name = experiment_name or lf_cfg.get("experiment_name", "agentportcore-eval")
     # 消费 gate_config.langfuse.timeout_seconds：实验执行超时视为测量失败（方案 §7），
     # 进入 fail-closed（除非显式 --allow-platform-degraded），避免平台 hang 住时 CI 无限等待。
     # 用 daemon 线程 + 队列实现"超时即放弃"：超时后主线程立即返回，不等待后台子线程
@@ -201,19 +212,23 @@ def run_platform_measurement(
             name=experiment_name,
             run_name=run_name,
             data=items,
-            task=offline_replay_task,
-            evaluators=list(L1_EVALUATORS) + list(L2_EVALUATORS) + list(L3_EVALUATORS),
-            run_evaluators=[aggregate_l1_score, aggregate_l2_score, aggregate_l3_score],
-            max_concurrency=10,
-            metadata={"source": "agentportcore-run_experiment", "config_version": config.get("version", 1)},
+            task=task if task is not None else offline_replay_task,
+            evaluators=evaluators
+            if evaluators is not None
+            else (list(L1_EVALUATORS) + list(L2_EVALUATORS) + list(L3_EVALUATORS)),
+            run_evaluators=run_evaluators
+            if run_evaluators is not None
+            else ([aggregate_l1_score, aggregate_l2_score, aggregate_l3_score]),
+            max_concurrency=max_concurrency,
+            metadata={"source": source_tag, "config_version": config.get("version", 1)},
         )
 
-    result_q: "queue.Queue[tuple[str, Any]]" = queue.Queue(maxsize=1)
+    result_q: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
 
     def _worker() -> None:
         try:
             result_q.put(("ok", _invoke()))
-        except BaseException as exc:  # noqa: BLE001 - 子线程异常需回传主线程统一处理
+        except BaseException as exc:
             result_q.put(("err", exc))
 
     worker = threading.Thread(target=_worker, daemon=True, name="run-experiment-timeout-guard")
@@ -263,11 +278,13 @@ def _aggregate_v4_layer(result: Any, eval_names: set[str]) -> dict[str, Any]:
                 if sid:
                     samples.append({"sample_id": sid, "score": float(v)})
             if _is_gate_eval_failed(ev):
-                failures.append({
-                    "sample_id": sid,
-                    "score": v,
-                    "details": getattr(ev, "metadata", None) or {},
-                })
+                failures.append(
+                    {
+                        "sample_id": sid,
+                        "score": v,
+                        "details": getattr(ev, "metadata", None) or {},
+                    }
+                )
     avg = round(sum(vals) / len(vals), 4) if vals else 1.0
     samples.sort(key=lambda x: x["score"])
     return {"avg": avg, "fail_count": len(failures), "total": len(vals), "failures": failures, "samples": samples}
@@ -377,11 +394,13 @@ def collect_failures(
             bad: list[dict[str, Any]] = []
             for ev in getattr(ir, "evaluations", []) or []:
                 if _is_gate_eval_failed(ev):
-                    bad.append({
-                        "name": getattr(ev, "name", None),
-                        "value": getattr(ev, "value", None),
-                        "comment": getattr(ev, "comment", None),
-                    })
+                    bad.append(
+                        {
+                            "name": getattr(ev, "name", None),
+                            "value": getattr(ev, "value", None),
+                            "comment": getattr(ev, "comment", None),
+                        }
+                    )
             if bad and sid:
                 platform_failed.setdefault(sid, []).extend(bad)
 
@@ -401,14 +420,16 @@ def collect_failures(
         if not sid or (layer, sid) in seen:
             return
         seen.add((layer, sid))
-        out.append({
-            "sample_id": sid,
-            "layer": layer,
-            "score": f.get("score"),
-            **_entry(sid),
-            "evaluations": platform_failed.get(sid, []),
-            "details": f.get("details"),
-        })
+        out.append(
+            {
+                "sample_id": sid,
+                "layer": layer,
+                "score": f.get("score"),
+                **_entry(sid),
+                "evaluations": platform_failed.get(sid, []),
+                "details": f.get("details"),
+            }
+        )
 
     for f in l1.get("failures") or []:
         _add("L1", f)
@@ -420,12 +441,14 @@ def collect_failures(
     for sid, evs in platform_failed.items():
         if any(s == sid for (_, s) in seen):
             continue
-        out.append({
-            "sample_id": sid,
-            "layer": "platform",
-            **_entry(sid),
-            "evaluations": evs,
-        })
+        out.append(
+            {
+                "sample_id": sid,
+                "layer": "platform",
+                **_entry(sid),
+                "evaluations": evs,
+            }
+        )
     # avg 阈值击穿：无单样本失败时也要列出拉低均值的最低分样本（drill-down + trace 链接）
     for layer in sorted(avg_failed_layers or ()):
         layer_samples = (layers.get(layer.lower()) or {}).get("samples") or []
@@ -434,13 +457,15 @@ def collect_failures(
             if not sid or (layer, sid) in seen:
                 continue
             seen.add((layer, sid))
-            out.append({
-                "sample_id": sid,
-                "layer": layer,
-                "score": s.get("score"),
-                "reason": "avg_below_threshold",
-                **_entry(sid),
-            })
+            out.append(
+                {
+                    "sample_id": sid,
+                    "layer": layer,
+                    "score": s.get("score"),
+                    "reason": "avg_below_threshold",
+                    **_entry(sid),
+                }
+            )
     return out
 
 
@@ -465,7 +490,7 @@ def collect_latency_stats(items: list[dict[str, Any]]) -> dict[str, Any] | None:
         return None
     s = sorted(vals)
     n = len(s)
-    p95_idx = max(0, int(math.ceil(0.95 * n)) - 1)
+    p95_idx = max(0, math.ceil(0.95 * n) - 1)
     return {
         "count": n,
         "avg": round(sum(s) / n, 2),
@@ -493,7 +518,7 @@ def collect_token_stats(items: list[dict[str, Any]]) -> dict[str, Any] | None:
         return None
     s = sorted(vals)
     n = len(s)
-    p95_idx = max(0, int(math.ceil(0.95 * n)) - 1)
+    p95_idx = max(0, math.ceil(0.95 * n) - 1)
     return {
         "count": n,
         "avg": round(sum(s) / n, 2),
@@ -544,11 +569,27 @@ def decide(
             # 降级逃生：仅以 L1 本地门禁为准（L1 永远生效、不可绕过），跳过 L2/L3 阈值与 total，
             # 避免平台不可用时因 L2/L3 测量缺失而误阻断。
             degrade_used = True
-            reasons.append("platform measurement unavailable; allowed degraded (--allow-platform-degraded), deciding by L1 local gate only")
-            return {"passed": passed, "reasons": reasons, "degrade_used": True, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers}
+            reasons.append(
+                "platform measurement unavailable; allowed degraded (--allow-platform-degraded), deciding by L1 local gate only"
+            )
+            return {
+                "passed": passed,
+                "reasons": reasons,
+                "degrade_used": True,
+                "avg_failed_layers": avg_failed,
+                "l1": l1,
+                "layers": layers,
+            }
         passed = False
         reasons.append("platform measurement unavailable and not degraded → fail-closed (BLOCK)")
-        return {"passed": passed, "reasons": reasons, "degrade_used": False, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers}
+        return {
+            "passed": passed,
+            "reasons": reasons,
+            "degrade_used": False,
+            "avg_failed_layers": avg_failed,
+            "l1": l1,
+            "layers": layers,
+        }
 
     # L2 阈值
     l2 = layers.get("l2") or {}
@@ -637,7 +678,14 @@ def decide(
     else:
         reasons.append(f"weighted total {total:.4f} >= {overall_min} (weights={weights})")
 
-    return {"passed": passed, "reasons": reasons, "degrade_used": degrade_used, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers_out}
+    return {
+        "passed": passed,
+        "reasons": reasons,
+        "degrade_used": degrade_used,
+        "avg_failed_layers": avg_failed,
+        "l1": l1,
+        "layers": layers_out,
+    }
 
 
 # ── 第四层：降级审计日志 ────────────────────────────────────────────────────
@@ -704,8 +752,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run 4-layer eval gate: offline L1 + v4 measurement + local decision")
     parser.add_argument("--dataset", default="pr", help="pr | merge | stress | custom path (default: pr)")
     parser.add_argument("--only-l1", action="store_true", help="PR mode: offline L1 hard gate only, no platform call")
-    parser.add_argument("--allow-platform-degraded", action="store_true", help="allow pass when platform unavailable (audited)")
-    parser.add_argument("--skip-hitl", action="store_true", help="skip auto-enqueue to annotation queue (default: enqueue on merge/full runs)")
+    parser.add_argument(
+        "--allow-platform-degraded", action="store_true", help="allow pass when platform unavailable (audited)"
+    )
+    parser.add_argument(
+        "--skip-hitl",
+        action="store_true",
+        help="skip auto-enqueue to annotation queue (default: enqueue on merge/full runs)",
+    )
     parser.add_argument("--run-name", default=None, help="v4 experiment run name")
     parser.add_argument("--config", default=CONFIG_PATH)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON decision")
@@ -726,7 +780,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # 第一层：离线 L1 硬门禁（永远先算）
     l1 = offline_l1(items)
-    print(f"[gate] L1 offline: total={l1['total']} evaluated={l1['evaluated']} fail={l1['fail_count']} avg={l1['avg']} ({l1['duration_s']}s)")
+    print(
+        f"[gate] L1 offline: total={l1['total']} evaluated={l1['evaluated']} fail={l1['fail_count']} avg={l1['avg']} ({l1['duration_s']}s)"
+    )
     if latency_stats:
         print(
             f"[gate] latency samples: n={latency_stats['count']} "
@@ -746,12 +802,19 @@ def main(argv: list[str] | None = None) -> int:
     hitl_result: dict[str, Any] = {"skipped": "only-l1 or platform unavailable"}
 
     if args.only_l1:
-        decision = decide(config, l1, layers, only_l1=True, platform_ok=True, allow_degraded=False, latency_stats=latency_stats, token_stats=token_stats)
+        decision = decide(
+            config,
+            l1,
+            layers,
+            only_l1=True,
+            platform_ok=True,
+            allow_degraded=False,
+            latency_stats=latency_stats,
+            token_stats=token_stats,
+        )
     else:
         # 第二层：v4 统一测量（L1 复算落库 + 留痕）
-        platform_ok, result, platform_error = run_platform_measurement(
-            config, items, run_name=args.run_name
-        )
+        platform_ok, result, platform_error = run_platform_measurement(config, items, run_name=args.run_name)
         if platform_ok:
             experiment_url = getattr(result, "experiment_url", None)
             print(f"[gate] v4 measurement OK: {experiment_url}")
@@ -764,15 +827,24 @@ def main(argv: list[str] | None = None) -> int:
         if platform_ok and result is not None:
             layers = collect_layer_scores_from_result(result)
         decision = decide(
-            config, l1, layers, only_l1=False,
-            platform_ok=platform_ok, allow_degraded=args.allow_platform_degraded,
-            latency_stats=latency_stats, token_stats=token_stats,
+            config,
+            l1,
+            layers,
+            only_l1=False,
+            platform_ok=platform_ok,
+            allow_degraded=args.allow_platform_degraded,
+            latency_stats=latency_stats,
+            token_stats=token_stats,
         )
 
     base_url = os.environ.get("LANGFUSE_BASE_URL") or (config.get("langfuse") or {}).get("base_url") or None
     failures = collect_failures(
-        l1, layers, result if platform_ok else None, base_url,
-        items=items, avg_failed_layers=decision.get("avg_failed_layers"),
+        l1,
+        layers,
+        result if platform_ok else None,
+        base_url,
+        items=items,
+        avg_failed_layers=decision.get("avg_failed_layers"),
     )
 
     duration = time.time() - t0
@@ -784,8 +856,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if not platform_ok and not decision["degrade_used"]:
         audit_lines.append(
-            f"PLATFORM_FAIL_CLOSED dataset={args.dataset} run_name={args.run_name} "
-            f"error={platform_error}"
+            f"PLATFORM_FAIL_CLOSED dataset={args.dataset} run_name={args.run_name} error={platform_error}"
         )
     if audit_lines:
         audit(config, audit_lines)

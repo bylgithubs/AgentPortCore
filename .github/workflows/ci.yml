@@ -356,7 +356,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   retrieval-ragas-eval:
-    name: RAG Retrieval Quality Eval (RAGAS-Style)
+    name: RAG Retrieval Quality Eval (unified gate)
     runs-on: ubuntu-latest
     needs: [test-integration]
     services:
@@ -420,43 +420,27 @@ jobs:
           asyncio.run(main())
           "
         working-directory: engine
-      - name: Run RAGAS eval
+      - name: Resolve benchmark KB id
+        id: kb
         run: |
-          uv run python scripts/eval_ragas.py \
-            --kb-id $(uv run python -c "
-              import asyncio, sys
-              sys.path.insert(0, 'src')
-              from agentportcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
-              async def main():
-                  s = KnowledgeBaseService()
-                  kbs = await s.list_kbs(uid='ci-ragas')
-                  print(kbs[0].id if kbs else '')
-              asyncio.run(main())
-            ") \
+          echo "kb_id=$(uv run python -c "
+          import asyncio
+          from agentportcore.engine.infrastructure.knowledge.services.kb_service import KnowledgeBaseService
+          async def main():
+              s = KnowledgeBaseService()
+              kbs = await s.list_kbs(uid='ci-ragas')
+              print(kbs[0].id if kbs else '')
+          asyncio.run(main())
+          ")" >> "$GITHUB_OUTPUT"
+      - name: Run RAG retrieval quality gate (unified entry)
+        run: |
+          uv run python eval/scripts/run_rag_eval.py \
+            --kb-id "${{ steps.kb.outputs.kb_id }}" \
             --strategy hybrid_rerank \
             --top-k 10 \
             --max-questions 20 \
+            --env ci \
             --output /tmp/ragas_result.json
-        working-directory: engine
-      - name: Threshold gate (hits@1 >= 0.3, hits@5 >= 0.6)
-        run: |
-          python3 << 'EOF'
-          import json, sys
-          with open('/tmp/ragas_result.json') as f:
-              metrics = json.load(f)
-          hits1 = metrics.get('hits@1', 0.0)
-          hits5 = metrics.get('hits@5', 0.0)
-          recall10 = metrics.get('recall@10', 0.0)
-          ndcg = metrics.get('ndcg@10', 0.0)
-          print(f"hits@1={hits1:.3f}  hits@5={hits5:.3f}  recall@10={recall10:.3f}  ndcg@10={ndcg:.3f}")
-          if hits1 < 0.25:
-              print(f"FAIL: hits@1={hits1:.3f} < 0.25 threshold")
-              sys.exit(1)
-          if hits5 < 0.55:
-              print(f"FAIL: hits@5={hits5:.3f} < 0.55 threshold")
-              sys.exit(1)
-          print("PASS: RAG retrieval quality above thresholds")
-          EOF
       - name: Upload RAG eval report
         if: always()
         uses: actions/upload-artifact@v4
