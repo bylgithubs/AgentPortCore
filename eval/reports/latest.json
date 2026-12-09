@@ -1,20 +1,20 @@
 {
-  "generated_at": 1795920196.620477,
+  "generated_at": 1796798759.714944,
   "level_scores": {
-    "l1": 0.9989,
-    "l2": 0.8925,
+    "l1": 1.0,
+    "l2": 0.8939,
     "l3": 1.0
   },
-  "total_score": 0.9567,
-  "overall_pass": false,
+  "total_score": 0.9576,
+  "overall_pass": true,
   "counts": {
     "l1": {
-      "passed": 1852,
-      "failed": 2,
+      "passed": 2243,
+      "failed": 0,
       "skipped": 0
     },
     "l2": {
-      "passed": 585,
+      "passed": 715,
       "failed": 0,
       "skipped": 0
     },
@@ -25,52 +25,35 @@
     }
   },
   "sample_count": {
-    "l1": 1854,
-    "l2": 585,
+    "l1": 2243,
+    "l2": 715,
     "l3": 65
   },
-  "failures": [
-    {
-      "sample_id": "test__tests__unit__test_port_api_e2e.py__test_share_department_visible_to_member",
-      "score": 0.0,
-      "details": {
-        "test_path": "tests/unit/test_port_api_e2e.py",
-        "test_func": "test_share_department_visible_to_member"
-      }
-    },
-    {
-      "sample_id": "test__tests__unit__test_port_api_e2e.py__test_share_department_requires_nonempty",
-      "score": 0.0,
-      "details": {
-        "test_path": "tests/unit/test_port_api_e2e.py",
-        "test_func": "test_share_department_requires_nonempty_department_id"
-      }
-    }
-  ],
+  "failures": [],
   "dimensions": [],
   "coverage": {
     "per_dimension": {
-      "complex_problem": 355,
-      "dynamic_replan": 161,
-      "collaboration": 231,
-      "security": 105,
-      "scale": 99,
-      "token_cost": 22,
-      "extensibility": 29,
-      "production_readiness": 237,
+      "complex_problem": 395,
+      "dynamic_replan": 175,
+      "collaboration": 286,
+      "security": 138,
+      "scale": 128,
+      "token_cost": 32,
+      "extensibility": 39,
+      "production_readiness": 276,
       "simplicity": 13,
-      "official_stack": 141
+      "official_stack": 165
     },
     "dimensions_meeting_min": 10,
     "total_dimensions": 10,
     "min_per_dimension": 5,
     "coverage_ratio": 1.0,
     "sample_count": {
-      "l1": 1854,
-      "l2": 585,
+      "l1": 2243,
+      "l2": 715,
       "l3": 65
     },
-    "total_samples": 2504
+    "total_samples": 3023
   },
   "drift": {},
   "data_source": {
