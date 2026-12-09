@@ -1,37 +1,31 @@
 {
-  "generated_at": 1796820904.511363,
-  "dataset": "merge",
-  "dataset_path": "/Users/baoyuliao/develop/workspaces/python-workspaces/20260723/multi-agent/AgentPortCore/eval/datasets",
-  "only_l1": false,
+  "generated_at": 1796842638.331406,
+  "dataset": "pr",
+  "dataset_path": "/Users/baoyuliao/develop/workspaces/python-workspaces/20260723/multi-agent/AgentPortCore/eval/datasets/l1",
+  "only_l1": true,
   "platform_ok": true,
   "platform_error": null,
-  "experiment_url": "http://localhost:3001/project/cmwy1f3sn0009pf070ac039kn/experiments/results?baseline=19128af42e8c05b6",
+  "experiment_url": null,
   "decision": "PASS",
   "degrade_used": false,
   "reasons": [
-    "L1 hard gate passed: 0 failures, avg=1.0",
-    "L2 score 0.8939 >= 0.8",
-    "L3 score 1.0000 >= 0.9",
-    "weighted total 0.9629 >= 0.75 (weights={'L1': 0.4, 'L2': 0.35, 'L3': 0.25})"
+    "L1 hard gate passed: 0 failures, avg=1.0"
   ],
   "l1": {
-    "total": 3023,
+    "total": 2243,
     "evaluated": 2243,
     "fail_count": 0,
     "avg": 1.0,
     "zero_fail": true,
     "failures": [],
-    "duration_s": 2.249
+    "duration_s": 1.455
   },
-  "layers": {
-    "L1": 1.0,
-    "L2": 0.8939,
-    "L3": 1.0,
-    "total": 0.9629
-  },
+  "layers": {},
+  "latency": null,
+  "token": null,
   "failures": [],
   "hitl": {
     "skipped": "only-l1 or platform unavailable"
   },
-  "duration_s": 26.863
+  "duration_s": 1.486
 }

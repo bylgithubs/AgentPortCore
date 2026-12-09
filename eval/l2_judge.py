@@ -147,11 +147,18 @@ def l2_judge_evaluator(
     expected_output: Any = None,
     metadata: Any = None,
     **_kwargs: Any,
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]] | None:
     """Langfuse v4 item-level code evaluator：复用 ``score_l2_sample`` 复算 L2。
 
     仅对 L2 分类样本打分（``metadata.level == 'l2'`` 或携带 L2 维度标签），
     其余样本返回 ``None``（SKIPPED，不写入该条分数），避免对 L1/L3 样本误打 L2 分。
+
+    一次 ``score_l2_sample`` 调用同时产出两条分数（v4 SDK 支持 evaluator 返回
+    list，避免重复 LLM 调用）：
+      * ``l2_judge``：NUMERIC 连续分（0~1），供均值聚合与阈值判定。
+      * ``l2_decision``：CATEGORICAL 决策分类（PASS/FAIL），即方案 §9 要求的
+        "L2 二分类/分级 → decision-model evaluator"在离线测量侧的同口径落库，
+        供平台决策模型分析、漂移监控与在线评估规则引用。
     judge 理由写入 ``comment`` / ``metadata.notes``，供平台每条样本回看。
     """
     md = metadata or {}
@@ -166,18 +173,29 @@ def l2_judge_evaluator(
         return None
     item = {"input": input, "expected_output": expected_output, "metadata": md}
     result = score_l2_sample(item)
-    return {
-        "name": "l2_judge",
-        "value": result["score"],
-        "comment": "passed" if result["passed"] else "failed",
-        "metadata": {
-            "passed": result["passed"],
-            "threshold": result["threshold"],
-            "judge_mode": result["details"].get("judge_mode"),
-            "levels_evaluated": result["details"].get("levels_evaluated"),
-            "notes": result["details"].get("notes"),
-        },
+    decision = "PASS" if result["passed"] else "FAIL"
+    common_meta = {
+        "passed": result["passed"],
+        "threshold": result["threshold"],
+        "judge_mode": result["details"].get("judge_mode"),
+        "levels_evaluated": result["details"].get("levels_evaluated"),
+        "notes": result["details"].get("notes"),
     }
+    return [
+        {
+            "name": "l2_judge",
+            "value": result["score"],
+            "comment": decision,
+            "metadata": common_meta,
+        },
+        {
+            "name": "l2_decision",
+            "value": decision,
+            "data_type": "CATEGORICAL",
+            "comment": f"score={result['score']} threshold={result['threshold']} mode={result['details'].get('judge_mode')}",
+            "metadata": {"score": result["score"], "threshold": result["threshold"], **common_meta},
+        },
+    ]
 
 
 # ── run_evaluators：实验级聚合（下沉到 v4 由平台算，本地仅取分做决策） ────

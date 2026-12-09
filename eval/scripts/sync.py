@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""把本地 Git 权威源单向同步到 Langfuse v4（Prompt Management + Skills）。
+"""把本地 Git 权威源单向同步到 Langfuse v4（Prompt Management + Skills + Evaluators）。
 
-覆盖三类资产，全部以 Git 为唯一权威源，平台仅做版本化与在线复用，绝不反向覆盖本地：
+覆盖四类资产，全部以 Git 为唯一权威源，平台仅做版本化与在线复用，绝不反向覆盖本地：
 
   * judge prompt  —— ``evaluation/src/.../scorers/llm_judge.py`` 的模板 + 维度 rubric
   * agent prompt  —— ``engine/src/.../agents/prompt_registry.py`` 的 9 个人设 system prompt
   * skill         —— ``engine/src/.../agents/skills/**/skill.yaml``（运行时与本脚本共用同一解析器）
+  * evaluator     —— ``eval/executor/*_source.py``（L1/L2 code evaluator，供在线评估规则复用，
+                      线上线下同口径：与离线门禁共享同一核心函数）
 
-幂等规则：内容 SHA256 不变则跳过，变了则创建新版本（平台同名 POST 自动 increment version）。
-prompt 用 hex hash 比对 ``prompt`` 文本；skill 用 base64 hash 比对平台 ``files[].sha256Hash``
-（Langfuse Skills API 的 hash 字段为 base64 编码）。
+幂等规则：内容 SHA256 不变则跳过，变了则升级版本。
+  * prompt：同名 POST 自动 increment version，hex hash 比对 ``prompt`` 文本。
+  * skill：base64 hash 比对平台 ``files[].sha256Hash``（Skills API hash 为 base64 编码）。
+  * evaluator（v4.88 stable API）：POST 同名总是新建 evaluator（不自动升版），故按 name 匹配后
+    用 PATCH ``/api/public/v2/evaluators/{id}`` 完整替换 sourceCode 以升版本，避免产生重复 evaluator；
+    hex hash 比对平台回显的 ``sourceCode`` 原文。
 
 命令：
-  push        幂等同步全部 prompt + skill 到平台
-  list        列出平台现有 prompt（judge-* / agent-*）与 skill 及最新版本 / hash
+  push        幂等同步全部 prompt + skill + evaluator 到平台
+  list        列出平台现有 prompt / skill / evaluator 及最新版本 / hash
   diff        比对本地与平台 hash 差异，CI 可据此校验（退出码 1 = 有差异）
-  均支持 --only {prompts,skills,all}（默认 all）
+  均支持 --only {prompts,skills,evaluators,all}（默认 all）
 
 零外部依赖，仅用标准库 + 已安装的 evaluation/engine 包；任何异常不影响门禁。
 """
@@ -67,6 +72,28 @@ JUDGE_SOURCE = "evaluation/src/agentportcore/evaluation/scorers/llm_judge.py"
 AGENT_SOURCE = "engine/src/agentportcore/engine/agents/prompt_registry.py"
 SKILLS_DIR = ENGINE_SRC / "agentportcore" / "engine" / "agents" / "skills"
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+EXECUTOR_DIR = PROJECT_ROOT / "eval" / "executor"
+# (平台注册名, 本地源文件, 描述, 标签)；平台 name 非唯一标识，匹配后用 PATCH 升版避免重复
+EVALUATOR_SOURCES = [
+    (
+        "l1-deterministic-gate",
+        EXECUTOR_DIR / "l1_evaluator_source.py",
+        "L1 确定性硬门禁：JSON 可解析 / 必含字段 / 黑名单（与本地离线门禁同口径）",
+        ["l1", "gate", "source:git"],
+    ),
+    (
+        "l2-judge",
+        EXECUTOR_DIR / "l2_judge_evaluator_source.py",
+        "L2 LLM-Judge 数值分（0~1）；与本地 score_l2_sample 同口径复算",
+        ["l2", "judge", "source:git"],
+    ),
+    (
+        "l2-decision",
+        EXECUTOR_DIR / "l2_decision_evaluator_source.py",
+        "L2 决策分类（PASS/FAIL，CATEGORICAL）；decision-model evaluator 同口径落库",
+        ["l2", "decision", "source:git"],
+    ),
+]
 
 
 def _git_commit() -> str:
@@ -193,6 +220,81 @@ class LangfuseClient:
         body = {"files": [{"path": "SKILL.md", "content": content}], "commitMessage": commit_message}
         code, data = self._req("POST", "/api/public/skills", body)
         return data if code in (200, 201) else None
+
+    # ---- evaluators (v4.88 stable API) ----
+    def list_evaluators(self) -> list[dict[str, Any]]:
+        if self.disabled:
+            return []
+        code, data = self._req("GET", "/api/public/v2/evaluators?limit=100")
+        if code != 200:
+            return []
+        return data.get("data", []) if isinstance(data, dict) else []
+
+    def create_evaluator(self, name: str, source_code: str, description: str) -> dict[str, Any] | None:
+        if self.disabled:
+            return None
+        body = {
+            "name": name,
+            "type": "code",
+            "sourceCode": source_code,
+            "sourceCodeLanguage": "PYTHON",
+            "description": description,
+        }
+        code, data = self._req("POST", "/api/public/v2/evaluators", body)
+        return data if code in (200, 201) else None
+
+    def update_evaluator(self, evaluator_id: str, source_code: str, description: str) -> dict[str, Any] | None:
+        if self.disabled:
+            return None
+        # PATCH 完整替换 sourceCode 以升版本（POST 同名不会升版，会新建重复 evaluator）
+        body = {
+            "type": "code",
+            "sourceCode": source_code,
+            "sourceCodeLanguage": "PYTHON",
+            "description": description,
+        }
+        code, data = self._req("PATCH", f"/api/public/v2/evaluators/{evaluator_id}", body)
+        return data if code in (200, 201) else None
+
+
+def local_evaluators() -> list[dict[str, Any]]:
+    commit = _git_commit()
+    out: list[dict[str, Any]] = []
+    for name, path, description, tags in EVALUATOR_SOURCES:
+        if not path.exists():
+            print(f"[warn] evaluator 源文件不存在，跳过: {path}")
+            continue
+        source_code = path.read_text(encoding="utf-8")
+        rel = path.relative_to(PROJECT_ROOT).as_posix()
+        out.append(
+            {
+                "name": name,
+                "kind": "evaluator",
+                "source_code": source_code,
+                "content_hash": _content_hash_hex(source_code),
+                "description": description,
+                "tags": tags,
+                "source_file": rel,
+                "git_commit": commit,
+            }
+        )
+    return out
+
+
+def platform_evaluator_latest(lf: LangfuseClient, name: str) -> tuple[str | None, int | None, str | None]:
+    """返回 (evaluator_id, 最新版本号, 平台 sourceCode 的 hex hash)；未注册则全 None。
+
+    平台 name 非唯一标识，若存在同名多条，取 version 最大者。
+    """
+    matches = [m for m in lf.list_evaluators() if m.get("name") == name]
+    if not matches:
+        return None, None, None
+    latest = max(matches, key=lambda m: int(m.get("version") or 0))
+    eid = latest.get("id")
+    version = int(latest["version"]) if latest.get("version") else None
+    plat_source = latest.get("sourceCode")
+    plat_hash = _content_hash_hex(str(plat_source)) if plat_source is not None else None
+    return eid, version, plat_hash
 
 
 def local_prompts() -> list[dict[str, Any]]:
@@ -332,6 +434,7 @@ def cmd_push(args: argparse.Namespace) -> int:
     state = _load_state()
     state.setdefault("prompts", {})
     state.setdefault("skills", {})
+    state.setdefault("evaluators", {})
     state["git_commit"] = _git_commit()
     state["synced_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -393,6 +496,45 @@ def cmd_push(args: argparse.Namespace) -> int:
             changed += 1
             print(f"[push] skill {s['name']} -> v{new_version} (source {s['source_file']})")
 
+    if only in ("evaluators", "all"):
+        print("== evaluators (l1/l2 code evaluator, v4.88 stable API) ==")
+        evaluators = local_evaluators()
+        if not evaluators:
+            print("(本地无 evaluator 源文件，跳过 evaluator 同步)")
+        for e in evaluators:
+            total += 1
+            eid, plat_version, plat_hash = platform_evaluator_latest(lf, e["name"])
+            if plat_hash == e["content_hash"]:
+                state["evaluators"][e["name"]] = {
+                    "id": eid,
+                    "version": plat_version,
+                    "content_hash": e["content_hash"],
+                    "action": "skipped",
+                    "source_file": e["source_file"],
+                    "synced_at": state["synced_at"],
+                }
+                print(f"[skip] evaluator {e['name']} v{plat_version} hash 未变")
+                continue
+            if eid:
+                updated = lf.update_evaluator(eid, e["source_code"], e["description"])
+                new_version = updated.get("version") if updated else None
+                action = "updated"
+            else:
+                created = lf.create_evaluator(e["name"], e["source_code"], e["description"])
+                eid = created.get("id") if created else None
+                new_version = created.get("version") if created else None
+                action = "created"
+            state["evaluators"][e["name"]] = {
+                "id": eid,
+                "version": new_version,
+                "content_hash": e["content_hash"],
+                "action": action,
+                "source_file": e["source_file"],
+                "synced_at": state["synced_at"],
+            }
+            changed += 1
+            print(f"[{action}] evaluator {e['name']} -> v{new_version} (source {e['source_file']})")
+
     _save_state(state)
     print(f"done: {changed} changed, {total - changed} unchanged (total {total})")
     return 0
@@ -422,6 +564,14 @@ def cmd_list(args: argparse.Namespace) -> int:
             files = (detail or {}).get("files") or []
             fh = files[0].get("sha256Hash") if files else None
             print(f"  {name}: latestVersion={latest} hash={fh[:10] if fh else '?'} desc={(detail or {}).get('description')}")
+    if only in ("evaluators", "all"):
+        print("== evaluators ==")
+        for meta in lf.list_evaluators():
+            name = meta.get("name")
+            version = meta.get("version")
+            src = meta.get("sourceCode")
+            eh = _content_hash_hex(str(src))[:10] if src is not None else "?"
+            print(f"  {name}: id={meta.get('id')} v={version} type={meta.get('type')} hash={eh} status={meta.get('status')}")
     return 0
 
 
@@ -456,6 +606,19 @@ def cmd_diff(args: argparse.Namespace) -> int:
         for orphan in sorted(plat_names - set(local)):
             print(f"  {orphan}: platform-only (本地无对应 skill.yaml，不自动删除)")
 
+    if only in ("evaluators", "all"):
+        local = {e["name"]: e["content_hash"] for e in local_evaluators()}
+        plat_names = {m.get("name") for m in lf.list_evaluators()}
+        print("== evaluators ==")
+        for name, local_hash in local.items():
+            _, _, plat_hash = platform_evaluator_latest(lf, name)
+            status = "OK" if plat_hash == local_hash else "DIFF"
+            if plat_hash != local_hash:
+                diffs += 1
+            print(f"  {name}: local={local_hash[:10]} platform={(plat_hash or 'absent')[:10]} [{status}]")
+        for orphan in sorted(plat_names - set(local)):
+            print(f"  {orphan}: platform-only (本地无对应 source，不自动删除)")
+
     if diffs:
         print(f"{diffs} 项与平台不一致，运行 `sync.py push` 同步")
         return 1
@@ -464,11 +627,11 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="同步本地 prompt + skill 到 Langfuse（Git 单向权威源）")
+    parser = argparse.ArgumentParser(description="同步本地 prompt + skill + evaluator 到 Langfuse（Git 单向权威源）")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for cmd in ("push", "list", "diff"):
         p = sub.add_parser(cmd)
-        p.add_argument("--only", choices=["prompts", "skills", "all"], default="all")
+        p.add_argument("--only", choices=["prompts", "skills", "evaluators", "all"], default="all")
     args = parser.parse_args()
     return {"push": cmd_push, "list": cmd_list, "diff": cmd_diff}[args.cmd](args)
 

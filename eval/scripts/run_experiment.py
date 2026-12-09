@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import queue
 import sys
+import threading
 import time
 from typing import Any
 
@@ -66,22 +69,54 @@ def resolve_dataset_path(config: dict[str, Any], dataset: str) -> str:
 # ── 样本 → v4 item（同一份 dict 既喂 v4 也喂离线门禁） ─────────────────────
 
 
+def resolve_trace_id(item: dict[str, Any]) -> str | None:
+    """统一解析样本的业务 trace_id（追踪-评测关联键）。
+
+    解析优先级：metadata.trace_id → expected.trace_id → metadata.run_id → None。
+    业务约定 trace_id == run_id（见 observability.trace_view_links），因此
+    metadata.run_id 也可作为追踪定位键。L1 golden 样本把 trace_id 放在
+    expected/metadata（gen_golden_traces 写入），生产样本放在 metadata（extract
+    写入）。无 trace_id 的合成样本返回 None，此时失败日志仅能给平台复算 trace 链接。
+    """
+    meta = item.get("metadata") or {}
+    if isinstance(meta, dict):
+        tid = meta.get("trace_id")
+        if tid:
+            return str(tid)
+    exp = item.get("expected_output") or item.get("expected") or {}
+    if isinstance(exp, dict):
+        tid = exp.get("trace_id")
+        if tid:
+            return str(tid)
+    if isinstance(meta, dict):
+        rid = meta.get("run_id")
+        if rid:
+            return str(rid)
+    return None
+
+
 def to_v4_items(path: str) -> list[dict[str, Any]]:
     samples = load_samples_from_path(path)
     items: list[dict[str, Any]] = []
     for s in samples:
-        items.append(
-            {
-                "input": s.query or s.sample_id,
-                "expected_output": s.expected,
-                "metadata": {
-                    **(s.metadata or {}),
-                    "sample_id": s.sample_id,
-                    "tags": list(s.tags or []),
-                    "level": s.level,
-                },
-            }
-        )
+        base_meta = dict(s.metadata or {})
+        item = {
+            "input": s.query or s.sample_id,
+            "expected_output": s.expected,
+            "metadata": {
+                **base_meta,
+                "sample_id": s.sample_id,
+                "tags": list(s.tags or []),
+                "level": s.level,
+            },
+        }
+        # 统一透传业务 trace_id 到 item.metadata，使 v4 侧/HITL/失败日志都能关联
+        # 到原始业务 trace（而不仅是平台复算生成的临时 trace）。
+        tid = resolve_trace_id(item)
+        if tid:
+            item["metadata"]["trace_id"] = tid
+        item["metadata"]["sample_id"] = s.sample_id
+        items.append(item)
     return items
 
 
@@ -152,9 +187,15 @@ def run_platform_measurement(
         return False, None, f"platform unreachable: {err}"
 
     experiment_name = lf_cfg.get("experiment_name", "agentportcore-eval")
-    try:
+    # 消费 gate_config.langfuse.timeout_seconds：实验执行超时视为测量失败（方案 §7），
+    # 进入 fail-closed（除非显式 --allow-platform-degraded），避免平台 hang 住时 CI 无限等待。
+    # 用 daemon 线程 + 队列实现"超时即放弃"：超时后主线程立即返回，不等待后台子线程
+    # （Python 无法强制 kill 线程，但 daemon 线程随进程退出回收，CI 作业结束即终止）。
+    timeout_s = float(lf_cfg.get("timeout_seconds") or 120)
+
+    def _invoke() -> Any:
         client = Langfuse()
-        result = client.run_experiment(
+        return client.run_experiment(
             name=experiment_name,
             run_name=run_name,
             data=items,
@@ -164,8 +205,24 @@ def run_platform_measurement(
             max_concurrency=10,
             metadata={"source": "agentportcore-run_experiment", "config_version": config.get("version", 1)},
         )
-    except Exception as exc:
-        return False, None, f"{type(exc).__name__}: {exc}"
+
+    result_q: "queue.Queue[tuple[str, Any]]" = queue.Queue(maxsize=1)
+
+    def _worker() -> None:
+        try:
+            result_q.put(("ok", _invoke()))
+        except BaseException as exc:  # noqa: BLE001 - 子线程异常需回传主线程统一处理
+            result_q.put(("err", exc))
+
+    worker = threading.Thread(target=_worker, daemon=True, name="run-experiment-timeout-guard")
+    worker.start()
+    try:
+        tag, payload = result_q.get(timeout=timeout_s)
+    except queue.Empty:
+        return False, None, f"run_experiment timed out after {timeout_s:.0f}s (measurement failed → fail-closed)"
+    if tag == "err":
+        return False, None, f"{type(payload).__name__}: {payload}"
+    result = payload
 
     experiment_url = getattr(result, "experiment_url", None)
     if not experiment_url:
@@ -185,7 +242,12 @@ def _aggregate(results: list) -> dict[str, Any]:
         for r in results
         if getattr(r, "status", None) == "failed"
     ]
-    return {"avg": avg, "fail_count": fail, "total": len(results), "failures": failures}
+    # 全部已打分样本按 score 升序，供 avg 阈值击穿时定位拉低均值的样本（即使单样本未失败）
+    samples = sorted(
+        ({"sample_id": r.sample_id, "score": float(r.score)} for r in scored if r.sample_id),
+        key=lambda x: x["score"],
+    )
+    return {"avg": avg, "fail_count": fail, "total": len(results), "failures": failures, "samples": samples}
 
 
 def collect_layer_scores(dataset_path: str, *, platform_ok: bool) -> dict[str, dict[str, Any]]:
@@ -202,26 +264,46 @@ def collect_layer_scores(dataset_path: str, *, platform_ok: bool) -> dict[str, d
     try:
         out["l2"] = _aggregate(run_l2(datasets_dir=dataset_path))
     except Exception as exc:
-        out["l2"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "error": str(exc)[:200]}
+        out["l2"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "samples": [], "error": str(exc)[:200]}
     try:
         out["l3"] = _aggregate(run_l3(datasets_dir=dataset_path))
     except Exception as exc:
-        out["l3"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "error": str(exc)[:200]}
+        out["l3"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "samples": [], "error": str(exc)[:200]}
     return out
 
 
 # 平台侧门禁 evaluator 白名单：只有这些 evaluator 的 metadata.passed=False 才计入失败明细。
 # latency 等客观指标不进失败样本列表（其阈值在决策层单独判定，不属于样本级失败）。
 _GATE_EVALUATOR_NAMES = {"l1_deterministic", "l2_judge"}
+# avg 阈值击穿时，失败明细中追加的最低分样本数（drill-down，即使单样本未失败）
+_AVG_OFFENDER_LIMIT = 10
 
 
 # ── 失败样本提取（sample_id + trace 链接，供失败日志输出） ──────────────────
 
 
 def _trace_url(base_url: str | None, trace_id: str | None) -> str | None:
+    """Langfuse 平台单 trace 直链（trace_id 须为平台 32-hex）。"""
     if not base_url or not trace_id:
         return None
     return f"{base_url.rstrip('/')}/trace/{trace_id}"
+
+
+def _trace_view_base() -> str | None:
+    """统一追踪入口基址（引擎 /trace-view/{trace_id} 路由，Langfuse+Tempo+审计三跳）。
+
+    由环境变量 EVAL_TRACE_VIEW_BASE_URL 配置（如 http://localhost:8000）；
+    未配置时不输出统一入口链接，仅给 Langfuse 平台直链。
+    """
+    base = (os.environ.get("EVAL_TRACE_VIEW_BASE_URL") or "").strip()
+    return base or None
+
+
+def _trace_view_url(trace_id: str | None) -> str | None:
+    base = _trace_view_base()
+    if not base or not trace_id:
+        return None
+    return f"{base.rstrip('/')}/trace-view/{trace_id}"
 
 
 def _is_gate_eval_failed(ev: Any) -> bool:
@@ -246,13 +328,31 @@ def collect_failures(
     layers: dict[str, dict[str, Any]],
     result: Any | None,
     base_url: str | None,
+    items: list[dict[str, Any]] | None = None,
+    avg_failed_layers: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """合并 L1/L2/L3 离线失败与平台侧门禁失败，输出失败样本 ID + trace 链接。
 
-    离线失败永远可用（不依赖平台）；平台可用时补全 trace_url 与平台侧评估器明细。
+    追踪-评测一体化关联：
+      * ``trace_url``：Langfuse 平台复算 trace 直链（来自 v4 ir.trace_id，32-hex），
+        平台可用时才有；L1 离线失败（result=None）此字段为空。
+      * ``trace_view_url``：统一追踪入口 /trace-view/{业务 trace_id}（Langfuse+Tempo+
+        审计三跳），来自样本 metadata/expected 的业务 trace_id；需配置
+        EVAL_TRACE_VIEW_BASE_URL。L1 离线失败若样本有业务 trace_id 也能给出此链接。
+      * ``trace_id``：业务 trace_id（若有），便于无统一入口时手动定位。
     去重键为 (layer, sample_id)，同一样本在多层失败会分别列出。
     """
+    # 平台复算 trace：sample_id → 平台 hex trace_url
     trace_by_sample: dict[str, str] = {}
+    # 业务 trace：sample_id → 业务 trace_id（来自原始样本，与平台复算 trace 解耦）
+    biz_trace_by_sample: dict[str, str] = {}
+    if items:
+        for it in items:
+            sid = str((it.get("metadata") or {}).get("sample_id") or it.get("sample_id") or "")
+            if sid:
+                tid = resolve_trace_id(it)
+                if tid:
+                    biz_trace_by_sample[sid] = tid
     platform_failed: dict[str, list[dict[str, Any]]] = {}
     if result is not None:
         for ir in getattr(result, "item_results", []) or []:
@@ -279,6 +379,14 @@ def collect_failures(
     out: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
+    def _entry(sid: str) -> dict[str, Any]:
+        biz_tid = biz_trace_by_sample.get(sid)
+        return {
+            "trace_url": trace_by_sample.get(sid),
+            "trace_view_url": _trace_view_url(biz_tid),
+            "trace_id": biz_tid,
+        }
+
     def _add(layer: str, f: dict[str, Any]) -> None:
         sid = str(f.get("sample_id", ""))
         if not sid or (layer, sid) in seen:
@@ -288,7 +396,7 @@ def collect_failures(
             "sample_id": sid,
             "layer": layer,
             "score": f.get("score"),
-            "trace_url": trace_by_sample.get(sid),
+            **_entry(sid),
             "evaluations": platform_failed.get(sid, []),
             "details": f.get("details"),
         })
@@ -306,13 +414,83 @@ def collect_failures(
         out.append({
             "sample_id": sid,
             "layer": "platform",
-            "trace_url": trace_by_sample.get(sid),
+            **_entry(sid),
             "evaluations": evs,
         })
+    # avg 阈值击穿：无单样本失败时也要列出拉低均值的最低分样本（drill-down + trace 链接）
+    for layer in sorted(avg_failed_layers or ()):
+        layer_samples = (layers.get(layer.lower()) or {}).get("samples") or []
+        for s in layer_samples[:_AVG_OFFENDER_LIMIT]:
+            sid = str(s.get("sample_id", ""))
+            if not sid or (layer, sid) in seen:
+                continue
+            seen.add((layer, sid))
+            out.append({
+                "sample_id": sid,
+                "layer": layer,
+                "score": s.get("score"),
+                "reason": "avg_below_threshold",
+                **_entry(sid),
+            })
     return out
 
 
 # ── 第三层：本地决策（阈值判定 + exit code） ────────────────────────────────
+
+
+def collect_latency_stats(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """从样本 metadata.latency_ms 采集端到端耗时统计（追踪-评测 SLO 维度）。
+
+    只有生产回放样本（extract_production_samples 写入 metadata.latency_ms）携带
+    真实耗时；合成/golden 样本无该字段。返回 None 表示无可用 latency 数据，
+    此时 latency SLO 显式跳过（不阻断），避免无数据时误判。
+    """
+    vals: list[float] = []
+    for it in items:
+        meta = it.get("metadata") or {}
+        if isinstance(meta, dict):
+            v = meta.get("latency_ms")
+            if isinstance(v, (int, float)) and v > 0:
+                vals.append(float(v))
+    if not vals:
+        return None
+    s = sorted(vals)
+    n = len(s)
+    p95_idx = max(0, int(math.ceil(0.95 * n)) - 1)
+    return {
+        "count": n,
+        "avg": round(sum(s) / n, 2),
+        "p95": round(s[p95_idx], 2),
+        "max": round(s[-1], 2),
+    }
+
+
+def collect_token_stats(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """从样本 metadata.tokens_used 采集 token 用量统计（追踪-评测成本维度）。
+
+    只有生产回放样本（extract_production_samples 写入 metadata.tokens_used，
+    源自 run.token_usage）携带真实用量；合成/golden 样本无该字段。返回 None
+    表示无可用 token 数据，此时 token 阈值显式跳过（不阻断），报告不展示。
+    与 collect_latency_stats 对称。
+    """
+    vals: list[float] = []
+    for it in items:
+        meta = it.get("metadata") or {}
+        if isinstance(meta, dict):
+            v = meta.get("tokens_used")
+            if isinstance(v, (int, float)) and v > 0:
+                vals.append(float(v))
+    if not vals:
+        return None
+    s = sorted(vals)
+    n = len(s)
+    p95_idx = max(0, int(math.ceil(0.95 * n)) - 1)
+    return {
+        "count": n,
+        "avg": round(sum(s) / n, 2),
+        "p95": round(s[p95_idx], 2),
+        "max": round(s[-1], 2),
+    }
 
 
 def decide(
@@ -323,12 +501,15 @@ def decide(
     only_l1: bool,
     platform_ok: bool,
     allow_degraded: bool,
+    latency_stats: dict[str, Any] | None = None,
+    token_stats: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     thresholds = config.get("thresholds") or {}
     rules = config.get("gate_rules") or {}
     reasons: list[str] = []
     passed = True
     degrade_used = False
+    avg_failed: set[str] = set()
 
     # L1 硬门禁：以离线为准，零失败才通过（不依赖平台）
     l1_fail = int(l1.get("fail_count", 0))
@@ -343,6 +524,7 @@ def decide(
             "passed": passed,
             "reasons": reasons,
             "degrade_used": False,
+            "avg_failed_layers": set(),
             "l1": l1,
             "layers": {},
         }
@@ -354,10 +536,10 @@ def decide(
             # 避免平台不可用时因 L2/L3 测量缺失而误阻断。
             degrade_used = True
             reasons.append("platform measurement unavailable; allowed degraded (--allow-platform-degraded), deciding by L1 local gate only")
-            return {"passed": passed, "reasons": reasons, "degrade_used": True, "l1": l1, "layers": layers}
+            return {"passed": passed, "reasons": reasons, "degrade_used": True, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers}
         passed = False
         reasons.append("platform measurement unavailable and not degraded → fail-closed (BLOCK)")
-        return {"passed": passed, "reasons": reasons, "degrade_used": False, "l1": l1, "layers": layers}
+        return {"passed": passed, "reasons": reasons, "degrade_used": False, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers}
 
     # L2 阈值
     l2 = layers.get("l2") or {}
@@ -365,6 +547,7 @@ def decide(
     l2_min = float(thresholds.get("l2", rules.get("l2_min_score", 0.8)))
     if l2_avg < l2_min:
         passed = False
+        avg_failed.add("L2")
         reasons.append(f"L2 score {l2_avg:.4f} below threshold {l2_min}")
     else:
         reasons.append(f"L2 score {l2_avg:.4f} >= {l2_min}")
@@ -375,9 +558,57 @@ def decide(
     l3_min = float(thresholds.get("l3", rules.get("l3_min_score", 0.9)))
     if l3_avg < l3_min:
         passed = False
+        avg_failed.add("L3")
         reasons.append(f"L3 score {l3_avg:.4f} below threshold {l3_min}")
     else:
         reasons.append(f"L3 score {l3_avg:.4f} >= {l3_min}")
+
+    # latency SLO（追踪-评测一体化维度）：仅当样本携带真实 latency_ms（生产回放）
+    # 时判定；合成样本无数据则显式跳过，避免无数据误阻断。消费 gate_config 中
+    # max_latency_p95_ms（此前为死代码，本次打通）。
+    max_lat = thresholds.get("max_latency_p95_ms") or rules.get("max_latency_p95_ms")
+    if latency_stats and latency_stats.get("count", 0) > 0 and max_lat:
+        p95 = float(latency_stats["p95"])
+        if p95 > float(max_lat):
+            passed = False
+            reasons.append(
+                f"latency p95 {p95:.0f}ms exceeds SLO {max_lat}ms "
+                f"(n={latency_stats['count']}, avg={latency_stats['avg']:.0f}ms, max={latency_stats['max']:.0f}ms)"
+            )
+        else:
+            reasons.append(
+                f"latency p95 {p95:.0f}ms <= SLO {max_lat}ms "
+                f"(n={latency_stats['count']}, avg={latency_stats['avg']:.0f}ms)"
+            )
+    else:
+        reasons.append(
+            "latency SLO skipped: no per-sample latency_ms data "
+            "(need production replay samples; gate_config.max_latency_p95_ms="
+            f"{max_lat!r})"
+        )
+
+    # token_cost SLO（追踪-评测一体化成本维度）：仅当样本携带真实 tokens_used
+    # （生产回放）时判定；无数据或 max_tokens_avg 未配置（null）则显式跳过。
+    max_tokens = rules.get("max_tokens_avg")
+    if token_stats and token_stats.get("count", 0) > 0 and max_tokens:
+        avg_tok = float(token_stats["avg"])
+        if avg_tok > float(max_tokens):
+            passed = False
+            reasons.append(
+                f"token avg {avg_tok:.0f} exceeds SLO {max_tokens} "
+                f"(n={token_stats['count']}, p95={token_stats['p95']:.0f}, max={token_stats['max']:.0f})"
+            )
+        else:
+            reasons.append(
+                f"token avg {avg_tok:.0f} <= SLO {max_tokens} "
+                f"(n={token_stats['count']}, p95={token_stats['p95']:.0f}, max={token_stats['max']:.0f})"
+            )
+    else:
+        reasons.append(
+            "token SLO skipped: no per-sample tokens_used data or max_tokens_avg unset "
+            "(need production replay samples; gate_config.max_tokens_avg="
+            f"{max_tokens!r})"
+        )
 
     # 加权总分 total（方案 §6.3）：total = Σ(layer_avg × weight)，低于 overall 阈值即阻断。
     # 与分层阈值双重判定，任一不满足即 BLOCK。
@@ -397,7 +628,7 @@ def decide(
     else:
         reasons.append(f"weighted total {total:.4f} >= {overall_min} (weights={weights})")
 
-    return {"passed": passed, "reasons": reasons, "degrade_used": degrade_used, "l1": l1, "layers": layers_out}
+    return {"passed": passed, "reasons": reasons, "degrade_used": degrade_used, "avg_failed_layers": avg_failed, "l1": l1, "layers": layers_out}
 
 
 # ── 第四层：降级审计日志 ────────────────────────────────────────────────────
@@ -434,13 +665,19 @@ def _print_summary(
     if experiment_url:
         print(f"  experiment_url: {experiment_url}")
     if not decision["passed"] and failures:
-        print(f"  failed samples ({len(failures)} total, showing first 20):")
+        print(f"  failing / low-score samples ({len(failures)} total, showing first 20):")
         for f in failures[:20]:
             parts = [f"sample={f.get('sample_id')}", f"layer={f.get('layer')}"]
+            if f.get("reason"):
+                parts.append(f"reason={f.get('reason')}")
             if f.get("score") is not None:
                 parts.append(f"score={f.get('score')}")
+            if f.get("trace_view_url"):
+                parts.append(f"trace_view={f.get('trace_view_url')}")
             if f.get("trace_url"):
                 parts.append(f"trace={f.get('trace_url')}")
+            if not f.get("trace_view_url") and not f.get("trace_url") and f.get("trace_id"):
+                parts.append(f"trace_id={f.get('trace_id')}")
             evs = f.get("evaluations") or []
             if evs:
                 parts.append("evals=" + ",".join(f"{e.get('name')}={e.get('value')}" for e in evs))
@@ -474,9 +711,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[gate] no samples loaded from {dataset_path}", file=sys.stderr)
         return 2
 
+    # 追踪-评测一体化：采集样本携带的真实端到端耗时与 token 用量（仅生产回放样本有）
+    latency_stats = collect_latency_stats(items)
+    token_stats = collect_token_stats(items)
+
     # 第一层：离线 L1 硬门禁（永远先算）
     l1 = offline_l1(items)
     print(f"[gate] L1 offline: total={l1['total']} evaluated={l1['evaluated']} fail={l1['fail_count']} avg={l1['avg']} ({l1['duration_s']}s)")
+    if latency_stats:
+        print(
+            f"[gate] latency samples: n={latency_stats['count']} "
+            f"p95={latency_stats['p95']:.0f}ms avg={latency_stats['avg']:.0f}ms max={latency_stats['max']:.0f}ms"
+        )
+    if token_stats:
+        print(
+            f"[gate] token samples: n={token_stats['count']} "
+            f"avg={token_stats['avg']:.0f} p95={token_stats['p95']:.0f} max={token_stats['max']:.0f}"
+        )
 
     experiment_url: str | None = None
     platform_ok = True
@@ -486,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     hitl_result: dict[str, Any] = {"skipped": "only-l1 or platform unavailable"}
 
     if args.only_l1:
-        decision = decide(config, l1, layers, only_l1=True, platform_ok=True, allow_degraded=False)
+        decision = decide(config, l1, layers, only_l1=True, platform_ok=True, allow_degraded=False, latency_stats=latency_stats, token_stats=token_stats)
     else:
         # 第二层：v4 统一测量（L1 复算落库 + 留痕）
         platform_ok, result, platform_error = run_platform_measurement(
@@ -505,10 +756,14 @@ def main(argv: list[str] | None = None) -> int:
         decision = decide(
             config, l1, layers, only_l1=False,
             platform_ok=platform_ok, allow_degraded=args.allow_platform_degraded,
+            latency_stats=latency_stats, token_stats=token_stats,
         )
 
     base_url = os.environ.get("LANGFUSE_BASE_URL") or (config.get("langfuse") or {}).get("base_url") or None
-    failures = collect_failures(l1, layers, result if platform_ok else None, base_url)
+    failures = collect_failures(
+        l1, layers, result if platform_ok else None, base_url,
+        items=items, avg_failed_layers=decision.get("avg_failed_layers"),
+    )
 
     duration = time.time() - t0
     audit_lines: list[str] = []
@@ -538,6 +793,8 @@ def main(argv: list[str] | None = None) -> int:
         "reasons": decision["reasons"],
         "l1": {k: v for k, v in l1.items() if k != "results"},
         "layers": decision["layers"],
+        "latency": latency_stats,
+        "token": token_stats,
         "failures": failures,
         "hitl": hitl_result,
         "duration_s": round(duration, 3),

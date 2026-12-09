@@ -27,12 +27,15 @@ weights:
   L3: 0.25
 
 # ── 硬门禁规则：任一不满足即阻断（exit 1） ──────────────────────────────────
+# 客观指标（latency / token_cost）阈值：仅当生产回放样本携带真实数据时才判定，
+# 合成/golden 样本无数据则显式跳过，避免无数据误阻断（追踪-评测一体化维度）。
 gate_rules:
-  l1_zero_fail: true              # L1 必须 0 失败
-  l1_max_fail: 0
+  # L1 零失败是方案 §7 铁律（硬编码，不暴露为可配置项，避免误调放松门禁）；
+  # 这里仅配置可按需调整的 L2/L3 阈值与客观指标阈值。
   l2_min_score: 0.8
   l3_min_score: 0.9
-  max_latency_p95_ms: 30000       # 延迟 p95 上限（毫秒）
+  max_latency_p95_ms: 30000       # 延迟 p95 上限（毫秒），无样本数据时显式跳过
+  max_tokens_avg: null            # 单样本均值 token 上限；null=不阻断（仅报告展示统计），生产按需设值
 
 # ── Langfuse v4 Experiment 统一测量层 ─────────────────────────────────────
 # 密钥（PUBLIC_KEY/SECRET_KEY）一律走环境变量，不写本文件。
@@ -44,13 +47,14 @@ langfuse:
 # ── v4 run-level 聚合评估器（平台算分，本地取分做决策） ────────────────────
 # source=local_code：由 run_experiment.py 直接传入函数（aggregate_l1_score / aggregate_l2_score），
 # 与离线门禁同口径复算，不依赖平台模板注册，消除口径漂移。
+# latency / token_cost 等客观指标不在此注册：离线回放无真实执行 trace，统一由
+# 本地决策层从样本 metadata.latency_ms / metadata.tokens_used 聚合判定
+# （见 run_experiment.collect_latency_stats / collect_token_stats），有数据才生效。
 run_evaluators:
   - name: avg_l1
     source: local_code
   - name: avg_l2
     source: local_code
-  - name: latency_p95
-    source: langfuse_template      # 客观延迟由平台 trace 原生聚合（后续接入）
 
 # item-level code evaluator：本地复算后落库，与离线门禁/决策同口径（单一事实来源）。
 # l1_deterministic 仅对 L1 样本打分，l2_judge 仅对 L2 样本打分（按 metadata.level 选择性 SKIP），
