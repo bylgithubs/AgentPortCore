@@ -15,6 +15,8 @@ import os
 import threading
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from agentportcore.shared.observability import run_id_to_trace_id_hex
+
 logger = logging.getLogger(__name__)
 
 _CLIENT: Any | None = None
@@ -122,7 +124,7 @@ def emit_run_score(
         return False
     try:
         c.create_score(
-            trace_id=run_id,
+            trace_id=run_id_to_trace_id_hex(run_id),
             name=name,
             value=float(value),
             data_type=data_type,
@@ -175,7 +177,7 @@ def emit_categorical_score(
         return False
     try:
         c.create_score(
-            trace_id=run_id,
+            trace_id=run_id_to_trace_id_hex(run_id),
             name=name,
             value=value,
             data_type="CATEGORICAL",
@@ -200,18 +202,28 @@ def emit_run_trace(
     """创建/更新一条 run trace（带 input/output/metadata）。
 
     使用 ``start_as_current_observation`` 惰性建立 trace 上下文；调用方无需手动管理 span。
+    trace_id 统一取 ``run_id_to_trace_id_hex(run_id)``（SDK v5 要求 32-hex，且与 OTel/Tempo
+    链路一致），业务 run_id 写入 metadata.run_id 便于 UI 检索。
+
+    注意：Langfuse SDK v5 的 ``start_as_current_observation`` 不再接受 ``tags`` 关键字
+    （v4 读模型中 trace 级 tags 归属于 root observation，创建侧无对应入参），传入的
+    tags 降级写入 metadata.tags 保留信息，避免触发 TypeError 导致整条 trace 创建失败。
     """
     c = get_client()
     if c is None:
         return False
     try:
+        trace_metadata: dict[str, Any] = {"run_id": run_id}
+        if metadata:
+            trace_metadata.update(metadata)
+        if tags:
+            trace_metadata["tags"] = list(tags)
         with c.start_as_current_observation(
             name=name,
             input=input,
             output=output,
-            metadata=dict(metadata) if metadata else None,
-            tags=list(tags) if tags else None,
-            trace_id=run_id,
+            metadata=trace_metadata,
+            trace_context={"trace_id": run_id_to_trace_id_hex(run_id)},
         ):
             pass
         return True

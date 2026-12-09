@@ -555,7 +555,7 @@ AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运�
 可观测性与追踪体系 (observability/)
 │
 ├── 全链路追踪（OTel）  otel_tracer.py（709 行）
-│   ├── run_id == trace_id，run_id_to_trace_id_hex 确定性映射到 OTel 32-hex
+│   ├── trace_id 统一为 run_id_to_trace_id_hex(run_id)（32-hex），run_id 仅作业务标识
 │   ├── /trace-view/{id} 一键生成 Tempo / Langfuse / 审计控制台三系统 deep link
 │   ├── Phase28 六层 Span 契约（run/supervisor/wave/node/replanner/reflection）
 │   └── A2A 跨节点 W3C traceparent 传播（A2A_TRACE_CONTEXT_ENABLED 默认 true）

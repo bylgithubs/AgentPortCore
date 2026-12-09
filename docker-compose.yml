@@ -396,6 +396,8 @@ services:
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_ENABLE_EXPERIMENT_FEATURES: "true"
+      LANGFUSE_MIGRATION_V4_WRITE_MODE: "events_only"
+      LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"
       LANGFUSE_DEFAULT_PROJECT_ROLE: ${LANGFUSE_DEFAULT_PROJECT_ROLE:-MEMBER}
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
       # OTel metrics 归一：Langfuse 自身指标经 OTLP → otel-collector(:8889) → Prometheus，
@@ -449,6 +451,8 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
       TELEMETRY_ENABLED: "false"
       DOCKER_DEPLOYMENT: "1"
+      LANGFUSE_MIGRATION_V4_WRITE_MODE: "events_only"
+      LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"
       LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
       # OTel metrics 归一：同 langfuse-web，metrics 经 OTLP → collector → Prometheus
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317

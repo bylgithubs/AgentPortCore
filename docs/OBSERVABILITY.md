@@ -90,10 +90,10 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 
 ### 3.1 run_id ↔ trace_id 确定性映射
 
-全项目唯一映射来源：`run_id_to_trace_id_hex(run_id)`（`otel_tracer.py:43`）。
+全项目唯一映射来源：`run_id_to_trace_id_hex(run_id)`（定义于 `shared/observability/trace_id.py`，`otel_tracer.py` 与 `evaluation/langfuse_client.py` 均从此导入复用）。
 
-- 业务侧约定：**`trace_id == run_id`**（Langfuse 与自研审计直接用 `run_id` 定位）。
-- OTel / Tempo 要求 trace_id 必须为 32-hex，故使用 `run_id_to_trace_id_hex(run_id)` 的确定性映射作为 OTel 根 span 的 trace_id。
+- 三系统统一：**Tempo / Langfuse / 审计控制台** 的 trace_id 一律取 `run_id_to_trace_id_hex(run_id)`（SHA-256 前 32 位，32-hex）。OTel 标准与 Langfuse SDK v5 均要求 trace_id 为 32-hex，原始 `run_id` 仅作为业务标识写入 span attribute / `metadata.run_id` 便于 UI 检索。
+- 根 span 创建、A2A `traceparent` 注入、Langfuse trace/score 写入共用此映射函数，保证跨节点 trace 不断链、三系统可互相关联。
 - 因此同一 `run_id` 可在 **Tempo / Langfuse / 审计控制台** 三个系统中定位到同一请求上下文，无需额外关联查询。
 - A2A 跨节点传播的 `traceparent` 头中的 trace_id 同样取自该映射（见 §3.4），保证跨节点 trace 不断链。
 

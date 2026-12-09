@@ -221,7 +221,7 @@ make obs-down   # 关闭
 
 **Langfuse 自身指标归一**：Langfuse 无原生 Prometheus 端点，其 web/worker 进程的运行指标（`http_server/client_request_duration_seconds` 等）经 `OTEL_EXPORTER_OTLP_ENDPOINT` 以 OTLP 流入 `otel-collector`，由 collector 的 prometheus exporter 在 `:8889` 暴露，Prometheus 通过 `otel-collector` scrape job 统一抓取（指标带 `exported_job="langfuse-web"` / `"langfuse-worker"` 标签）。已设置 `OTEL_TRACES_EXPORTER=none` / `OTEL_LOGS_EXPORTER=none`，仅导出 metrics，避免与业务 trace/log 双写。
 
-**统一 trace 跳转**：业务侧约定 `trace_id = run_id`（Langfuse、自研审计直接用 run_id 定位）；OTel/Tempo 因 trace_id 必须为 32-hex，使用 `run_id_to_trace_id_hex(run_id)`（SHA-256 前 32 位）的确定性映射，根 span 创建与 A2A `traceparent` 注入共用此函数，保证三系统可互相关联。`GET /v1/trace-view/{trace_id}` 一次性返回 Grafana Tempo（用 hex 映射查询）、Langfuse、自研审计面板的 deep link，响应含 `otel_trace_id` 字段，前端在 Runs 列表「外链」下拉中调用，无需跨系统手动拼接。
+**统一 trace 跳转**：三系统（Tempo / Langfuse / 自研审计）的 trace_id 统一使用 `run_id_to_trace_id_hex(run_id)`（SHA-256 前 32 位）的确定性映射，根 span 创建、A2A `traceparent` 注入、Langfuse trace/score 写入共用此函数（OTel 标准与 Langfuse SDK v5 均要求 32-hex trace_id）；原始 `run_id` 仅写入 span attribute / metadata 便于 UI 检索，保证三系统可互相关联。`GET /v1/trace-view/{trace_id}` 一次性返回 Grafana Tempo（用 hex 映射查询）、Langfuse、自研审计面板的 deep link，响应含 `otel_trace_id` 字段，前端在 Runs 列表「外链」下拉中调用，无需跨系统手动拼接。
 
 **已知项 · 采样策略（放量前评估）**：当前 OTel 业务 span 与 Langfuse LLM 观测均为全采，未配置独立采样率/尾采样。全采保证了开发期链路完整与评测样本不丢失，但生产放量前需结合 QPS、存储成本（Tempo 对象存储 / Langfuse ClickHouse）评估：OTel 侧通过 `otel-collector` 的 `probabilistic_sampler` / `tail_sampling` processor 配置采样，Langfuse 侧通过其采样配置控制写入；此项为放量前专项决策，当前默认全采。
 

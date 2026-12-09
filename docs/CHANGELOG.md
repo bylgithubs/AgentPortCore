@@ -8,6 +8,14 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🐛 Bug 修复：Langfuse trace 创建失败（SDK v5 适配）+ 切换纯 v4 events_only 模式
+
+- **Langfuse trace 创建失败根因**：`evaluation/langfuse_client.py` 的 `emit_run_trace` 调用 Langfuse SDK v5 已移除的 `trace_id` 关键字参数（且传入非 hex 的原始 run_id），同时额外传入 `start_as_current_observation` 不接受的 `tags` 关键字，两者均触发 `TypeError` 被 `except Exception` 静默捕获，导致整条 trace 从未创建成功、UI 检索不到。修复：改用 SDK v5 支持的 `trace_context={"trace_id": run_id_to_trace_id_hex(run_id)}` 传递合法 32-hex trace_id；移除 `tags` 关键字传递，将 tags 降级写入 `metadata.tags` 保留信息；业务 run_id 写入 `metadata.run_id` 便于 UI 检索。
+- **trace_id 映射全链路统一**：`emit_run_score` / `emit_categorical_score` 此前直接把原始非 hex run_id 当 trace_id，与 OTel/Tempo 链路不一致，导致分数与 trace 无法关联。修复：统一改用 `run_id_to_trace_id_hex(run_id)`（SHA-256 前 32 位）。映射函数定义收敛到 `shared/observability/trace_id.py` 作为全项目唯一来源，`otel_tracer.py` / `langfuse_client.py` 均从此导入复用，删除 engine 本地重复定义；`evaluation` 模块新增 `agentportcore-shared` 依赖以复用该映射。
+- **Langfuse 切换纯 v4 events_only 模式**：`docker-compose.yml` 的 `langfuse-web` / `langfuse-worker` 显式设置 `LANGFUSE_MIGRATION_V4_WRITE_MODE=events_only` + `LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=true`，不双写、不兼容 v3/v2。已确认 v3 旧表 `traces` / `observations` 行数为 0 且 v4 读链路（`events_full → events_core_mv → events_core`）不依赖旧表，按依赖顺序删除旧表 `traces` / `observations` 及其依赖视图 `analytics_traces` / `analytics_observations`；重启 worker/web 验证迁移脚本未重建旧表、启动无报错。
+- **端到端验证**：目标 trace `demo-latency-non1-*`（hex trace_id `dd510d3e5ca7566feee441a74243c65f`）经 v4 读路径（`api.observations.get_many`，与 UI 同款）可正常读取，4 个分数（latency=0.4 / quality=0.8 / auditability=1.0 / token_cost=1.0）完整可见。
+- **文档同步**：修正 `docs/OBSERVABILITY.md` / `docs/deployment.md` / `README.md` 中"Langfuse 直接用 run_id 定位"的过时描述，统一为三系统共用 `run_id_to_trace_id_hex` 映射。
+
 ### 🐛 Bug 修复：ParadeDB 镜像 pg_cron 初始化失败 + init-postgres.sql 与 alembic schema 脱节
 
 - **pg_cron 初始化失败根因**：ParadeDB 镜像内置 `/docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh` 会在 `postgres` 库预创建 pg_cron 扩展并预设 `cron.database_name='postgres'`；当 compose 追加 `-c cron.database_name=agentportcore` 后，`postgres` 库残留的 pg_cron 与目标库不一致，触发 `can only create extension in database agentportcore`，导致 entrypoint 初始化失败、容器退出。修复：新增 `scripts/paradedb-bootstrap.sh` 覆盖镜像内置 bootstrap（移除在 postgres 库创建 pg_cron 的逻辑，保留 ParadeDB 扩展初始化与硬件自动调优），pg_cron 统一由 `init-postgres.sql` 在业务库创建；`docker-compose.yml` / `docker-compose.dev.yml` / `docker-compose.prod.yml` 三个文件的 postgres 服务均追加 `postgres -c cron.database_name=<POSTGRES_DB>` 启动参数并挂载该定制 bootstrap。已端到端验证：4 个 cron job 正常注册、launcher 进程运行、心跳任务实际执行成功。

@@ -23,12 +23,13 @@ OTel 优势：
 from __future__ import annotations
 
 import contextvars
-import hashlib
 import os
 import time
 from typing import Any
 
 from loguru import logger
+
+from agentportcore.shared.observability import run_id_to_trace_id_hex
 
 _current_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("trace_id", default=None)
 _current_span_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("span_id", default=None)
@@ -38,16 +39,6 @@ _current_run_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("cu
 _current_otel_span: contextvars.ContextVar[Any] = contextvars.ContextVar("current_otel_span", default=None)
 
 MAX_IN_MEMORY_TRACES = 2000
-
-
-def run_id_to_trace_id_hex(run_id: str) -> str:
-    """将任意 run_id/trace_id 字符串映射为 OTel W3C 32-hex trace_id。
-
-    全项目唯一映射来源：OTel Span 根 trace_id、A2A traceparent 注入、
-    Tempo 跳转查询必须共用此函数，保证 Tempo / Langfuse / 审计三系统可互相关联
-    （OTel trace_id 不允许任意字符串，run_id 仅作为业务标识与 span attribute）。
-    """
-    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:32]
 
 
 def _normalize_otlp_endpoint(default: str = "http://localhost:4317") -> tuple[str, bool]:
@@ -484,7 +475,7 @@ def enter_langfuse_run_trace(run_id: str) -> contextvars.Token | None:
 
     利用 LangChain 官方 ``var_child_runnable_config`` contextvar，使当前 run 内
     所有 LangChain/LangGraph 调用自动携带该 handler，细粒度 run 写入 Langfuse，
-    并以 ``trace_id=run_id`` 关联到 engine 的 run trace（与 emit_run_score 对齐）。
+    并以 ``trace_id=run_id_to_trace_id_hex(run_id)`` 关联到 engine 的 run trace（与 emit_run_trace/emit_run_score 对齐）。
 
     未配置 Langfuse 密钥或 handler 构造失败时降级（返回 None），绝不阻断主执行流程。
     配套 :func:`reset_langfuse_run_trace` 在 run 结束时还原 contextvar。
@@ -497,7 +488,7 @@ def enter_langfuse_run_trace(run_id: str) -> contextvars.Token | None:
         from langchain_core.runnables.config import var_child_runnable_config
         from langfuse.langchain import CallbackHandler
 
-        handler = CallbackHandler(trace_context={"trace_id": run_id})
+        handler = CallbackHandler(trace_context={"trace_id": run_id_to_trace_id_hex(run_id)})
         return var_child_runnable_config.set({"callbacks": [handler]})
     except Exception as exc:
         logger.debug(f"langfuse run trace attach skipped (run={run_id}): {exc}")

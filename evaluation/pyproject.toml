@@ -5,6 +5,7 @@ description = "AgentPortCore: Independent evaluation kernel (official-first + se
 requires-python = ">=3.13"
 dependencies = [
     "agentportcore-contracts",
+    "agentportcore-shared",
     "langfuse>=5,<6",
 ]
 
