@@ -430,7 +430,7 @@ async def prepare_runtime_context(
             logger.debug(f"prepare_runtime_context prompt template lookup skipped: {exc}")
 
     if not ctx.get("system_prompt"):
-        from agentportcore.engine.agents.chatbot.graph import DEFAULT_PROMPT
+        from agentportcore.engine.agents.prompt_registry import DEFAULT_PROMPT
 
         ctx["system_prompt"] = DEFAULT_PROMPT
 

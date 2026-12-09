@@ -530,6 +530,8 @@ AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框
 │     SkillRepositoryPort — 注册 / 发现 / 版本管理 / 执行授权
 │     application/use_cases/skill_market.py — 检索 + 能力匹配 + 执行编排
 │     持久化：PostgreSQL skill_repository_adapter.py（SKILL_MARKET_ENABLED 默认 true）
+│     Git 单一事实源：engine/.../agents/skills/**/skill.yaml，server/startup init_skills 启动扫描注册
+│     在线复用：eval/scripts/sync.py 单向同步 skill 到 Langfuse Skills（内容 hash 不变则跳过）
 │
 └── 协议对齐
       protocol/protocol_aligner.py — 三层协议事件/消息统一对齐
@@ -630,6 +632,8 @@ AgentPortCore 采用 **三层评测集体系**，与 `agentportcore.evaluation.E
 │     gen_golden_traces / convert_tests_to_eval / gen_protocol_contracts
 │     extract_production_samples / extract_memory_corpus / gen_l2_samples / adversarial_augment
 │     gen_l3_samples / increment_l2（每周 ≥50，幂等）/ drift_monitor / verify_dataset / regression_gate
+│     sync.py — judge/agent prompt + skill 单向同步到 Langfuse（hash 幂等，diff 可接 CI）；
+│                 agent prompt 单一事实源为 engine/.../agents/prompt_registry.py，Git 唯一权威源
 │
 ├── 终态验收（make eval-check，CI 门禁）
 │     数量下限（L1≥90·L2≥400·L3≥58）/ 维度覆盖≥0.95 / L1 复现方差=0 / L1≤60s
