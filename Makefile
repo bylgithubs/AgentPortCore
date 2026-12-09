@@ -289,29 +289,38 @@ test-fusion: ## 只跑融合方案相关测试 (fusion_*)
 cov: ## 生成 engine 覆盖率报告（输出 engine/coverage.xml）
 	cd engine && uv run --with pytest-cov pytest tests/unit tests/integration/test_routers_db.py --cov=agentportcore --cov-report=term-missing --cov-report=xml:coverage.xml -q
 
-# ── 评测集体系 (eval/) ─────────────────────────────────────────────────
-eval-l1: ## L1 确定性评测（轨迹差分/测试存在性/协议契约），PR 必过关卡，<=60s
-	uv run python -m eval.runner --level l1
+# ── 四层防护评测体系 (eval/) ─────────────────────────────────────────────
+# 门禁入口统一走 eval/scripts/run_experiment.py：离线 L1 硬门禁 + v4 统一测量
+# + 本地决策 + 降级逃生。阈值/规则单一事实来源：eval/gate_config.yaml
+gate-pr: ## PR 阻塞门禁：离线 L1 硬门禁（零外部依赖，<=60s），失败即 exit 1
+	uv run python eval/scripts/run_experiment.py --only-l1 --dataset pr
 
-eval-l2: ## L2 LLM-Judge 评测（默认无 LLM gateway 走 L1 规则兜底；EVAL_USE_LLM=1 启用真实 Judge）
+gate-merge: ## merge 全量门禁：L1 硬门禁 + v4 统一测量 + L2/L3 阈值决策（平台不可用默认 fail-closed）
+	uv run python eval/scripts/run_experiment.py --dataset merge
+
+gate-stress: ## 定时压测门禁：全量数据集回归（平台不可用时加 --allow-platform-degraded 逃生）
+	uv run python eval/scripts/run_experiment.py --dataset stress
+
+# 兼容旧命令名：实质走新体系，避免新旧双轨
+eval-l1: gate-pr ## [兼容] 同 gate-pr
+eval-all: gate-merge ## [兼容] 同 gate-merge
+
+eval-l2: ## [调试] 单跑 L2 评分（非门禁入口；门禁统一用 gate-*）
 	uv run python -m eval.runner --level l2
 
-eval-l3: ## L3 人工评审评测（Golden 预置分 + 故障注入确定性判定）
+eval-l3: ## [调试] 单跑 L3 评分（非门禁入口；门禁统一用 gate-*）
 	uv run python -m eval.runner --level l3
 
-eval-all: ## 三层全量评测，输出聚合报告（默认模式零外部依赖全绿）
-	uv run python -m eval.runner
-
-eval-check: ## 评测集终态验收校验（数量/维度覆盖/L1复现/L2真实占比/默认全绿）
+eval-check: ## 评测集终态验收校验（数量/覆盖/复现/默认全绿）— 数据集质量，独立于门禁
 	uv run python eval/scripts/verify_dataset.py
 
 eval-increment: ## L2 每周增量样本生成（按 ISO 周确定性新增，幂等可重入）
 	uv run python eval/scripts/increment_l2.py
 
-eval-regression: ## 版本回归对比守门（最新快照 vs latest.json；仅参考不阻塞，--block 需直接调脚本传参）
+eval-regression: ## 版本回归对比守门（参考不阻塞）— 阶段2 由 v4 baseline 对比替代
 	uv run python eval/scripts/regression_gate.py
 
-eval-capacity: ## locust 容量压测门禁（SUT 不可达时优雅跳过；EVAL_CAPACITY_TARGET 指定目标，--block 需直接调脚本传参）
+eval-capacity: ## locust 容量压测门禁（SUT 不可达时优雅跳过）
 	uv run python eval/scripts/capacity_gate.py
 
 # ═══════════════════════════════════════════════════════════════════════

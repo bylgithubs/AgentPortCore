@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import sys
@@ -27,12 +26,13 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from eval import EVAL_ROOT
-from eval.datasets.schema import LEVELS as _LEVELS
-from eval.loader import LEVEL_L1, LEVEL_L2, LEVEL_L3, LEVELS, EvalSample, load_samples
 from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
 from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 from agentportcore.evaluation.report import EvalReport, SampleResult
+
+from eval import EVAL_ROOT
+from eval.datasets.schema import LEVELS as _LEVELS
+from eval.loader import LEVEL_L1, LEVEL_L2, LEVEL_L3, LEVELS, EvalSample, load_samples
 
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
 SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
@@ -52,153 +52,28 @@ def _has_tag(sample: EvalSample, tag: str) -> bool:
     return tag in sample.tags
 
 
-def _complexity_of(sample: EvalSample) -> str:
-    for t in sample.tags:
-        if t.startswith("complexity:"):
-            return t.split(":", 1)[1]
-    return "L2"
-
-
-# ── L1: 测试存在性检查（预扫描缓存，避免重复解析） ────────────────────────
-
-
-class TestPresenceChecker:
-    def __init__(self, project_root: str) -> None:
-        self._project_root = project_root
-        self._cache: dict[str, set[str]] = {}
-        self._scanned = False
-
-    def _scan(self) -> None:
-        if self._scanned:
-            return
-        scan_dirs = [
-            os.path.join(self._project_root, "tests"),
-            os.path.join(self._project_root, "engine", "tests"),
-        ]
-        for scan_dir in scan_dirs:
-            if not os.path.isdir(scan_dir):
-                continue
-            for root, _dirs, files in os.walk(scan_dir):
-                for fname in files:
-                    if not fname.endswith(".py"):
-                        continue
-                    full = os.path.join(root, fname)
-                    rel = os.path.relpath(full, self._project_root)
-                    self._cache.setdefault(rel, set())
-                    try:
-                        with open(full, encoding="utf-8") as f:
-                            tree = ast.parse(f.read(), filename=full)
-                    except (SyntaxError, UnicodeDecodeError):
-                        continue
-                    for node in ast.walk(tree):
-                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                            self._cache[rel].add(node.name)
-        self._scanned = True
-
-    def check(self, test_path: str, test_func: str) -> bool:
-        self._scan()
-        return test_func in self._cache.get(test_path, set())
-
-
-# ── L1 打分 ────────────────────────────────────────────────────────────────
-
-
-def score_l1_traces(samples: list[EvalSample]) -> list[SampleResult]:
-    from eval.diff_engine import evaluate_trace, load_golden_traces
-
-    results: list[SampleResult] = []
-    traces = {t.trace_id: t for t in load_golden_traces()}
-    for s in samples:
-        trace_id = (s.metadata or {}).get("trace_id") or (s.expected or {}).get("trace_id")
-        trace = traces.get(trace_id)
-        if trace is None:
-            results.append(SampleResult(s.sample_id, LEVEL_L1, 0.0, False, "failed", {"reason": "trace not found"}))
-            continue
-        diff = evaluate_trace(trace)
-        bench = diff.details.get("benchmark_report") or {}
-        results.append(
-            SampleResult(
-                s.sample_id,
-                LEVEL_L1,
-                diff.score,
-                diff.passed,
-                "passed" if diff.passed else "failed",
-                {
-                    "node_coverage": diff.node_coverage,
-                    "wave_count_diff": diff.wave_count_diff,
-                    "node_count_diff": diff.node_count_diff,
-                    "benchmark": {
-                        "dag_node_count": bench.get("dag_node_count"),
-                        "dag_wave_count": bench.get("dag_wave_count"),
-                        "overall_pass": bench.get("overall_pass"),
-                    },
-                },
-            )
-        )
-    return results
-
-
-def score_l1_tests(samples: list[EvalSample], checker: TestPresenceChecker) -> list[SampleResult]:
-    results: list[SampleResult] = []
-    for s in samples:
-        meta = s.metadata or {}
-        test_path = meta.get("test_path") or (s.expected or {}).get("test_path", "")
-        test_func = meta.get("test_func") or (s.expected or {}).get("test_func", "")
-        ok = checker.check(test_path, test_func)
-        results.append(
-            SampleResult(
-                s.sample_id,
-                LEVEL_L1,
-                1.0 if ok else 0.0,
-                ok,
-                "passed" if ok else "failed",
-                {"test_path": test_path, "test_func": test_func},
-            )
-        )
-    return results
-
-
-def score_l1_protocol(samples: list[EvalSample]) -> list[SampleResult]:
-    results: list[SampleResult] = []
-    for s in samples:
-        exp = s.expected or {}
-        fields = exp.get("required_response_fields") or []
-        status = exp.get("expected_status")
-        ok = bool(fields) and status is not None
-        results.append(
-            SampleResult(
-                s.sample_id,
-                LEVEL_L1,
-                1.0 if ok else 0.0,
-                ok,
-                "passed" if ok else "failed",
-                {"protocol": exp.get("protocol"), "fields_count": len(fields)},
-            )
-        )
-    return results
+# ── L1 打分（委托 eval.l1_gate，单一事实来源：离线门禁 + v4 复算同口径） ─────
 
 
 def run_l1(datasets_dir: str | None = None) -> list[SampleResult]:
+    from eval.l1_gate import run_l1_gate_offline
+
     t0 = time.time()
     samples = load_samples(level=LEVEL_L1, datasets_dir=datasets_dir)
-    trace_samples = [s for s in samples if _has_tag(s, "source:trace")]
-    test_samples = [s for s in samples if _has_tag(s, "source:from_tests")]
-    proto_samples = [s for s in samples if _has_tag(s, "source:protocol_contract")]
-
-    checker = TestPresenceChecker(PROJECT_ROOT)
+    gate = run_l1_gate_offline([s.to_dict() for s in samples])
     results: list[SampleResult] = []
-    results.extend(score_l1_traces(trace_samples))
-    results.extend(score_l1_tests(test_samples, checker))
-    results.extend(score_l1_protocol(proto_samples))
-    classified = {s.sample_id for s in trace_samples + test_samples + proto_samples}
-    unknown = [s for s in samples if s.sample_id not in classified]
-    for s in unknown:
-        results.append(SampleResult(s.sample_id, LEVEL_L1, 0.0, True, "skipped", {"reason": "unclassified l1 sample"}))
+    for r in gate["results"]:
+        details = r.get("details") or {}
+        if not details.get("subchecks"):
+            status = "skipped"
+        else:
+            status = "passed" if r["passed"] else "failed"
+        results.append(SampleResult(r["sample_id"], LEVEL_L1, r["score"], r["passed"], status, details))
     print(f"[runner] L1: {len(results)} samples in {time.time() - t0:.2f}s")
     return results
 
 
-# ── L2 打分（委托 eval_engine） ────────────────────────────────────────────
+# ── L2 / 维度打分辅助（run_l2 已委托 eval.l2_judge，本处仅留共享辅助） ─────
 
 
 def _fallback_l2_result(query: str) -> str:
@@ -209,57 +84,24 @@ def _fallback_l2_result(query: str) -> str:
 
 
 def run_l2(datasets_dir: str | None = None, use_llm: bool | None = None) -> list[SampleResult]:
-    from agentportcore.evaluation import eval_engine
+    """L2 LLM-Judge 层。统一委托 ``eval.l2_judge.score_l2_sample``（单一事实来源），
+    本地 runner、门禁决策、v4 Experiment 复算三者同口径，禁止双轨。"""
+    from eval.l2_judge import score_l2_sample
 
     t0 = time.time()
     samples = load_samples(level=LEVEL_L2, datasets_dir=datasets_dir)
-    engine = eval_engine
     llm_enabled = use_llm if use_llm is not None else (os.environ.get("EVAL_USE_LLM") == "1")
     results: list[SampleResult] = []
     for s in samples:
-        run_id = s.sample_id
-        query = s.query or ""
-        exp = s.expected or {}
-        result_text = exp.get("final_output") or exp.get("summary") or _fallback_l2_result(query)
-        complexity = _complexity_of(s)
-        if llm_enabled:
-            import asyncio
-
-            try:
-                evals = asyncio.run(
-                    engine.evaluate_run(
-                        run_id=run_id,
-                        query=query,
-                        result=result_text,
-                        complexity=complexity,
-                    )
-                )
-            except Exception as exc:
-                results.append(SampleResult(s.sample_id, LEVEL_L2, 0.0, False, "failed", {"error": str(exc)[:200]}))
-                continue
-            score = engine.get_aggregate_score(run_id)
-            judge_mode = "llm_judge"
-        else:
-            l1 = engine._l1_rule_based(run_id, query, result_text)
-            engine._run_evaluations.setdefault(run_id, []).append(l1)
-            evals = [l1]
-            score = l1.quality_score
-            judge_mode = "skipped_no_gateway"
-        passed = score >= s.threshold
-        notes = [e.notes for e in evals if getattr(e, "notes", None)]
+        r = score_l2_sample(s.to_dict(), use_llm=use_llm)
         results.append(
             SampleResult(
                 s.sample_id,
                 LEVEL_L2,
-                score,
-                passed,
-                "passed" if passed else "failed",
-                {
-                    "complexity": complexity,
-                    "judge_mode": judge_mode,
-                    "levels_evaluated": [e.level.value for e in evals],
-                    "notes": notes[:3],
-                },
+                r["score"],
+                r["passed"],
+                "passed" if r["passed"] else "failed",
+                r["details"],
             )
         )
     print(f"[runner] L2: {len(results)} samples in {time.time() - t0:.2f}s (llm={llm_enabled})")
@@ -409,10 +251,10 @@ def backflow_annotations_to_golden(*, dry_run: bool = True) -> dict[str, int]:
     """
     import glob
 
+    from agentportcore.evaluation import langfuse_client
+
     from eval import DATASETS_DIR
     from eval.datasets.schema import EvalSample
-
-    from agentportcore.evaluation import langfuse_client
 
     stats = {"pulled": 0, "matched": 0, "updated": 0, "skipped": 0}
     if not langfuse_client.langfuse_configured():
@@ -493,7 +335,7 @@ def run_drift_check() -> dict[str, dict]:
     if not langfuse_client.langfuse_configured():
         return {}
     slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     recent_since = now - _dt.timedelta(hours=DRIFT_RECENT_HOURS)
     prior_since = now - _dt.timedelta(hours=DRIFT_PRIOR_HOURS)
     drifted: dict[str, dict] = {}
@@ -533,7 +375,8 @@ def collect_coverage(datasets_dir: str | None = None) -> dict[str, Any]:
     覆盖度是数据集属性（不随本次跑哪些层级变化），复用
     ``eval.project_metrics.coverage`` 的口径，仅统计不参与评分。
     """
-    from eval.project_metrics import coverage as _coverage, dimensions_of_tags
+    from eval.project_metrics import coverage as _coverage
+    from eval.project_metrics import dimensions_of_tags
 
     dim_counts: dict[str, int] = {}
     sample_size: dict[str, int] = {}

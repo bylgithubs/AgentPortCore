@@ -23,12 +23,13 @@ from typing import Any
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
-from eval import EVAL_ROOT  # noqa: E402
-from agentportcore.evaluation.metrics.regression import (  # noqa: E402
+from agentportcore.evaluation.metrics.regression import (
     compare_reports,
     fetch_langfuse_baseline_report,
 )
-from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks  # noqa: E402
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
+
+from eval import EVAL_ROOT
 
 REPORTS_DIR = os.path.join(EVAL_ROOT, "reports")
 SNAPSHOT_DIR = os.path.join(REPORTS_DIR, "snapshots")

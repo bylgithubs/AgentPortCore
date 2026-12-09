@@ -1,0 +1,24 @@
+{
+  "4d31be15ba209408452bf8ee6b51c42b": {
+    "dataset_path": "/Users/baoyuliao/develop/workspaces/python-workspaces/20260723/multi-agent/AgentPortCore/_tmp_hitl",
+    "enqueued_at": 1796820079.040134,
+    "experiment_url": "http://localhost:3001/project/cmwy1f3sn0009pf070ac039kn/experiments/results?baseline=2aa2d2c024f6c32f",
+    "layer": "L2",
+    "reason": "high_risk_tag",
+    "reflowed_at": "2026-12-09T12:41:58.618Z",
+    "sample_id": "hitl-test-highrisk",
+    "score": 0.65,
+    "trace_id": "4d31be15ba209408452bf8ee6b51c42b"
+  },
+  "a8d8ba1ec58d744e324302f8ae982865": {
+    "dataset_path": "/Users/baoyuliao/develop/workspaces/python-workspaces/20260723/multi-agent/AgentPortCore/_tmp_hitl",
+    "enqueued_at": 1796820079.040144,
+    "experiment_url": "http://localhost:3001/project/cmwy1f3sn0009pf070ac039kn/experiments/results?baseline=2aa2d2c024f6c32f",
+    "layer": "L2",
+    "reason": "l2_low(0.650<0.8)",
+    "reflowed_at": "2026-12-09T12:41:58.567Z",
+    "sample_id": "hitl-test-normal",
+    "score": 0.65,
+    "trace_id": "a8d8ba1ec58d744e324302f8ae982865"
+  }
+}

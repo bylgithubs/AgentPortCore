@@ -23,8 +23,8 @@ sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
 from eval.agreement import KAPPA_THRESHOLD, l3_reviewer_agreement
-from eval.project_metrics import PROJECT_METRIC_NAMES, PROJECT_METRIC_SLUGS, coverage, dimensions_of_tags
 from eval.loader import LEVELS, count_by_level, load_samples
+from eval.project_metrics import PROJECT_METRIC_NAMES, PROJECT_METRIC_SLUGS, coverage, dimensions_of_tags
 
 MIN_COUNTS = {"l1": 90, "l2": 400, "l3": 58}
 MIN_PER_DIMENSION = 5

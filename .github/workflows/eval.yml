@@ -27,8 +27,8 @@ jobs:
         run: pip install uv --quiet
       - name: Install workspace
         run: uv sync --all-extras
-      - name: Run L1 deterministic eval
-        run: uv run python -m eval.runner --level l1
+      - name: Run L1 hard gate (offline, zero-dependency, PR blocking)
+        run: uv run python eval/scripts/run_experiment.py --only-l1 --dataset pr
       - name: Verify dataset health (counts / coverage / reproducibility)
         run: uv run python eval/scripts/verify_dataset.py
       - name: Upload eval report
@@ -51,8 +51,8 @@ jobs:
         run: pip install uv --quiet
       - name: Install workspace
         run: uv sync --all-extras
-      - name: Run L2 eval (default mode, no LLM gateway)
-        run: uv run python -m eval.runner --level l2
+      - name: Run nightly eval gate (degraded allowed if platform absent)
+        run: uv run python eval/scripts/run_experiment.py --dataset merge --allow-platform-degraded
       - name: Capacity smoke gate (locust; skips if SUT unreachable, non-blocking)
         run: uv run python eval/scripts/capacity_gate.py --users 10 --run-time 20s --json
         continue-on-error: true
@@ -96,8 +96,8 @@ jobs:
       - name: Monitor L2 dataset distribution drift (alert only, non-blocking)
         run: uv run python eval/scripts/drift_monitor.py
         continue-on-error: true
-      - name: Run full eval (default mode, no LLM gateway)
-        run: uv run python -m eval.runner
+      - name: Run full eval gate (degraded allowed if platform absent)
+        run: uv run python eval/scripts/run_experiment.py --dataset merge --allow-platform-degraded
       - name: Regression compare vs last weekly run (reference, non-blocking)
         run: |
           mkdir -p /tmp/baseline

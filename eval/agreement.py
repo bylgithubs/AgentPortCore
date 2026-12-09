@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from eval.datasets.schema import EvalSample
 from agentportcore.evaluation.agreement import KAPPA_THRESHOLD, cohen_kappa, reviewer_agreement
+
+from eval.datasets.schema import EvalSample
 
 __all__ = ["KAPPA_THRESHOLD", "cohen_kappa", "l3_reviewer_agreement"]
 

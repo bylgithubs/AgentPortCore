@@ -1,0 +1,81 @@
+# 四层防护评测体系：阈值与门禁规则单一事实来源。
+# 本地脚本决策层只读此文件 + 环境变量（LANGFUSE_*），禁止把密钥写入本文件。
+# 修改阈值/规则只需改这里，CI 与本地同口径。
+# 设计来源：notes/eval/20261209-7-eval.md 第 6.4 节。
+
+version: 1
+
+# ── 数据集：data= 直传本地 jsonl，平台不维护镜像数据集 ──────────────────────
+# path 支持单个 .jsonl 文件或目录（目录时递归扫描所有 .jsonl，复用 eval.loader）。
+# 现有数据集按 eval/datasets/{l1,l2,l3}/ 递归组织，后续可按 smoke/regression/stress 拆分。
+datasets:
+  pr: eval/datasets/l1            # PR 阻塞：先跑 L1 硬门禁 + v4 复算落库
+  merge: eval/datasets            # merge 全量：L1+L2+L3 回归
+  stress: eval/datasets           # 定时压测：全量样本
+
+# ── 阈值（本地脚本据此做 exit code 拦截决策） ──────────────────────────────
+# 决策模型对齐方案 §6.3：分层阈值（硬门禁）+ 加权总分 total 双重判定，
+# 任一不满足即阻断。total = Σ(layer_avg × weight)，与平台 run_evaluators 同口径。
+thresholds:
+  l1: 1.0                         # 第一层：零失败硬门禁（0 个失败 = 通过）
+  l2: 0.8                         # 第二层：LLM Judge 均分
+  l3: 0.9                         # 第三层：Golden 对齐 + 故障注入
+  overall: 0.75                   # 加权总分下限（方案 §6.4 threshold）
+weights:
+  L1: 0.40
+  L2: 0.35
+  L3: 0.25
+
+# ── 硬门禁规则：任一不满足即阻断（exit 1） ──────────────────────────────────
+gate_rules:
+  l1_zero_fail: true              # L1 必须 0 失败
+  l1_max_fail: 0
+  l2_min_score: 0.8
+  l3_min_score: 0.9
+  max_latency_p95_ms: 30000       # 延迟 p95 上限（毫秒）
+
+# ── Langfuse v4 Experiment 统一测量层 ─────────────────────────────────────
+# 密钥（PUBLIC_KEY/SECRET_KEY）一律走环境变量，不写本文件。
+langfuse:
+  experiment_name: "agentportcore-eval"
+  base_url: "http://localhost:3001"   # 本地自托管；生产改云地址同样走 env
+  timeout_seconds: 120
+
+# ── v4 run-level 聚合评估器（平台算分，本地取分做决策） ────────────────────
+# source=local_code：由 run_experiment.py 直接传入函数（aggregate_l1_score / aggregate_l2_score），
+# 与离线门禁同口径复算，不依赖平台模板注册，消除口径漂移。
+run_evaluators:
+  - name: avg_l1
+    source: local_code
+  - name: avg_l2
+    source: local_code
+  - name: latency_p95
+    source: langfuse_template      # 客观延迟由平台 trace 原生聚合（后续接入）
+
+# item-level code evaluator：本地复算后落库，与离线门禁/决策同口径（单一事实来源）。
+# l1_deterministic 仅对 L1 样本打分，l2_judge 仅对 L2 样本打分（按 metadata.level 选择性 SKIP），
+# 互不串扰；latency 为客观指标，不进样本级失败明细。
+item_evaluators:
+  - l1_deterministic
+  - l2_judge
+  - latency
+
+# ── 降级与逃生 ─────────────────────────────────────────────────────────────
+degrade:
+  default: fail_closed            # 平台不可用时默认阻断（安全侧）
+  allow_override: true            # 允许显式 --allow-platform-degraded 逃生
+  audit_log: eval/reports/degrade-audit.log
+
+# ── L3 人工标注闭环（HITL） ────────────────────────────────────────────────
+# 门禁跑完后把 L2 低分 / 高风险标签样本自动推入平台标注队列（软流程，不影响门禁决策）；
+# 人工在平台 UI 完成评审后，由 sync_hitl.py reflow 拉取标注结果回写本地 jsonl metadata。
+# 人工分值读取走 v3 Scores API（GET /api/public/v3/scores），按队列 scoreConfigId 过滤。
+hitl:
+  enabled: true                   # 总开关：merge/全量门禁跑完自动入队；pr 默认 --skip-hitl 不入队
+  queue_name: "AgentPortCore"     # 标注队列名（按名解析 id，不硬编码 id）
+  enqueue_on_l2_below: 0.8        # L2 样本分低于此值自动入队（与 l2 阈值同口径）
+  enqueue_high_risk_tags:         # 命中这些标签的样本（任意层）也入队
+    - "risk:high_risk"
+    - "suite:adversarial"
+  max_enqueue_per_run: 50         # 单次门禁最多入队数，防止刷屏
+  state_file: eval/reports/hitl-trace-state.json   # trace_id→sample 映射，供回流定位 jsonl

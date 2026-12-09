@@ -12,13 +12,13 @@ import json
 import os
 from typing import Any
 
-from eval import DATASETS_DIR
-
 from agentportcore.evaluation.metrics.custom.dag_structure_diff import (
     GoldenTrace,
     TraceDiffResult,
     diff_traces,
 )
+
+from eval import DATASETS_DIR
 
 GOLDEN_TRACE_DIR = os.path.join(DATASETS_DIR, "l1", "traces")
 
