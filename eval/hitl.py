@@ -34,6 +34,8 @@ def _credentials() -> tuple[str, str]:
 
 def _http_json(method: str, path: str, body: Any = None, timeout: int = 20) -> tuple[int, Any]:
     base, auth = _credentials()
+    if not base:
+        return -1, "langfuse not configured"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         base + path, data=data, method=method,

@@ -52,7 +52,7 @@ PG_CONTAINER := agentportcore-postgres
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean db-setup db-reset format check verify \
-        eval-l1 eval-l2 eval-l3 eval-all eval-check eval-increment eval-regression eval-capacity
+        eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -304,12 +304,6 @@ gate-stress: ## 定时压测门禁：全量数据集回归（平台不可用时�
 # 兼容旧命令名：实质走新体系，避免新旧双轨
 eval-l1: gate-pr ## [兼容] 同 gate-pr
 eval-all: gate-merge ## [兼容] 同 gate-merge
-
-eval-l2: ## [调试] 单跑 L2 评分（非门禁入口；门禁统一用 gate-*）
-	uv run python -m eval.runner --level l2
-
-eval-l3: ## [调试] 单跑 L3 评分（非门禁入口；门禁统一用 gate-*）
-	uv run python -m eval.runner --level l3
 
 eval-check: ## 评测集终态验收校验（数量/覆盖/复现/默认全绿）— 数据集质量，独立于门禁
 	uv run python eval/scripts/verify_dataset.py

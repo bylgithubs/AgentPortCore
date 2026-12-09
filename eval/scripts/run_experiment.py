@@ -43,6 +43,7 @@ from eval import EVAL_ROOT
 from eval.hitl import auto_enqueue
 from eval.l1_gate import L1_EVALUATORS, aggregate_l1_score, run_l1_gate_offline
 from eval.l2_judge import L2_EVALUATORS, aggregate_l2_score
+from eval.l3_gate import L3_EVALUATORS, aggregate_l3_score
 from eval.loader import load_samples_from_path
 
 CONFIG_PATH = os.path.join(EVAL_ROOT, "gate_config.yaml")
@@ -108,6 +109,7 @@ def to_v4_items(path: str) -> list[dict[str, Any]]:
                 "sample_id": s.sample_id,
                 "tags": list(s.tags or []),
                 "level": s.level,
+                "threshold": s.threshold,
             },
         }
         # 统一透传业务 trace_id 到 item.metadata，使 v4 侧/HITL/失败日志都能关联
@@ -139,8 +141,8 @@ def _item_get(item: Any, key: str) -> Any:
 def offline_replay_task(*, item: Any, **_kwargs: Any) -> Any:
     """默认 task：离线回放 golden expected_output，不调用真实 SUT。
 
-    L1/L2 复算不依赖真实 output（只读 expected_output / metadata / tags），
-    因此回放即可让 v4 跑完所有条目并落库 L1/L2 分。L3 真实 SUT task 在后续阶段接入。
+    L1/L2/L3 复算不依赖真实 output（只读 expected_output / metadata / tags），
+    因此回放即可让 v4 跑完所有条目并落库 L1/L2/L3 分，门禁统一从 v4 返回结果取分。
     """
     return _item_get(item, "expected_output")
 
@@ -200,8 +202,8 @@ def run_platform_measurement(
             run_name=run_name,
             data=items,
             task=offline_replay_task,
-            evaluators=list(L1_EVALUATORS) + list(L2_EVALUATORS),
-            run_evaluators=[aggregate_l1_score, aggregate_l2_score],
+            evaluators=list(L1_EVALUATORS) + list(L2_EVALUATORS) + list(L3_EVALUATORS),
+            run_evaluators=[aggregate_l1_score, aggregate_l2_score, aggregate_l3_score],
             max_concurrency=10,
             metadata={"source": "agentportcore-run_experiment", "config_version": config.get("version", 1)},
         )
@@ -230,51 +232,58 @@ def run_platform_measurement(
     return True, result, None
 
 
-# ── L2/L3 取分（阶段1：本地 runner；阶段2 替换为平台 v4 取分） ─────────────
+# ── L2/L3 取分（终态：直接从 Langfuse v4 Experiment 返回结果提取） ──────────
 
 
-def _aggregate(results: list) -> dict[str, Any]:
-    scored = [r for r in results if getattr(r, "status", None) in ("passed", "failed")]
-    avg = round(sum(float(r.score) for r in scored) / len(scored), 4) if scored else 1.0
-    fail = sum(1 for r in results if getattr(r, "status", None) == "failed")
-    failures = [
-        {"sample_id": r.sample_id, "score": r.score, "details": getattr(r, "details", None) or {}}
-        for r in results
-        if getattr(r, "status", None) == "failed"
-    ]
-    # 全部已打分样本按 score 升序，供 avg 阈值击穿时定位拉低均值的样本（即使单样本未失败）
-    samples = sorted(
-        ({"sample_id": r.sample_id, "score": float(r.score)} for r in scored if r.sample_id),
-        key=lambda x: x["score"],
-    )
-    return {"avg": avg, "fail_count": fail, "total": len(results), "failures": failures, "samples": samples}
+def _sid_of(ir: Any) -> str:
+    item = getattr(ir, "item", None) or {}
+    if isinstance(item, dict):
+        meta = item.get("metadata") or {}
+        return str(item.get("sample_id") or meta.get("sample_id") or "")
+    return ""
 
 
-def collect_layer_scores(dataset_path: str, *, platform_ok: bool) -> dict[str, dict[str, Any]]:
-    """收集当前数据集的 L2/L3 分数用于阈值决策，并附带 per-sample 失败明细。
+def _aggregate_v4_layer(result: Any, eval_names: set[str]) -> dict[str, Any]:
+    """从 v4 ``result.item_results`` 聚合某层的均分 / 失败明细 / 最低分样本。
 
-    传入当前 ``dataset_path``（与 ``to_v4_items`` 同源），限定 L2/L3 只在当前数据集
-    内打分，避免决策基于全量数据集而与 v4 测量/门禁样本集不一致。
-    L2 决策源为本地 runner（复用 eval.l2_judge，与 v4 复算同口径）；v4 侧 L2 judge
-    仅作附加测量落库，不改变门禁结论。L3 同理。平台不可用时本地判定不受影响。
+    门禁 L2/L3 分唯一事实来源：v4 平台统一测量落库的 item-level 分数。
+    无任何该层分数时 avg 默认为 1.0（与原 runner 空集口径一致，避免空数据集误阻断）。
     """
-    from eval.runner import run_l2, run_l3
+    vals: list[float] = []
+    failures: list[dict[str, Any]] = []
+    samples: list[dict[str, Any]] = []
+    for ir in getattr(result, "item_results", []) or []:
+        sid = _sid_of(ir)
+        for ev in getattr(ir, "evaluations", []) or []:
+            if getattr(ev, "name", None) not in eval_names:
+                continue
+            v = getattr(ev, "value", None)
+            if isinstance(v, (int, float)):
+                vals.append(float(v))
+                if sid:
+                    samples.append({"sample_id": sid, "score": float(v)})
+            if _is_gate_eval_failed(ev):
+                failures.append({
+                    "sample_id": sid,
+                    "score": v,
+                    "details": getattr(ev, "metadata", None) or {},
+                })
+    avg = round(sum(vals) / len(vals), 4) if vals else 1.0
+    samples.sort(key=lambda x: x["score"])
+    return {"avg": avg, "fail_count": len(failures), "total": len(vals), "failures": failures, "samples": samples}
 
-    out: dict[str, dict[str, Any]] = {}
-    try:
-        out["l2"] = _aggregate(run_l2(datasets_dir=dataset_path))
-    except Exception as exc:
-        out["l2"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "samples": [], "error": str(exc)[:200]}
-    try:
-        out["l3"] = _aggregate(run_l3(datasets_dir=dataset_path))
-    except Exception as exc:
-        out["l3"] = {"avg": 0.0, "fail_count": 0, "total": 0, "failures": [], "samples": [], "error": str(exc)[:200]}
-    return out
+
+def collect_layer_scores_from_result(result: Any) -> dict[str, dict[str, Any]]:
+    """从 v4 返回结果提取 L2/L3 门禁分（平台测量即决策源，不再本地 runner 复算）。"""
+    return {
+        "l2": _aggregate_v4_layer(result, {"l2_judge"}),
+        "l3": _aggregate_v4_layer(result, {"l3_golden", "l3_fault"}),
+    }
 
 
 # 平台侧门禁 evaluator 白名单：只有这些 evaluator 的 metadata.passed=False 才计入失败明细。
 # latency 等客观指标不进失败样本列表（其阈值在决策层单独判定，不属于样本级失败）。
-_GATE_EVALUATOR_NAMES = {"l1_deterministic", "l2_judge"}
+_GATE_EVALUATOR_NAMES = {"l1_deterministic", "l2_judge", "l3_golden", "l3_fault"}
 # avg 阈值击穿时，失败明细中追加的最低分样本数（drill-down，即使单样本未失败）
 _AVG_OFFENDER_LIMIT = 10
 
@@ -751,8 +760,9 @@ def main(argv: list[str] | None = None) -> int:
                 hitl_result = auto_enqueue(result, config, dataset_path)
         else:
             print(f"[gate] v4 measurement FAILED: {platform_error}", file=sys.stderr)
-        # 取 L2/L3 分（限定当前数据集，与 v4 测量样本集一致）
-        layers = collect_layer_scores(dataset_path, platform_ok=platform_ok)
+        # 取 L2/L3 门禁分：终态直接从 v4 返回结果提取（平台测量即决策源，不再本地 runner 复算）
+        if platform_ok and result is not None:
+            layers = collect_layer_scores_from_result(result)
         decision = decide(
             config, l1, layers, only_l1=False,
             platform_ok=platform_ok, allow_degraded=args.allow_platform_degraded,

@@ -1,7 +1,7 @@
 """L2 LLM-Judge 测量（第二层）。单一事实来源，同时服务两条链路，口径一致、不双轨：
 
-  * 本地决策：``score_l2_sample`` / ``run_l2_gate_offline`` 供 ``runner.run_l2``
-    与门禁阈值判定复用；LLM 不可用时退化为规则基线分，保证门禁永远有 L2 信号。
+  * 本地决策：``score_l2_sample`` / ``run_l2_gate_offline`` 供门禁阈值判定复用；
+    LLM 不可用时退化为规则基线分，保证门禁永远有 L2 信号。
   * 统一测量复算：``l2_judge_evaluator`` 作为 Langfuse v4 Experiment 的 item-level
     code evaluator 并入同一 run 落库展示，内部复用与本地完全相同的
     ``score_l2_sample`` 核心函数，judge 理由写入 evaluator comment 供平台回看。
@@ -52,7 +52,7 @@ def _sample_view(item: dict[str, Any]) -> dict[str, Any]:
 def score_l2_sample(item: dict[str, Any], *, use_llm: bool | None = None) -> dict[str, Any]:
     """对单个样本跑 L2 打分，返回 ``{score, passed, threshold, details}``。
 
-    与 ``runner.run_l2`` 原内联逻辑完全同口径：``EVAL_USE_LLM=1``（或 ``use_llm=True``）
+    与历史口径完全一致：``EVAL_USE_LLM=1``（或 ``use_llm=True``）
     时走 ``eval_engine.evaluate_run``（LLM judge），否则走规则基线
     ``eval_engine._l1_rule_based``，保证无 LLM 端点时门禁仍有 L2 信号。
     """

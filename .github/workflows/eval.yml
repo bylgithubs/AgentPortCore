@@ -4,11 +4,16 @@ on:
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
-  schedule:
-    # 每天 UTC 02:00 跑 L2（兜底模式，零外部依赖）
-    - cron: "0 2 * * *"
-    # 每周日 UTC 20:00 跑增量 + 全量三层聚合
-    - cron: "0 20 * * 0"
+    inputs:
+      profile:
+        description: "Eval profile to run (manual trigger; capacity gate runs here)"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - full
+          - nightly
+# 容量压测门禁（capacity_gate）仅在下方手动 profile 作业中触发，不再定时自动运行。
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,8 +44,8 @@ jobs:
           path: eval/reports/
 
   eval-l2-nightly:
-    name: L2 Nightly (default mode)
-    if: github.event_name == 'schedule' && github.event.schedule == '0 2 * * *'
+    name: L2 Gate + Capacity Smoke (manual, profile=nightly)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'nightly'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,10 +69,8 @@ jobs:
           path: eval/reports/
 
   eval-full:
-    name: Full 3-Layer Eval Aggregate (manual / weekly)
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.event.schedule == '0 20 * * 0')
+    name: Full 3-Layer Eval Aggregate + Capacity Gate (manual, profile=full)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'full'
     runs-on: ubuntu-latest
     permissions:
       contents: write

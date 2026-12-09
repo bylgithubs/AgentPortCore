@@ -55,7 +55,7 @@ def _resolve(path: str, *, is_baseline: bool, candidate_path: str | None) -> str
             return LATEST_PATH
         snap = _latest_snapshot(exclude=candidate_path)
         if snap is None:
-            print(f"[regression] no baseline snapshot found in {SNAPSHOT_DIR}; run `python -m eval.runner` first", file=sys.stderr)
+            print(f"[regression] no baseline snapshot found in {SNAPSHOT_DIR}; use --baseline-source=langfuse or --baseline <path>", file=sys.stderr)
             sys.exit(2)
         return snap
     if path == "latest":

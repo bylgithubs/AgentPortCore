@@ -15,8 +15,8 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import time
+from typing import Any
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
@@ -91,20 +91,80 @@ def _check_l2_real_ratio() -> tuple[bool, float]:
     return ok, ratio
 
 
-def _run_l1_once(report_path: str) -> dict:
-    from eval.runner import main as runner_main
+LAYER_WEIGHTS = {"l1": 0.2, "l2": 0.5, "l3": 0.3}
+GATE_PASS_TOTAL = 0.7
 
-    runner_main(["--level", "l1", "--report", report_path])
-    with open(report_path, encoding="utf-8") as f:
-        return json.load(f)
+
+def _to_item(sample: Any) -> dict[str, Any]:
+    return {
+        "sample_id": sample.sample_id,
+        "level": sample.level,
+        "tags": list(sample.tags or []),
+        "query": sample.query,
+        "expected": sample.expected,
+        "expected_output": sample.expected,
+        "threshold": sample.threshold,
+        "metadata": {
+            **dict(sample.metadata or {}),
+            "sample_id": sample.sample_id,
+            "level": sample.level,
+            "tags": list(sample.tags or []),
+            "threshold": sample.threshold,
+        },
+    }
+
+
+def _summarize(level: str, results: list[dict[str, Any]]) -> tuple[float, dict[str, int]]:
+    """对齐原 runner._summarize / build_report 口径：scored = passed|failed，skipped 不计入均分。"""
+    counts = {"passed": 0, "failed": 0, "skipped": 0}
+    scored_scores: list[float] = []
+    for r in results:
+        passed = bool(r.get("passed"))
+        if level == "l1":
+            details = r.get("details") or {}
+            status = "skipped" if not details.get("subchecks") else ("passed" if passed else "failed")
+        else:
+            status = "passed" if passed else "failed"
+        counts[status] = counts.get(status, 0) + 1
+        if status in ("passed", "failed"):
+            scored_scores.append(float(r.get("score", 0.0)))
+    score = round(sum(scored_scores) / len(scored_scores), 4) if scored_scores else 1.0
+    return score, counts
+
+
+def _build_offline_report(levels: list[str]) -> dict[str, Any]:
+    """离线运行指定层，产出与原 runner.build_report 同口径的报告（level_scores / counts / total_score / overall_pass）。
+
+    直接复用各层单一事实来源的离线 gate（eval.l1_gate / eval.l2_judge / eval.l3_gate），
+    不再经由已删除的 eval.runner 旧三层运行器。
+    """
+    from eval.l1_gate import run_l1_gate_offline
+    from eval.l2_judge import run_l2_gate_offline
+    from eval.l3_gate import run_l3_gate_offline
+
+    runners = {"l1": run_l1_gate_offline, "l2": run_l2_gate_offline, "l3": run_l3_gate_offline}
+    level_scores: dict[str, float] = {}
+    counts: dict[str, dict[str, int]] = {}
+    total_failed = 0
+    for level in levels:
+        samples = [_to_item(s) for s in load_samples(level=level)]
+        res = runners[level](samples)
+        score, cnt = _summarize(level, res.get("results", []))
+        level_scores[level] = score
+        counts[level] = cnt
+        total_failed += cnt.get("failed", 0)
+    weights = {lvl: LAYER_WEIGHTS[lvl] for lvl in levels}
+    wsum = sum(weights.values())
+    total_score = round(sum(level_scores[l] * weights[l] for l in levels) / wsum, 4) if wsum else 0.0
+    overall_pass = total_score >= GATE_PASS_TOTAL and total_failed == 0
+    return {"level_scores": level_scores, "counts": counts, "total_score": total_score, "overall_pass": overall_pass}
 
 
 def _check_reproducibility() -> tuple[bool, float]:
     print("[verify] L1 reproducibility: running twice with fixed input...")
     t0 = time.time()
-    with tempfile.TemporaryDirectory() as tmp:
-        r1 = _run_l1_once(os.path.join(tmp, "r1.json"))
-        r2 = _run_l1_once(os.path.join(tmp, "r2.json"))
+    r1 = _build_offline_report(["l1"])
+    r2 = _build_offline_report(["l1"])
     elapsed = time.time() - t0
     s1 = r1.get("level_scores", {}).get("l1", 0.0)
     s2 = r2.get("level_scores", {}).get("l1", 0.0)
@@ -126,14 +186,8 @@ def _check_reproducibility() -> tuple[bool, float]:
 
 
 def _check_default_green() -> tuple[bool, float]:
-    print("[verify] default-mode full run (no LLM gateway)...")
-    with tempfile.TemporaryDirectory() as tmp:
-        report_path = os.path.join(tmp, "full.json")
-        from eval.runner import main as runner_main
-
-        runner_main(["--report", report_path])
-        with open(report_path, encoding="utf-8") as f:
-            report = json.load(f)
+    print("[verify] default-mode full run (offline gates, no platform / no LLM gateway)...")
+    report = _build_offline_report(["l1", "l2", "l3"])
     total = report.get("total_score", 0.0)
     overall = bool(report.get("overall_pass", False))
     print(f"  total_score={total:.4f} overall_pass={overall} (need score >= {MIN_TOTAL_SCORE} and pass)")
