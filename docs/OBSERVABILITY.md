@@ -47,18 +47,16 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │ 调用
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
-│  基础设施层   engine/infrastructure/observability/（13 模块，2803 行）         │
-│   otel_tracer.py（709） ★ 全链路追踪核心                                       │
+│  基础设施层   engine/infrastructure/observability/（10 模块，2484 行）               │
+│   otel_tracer.py（700） ★ 全链路追踪 + Langfuse LLM span 镜像（setup_langfuse）      │
 │   metrics.py（220）        自研指标采集器（counters/gauges/histograms/run）     │
-│   metrics_prometheus.py    Prometheus 文本导出                                 │
-│   metrics_alert.py         错误率 / 延迟 / SLO 违约告警门控                    │
+│   metrics_prometheus.py（287）  Prometheus 文本导出                             │
+│   metrics_alert.py（73）   错误率 / 延迟 / SLO 违约告警门控                            │
 │   slo_tracker.py（245）  ★ SLO 合规追踪 + 连续违约自动回滚                      │
 │   alert_service.py（428）  AlertCategory / AlertSeverity / fire_and_forget    │
-│   root_cause_analyzer.py   根因分析                                            │
-│   langfuse_engine.py       Langfuse 追踪侧桥接（LLM span 镜像）                │
-│   eval_trace_collector.py  ★ 取数桥梁：tracer/metrics → 评测 adapter 维度       │
-│   step_tracer.py / step_span_bridge.py  step 级 span 桥接                      │
-│   logger_adapter.py        日志适配                                            │
+│   eval_trace_collector.py（205） ★ 取数桥梁：tracer/metrics → 评测 adapter 维度      │
+│   step_tracer.py（153）/ step_span_bridge.py（126）  step 级 span 桥接           │
+│   logger_adapter.py（47）  日志适配                                             │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │ 依赖
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
@@ -136,7 +134,7 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 
 ### 3.5 Langfuse LLM Span 镜像
 
-`langfuse_engine.py` 将 run 内的 LLM 调用 span 镜像到 Langfuse（与追踪的 OTel 路径并存），用于 LLM 可观测性看板。该镜像为 **best-effort**：Langfuse 不可达时静默降级，不影响 run。
+`otel_tracer.py` 的 `setup_langfuse` / `enter_langfuse_run_trace` 将 run 内的 LLM 调用 span 镜像到 Langfuse（与追踪的 OTel 路径并存），用于 LLM 可观测性看板。该镜像为 **best-effort**：Langfuse 不可达时静默降级，不影响 run。
 
 > Langfuse 同时是评测体系的 score 数据平面（`emit_dimension_score` 唯一落库），追踪侧的 span 镜像与评测侧的 score 镜像共享同一 Langfuse 实例，详见 §7 与 §13。
 
@@ -255,7 +253,7 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 
 | 写入侧 | 内容 | 落库入口 | 性质 |
 |--------|------|---------|------|
-| 追踪侧 | run 的 LLM 调用 span 镜像 | `langfuse_engine.py` | best-effort，LLM 可观测看板 |
+| 追踪侧 | run 的 LLM 调用 span 镜像 | `otel_tracer.py` :: `setup_langfuse` | best-effort，LLM 可观测看板 |
 | 评测侧 | 14 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
 
 - 追踪侧的 span 镜像用于 LLM 调用链看板与耗时分析；评测侧的 score 镜像用于能力评分聚合、漂移检测、回归基线。

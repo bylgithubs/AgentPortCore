@@ -53,7 +53,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │  L3  评测编排层   evaluation/pipeline.py :: EvaluationPipeline（统一入口）│
 │      职责：把"样本→14维评分→三层聚合→漂移→回归→统一报告"串成可观测流水线   │
 │      方法：run（全量）· run_regression · run_capacity                      │
-│            （arena 走 engine 在线 ab_compare，挂载 Langfuse experiment）   │
+│            （arena 在线裁决复用 Langfuse Experiment UI 原生对比能力）       │
 │      不持有评分逻辑，只通过 PipelineHooks 调度 L2                           │
 └───────────────────────────────────┬──────────────────────────────────────┘
                                     │ 分发 scorer / adapter
