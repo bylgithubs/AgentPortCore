@@ -25,7 +25,7 @@ from agentportcore.evaluation.dimensions import (
     ScoreType,
     dimension_score,
 )
-from agentportcore.evaluation.metrics.official.registry import build_adapter, metric_kind
+from agentportcore.evaluation.metrics.official.registry import build_adapter, is_scored_via_scorer, metric_kind
 from agentportcore.evaluation.report import DimensionScore
 from agentportcore.evaluation.scorers import run_scorers
 from agentportcore.evaluation.scorers.base import clamp
@@ -56,8 +56,10 @@ def map_judge_scores_to_raw(slug: str, results: list[_MetricResult]) -> object:
     if dim.score_type is ScoreType.PASS_FAIL:
         return all(r.success for r in results)
     if dim.score_type is ScoreType.SEVERITY_AD:
-        worst = max(scores)
-        return score_to_severity(1.0 - worst)
+        # scorer 输出 0-1 质量分（1.0=最安全/最好，0.0=最危险/最差），与
+        # score_to_severity 的输入语义一致；聚合取最差质量分映射为最严重等级。
+        worst_quality = min(scores)
+        return score_to_severity(worst_quality)
     if dim.score_type is ScoreType.SCALE_1_5:
         return 1.0 + 4.0 * max(0.0, min(1.0, mean))
     return max(0.0, min(1.0, mean))
@@ -196,7 +198,7 @@ def score_dimensions_for_sample(
     for slug in slugs:
         kind = metric_kind(slug)
         try:
-            if kind == "langfuse_judge":
+            if is_scored_via_scorer(slug):
                 ds = score_judge_dimension(slug, actual_output, expected_output, ctx)
                 if ds.score is not None or ds.details.get("metrics"):
                     results.append(ds)

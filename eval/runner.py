@@ -26,7 +26,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agentportcore.evaluation.dimensions import LAYER_WEIGHTS, WEIGHTS_DECIDED_AT, WEIGHTS_VERSION
+from agentportcore.evaluation.dimensions import (
+    LAYER_WEIGHTS,
+    WEIGHTS_DECIDED_AT,
+    WEIGHTS_VERSION,
+    nist_trustworthy_aggregate,
+)
 from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
 from agentportcore.evaluation.report import EvalReport, SampleResult
 
@@ -37,6 +42,7 @@ from eval.loader import LEVEL_L1, LEVEL_L2, LEVEL_L3, LEVELS, EvalSample, load_s
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
 SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
 DEFAULT_MIN_SCORE_PER_DIMENSION = 0.6
+DEFAULT_OVERALL_THRESHOLD = 0.75  # 与 gate_config.thresholds.overall 默认一致，配置缺失时回落
 
 
 def _save_snapshot(report: EvalReport) -> str | None:
@@ -176,7 +182,7 @@ def collect_dimension_scores() -> list:
     from agentportcore.evaluation import langfuse_client
     from agentportcore.evaluation.config import resolve_llm_config
     from agentportcore.evaluation.dimensions import EVAL_DIMENSIONS
-    from agentportcore.evaluation.metrics.official.registry import metric_kind
+    from agentportcore.evaluation.metrics.official.registry import is_scored_via_scorer
     from agentportcore.evaluation.metrics.official_runner import (
         aggregate_dimension_scores,
         emit_dimension_scores,
@@ -186,7 +192,7 @@ def collect_dimension_scores() -> list:
     cfg = resolve_llm_config()
     if not cfg.available:
         return []
-    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
+    slugs = [d.slug for d in EVAL_DIMENSIONS if is_scored_via_scorer(d.slug)]
     samples = load_samples(level=LEVEL_L2)[: _dim_sample_limit()]
     per_sample: list[list] = []
     low_scoring: list[str] = []
@@ -331,11 +337,11 @@ def run_drift_check() -> dict[str, dict]:
     from agentportcore.evaluation import langfuse_client
     from agentportcore.evaluation.dimensions import EVAL_DIMENSIONS
     from agentportcore.evaluation.drift import compute_baseline, detect_drift
-    from agentportcore.evaluation.metrics.official.registry import metric_kind
+    from agentportcore.evaluation.metrics.official.registry import is_scored_via_scorer
 
     if not langfuse_client.langfuse_configured():
         return {}
-    slugs = [d.slug for d in EVAL_DIMENSIONS if metric_kind(d.slug) == "langfuse_judge"]
+    slugs = [d.slug for d in EVAL_DIMENSIONS if is_scored_via_scorer(d.slug)]
     now = _dt.datetime.now(_dt.UTC)
     recent_since = now - _dt.timedelta(hours=DRIFT_RECENT_HOURS)
     prior_since = now - _dt.timedelta(hours=DRIFT_PRIOR_HOURS)
@@ -418,13 +424,37 @@ def _min_score_per_dimension() -> float:
         return DEFAULT_MIN_SCORE_PER_DIMENSION
 
 
+def _overall_threshold() -> float:
+    """从 gate_config.thresholds.overall 读取加权总分下限；缺失/异常回落默认值。
+
+    与主门禁（run_experiment.decide）共享同一阈值来源，消除硬编码魔法数字。
+    注意：runner 的 total_score 口径（dimensions.LAYER_WEIGHTS 归一化，单 run 报告视图）
+    与主门禁 total 口径（gate_config.weights 不归一化，实验级聚合）是两套不同聚合，
+    数值不同是有意设计；此处只统一阈值来源，不统一 total 计算口径。
+    """
+    try:
+        from eval.scripts.run_experiment import CONFIG_PATH, load_config
+
+        cfg = load_config(CONFIG_PATH)
+        val = (cfg.get("thresholds") or {}).get("overall")
+        if val is None:
+            return DEFAULT_OVERALL_THRESHOLD
+        return float(val)
+    except Exception:  # noqa: BLE001
+        return DEFAULT_OVERALL_THRESHOLD
+
+
 def compute_governance(dimensions: list, min_score: float) -> dict[str, Any]:
-    """报告/治理视图：显式标注低于 min_score_per_dimension 的维度。
+    """报告/治理视图：显式标注低于 min_score_per_dimension 的维度，并输出 NIST 7 维可信特征合规分双视图。
 
     P1-4 决策 (a)：把 weighted_aggregate「缺失按 0」的隐式惩罚显式化为可配置门槛。
-    仅用于报告解读，不参与主门禁拦截（主门禁只读层级权重，见 P1-7 决策）。
+    P3-1：在不改动 SSoT、不接入主门禁的前提下，把 17 维能力分映射为 NIST AI RMF 1.0
+    七项可信特征合规分，形成「能力分（total_score）+ 可信特征合规分」双视图，仅用于
+    报告/治理解读，不参与主门禁拦截（主门禁只读层级权重，见 P1-7 决策）。
     """
     below = [d.slug for d in dimensions if d.score is not None and float(d.score) < min_score]
+    dim_scores = {d.slug: float(d.score) for d in dimensions if d.score is not None}
+    nist = nist_trustworthy_aggregate(dim_scores)
     return {
         "weights_version": WEIGHTS_VERSION,
         "weights_decided_at": WEIGHTS_DECIDED_AT,
@@ -432,6 +462,7 @@ def compute_governance(dimensions: list, min_score: float) -> dict[str, Any]:
         "measured_dimensions": len(dimensions),
         "below_min": below,
         "governance_pass": not below,
+        "nist_trustworthy": nist,
     }
 
 
@@ -454,7 +485,9 @@ def build_report(level_results: dict[str, list[SampleResult]]) -> EvalReport:
             weighted_sum += score * w
             total_weight += w
     total_score = round(weighted_sum / total_weight, 4) if total_weight > 0 else 0.0
-    overall_pass = total_score >= 0.7 and all(c["failed"] == 0 for c in counts.values())
+    # overall 阈值统一从 gate_config 读取（主门禁 run_experiment.decide 同源），
+    # total_score 为 runner 报告视图口径（LAYER_WEIGHTS 归一化），与主门禁 total 口径不同，见 _overall_threshold 注释。
+    overall_pass = total_score >= _overall_threshold() and all(c["failed"] == 0 for c in counts.values())
     report = EvalReport(
         generated_at=time.time(),
         level_scores=level_scores,
@@ -489,6 +522,12 @@ def print_summary(report: EvalReport) -> None:
             f"  GOVERNANCE min/dim>={gov.get('min_score_per_dimension')}  "
             f"|  pass={gov.get('governance_pass')}  |  below_min={gov.get('below_min', [])}"
         )
+        nist = gov.get("nist_trustworthy") or {}
+        if nist:
+            print(
+                f"  NIST 可信特征合规分 overall={nist.get('overall', 0.0):.4f}  "
+                f"(version {nist.get('version')})"
+            )
     print("=" * 60)
     if report.failures:
         print(f"  FAILURES ({len(report.failures)}):")

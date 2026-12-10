@@ -6,10 +6,16 @@ DeepEval / Ragas 原生消费 OpenAI 兼容环境变量（``OPENAI_API_KEY`` /
 不引入新的配置体系。
 
 解析优先级（后者覆盖前者）：
-- ``EVAL_LLM_MODEL`` > ``OPENAI_MODEL`` > 默认 ``gpt-4o-mini``
+- ``EVAL_LLM_MODEL`` > ``OPENAI_MODEL`` > provider fallback 默认模型 > 默认 ``gpt-4o-mini``
 - ``EVAL_EMBEDDINGS_MODEL`` > ``OPENAI_EMBEDDINGS_MODEL`` > 默认 ``text-embedding-3-small``
-- ``EVAL_LLM_BASE_URL`` > ``OPENAI_BASE_URL``
-- ``EVAL_LLM_API_KEY`` > ``OPENAI_API_KEY``
+- ``EVAL_LLM_BASE_URL`` > ``OPENAI_BASE_URL`` > provider fallback 默认端点
+- ``EVAL_LLM_API_KEY`` > ``OPENAI_API_KEY`` > provider fallback 专属 key（``DASHSCOPE_API_KEY`` / ``DEEPSEEK_API_KEY``）
+
+Provider fallback（代码桥接）：当评测侧未显式配置任何 ``EVAL_LLM_*`` / ``OPENAI_*`` 端点时，
+自动复用项目主链路的 provider 专属变量（与 ``engine/config/settings.py`` 的
+``_default_llm_providers`` 事实对齐，不引入对 engine 包的依赖），避免双份密钥维护与
+"主链路可用但评测降级"的认知落差；显式配置始终优先，fallback 仅作兜底。
+仅收录 OpenAI 兼容协议的 provider（anthropic 非兼容协议不收录）。
 
 默认（无 ``EVAL_USE_LLM=1`` 且无端点配置）下 ``available()`` 为 False，
 runner 走确定性规则兜底，保证零外部依赖全绿（与 ``eval/runner.py`` 既有约定一致）。
@@ -23,6 +29,15 @@ from dataclasses import dataclass
 
 DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
 DEFAULT_EMBEDDINGS_MODEL = "text-embedding-3-small"
+
+# OpenAI 兼容协议的 provider 专属变量 → (默认 base_url, 默认 model)。
+# 与 engine/config/settings.py::_default_llm_providers 保持事实对齐（D-2 同源），
+# 供 resolve_llm_config 在评测侧未显式配置端点时作 fallback 兜底。
+_PROVIDER_FALLBACK: tuple[tuple[str, str, str], ...] = (
+    # (api_key_env, default_base_url, default_model)
+    ("DASHSCOPE_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1", "deepseek-v4.1-flash"),
+    ("DEEPSEEK_API_KEY", "https://api.deepseek.com", "deepseek-chat"),
+)
 
 
 @dataclass(frozen=True)
@@ -64,13 +79,27 @@ def _first(*values: str | None) -> str | None:
 def resolve_llm_config(environ: dict[str, str] | None = None) -> LLMEvalConfig:
     """从环境变量解析评测 LLM 配置（可注入 dict 便于离线测试）。"""
     env = environ if environ is not None else os.environ
-    model = _first(env.get("EVAL_LLM_MODEL"), env.get("OPENAI_MODEL")) or DEFAULT_JUDGE_MODEL
+    model = _first(env.get("EVAL_LLM_MODEL"), env.get("OPENAI_MODEL"))
     embeddings_model = (
         _first(env.get("EVAL_EMBEDDINGS_MODEL"), env.get("OPENAI_EMBEDDINGS_MODEL")) or DEFAULT_EMBEDDINGS_MODEL
     )
     base_url = _first(env.get("EVAL_LLM_BASE_URL"), env.get("OPENAI_BASE_URL"))
     api_key = _first(env.get("EVAL_LLM_API_KEY"), env.get("OPENAI_API_KEY"))
     use_llm = env.get("EVAL_USE_LLM") == "1"
+
+    # 代码桥接：评测侧未显式配置 key 与 base_url 时，fallback 到项目主链路 provider 专属变量。
+    # 显式配置（EVAL_LLM_* / OPENAI_*）任一存在即跳过，确保优先级与既有语义不变。
+    if not api_key and not base_url:
+        for key_env, fb_base_url, fb_model in _PROVIDER_FALLBACK:
+            fb_key = _first(env.get(key_env))
+            if fb_key:
+                api_key = fb_key
+                base_url = fb_base_url
+                if not model:
+                    model = fb_model
+                break
+
+    model = model or DEFAULT_JUDGE_MODEL
     return LLMEvalConfig(
         model=model,
         embeddings_model=embeddings_model,

@@ -41,6 +41,20 @@ def _load(path: str) -> dict[str, Any]:
         return json.load(f)
 
 
+def _regression_total_threshold() -> float:
+    """从 gate_config.regression.total_threshold 读取 baseline overall_pass 判定下限；缺失回落 0.7。"""
+    try:
+        from eval.scripts.run_experiment import CONFIG_PATH, load_config
+
+        cfg = load_config(CONFIG_PATH)
+        val = (cfg.get("regression") or {}).get("total_threshold")
+        if val is None:
+            return 0.7
+        return float(val)
+    except Exception:  # noqa: BLE001
+        return 0.7
+
+
 def _latest_snapshot(exclude: str | None = None) -> str | None:
     files = sorted(glob.glob(os.path.join(SNAPSHOT_DIR, "report-*.json")))
     if exclude:
@@ -71,7 +85,7 @@ def _resolve_baseline_report(args, candidate_path: str) -> tuple[dict[str, Any],
         path = _resolve(args.baseline, is_baseline=True, candidate_path=candidate_path)
         return _load(path), os.path.basename(path)
 
-    report = fetch_langfuse_baseline_report()
+    report = fetch_langfuse_baseline_report(total_threshold=_regression_total_threshold())
     if report is not None:
         authority = report.get("data_source", {}).get("authority", "langfuse")
         return report, f"langfuse({authority})"

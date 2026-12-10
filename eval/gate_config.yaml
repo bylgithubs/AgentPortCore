@@ -20,7 +20,7 @@ thresholds:
   l1: 1.0                         # 第一层：零失败硬门禁（0 个失败 = 通过）
   l2: 0.8                         # 第二层：LLM Judge 均分
   l3: 0.9                         # 第三层：Golden 对齐 + 故障注入
-  overall: 0.75                   # 加权总分下限（方案 §6.4 threshold）
+  overall: 0.75                   # 加权总分下限（方案 §6.4 threshold）—— T-1 校准结论：维持 0.75（见下方注释）
 # 层级权重（实验级聚合）：把整个实验的 l1_avg / l2_avg / l3_avg 聚合成 total，
 # 由 run_experiment.py 读取做门禁拦截决策。
 # 与 dimensions.py 的 LAYER_WEIGHTS（l1=0.3/l2=0.4/l3=0.3）是两套作用于不同聚合
@@ -40,6 +40,25 @@ weights:
 # 当前默认值 0.6 为保守起点，待 P0-2 拿到真实 14 维分布后再校准（X-3 约束）。
 report:
   min_score_per_dimension: 0.6
+
+# ── T-1（重算 overall 阈值）校准记录 ──────────────────────────────────────
+# 基于 P0-2 真实分布（2026-12-11 实测 L2 全量 715 条 + 16 维深度评分）评估两处阈值：
+#   1. 主门禁 thresholds.overall = 0.75：历史 18 份快照 total ∈ [0.9550, 0.9576]（stdev 0.0006），
+#      余量 0.20 不会误阻断正常版本；真实退化由 l2=0.8 分层阈值先行拦截（如本次 L2 全量 0.7792）。
+#      调高会与分层阈值重叠误阻断、调低无依据放松门禁 → 维持 0.75。
+#   2. 回归门禁 regression.total_threshold = 0.7：baseline overall_pass 口径为 16 维等权均值，
+#      本次实测等权均值 0.9667（仅 fairness=0.6667 低于 0.7），余量充足 → 维持 0.7。
+# 数据局限（不盲调的根本原因）：全链路离线回放 golden expected_output（无真实 SUT actual），
+# 分数系统性偏高；历史快照均为"好版本"无下尾，无法用分位数法定阈。真正校准需待：
+# 补充真实 SUT 回放样本 + 构造退化版本样本形成有下尾的分布后，再用分位数法 / P-FAR 重算。
+# 触发重算条件：满足上述数据条件，或主门禁出现"正常版本被 overall 误阻断 / 退化版本漏过"。
+
+# ── 回归门禁（版本回归对比 baseline overall_pass 判定） ────────────────────
+# total_threshold：从 Langfuse 拉取的 16 维等权均值 baseline 的 overall_pass 下限。
+# 口径与主门禁 thresholds.overall（层级加权 total）不同，二者独立配置；数值 0.7 为 T-1 维持值。
+# 由 regression_gate.py 读取传入 fetch_langfuse_baseline_report；配置缺失时回落 0.7。
+regression:
+  total_threshold: 0.7
 
 # ── RAG 检索质量门禁（hits@k / recall@k / MRR / NDCG） ─────────────────────
 # 独立维度门禁，由 eval/scripts/run_rag_eval.py 专用入口执行，复用统一 v4 测量

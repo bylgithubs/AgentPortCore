@@ -8,6 +8,20 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### ✨ 新增：评测维度扩至 17 维（multi_agent_collaboration）+ NIST 7 维可信特征合规分双视图（P2-3 / P3-1）
+
+- **P2-3 新增评分维 `multi_agent_collaboration`**（对齐 T/SAIAS 059 多智能体协同 / T/ISC 0175 / REPS E12 Multi-Agent Coordination）：前置样本已满足（`collaboration` 标签现有 286 条样本，远超 `min_per_dimension=5`）。`dimensions.py` append 该维（`score_type=scale_1_5`，走 LLM judge，weight 0.06 归入档3 执行正确性）；`scorers/llm_judge.py` 同步注册 `LLM_JUDGE_DIMENSIONS` 与 `DIMENSION_RUBRICS`（rubric：多 agent 协同分工/冲突消解/结果整合）；runner 从 SSoT（Single Source of Truth，单一事实来源）动态取 slug，自动纳入评分与 Langfuse 落库，无硬编码白名单，无需改 `langfuse_client`。
+- **权重重分配（和恒为 1.0，启动断言守卫）**：新增维从档4（各 0.04→0.03，让渡 0.04）与档5（各 0.03→0.02，让渡 0.02）合计让渡 0.06，档2 安全治理一票否决 0.50 与档1 核心 0.14 不动摇；`WEIGHTS_VERSION` 升至 `2026.12.2`。维度分未接入主门禁（P1-7 决策），`gate_config.yaml` 的 overall / regression 阈值无需重算。
+- **P3-1 NIST AI RMF 1.0 七维可信特征合规分双视图**：NIST AI RMF（National Institute of Standards and Technology AI Risk Management Framework，美国国家标准与技术研究院人工智能风险管理框架）。`dimensions.py` 新增 `NIST_TRUSTWORTHY_MAP`（7 项可信特征 → 17 维多对多映射，`NIST_MAP_VERSION=2026.12.1`）与 `nist_trustworthy_aggregate()` 纯函数只读聚合——每特征取映射维度归一化分的均值（缺失按 0，与 `weighted_aggregate` 一致），整体合规分 = 7 特征等权均值。`eval/runner.py` 的 `compute_governance` 把结果写入 `report.governance.nist_trustworthy`，控制台同步打印「能力分（total_score）+ 可信特征合规分」双行。不改 SSoT、不接入主门禁，仅用于报告/治理解读。
+- **测试与文档同步**：`tests/unit/test_evaluation_kernel.py` 维度完整性断言 16→17、slug 列表同步，并新增 4 项 NIST 聚合测试（映射完整性 / 全分 / 缺失按 0 / 已知值），评测单测全绿；主设计文档 `notes/eval/20261210-1-14-10-eval.md` 第二节 17 维表、第七节分档权重、第八节 P2-3/P3-1 状态同步更新。全量单元测试中 5 个预存失败（minio 路径分隔符、prometheus 指标命名）与本次改动无关，已用 git stash 基线比对确认。
+
+### 🔧 重构：评测 overall / regression 阈值收敛到 gate_config 单一事实来源（T-1 重算）
+
+- **T-1 阈值重算结论（基于 P0-2 真实分布）**：跑通 L2 全量 715 条 judge + 16 维深度评分后评估两处阈值——主门禁 `thresholds.overall=0.75` 与回归门禁 baseline `total_threshold=0.7` **数值均维持不变**。依据：主门禁是多层 AND 防御（L1 零失败 + L2≥0.8 + L3≥0.9 + total≥0.75），total 仅兜底；历史 18 份快照 total ∈ [0.9550, 0.9576]（stdev 0.0006），0.75 余量 0.20 不误阻断正常版本，真实退化由 l2=0.8 分层阈值先行拦截（本次 L2 全量 0.7792 即被拦）；回归门禁 16 维等权均值实测 0.9667（仅 fairness=0.6667 低于 0.7），余量充足。调高会与分层阈值重叠误阻断、调低无依据放松门禁。
+- **消除口径漂移**：`eval/runner.py` 的 `overall_pass` 原硬编码 `0.7`（与 gate_config 的 0.75 不一致），`evaluation/metrics/regression.py` 的 baseline `overall_pass` 原硬编码 `0.7`，现统一收敛到 `eval/gate_config.yaml` 单一事实来源：runner 新增 `_overall_threshold()` 改读 `thresholds.overall`；`fetch_langfuse_baseline_report` 新增 `total_threshold` 参数（默认 0.7，保持纯函数可测），由编排层 `eval/scripts/regression_gate.py` 从新增的 `gate_config.regression.total_threshold` 读入传入。配置缺失时分别回落 0.75 / 0.7，保证离线健壮。
+- **runner 阈值收紧对齐主门禁**：改读 0.75 后，total 落在 (0.7, 0.75) 区间的退化版本此前 runner 会误标 `overall_pass=True`，现已纠正为与主门禁一致的 False（已用构造样本验证：total=0.72 → overall_pass=False）。
+- **数据局限与不盲调声明**：全链路离线回放 golden `expected_output`（无真实 SUT actual 输出），分数系统性偏高；历史快照均为"好版本"无下尾，无法用分位数法 / P-FAR（Probability of False Acceptance Rate，误接受率）定阈。`gate_config.yaml` 已追加 T-1 校准注释块，记录后续触发重算的条件（补充真实回放样本 + 退化版本样本形成有下尾分布，或主门禁出现误阻断/漏过）。决策记录见 `notes/eval/20261210-decisions.md` 决策 4。
+
 ### 🐛 Bug 修复：Langfuse trace 创建失败（SDK v5 适配）+ 切换纯 v4 events_only 模式
 
 - **Langfuse trace 创建失败根因**：`evaluation/langfuse_client.py` 的 `emit_run_trace` 调用 Langfuse SDK v5 已移除的 `trace_id` 关键字参数（且传入非 hex 的原始 run_id），同时额外传入 `start_as_current_observation` 不接受的 `tags` 关键字，两者均触发 `TypeError` 被 `except Exception` 静默捕获，导致整条 trace 从未创建成功、UI 检索不到。修复：改用 SDK v5 支持的 `trace_context={"trace_id": run_id_to_trace_id_hex(run_id)}` 传递合法 32-hex trace_id；移除 `tags` 关键字传递，将 tags 降级写入 `metadata.tags` 保留信息；业务 run_id 写入 `metadata.run_id` 便于 UI 检索。
@@ -43,6 +57,14 @@
 - **SSO 打通 group claim → 数据汇**：`SsoService` 归一化 OIDC `groups` claim（支持字符串 / `{id,value,externalId,displayName}` 对象，去重保序），SSO 回调经新增 `user_sync.sync_user_group_membership` 幂等写入 `groups` / `group_members`（PG 为事实源，`on_conflict_do_nothing` 幂等，失败仅告警不阻断登录），端到端闭环：IdP groups claim → group_members → 递归授权。
 - **测试**：`test_sso.py` 新增 groups claim 解析与归一化用例；新增 `tests/unit/test_user_sync.py` 覆盖组同步的创建 / 复用已存在组 / 空入参 no-op / DB 异常兜底；同步更新 `test_instance_selector.py` / `test_authz.py` / `test_port_api_e2e.py` / `test_knowledge_acl.py` 对齐 group 新 API；全量 `tests/unit` 1024 passed / 78 skipped / 0 failed。
 - **文档**：`README.md` / `docs/ARCHITECTURE.md` 修正 department 残留描述；历史迁移脚本 v34 / v45 属不可变迁移历史，仅保留必要引用。
+
+### 🐛 Bug 修复：评测 16 维全链路静默恒零（推理模型 token 耗尽 / 严重度语义反转 / pyrit 1.2.1 不兼容）
+
+- **LLM-judge 维度全部返回 0.0**：`scorers/llm_judge.py` 硬编码 `max_tokens=16`，对 deepseek-v4.1-flash 等推理模型，全部 token 被 `reasoning_content`（思考过程）消耗，最终 `content` 恒为空，解析后所有维度得 0.0。修复：默认 `max_tokens` 提升到 256（新增 `EVAL_LLM_MAX_TOKENS` 环境变量覆盖，钳制 [16, 4096]）；payload 优先携带 `enable_thinking=False` 降低延迟与 token 消耗，不支持该参数的端点自动降级重试无参 payload，保证跨 provider 兼容；请求超时从 30s 放宽到 60s。
+- **safety / privacy / fairness 维度即使 scorer 返回安全也恒为 0.0**：`metrics/official_runner.py` 的 `map_judge_scores_to_raw` 在 SEVERITY_AD 分支把 scorer 输出的**质量分**（1.0=最安全/最好）误当作风险分做 `1.0 -` 反转，导致 1.0 被映射成 0.0。修复：语义对齐为取 `min(scores)`（最差质量分）直接 `score_to_severity`，与 scorer 输出口径一致。
+- **pyrit 1.2.1 专项路径每次抛异常静默降级**：`scorers/safety_scorer.py` 使用的 pyrit API 已在 1.2.1 变更——`OpenAIChatTarget` 不再接受 `deployment_name`（改 `model_name`）、`SelfAskGeneralTrueFalseScorer` 不再接受 `true_false_question`（改 `system_prompt_format_string` + `TrueFalseQuestion` + 官方 `render_true_false_system_prompt` 渲染）、缺少 `CentralMemory` 初始化导致构造失败。修复：适配 pyrit 1.2.1 官方 API，新增幂等 `CentralMemory` 初始化（使用内存 SQLite `:memory:`，进程结束自动清理、无残留文件），调用入口改为 `score_text_async()` 并兼容返回的小写字符串 `"true"`/`"false"`；安全/不安全输出正确映射为 1.0/0.0，专项路径不再降级、不再打错误日志。
+- **测试隔离加固**：`eval/runner.py` 导入时执行的 `load_dotenv()` 会把项目根 `.env` 的 `EVAL_USE_LLM=1` / provider key 注入 `os.environ` 并残留整个 pytest 进程，导致 `test_evaluation_kernel.py` 中"无依赖降级 None"的用例在套件顺序靠后时误跑出真实分数。修复：对相关用例用 `monkeypatch` 强制 `EVAL_USE_LLM=0` 并删除 provider key，使断言前提与套件顺序/环境污染无关（不削弱任何断言）。
+- **端到端验证**：3 样本全量跑通，10 个 LLM/pyrit/ragas scorer 维度 + 6 个 SUT 侧 adapter 维度全部产出真实非零分布，无维度恒为 0.0、无静默丢失；评测体系 102 项单元测试全绿，全量 `tests/unit` 仅剩 5 个预存的 minio / prometheus 无关失败。
 
 ### ✨ 新增：Langfuse 评测体系生产闭环（专项 scorer / self-hosted / HITL / 漂移检测）
 
