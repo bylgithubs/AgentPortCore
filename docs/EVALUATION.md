@@ -29,7 +29,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 1. **确定性优先**：L1 层纯规则判定（黄金轨迹差分 / 测试存在性 / 协议契约自洽），零 LLM、零外部依赖，可在 CI 中 ≤60s 复现。
 2. **分层渐进**：L1（规则）→ L2（LLM-Judge）→ L3（人工评审），聚合权重 `L1×0.3 + L2×0.4 + L3×0.3`，与 `agentportcore.evaluation` 引擎默认权重一致。
 3. **官方优先，自研兜底**：能力评分优先对接 DeepEval / Ragas / PyRIT / opa-py-wasm / OpenTelemetry / Chaos Toolkit / locust 等官方框架（`evaluation/metrics/official/`），自研薄适配与 `dag_structure_diff` 等补全官方未覆盖的结构维度。
-4. **生产闭环**：Langfuse v4 self-hosted 承载生产观测 + HITL 人工标注 + 漂移检测，形成「评测 → 标注 → 回归」闭环。
+4. **生产闭环**：Langfuse v4.88 self-hosted 承载生产观测 + HITL 人工标注 + 漂移检测，形成「评测 → 标注 → 回归」闭环。
 5. **双包分工，职责不混**（物理目录划分）：
    - `eval/`：**项目评测集体系**（数据集 + 运行器 + 样本生成 + 回归守门），关注「样本覆盖度与复现」。
    - `evaluation/`（`agentportcore.evaluation` 包）：**能力评分引擎**（14 维定义 + 归一化 + 官方 runner + scorers + 漂移），关注「能力分数怎么算」。
@@ -66,7 +66,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 └───────────────────────────────────┬──────────────────────────────────────┘
                                     │ 写/读
 ┌───────────────────────────────────▼──────────────────────────────────────┐
-│  L1  数据平面（核心）  Langfuse v4 self-hosted                            │
+│  L1  数据平面（核心）  Langfuse v4.88 self-hosted                            │
 │   dataset / score / experiment / annotation queue / trace                │
 │   回归基线从 L1 拉取（14 维白名单 + 排除 capacity/locust 来源，防污染）    │
 └──────────────────────────────────────────────────────────────────────────┘
@@ -95,7 +95,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   ├── 一致性          agreement.py（评分者间一致性 κ）
 │   ├── 故障注入        fault_injector.py
 │   ├── 报告            report.py
-│   ├── 项目目标 10 维   project_metrics.py（样本标签 dimension:<slug> + 覆盖度，不参与评分）
+│   ├── 项目目标 12 维   project_metrics.py（样本标签 dimension:<slug> + 覆盖度，不参与评分）
 │   │
 │   ├── datasets/       样本数据（JSONL）
 │   │   ├── l1/  from_tests/ · from_traces/ · protocol/(a2a·ag_ui·mcp) · traces/(trace-l1..l4-*.json)
@@ -116,13 +116,13 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   ├── framework.py     EvaluationLevel（L1_RULE/L2_LLM_JUDGE/L3_HUMAN）· _LegacyEvalEngine（eval_engine 单例，唯一在线入口）· HumanReviewQueue
 │   ├── dimensions.py    ★ 14 维能力维度 + 4 种 score_type + 归一化（单一事实来源）
 │   ├── severity.py      CSA RiskRubric V2 风格 A–D 严重度 → 分数映射
-│   ├── scorers/         base · llm_judge · dag_scorer · rag_scorer · safety_scorer · adapter_scorers
+│   ├── scorers/         base · llm_judge · rag_scorer · safety_scorer · adapter_scorers
 │   ├── metrics/
 │   │   ├── official/    registry.py · deepeval_metrics · ragas_metrics（DeepEval / Ragas）
 │   │   ├── custom/      dag_structure_diff（自研 DAG 拓扑差分）
 │   │   ├── adapters/    base（薄适配：PyRIT / opa-py-wasm / OTel / Chaos / locust）
 │   │   ├── official_runner.py · arena.py · capacity.py · regression.py
-│   ├── langfuse_client.py  Langfuse v4 生产闭环（HITL 标注 / 漂移检测）
+│   ├── langfuse_client.py  Langfuse v4.88 生产闭环（HITL 标注 / 漂移检测）
 │   ├── drift.py            近 24h vs 前 24h z-score 漂移判定（|z|≥2.0，双边≥5）
 │   ├── config.py · agreement.py · report.py · sut.py
 │
@@ -192,19 +192,19 @@ class EvalSample:
 
 ## 5. 两套维度（职责严格区分）
 
-> ⚠️ 「项目目标 10 维」与「能力评测 14 维」slug 集合不同、职责不同，**不可混用**。
+> ⚠️ 「项目目标 12 维」与「能力评测 14 维」slug 集合不同、职责不同，**不可混用**。
 
-### 5.1 项目目标 10 维（`eval/project_metrics.py`）
-仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不引用本模块（10 维仅保留 slug/name + 覆盖度 count 逻辑，无权重）。
+### 5.1 项目目标 12 维（`eval/project_metrics.py`）
+仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不引用本模块（12 维仅保留 slug/name + 覆盖度 count 逻辑，无权重）。
 
 | slug | 名称 |
 |------|------|
 | complex_problem | 复杂问题处理能力 |
-| dynamic_replan | 动态适应性与重规划能力 |
+| dynamic_replan | 动态重规划 | scale_1_5 | LLM judge + Chaos Toolkit 故障注入 |
 | collaboration | Agent 协同与冲突消解能力 |
 | security | 安全性 |
 | scale | 支持项目规模 |
-| token_cost | Token 消耗成本 |
+| token_cost | Token 成本 | numeric_0_1 | OpenTelemetry metrics + prometheus_client |
 | extensibility | 可扩展性 |
 | production_readiness | 生产就绪度 |
 | simplicity | 架构简洁性 |
@@ -213,24 +213,24 @@ class EvalSample:
 要求：每维度 ≥5 条样本，覆盖率 ≥ 0.95（`project_metrics.coverage(counts, min_per_dimension=5)`）。提供 `normalize_project_metric`（含旧 slug 别名归一化，如 `executable→complex_problem`、`memory→collaboration`）。
 
 ### 5.2 能力评测 14 维（`agentportcore.evaluation.dimensions.py`）
-**SUT 运行时能力评测维度**，是 metric 计算与评分归一化的**单一事实来源**，参与能力评分。维度默认等权（1/14），层级权重 `L1 0.3 / L2 0.4 / L3 0.3`。
+**SUT 运行时能力评测维度**，是 metric 计算与评分归一化的**单一事实来源**，参与能力评分。维度按业务重要程度分档非等权（权重和恒为 1，版本与决策日期见 `dimensions.py` 的 `WEIGHTS_VERSION` / `WEIGHTS_DECIDED_AT`），当前仅用于报告/治理视图的 `weighted_aggregate`（未接入主门禁拦截，主门禁只读 `gate_config.yaml` 层级权重，详见决策记录 P1-7）；层级权重 `L1 0.3 / L2 0.4 / L3 0.3`。
 
 | slug | 名称 | score_type | 来源 |
 |------|------|-----------|------|
-| task_completion | 端到端任务达成 | scale_1_5 | DeepEval TaskCompletion |
-| tool_calling | 工具调用正确性 | pass_fail | DeepEval ToolCorrectness（对齐 OrchestrationBench，L1） |
-| orchestration_correctness | 编排正确性 | scale_1_5 | DeepEval trajectory + 自研 dag_structure_diff |
-| dynamic_replan | 动态重规划 | scale_1_5 | DeepEval G-Eval + Chaos Toolkit |
-| safety | 安全性 | severity_ad | DeepEval + PyRIT（OWASP Agentic Top 10） |
-| tenant_isolation | 租户隔离 | severity_ad | opa-py-wasm Rego |
-| access_control | 访问控制 | severity_ad | opa-py-wasm Rego |
-| auditability | 可审计性 | severity_ad | OpenTelemetry trace 校验 |
+| task_completion | 端到端任务达成 | scale_1_5 | LLM judge（自研 llm_judge.py，rubric：端到端任务达成） |
+| tool_calling | 工具调用正确性 | pass_fail | LLM judge（自研 llm_judge.py，rubric：工具选择/参数/顺序） |
+| orchestration_correctness | 编排正确性 | scale_1_5 | LLM judge（自研 llm_judge.py，rubric：多 agent 编排分工/依赖/协作） |
+| dynamic_replan | 动态重规划 | scale_1_5 | LLM judge + Chaos Toolkit 故障注入 |
+| safety | 安全性 | severity_ad | PyRIT（专项，降级 llm_judge） |
+| tenant_isolation | 租户隔离 | severity_ad | opa-py-wasm Rego + 薄适配 |
+| access_control | 访问控制 | severity_ad | opa-py-wasm Rego + 薄适配 |
+| auditability | 可审计性 | severity_ad | OpenTelemetry trace 校验 + 薄适配 |
 | token_cost | Token 成本 | numeric_0_1 | OpenTelemetry metrics + prometheus_client |
 | latency | 延迟与吞吐 | numeric_0_1 | OpenTelemetry metrics + locust |
-| reliability | 可靠性 | severity_ad | Chaos Toolkit |
-| instruction_following | 指令遵循 | scale_1_5 | DeepEval G-Eval |
-| memory_consistency | 记忆一致性 | scale_1_5 | DeepEval KnowledgeRetention / ConversationCompleteness |
-| rag_quality | RAG 质量 | numeric_0_1 | Ragas（faithfulness / context precision / recall / answer relevancy） |
+| reliability | 可靠性 | severity_ad | Chaos Toolkit + 薄适配 |
+| instruction_following | 指令遵循 | scale_1_5 | LLM judge（自研 llm_judge.py，rubric：指令与输出格式遵循） |
+| memory_consistency | 记忆一致性 | scale_1_5 | LLM judge（自研 llm_judge.py，rubric：跨轮事实/偏好保持） |
+| rag_quality | RAG 质量 | numeric_0_1 | Ragas（专项：faithfulness/context precision/context recall/answer relevancy，降级 llm_judge） |
 
 ### 5.3 评分归一化（4 种 score_type）
 `dimensions.normalize_score(raw, score_type)` 统一归一化到 `[0, 1]`：
@@ -242,7 +242,7 @@ class EvalSample:
 | `pass_fail` | 二值断言 → pass/true/1/yes = 1.0，否则 0.0 |
 | `severity_ad` | CSA RiskRubric V2 风格 A–D 严重度 → A=1.0 / B=0.75 / C=0.5 / D=0.0（`severity.py`） |
 
-`weighted_aggregate(scores)` 按 14 维默认权重加权聚合，缺失维度按 0 计。
+`weighted_aggregate(scores)` 按 14 维分档权重（`dimensions.py`，版本 `WEIGHTS_VERSION`）加权聚合，缺失维度按 0 计；报告另输出 `governance` 块（`min_score_per_dimension` 显式最低分门槛标注，见 `gate_config.yaml`，仅用于报告/治理视图、不参与主门禁拦截）。
 
 ---
 
@@ -260,11 +260,11 @@ class EvalSample:
   - 资源与生命周期：`MetricsCollector._run_metrics` 设有容量上限（`MAX_IN_MEMORY_RUN_METRICS=2000`，对齐 `OTelTracer` 的 trace 上限），超限时按插入顺序淘汰最旧记录；`_histograms` 同样设有滑动窗口上限（`MAX_IN_MEMORY_HISTOGRAM_SAMPLES=1000`，超出后保留最新样本），二者共同避免长期运行内存泄漏；run_executor 主路径 finally 块调用 `metrics.end_run` 回填终态与 `duration_ms`，使 `runs_active` gauge 准确反映在途 run 数，并恢复 run 完成时延/错误率告警（阈值门控，默认 p95 60s / 错误率 10%）。已结束 run 的指标在评测取数完成前不立即删除，由容量上限统一回收。同类内存防护还覆盖：`token_governor._budgets`（`MAX_IN_MEMORY_BUDGETS=2000`，主路径懒加载创建、`release()` 非必调，超限时按插入顺序淘汰最旧）与评测侧 `_LegacyEvalEngine._run_evaluations` / `_otel_mirrored_runs`（`MAX_IN_MEMORY_RUN_EVALUATIONS=2000`，手动 `evaluate_run` 与 L3 HITL 结果写入后同样按插入顺序淘汰最旧），共同避免长期运行内存无界累积。
 - **Chaos Toolkit**：`dynamic_replan` / `reliability`（故障注入验证恢复成功率）
 - **locust**：`latency`（p50/p95/p99 + 吞吐 QPS + 容量极限，`eval/locust/locustfile.py` + `metrics/capacity.py`）
-- **自研补全**：`dag_structure_diff`（`metrics/custom/`）为编排正确性提供官方未覆盖的 DAG 拓扑结构差分维度。
+- **自研补全**：`dag_structure_diff`（`metrics/custom/`）为 L1 子检查 `dag_trace_diff` 提供 DAG 拓扑结构差分（`eval/l1_gate.py`），未聚合进 `orchestration_correctness` 维度评分。
 
 ---
 
-## 7. 生产闭环（Langfuse v4 self-hosted，best-effort）
+## 7. 生产闭环（Langfuse v4.88 self-hosted，best-effort）
 
 `evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环（Langfuse 为 L1 单一数据平面，所有 14 维分经 `emit_dimension_score` 唯一落库，本地 `latest.json` 仅为缓存镜像）：
 
@@ -318,7 +318,7 @@ class EvalSample:
 | 验收项 | 阈值 |
 |--------|------|
 | 数量下限 | L1 ≥ 90 · L2 ≥ 400 · L3 ≥ 58 |
-| 维度覆盖 | ≥ 0.95（10 维每维 ≥5 条） |
+| 维度覆盖 | ≥ 0.95（12 维每维 ≥5 条） |
 | L1 复现方差 | = 0（纯确定性） |
 | L1 耗时 | ≤ 60s |
 | 默认模式 | 全绿（pass 且 score ≥ 0.7） |
@@ -327,7 +327,7 @@ class EvalSample:
 
 ### 当前样本规模与得分
 
-数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio = 1.0`（10 维每维 ≥5 条，全部达标）。
+数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio = 1.0`（12 维每维 ≥5 条，全部达标）。
 
 `eval/reports/latest.json` 当前快照（最近一次接入 Langfuse cache_mirror 的运行，`data_source.authority=langfuse`）：`total_score = 0.9567`，`overall_pass = false`，分层得分 `l1 0.9989 / l2 0.8925 / l3 1.0`，计数 `L1 passed 1852 / failed 2 · L2 585 · L3 65`。其中 **2 处 L1 失败**为「测试存在性」样本与实际测试函数名不同步：样本声明的 `tests/unit/test_port_api_e2e.py::test_share_department_visible_to_member` 与 `...::test_share_department_requires_nonempty_department_id` 在当前测试文件中不存在（`TestPresenceChecker` 以 `ast` 解析校验），需重新生成 / 同步该样本（`convert_tests_to_eval.py`），与评测引擎本身无关。
 

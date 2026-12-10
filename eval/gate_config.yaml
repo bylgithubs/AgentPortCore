@@ -21,10 +21,25 @@ thresholds:
   l2: 0.8                         # 第二层：LLM Judge 均分
   l3: 0.9                         # 第三层：Golden 对齐 + 故障注入
   overall: 0.75                   # 加权总分下限（方案 §6.4 threshold）
+# 层级权重（实验级聚合）：把整个实验的 l1_avg / l2_avg / l3_avg 聚合成 total，
+# 由 run_experiment.py 读取做门禁拦截决策。
+# 与 dimensions.py 的 LAYER_WEIGHTS（l1=0.3/l2=0.4/l3=0.3）是两套作用于不同聚合
+# 层次的层级权重：本套作用于"实验级三层均分→total"，dimensions 那套作用于
+# "单 run 内分层合成 run 代表分"，数值不同是有意的（两个独立决策）。
+# 不要只改其中一处而忘另一处，详见 notes/eval/20261210-1-14-10-eval.md 第九节澄清 2。
 weights:
   L1: 0.40
   L2: 0.35
   L3: 0.25
+
+# ── 报告 / 治理视图（不参与主门禁拦截，仅在 latest.json 显式标注） ──────────
+# min_score_per_dimension：14 维能力分的显式最低分门槛。任一已测维度（归一化分
+# [0,1]）低于此值即在报告 governance.below_min 中标注，governance_pass=False。
+# 这是把 weighted_aggregate「缺失按 0」的隐式惩罚显式化为可配置门槛（P1-4 决策 (a)）；
+# 不作用于主门禁（主门禁只读上方 weights 层级权重，见 P1-7 决策）。
+# 当前默认值 0.6 为保守起点，待 P0-2 拿到真实 14 维分布后再校准（X-3 约束）。
+report:
+  min_score_per_dimension: 0.6
 
 # ── RAG 检索质量门禁（hits@k / recall@k / MRR / NDCG） ─────────────────────
 # 独立维度门禁，由 eval/scripts/run_rag_eval.py 专用入口执行，复用统一 v4 测量

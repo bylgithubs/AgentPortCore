@@ -84,6 +84,7 @@ def aggregate_judge_dimension(slug: str, results: list[_MetricResult]) -> Dimens
         severity=severity,
         source=dim.source,
         details={"metrics": breakdown},
+        weight=dim.weight,
     )
 
 
@@ -106,6 +107,7 @@ def aggregate_adapter_dimension(slug: str, adapter_result: Any) -> DimensionScor
         severity=ar.severity,
         source=ar.source or dim.source,
         details={"raw": ar.raw, **ar.details},
+        weight=dim.weight,
     )
 
 
@@ -134,6 +136,7 @@ def aggregate_dimension_scores(per_sample: list[list[DimensionScore]]) -> list[D
                 severity=severity,
                 source=dims[0].source,
                 details={"sample_count": len(dims)},
+                weight=dim.weight if dim else 0.0,
             )
         )
     return out
@@ -214,6 +217,7 @@ def score_dimensions_for_sample(
                     score=0.0,
                     source=(dim.source if dim else kind),
                     details={"error": str(exc)[:200]},
+                    weight=(dim.weight if dim else 0.0),
                 )
             )
     return results

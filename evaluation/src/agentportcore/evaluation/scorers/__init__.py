@@ -11,7 +11,6 @@ from typing import Any, Iterable, Mapping
 
 from .adapter_scorers import all_adapter_scorers
 from .base import ScorerSpec
-from .dag_scorer import DAG_SCORER
 from .llm_judge import LLM_JUDGE_DIMENSIONS, all_llm_judge_scorers
 from .rag_scorer import build_rag_scorer
 from .safety_scorer import build_safety_scorer
@@ -35,7 +34,6 @@ def build_scorer_registry() -> dict[str, ScorerSpec]:
     registry.update(all_llm_judge_scorers())
     registry.update(all_specialist_scorers())
     registry.update(all_adapter_scorers())
-    registry["dag_structure"] = DAG_SCORER
     return registry
 
 
@@ -64,7 +62,6 @@ def run_scorers(
 
 
 __all__ = [
-    "DAG_SCORER",
     "LLM_JUDGE_DIMENSIONS",
     "ScorerSpec",
     "build_scorer_registry",
