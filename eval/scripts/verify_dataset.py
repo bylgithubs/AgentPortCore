@@ -2,7 +2,7 @@
 
 校验项（对齐实施方案终态验收）：
   1. 样本数量下限：L1 >= 90、L2 >= 400、L3 >= 58
-  2. 项目评估维度覆盖：跨三层全部样本，十大维度每维度 >= 5 条，覆盖率 >= 0.95
+  2. 项目评估维度覆盖：跨三层全部样本，十二大维度（12 维）每维度 >= 5 条，覆盖率 >= 0.95
   3. L1 可复现：固定输入下连续两次运行 L1，得分与通过计数方差 = 0
   4. L1 性能：单次运行 <= 60s
   5. 默认模式全绿：overall_pass = True 且 total_score >= 0.7
@@ -26,10 +26,19 @@ from eval.agreement import KAPPA_THRESHOLD, l3_reviewer_agreement
 from eval.loader import LEVELS, count_by_level, load_samples
 from eval.project_metrics import PROJECT_METRIC_NAMES, PROJECT_METRIC_SLUGS, coverage, dimensions_of_tags
 
+# 报告视图分层聚合权重：取自 dimensions.py 单一事实来源（L1×0.3 + L2×0.4 + L3×0.3），
+# 与 runner.build_report 的 total_score 口径保持一致；主门禁 gate_config.weights
+# （0.40/0.35/0.25）是另一套实验级聚合，二者数值不同为有意设计（见 runner._overall_threshold）。
+# 不再保留本地第三套权重常量，避免与 SSoT 口径漂移（X-7 约束）。
+from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
+
 MIN_COUNTS = {"l1": 90, "l2": 400, "l3": 58}
 MIN_PER_DIMENSION = 5
 MIN_COVERAGE = 0.95
 L1_TIME_BUDGET = 60.0
+# 终态验收「默认全绿」门槛（数据集质量验收）：默认模式（离线确定性 gate，无 LLM gateway）
+# 下数据集应产出全绿报告。该门槛独立于主门禁 gate_config.thresholds.overall(=0.75) ——
+# 后者是生产门禁加权总分下限，本脚本只做数据集质量验收，门槛更宽松（0.7）。
 MIN_TOTAL_SCORE = 0.7
 MIN_L2_REAL_RATIO = 0.60
 L2_REAL_SOURCES = ("source:production", "source:memory")
@@ -89,10 +98,6 @@ def _check_l2_real_ratio() -> tuple[bool, float]:
     if not ok:
         print(f"  FAIL: L2 real ratio {ratio:.4f} < {MIN_L2_REAL_RATIO}")
     return ok, ratio
-
-
-LAYER_WEIGHTS = {"l1": 0.2, "l2": 0.5, "l3": 0.3}
-GATE_PASS_TOTAL = 0.7
 
 
 def _to_item(sample: Any) -> dict[str, Any]:
@@ -156,7 +161,7 @@ def _build_offline_report(levels: list[str]) -> dict[str, Any]:
     weights = {lvl: LAYER_WEIGHTS[lvl] for lvl in levels}
     wsum = sum(weights.values())
     total_score = round(sum(level_scores[l] * weights[l] for l in levels) / wsum, 4) if wsum else 0.0
-    overall_pass = total_score >= GATE_PASS_TOTAL and total_failed == 0
+    overall_pass = total_score >= MIN_TOTAL_SCORE and total_failed == 0
     return {"level_scores": level_scores, "counts": counts, "total_score": total_score, "overall_pass": overall_pass}
 
 

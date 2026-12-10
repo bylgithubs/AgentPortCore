@@ -7,8 +7,9 @@
 - ``severity_ad``：CSA RiskRubric V2 风格 A–D 严重度分级，A=1.0 / B=0.75 /
   C=0.5 / D=0.0（映射逻辑集中在 :mod:`agentportcore.evaluation.severity`）。
 
-层级权重取自 §5.1（L1 0.3 / L2 0.4 / L3 0.3）；维度权重默认等权（1/16），
-生产聚合可按层级内等权或业务自定义覆盖，不强制绑定。
+层级权重取自 §5.1（L1 0.3 / L2 0.4 / L3 0.3）；17 维维度权重按业务重要程度非等权
+分档（和恒为 1.0，见 ``EVAL_DIMENSIONS`` 各维 ``weight`` 与 ``WEIGHTS_VERSION``），
+当前仅用于报告/治理视图层 ``weighted_aggregate``，未接入主门禁拦截（决策记录 P1-7）。
 
 注意：本模块 ``LAYER_WEIGHTS`` 与 ``eval/gate_config.yaml`` 的 ``weights``
 是**两套作用于不同聚合层次的层级权重**，数值不同（0.3/0.4/0.3 vs

@@ -7,7 +7,7 @@
 注意与 :mod:`agentportcore.evaluation.dimensions` 严格区分，二者职责不同、slug
 集合也不同，不可混用：
 
-  - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（14 维，
+  - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（17 维，
     task_completion / tool_calling / orchestration_correctness ...），是 metric
     计算与评分归一化的单一事实来源，参与能力评分。
   - 本模块：**项目目标标签维度**（12 维），用于样本 ``dimension:<slug>`` 标签标注

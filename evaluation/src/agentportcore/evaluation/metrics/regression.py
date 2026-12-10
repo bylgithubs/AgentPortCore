@@ -167,7 +167,8 @@ def fetch_langfuse_baseline_report(
 
     ``total_threshold``：baseline ``overall_pass`` 的判定下限（维度等权均值口径），
     默认 0.7；编排层（regression_gate）应从 gate_config.regression.total_threshold
-    传入以保持单一事实来源，消除硬编码魔法数字。此阈值口径（16 维等权均值）与主门禁
+    传入以保持单一事实来源，消除硬编码魔法数字。此阈值口径（能力维度等权均值，维度数随
+    SSoT EVAL_DIMENSIONS 演进，当前 17 维；历史快照多为 16 维）与主门禁
     gate_config.thresholds.overall（层级加权 total）不同，二者独立配置。
     """
     import datetime as _dt

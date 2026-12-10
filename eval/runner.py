@@ -171,7 +171,7 @@ def _dim_sample_limit() -> int:
 
 
 def collect_dimension_scores() -> list:
-    """增量产出 14 维（Langfuse LLM-judge 维度）归一化评分，写入 report.dimensions。
+    """增量产出 17 维（其中 is_scored_via_scorer 命中的维度）归一化评分，写入 report.dimensions。
 
     仅当 LLM 端点可用（``EVAL_USE_LLM=1`` 且有 key/base_url）时运行；否则返回空，
     默认零外部依赖行为与 baseline 完全一致。若同时配置了 Langfuse（``LANGFUSE_*``），
@@ -377,7 +377,7 @@ def _summarize(results: list[SampleResult]) -> tuple[float, dict[str, int], list
 
 
 def collect_coverage(datasets_dir: str | None = None) -> dict[str, Any]:
-    """统计评测集的覆盖轴：10 维项目目标标签覆盖 + 各层样本规模。
+    """统计评测集的覆盖轴：12 维项目目标标签覆盖 + 各层样本规模。
 
     覆盖度是数据集属性（不随本次跑哪些层级变化），复用
     ``eval.project_metrics.coverage`` 的口径，仅统计不参与评分。
@@ -411,7 +411,7 @@ def _data_source_label() -> dict[str, Any]:
 
 
 def _min_score_per_dimension() -> float:
-    """从 gate_config.report 读取 14 维显式最低分门槛；缺失/异常回落默认值。"""
+    """从 gate_config.report 读取 17 维显式最低分门槛；缺失/异常回落默认值。"""
     try:
         from eval.scripts.run_experiment import CONFIG_PATH, load_config
 

@@ -16,7 +16,7 @@
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
 | [KNOWLEDGE.md](./KNOWLEDGE.md) | 后端 | RAG / 知识库（ParadeDB 多策略检索管道） |
 | **[OBSERVABILITY.md](./OBSERVABILITY.md)** | **后端 / SRE** | **可观测性与追踪体系（本文档）** |
-| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 14 维官方框架能力评分 |
+| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 17 维官方框架能力评分 |
 | [ARCHITECTURE_QUICKSTART.md](./ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [deployment.md](./deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm |
 
@@ -254,7 +254,7 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 | 写入侧 | 内容 | 落库入口 | 性质 |
 |--------|------|---------|------|
 | 追踪侧 | run 的 LLM 调用 span 镜像 | `otel_tracer.py` :: `setup_langfuse` | best-effort，LLM 可观测看板 |
-| 评测侧 | 14 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
+| 评测侧 | 17 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
 
 - 追踪侧的 span 镜像用于 LLM 调用链看板与耗时分析；评测侧的 score 镜像用于能力评分聚合、漂移检测、回归基线。
 - 二者通过同一 `run_id`（= trace_id）关联，可在 Langfuse trace 视图中同时看到 span 与 score。
@@ -369,7 +369,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 
 ### 桥梁 2：Langfuse 共享数据平面
 
-- 追踪侧镜像 LLM span，评测侧镜像 14 维 score，二者通过同一 `run_id` 关联。
+- 追踪侧镜像 LLM span，评测侧镜像 17 维 score，二者通过同一 `run_id` 关联。
 - 评测的漂移检测（`drift.py`，近 24h vs 前 24h z-score，`|z|≥2.0`）与回归基线均从 Langfuse 拉取（详见 [EVALUATION.md §7](./EVALUATION.md)）。
 
 ### 单向依赖保证

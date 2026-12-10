@@ -1,6 +1,6 @@
 """维度 → scorer 构建器的注册表（Langfuse 主平台）。
 
-将 14 维映射到各自的 scorer：
+将 17 维映射到各自的 scorer：
 - ``langfuse_judge``：LLM-as-a-Judge（task/tool/instruction/dynamic_replan/
   orchestration/memory/safety/rag_quality），通过 Langfuse 实验平台运行，
   本地离线模式由 ``scorers.llm_judge`` 提供同口径兜底
