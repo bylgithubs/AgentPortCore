@@ -13,7 +13,8 @@ import datetime as _dt
 import logging
 import os
 import threading
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from agentportcore.shared.observability import run_id_to_trace_id_hex
 
@@ -75,7 +76,9 @@ def get_client(*, force: bool = False) -> Any | None:
             client = Langfuse(
                 public_key=_env("LANGFUSE_PUBLIC_KEY", "AGENTPORTCORE_"),
                 secret_key=_env("LANGFUSE_SECRET_KEY", "AGENTPORTCORE_"),
-                host=_env("LANGFUSE_HOST", "AGENTPORTCORE_") or _env("LANGFUSE_BASE_URL", "AGENTPORTCORE_") or DEFAULT_BASE_URL,
+                host=_env("LANGFUSE_HOST", "AGENTPORTCORE_")
+                or _env("LANGFUSE_BASE_URL", "AGENTPORTCORE_")
+                or DEFAULT_BASE_URL,
             )
             client.auth_check()
         except Exception as exc:  # noqa: BLE001 - best-effort
@@ -232,128 +235,6 @@ def emit_run_trace(
         return False
 
 
-# ── Dataset / Experiment 辅助 ─────────────────────────────────────────────
-
-
-def _item_field(item: Any, name: str, default: Any = None) -> Any:
-    """兼容 dict / DatasetItem / LocalExperimentItem 的字段读取。"""
-    if isinstance(item, Mapping):
-        return item.get(name, default)
-    return getattr(item, name, default)
-
-
-def ensure_dataset(
-    name: str,
-    items: Iterable[Mapping[str, Any]] | None = None,
-    *,
-    description: str | None = None,
-) -> Any | None:
-    """确保 Langfuse 数据集存在，可选 upsert 数据项。返回 dataset 对象或 None。"""
-    c = get_client()
-    if c is None:
-        return None
-    ds: Any | None = None
-    try:
-        ds = c.get_dataset(name)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("get_dataset(%s) not found, will create: %s", name, exc)
-    if ds is None:
-        try:
-            c.create_dataset(name=name, description=description)
-            ds = c.get_dataset(name)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("create_dataset(%s) failed: %s", name, exc)
-            return None
-    if items is not None:
-        for item in items:
-            try:
-                c.create_dataset_item(
-                    dataset_name=name,
-                    input=_item_field(item, "input"),
-                    expected_output=_item_field(item, "expected_output"),
-                    metadata=_item_field(item, "metadata"),
-                    id=str(item["id"]) if isinstance(item, Mapping) and item.get("id") else None,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("create_dataset_item(%s) failed: %s", name, exc)
-    return ds
-
-
-def run_experiment(
-    name: str,
-    *,
-    task: Callable[..., Any],
-    dataset_name: str | None = None,
-    data: Sequence[Any] | None = None,
-    evaluators: Sequence[Callable[..., Any]] | None = None,
-    run_name: str | None = None,
-    max_concurrency: int = 10,
-    metadata: Mapping[str, Any] | None = None,
-) -> Any | None:
-    """运行一次 Langfuse 实验（A/B / 回归对比的统一入口）。失败返回 None。
-
-    ``dataset_name`` 走服务端数据集（``DatasetClient.run_experiment``），
-    ``data`` 走本地条目列表；二者二选一，``data`` 优先。
-    """
-    c = get_client()
-    if c is None:
-        return None
-    evals = list(evaluators) if evaluators else []
-    md = dict(metadata) if metadata else None
-    try:
-        if data is not None:
-            return c.run_experiment(
-                name=name,
-                data=list(data),
-                task=task,
-                evaluators=evals,
-                run_name=run_name,
-                max_concurrency=max_concurrency,
-                metadata=md,
-            )
-        if not dataset_name:
-            raise ValueError("run_experiment requires dataset_name or data")
-        ds = c.get_dataset(dataset_name)
-        return ds.run_experiment(
-            name=name,
-            task=task,
-            evaluators=evals,
-            run_name=run_name,
-            max_concurrency=max_concurrency,
-            metadata=md,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("langfuse run_experiment(%s) failed: %s", name, exc)
-        return None
-
-
-def run_batched_evaluation(
-    *,
-    mapper: Callable[..., Any],
-    evaluators: Sequence[Callable[..., Any]],
-    max_concurrency: int = 5,
-    filter: str | None = None,
-    max_items: int | None = None,
-    metadata: Mapping[str, Any] | None = None,
-) -> Any | None:
-    """对已落库 trace 批量重打分（在线生产采样闭环）。失败返回 None。"""
-    c = get_client()
-    if c is None:
-        return None
-    try:
-        return c.run_batched_evaluation(
-            mapper=mapper,
-            evaluators=list(evaluators),
-            max_concurrency=max_concurrency,
-            filter=filter,
-            max_items=max_items,
-            metadata=dict(metadata) if metadata else None,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("langfuse run_batched_evaluation failed: %s", exc)
-        return None
-
-
 # ── 分数拉取（漂移检测 / 人工标注回收） ────────────────────────────────────
 
 
@@ -401,8 +282,8 @@ def fetch_scores(
                 from langfuse.api.commons.types.score_data_type import ScoreDataType
 
                 dt = _enum_value(ScoreDataType, data_type, data_type)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("langfuse ScoreDataType resolve failed: %s", exc)
         resp = c.api.scores.get_many(
             name=name,
             trace_id=trace_id,
@@ -429,8 +310,8 @@ def _enum_value(enum_cls: Any, value: str | None, default: Any) -> Any:
         for member in enum_cls:
             if member.value == value or str(member.name).lower() == str(value).lower():
                 return member
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("enum resolve failed: %s", exc)
     return default
 
 
@@ -498,9 +379,7 @@ def ensure_annotation_queue(
     if c is None:
         return None
     try:
-        q = c.api.annotation_queues.create_queue(
-            name=name, score_config_ids=config_ids, description=description
-        )
+        q = c.api.annotation_queues.create_queue(name=name, score_config_ids=config_ids, description=description)
         return getattr(q, "id", None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("langfuse create_annotation_queue(%s) failed: %s", name, exc)
@@ -525,9 +404,7 @@ def enqueue_annotation(queue_id: str, object_id: str, *, object_type: str = "TRA
         return False
 
 
-def list_annotation_items(
-    queue_id: str, *, status: str | None = None, limit: int = 100
-) -> list[dict[str, Any]]:
+def list_annotation_items(queue_id: str, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
     """列出队列中的标注条目（PENDING / COMPLETED）。"""
     c = get_client()
     if c is None:
@@ -582,7 +459,7 @@ def check_drift(
     """
     from agentportcore.evaluation.drift import detect_drift
 
-    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=window_hours)
+    since = _dt.datetime.now(_dt.UTC) - _dt.timedelta(hours=window_hours)
     scores = fetch_scores(name=metric_name, data_type="NUMERIC", limit=limit, from_timestamp=since)
     values: list[float] = []
     for s in scores:
