@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextvars
 import os
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
@@ -470,41 +471,82 @@ class RunTraceContext:
         return self.run_id
 
 
-def enter_langfuse_run_trace(run_id: str) -> contextvars.Token | None:
-    """在 run 上下文内挂载 per-run Langfuse LangChain CallbackHandler。
+@dataclass
+class _LangfuseRunToken:
+    """复合清理句柄：LangChain child config token + propagate_attributes 上下文。"""
+
+    var_token: contextvars.Token | None = None
+    propagate_cm: Any | None = None
+
+
+def enter_langfuse_run_trace(
+    run_id: str,
+    *,
+    user_id: str | None = None,
+    session_id: str | None = None,
+    tags: list[str] | None = None,
+    trace_name: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> _LangfuseRunToken | None:
+    """在 run 上下文内挂载 per-run Langfuse LangChain CallbackHandler，并传播 trace 级属性。
 
     利用 LangChain 官方 ``var_child_runnable_config`` contextvar，使当前 run 内
     所有 LangChain/LangGraph 调用自动携带该 handler，细粒度 run 写入 Langfuse，
     并以 ``trace_id=run_id_to_trace_id_hex(run_id)`` 关联到 engine 的 run trace（与 emit_run_trace/emit_run_score 对齐）。
 
+    同时进入 ``propagate_attributes`` 上下文（Langfuse SDK v5 官方方式），使 handler
+    产生的所有 observation 继承 user_id / session_id / tags / trace_name，接通
+    Langfuse UI 的 Sessions / Users / Topics 栏目。必须在任何 LangChain 调用前调用，
+    官方文档明确仅当前活动 span 及之后创建的 span 才会获得属性。
+
     未配置 Langfuse 密钥或 handler 构造失败时降级（返回 None），绝不阻断主执行流程。
-    配套 :func:`reset_langfuse_run_trace` 在 run 结束时还原 contextvar。
+    配套 :func:`reset_langfuse_run_trace` 在 run 结束时还原 contextvar 与属性上下文。
     """
     try:
-        from agentportcore.evaluation.langfuse_client import langfuse_configured
+        from agentportcore.evaluation.langfuse_client import langfuse_configured, run_attributes_context
 
         if not langfuse_configured():
             return None
         from langchain_core.runnables.config import var_child_runnable_config
         from langfuse.langchain import CallbackHandler
 
-        handler = CallbackHandler(trace_context={"trace_id": run_id_to_trace_id_hex(run_id)})
-        return var_child_runnable_config.set({"callbacks": [handler]})
+        prop_cm = run_attributes_context(
+            run_id=run_id,
+            user_id=user_id,
+            session_id=session_id,
+            tags=tags,
+            trace_name=trace_name,
+            metadata=metadata,
+        )
+        prop_cm.__enter__()
+        try:
+            handler = CallbackHandler(trace_context={"trace_id": run_id_to_trace_id_hex(run_id)})
+            var_token = var_child_runnable_config.set({"callbacks": [handler]})
+            return _LangfuseRunToken(var_token=var_token, propagate_cm=prop_cm)
+        except Exception:
+            prop_cm.__exit__(None, None, None)
+            raise
     except Exception as exc:
         logger.debug(f"langfuse run trace attach skipped (run={run_id}): {exc}")
         return None
 
 
-def reset_langfuse_run_trace(token: contextvars.Token | None) -> None:
-    """还原 :func:`enter_langfuse_run_trace` 设置的 LangChain child config。"""
+def reset_langfuse_run_trace(token: _LangfuseRunToken | None) -> None:
+    """还原 :func:`enter_langfuse_run_trace` 设置的 LangChain child config 与属性传播上下文。"""
     if token is None:
         return
     try:
         from langchain_core.runnables.config import var_child_runnable_config
 
-        var_child_runnable_config.reset(token)
+        if token.var_token is not None:
+            var_child_runnable_config.reset(token.var_token)
     except Exception as exc:
-        logger.debug(f"langfuse run trace reset failed: {exc}")
+        logger.debug(f"langfuse run trace var reset failed: {exc}")
+    try:
+        if token.propagate_cm is not None:
+            token.propagate_cm.__exit__(None, None, None)
+    except Exception as exc:
+        logger.debug(f"langfuse run trace propagate reset failed: {exc}")
 
 
 class OpenTelemetrySetup:

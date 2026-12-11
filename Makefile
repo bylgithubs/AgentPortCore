@@ -52,7 +52,7 @@ PG_CONTAINER := agentportcore-postgres
         frontend frontend-gateway frontend-build dev \
         dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
         test-unit test-integration clean db-setup db-reset format check verify \
-        eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity
+        eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity eval-sync-datasets eval-sync-skills eval-ensure-views
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
@@ -316,6 +316,15 @@ eval-regression: ## 版本回归对比守门（参考不阻塞）— 阶段2 由
 
 eval-capacity: ## locust 容量压测门禁（SUT 不可达时优雅跳过）
 	uv run python eval/scripts/capacity_gate.py
+
+eval-sync-datasets: ## 同步本地评测数据集（eval/datasets）到 Langfuse Datasets 栏目（幂等可重入）
+	uv run python eval/scripts/sync_datasets_to_langfuse.py
+
+eval-sync-skills: ## 同步项目 Agent 能力定义到 Langfuse Skills 栏目（幂等可重入）
+	uv run python eval/scripts/sync_skills_to_langfuse.py
+
+eval-ensure-views: ## 幂等创建 Langfuse ClickHouse default.traces 视图（修复 UI Scores 栏目 500）
+	uv run python eval/scripts/ensure_langfuse_clickhouse_views.py
 
 # ═══════════════════════════════════════════════════════════════════════
 #  八、清理

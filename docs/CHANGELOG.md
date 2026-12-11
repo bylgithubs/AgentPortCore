@@ -8,6 +8,13 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🔧 重构：HITL 标注队列统一到 Langfuse SDK + v4.88 score 投影裁剪的 ClickHouse 兜底回填
+
+- **消除两套实现冗余**：`eval/hitl.py` 原维护自研 HTTP 标注队列实现（`_credentials`/`_http_json` + 硬编码 `/api/public/v3/...` 路径），与 `evaluation/langfuse_client.py` 的 SDK 封装并存。现彻底移除自研 HTTP 层，`resolve_queue_id`/`get_queue`/`list_items`/`enqueue_traces` 全部委托 `langfuse_client`（Langfuse v5 SDK `annotation_queues.*` 原生接口），对外符号签名与返回结构保持兼容；`eval/scripts/sync_hitl.py` 字段名同步由 camelCase 适配为 snake_case（`scoreConfigIds→score_config_ids` / `objectId→object_id` / `createdAt→created_at`）。
+- **v4.88 公共 API 限制（有依据，非重构回归）**：`GET /api/public/v3/scores` 列表投影裁剪 `comment`/`config_id`/`queue_id` 字段——经原始 HTTP 直连、ClickHouse `default.scores` 直查、SDK API 面探测三方比对确证为服务端既有行为（原始实现同样取不回）；v4.88 无公开单条 score 详情端点，SDK v5 顶层亦无 `fetch_score`/`get_score`，内部 trace 端点需 session 鉴权（API Key 不可用）。
+- **ClickHouse 兜底回填（自研补全，零新依赖）**：`fetch_scores` 新增 `enrich: bool = False`，启用时经 ClickHouse HTTP（stdlib urllib，复用 compose 已发布的 8123 端口 + 默认 `langfuse`/`langfuse` 凭据）查询 `default.scores` 回填 `comment`/`config_id`/`queue_id`/`author_user_id`（仅当 SDK 返回值为 None 时覆盖，避免覆盖已有数据）。HITL 回收路径（`_fetch_human_score` / `fetch_completed_annotations`）默认启用，让 `reflow` 能取回人工评审文字理由沉淀到 `metadata.hitl.annotation_comment`。全程 best-effort：`LANGFUSE_CLICKHOUSE_ENABLED=false` 显式关闭、或 CH 不可达时静默降级不阻断主流程；score id 经 `[A-Za-z0-9_-]{6,64}` 正则校验防 SQL 注入。
+- **验证**：实时比对——不启用 enrich 时 `comment`/`config_id` 为 None，启用后成功回填；CH 禁用 / 不可达两种降级路径均不崩溃、仍返回 SDK 原始分数；HITL + 评测相关单元测试全绿。
+
 ### ✨ 新增：评测维度扩至 17 维（multi_agent_collaboration）+ NIST 7 维可信特征合规分双视图（P2-3 / P3-1）
 
 - **P2-3 新增评分维 `multi_agent_collaboration`**（对齐 T/SAIAS 059 多智能体协同 / T/ISC 0175 / REPS E12 Multi-Agent Coordination）：前置样本已满足（`collaboration` 标签现有 286 条样本，远超 `min_per_dimension=5`）。`dimensions.py` append 该维（`score_type=scale_1_5`，走 LLM judge，weight 0.06 归入档3 执行正确性）；`scorers/llm_judge.py` 同步注册 `LLM_JUDGE_DIMENSIONS` 与 `DIMENSION_RUBRICS`（rubric：多 agent 协同分工/冲突消解/结果整合）；runner 从 SSoT（Single Source of Truth，单一事实来源）动态取 slug，自动纳入评分与 Langfuse 落库，无硬编码白名单，无需改 `langfuse_client`。

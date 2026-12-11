@@ -1,10 +1,13 @@
 """L3 人工标注闭环（HITL）：低分样本入队 + 人工结果回流。
 
-平台契约（Langfuse v4.88，自托管 events_only 模式）：
-  * 入队：POST /api/public/annotation-queues/{qid}/items  body={objectId: trace_id, objectType: "TRACE"}
-  * 列项：GET  /api/public/annotation-queues/{qid}/items  分页 cursor
-  * 人工分值：GET /api/public/v3/scores?traceId=...  按队列 scoreConfigIds 过滤
-    （旧 /api/public/scores 与 /v2/scores 在 v4 返回 404，必须用 v3）
+通过 Langfuse v5 SDK（兼容 v4.88 服务端）操作 Annotation Queue：
+  * 入队：annotation_queues.create_queue_item（objectType=TRACE）
+  * 列项：annotation_queues.list_queue_items（自动翻页，PENDING/COMPLETED）
+  * 人工分值：scores.get_many(trace_id=..., queue_id=...)  取队列内人工分
+  * 队列详情：annotation_queues.get_queue（含 score_config_ids）
+
+底层封装统一在 agentportcore.evaluation.langfuse_client（best-effort 降级），
+本模块不直接发 HTTP，避免重复维护 v3/v2 路径差异。
 
 门禁决策永远以本地离线先算为准，本模块仅做「样本送入队列」与「标注结果回写」，
 不参与 PASS/BLOCK 判定；任何异常都不影响门禁（软流程）。
@@ -12,101 +15,37 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from typing import Any
 
+from agentportcore.evaluation import langfuse_client
 from eval import EVAL_ROOT
-
-
-def _credentials() -> tuple[str, str]:
-    base = (os.environ.get("LANGFUSE_BASE_URL") or "").rstrip("/")
-    pk = os.environ.get("LANGFUSE_PUBLIC_KEY") or ""
-    sk = os.environ.get("LANGFUSE_SECRET_KEY") or ""
-    auth = base64.b64encode(f"{pk}:{sk}".encode()).decode()
-    return base, auth
-
-
-def _http_json(method: str, path: str, body: Any = None, timeout: int = 20) -> tuple[int, Any]:
-    base, auth = _credentials()
-    if not base:
-        return -1, "langfuse not configured"
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        base + path, data=data, method=method,
-        headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode()
-            try:
-                return resp.getcode(), json.loads(raw)
-            except Exception:
-                return resp.getcode(), raw
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode()[:1200]
-        try:
-            return e.code, json.loads(raw)
-        except Exception:
-            return e.code, raw
-    except Exception as e:  # network
-        return -1, f"{type(e).__name__}: {e}"
 
 
 # ── 队列解析与列项 ──────────────────────────────────────────────────────────
 
 
 def resolve_queue_id(name: str) -> str | None:
-    cursor: str | None = None
-    while True:
-        qs = f"?limit=100&cursor={urllib.parse.quote(cursor)}" if cursor else "?limit=100"
-        code, data = _http_json("GET", f"/api/public/annotation-queues{qs}")
-        if code != 200 or not isinstance(data, dict):
-            return None
-        for q in data.get("data") or []:
-            if q.get("name") == name:
-                return q.get("id")
-        cursor = (data.get("meta") or {}).get("cursor")
-        if not cursor:
-            return None
+    """按队列名解析 id，未配置/不存在返回 None（best-effort）。"""
+    return langfuse_client.find_annotation_queue_id(name)
 
 
 def get_queue(qid: str) -> dict[str, Any] | None:
-    code, data = _http_json("GET", f"/api/public/annotation-queues/{qid}")
-    return data if code == 200 and isinstance(data, dict) else None
+    return langfuse_client.get_annotation_queue(qid)
 
 
 def list_items(qid: str, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    cursor: str | None = None
-    while True:
-        parts = [f"limit={limit}"]
-        if status:
-            parts.append(f"status={status}")
-        if cursor:
-            parts.append(f"cursor={urllib.parse.quote(cursor)}")
-        code, data = _http_json("GET", f"/api/public/annotation-queues/{qid}/items?{'&'.join(parts)}")
-        if code != 200 or not isinstance(data, dict):
-            break
-        batch = data.get("data") or []
-        out.extend(batch)
-        cursor = (data.get("meta") or {}).get("cursor")
-        if not cursor or len(batch) < limit:
-            break
-    return out
+    return langfuse_client.list_annotation_items(qid, status=status, limit=limit)
 
 
 # ── 入队（幂等） ────────────────────────────────────────────────────────────
 
 
 def enqueue_traces(qid: str, trace_ids: list[str]) -> dict[str, Any]:
-    """把 trace_id 列表推入标注队列，已存在的 objectId 自动跳过（幂等）。"""
-    existing = {it.get("objectId") for it in list_items(qid) if it.get("objectId")}
+    """把 trace_id 列表推入标注队列，已存在的 object_id 自动跳过（幂等）。"""
+    existing = {it.get("object_id") for it in list_items(qid) if it.get("object_id")}
     enqueued: list[str] = []
     skipped: list[str] = []
     errors: list[str] = []
@@ -114,13 +53,11 @@ def enqueue_traces(qid: str, trace_ids: list[str]) -> dict[str, Any]:
         if not tid or tid in existing:
             skipped.append(tid)
             continue
-        code, data = _http_json("POST", f"/api/public/annotation-queues/{qid}/items",
-                                {"objectId": tid, "objectType": "TRACE"})
-        if code == 200 and isinstance(data, dict) and data.get("id"):
+        if langfuse_client.enqueue_annotation(qid, tid):
             enqueued.append(tid)
             existing.add(tid)
         else:
-            errors.append(f"{tid}: HTTP {code} {str(data)[:120]}")
+            errors.append(f"{tid}: enqueue failed (langfuse best-effort)")
     return {"enqueued": enqueued, "skipped": skipped, "errors": errors}
 
 
@@ -226,29 +163,27 @@ def record_enqueued(config: dict[str, Any], candidates: list[dict[str, Any]],
     return n
 
 
-# ── 回流：拉取已完成标注 → v3 scores 取人工值 → 回写 jsonl ──────────────────
+# ── 回流：拉取已完成标注 → 队列内人工分 → 回写 jsonl ──────────────────────
 
 
-def _fetch_human_score(trace_id: str, score_config_ids: list[str]) -> dict[str, Any] | None:
-    # v3 返回的 score 对象不含 configId 字段，必须把 scoreConfigId 作为查询参数传入过滤
-    cfg_ids = list(score_config_ids or [])
-    matched: list[dict[str, Any]] = []
-    queries = [f"/api/public/v3/scores?traceId={trace_id}&configId={c}&limit=50" for c in cfg_ids]
-    if not queries:
-        queries = [f"/api/public/v3/scores?traceId={trace_id}&limit=50"]
-    for path in queries:
-        code, data = _http_json("GET", path)
-        if code == 200 and isinstance(data, dict):
-            matched.extend(data.get("data") or [])
-    if not matched:
+def _fetch_human_score(trace_id: str, queue_id: str | None) -> dict[str, Any] | None:
+    """取某 trace 在指定标注队列内的最新人工分值（queue_id 过滤确保只取人工分）。
+
+    启用 enrich：v4.88 公共 score 列表不返回 comment/config_id，经 ClickHouse 回填，
+    让 reflow 能取回人工评审的文字理由沉淀到 metadata.hitl。
+    """
+    scores = langfuse_client.fetch_scores(
+        trace_id=trace_id, queue_id=queue_id, limit=100, enrich=True
+    )
+    if not scores:
         return None
-    matched.sort(key=lambda s: s.get("timestamp") or s.get("createdAt") or "", reverse=True)
-    return matched[0]
+    scores.sort(key=lambda s: s.get("timestamp") or "", reverse=True)
+    return scores[0]
 
 
 def _score_passed(score: dict[str, Any], threshold: float) -> bool | None:
     val = score.get("value")
-    dtype = (score.get("dataType") or "").upper()
+    dtype = (score.get("data_type") or "").upper()
     if dtype == "BOOLEAN":
         if isinstance(val, bool):
             return val
@@ -293,8 +228,6 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
     qid = resolve_queue_id(hitl.get("queue_name", "AgentPortCore"))
     if not qid:
         return {"error": "annotation queue not found", "queue_name": hitl.get("queue_name")}
-    queue = get_queue(qid) or {}
-    score_config_ids = list(queue.get("scoreConfigIds") or [])
 
     state = load_state(config)
     items = list_items(qid, status="COMPLETED")
@@ -303,7 +236,7 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
              "missing_score": 0, "not_found_in_jsonl": 0, "details": []}
 
     for it in items:
-        tid = it.get("objectId")
+        tid = it.get("object_id")
         if not tid:
             continue
         meta = state.get(tid)
@@ -314,7 +247,7 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
         dataset_path = meta.get("dataset_path")
         if not dataset_path or not os.path.exists(dataset_path):
             dataset_path = os.path.join(EVAL_ROOT, "datasets")
-        score = _fetch_human_score(tid, score_config_ids)
+        score = _fetch_human_score(tid, qid)
         if not score:
             stats["missing_score"] += 1
             continue
@@ -328,10 +261,10 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
         hitl_meta = {
             "trace_id": tid,
             "annotation_score": score.get("value"),
-            "annotation_data_type": score.get("dataType"),
+            "annotation_data_type": score.get("data_type"),
             "annotation_comment": score.get("comment"),
             "annotation_passed": passed,
-            "reviewed_at": it.get("completedAt") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "reviewed_at": it.get("completed_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "source": "langfuse_annotation_queue",
         }
         obj.setdefault("metadata", {})["hitl"] = hitl_meta

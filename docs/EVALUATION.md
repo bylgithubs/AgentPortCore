@@ -290,9 +290,41 @@ class EvalSample:
 
 `evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环（Langfuse 为 L1 单一数据平面，所有 17 维分经 `emit_dimension_score` 唯一落库；本地 `latest-gate.json`（门禁决策）与派生的 `latest.json`（回归兼容形状）均为缓存镜像，维度分以 Langfuse 为准）：
 
-- **HITL 人工标注**：低分样本（score < 0.6）推入 annotation queue，前端 UI 可评审，标注结果回流为 Golden 样本。
+- **HITL 人工标注**：
+  - 入队：低分样本（score < 0.6）经 `eval/hitl.py` → `evaluation/langfuse_client.py` 推入 Langfuse v4.88 annotation queue，UI「Human annotation」栏可评审。
+  - 实现统一：标注队列的增删查全部走 Langfuse v5 SDK 原生接口（`annotation_queues.*` / `scores.get_many`），`eval/hitl.py` 不再维护自研 HTTP 路径，消除 v3/v2 硬编码路径差异与两套实现冗余；`sync_hitl.py` 字段名同步适配 snake_case。
+  - 回流：`reflow` 拉取队列 COMPLETED 项的人工分值（按 `queue_id` 过滤确保只取人工分），回写本地 jsonl `metadata.hitl`（`annotation_score` / `annotation_comment` / `annotation_passed` / `reviewed_at`），沉淀为 Golden 偏好信号。
+  - v4.88 公共 API 限制 + 兜底：`GET /api/public/v3/scores` 列表投影裁剪了 `comment`/`config_id`/`queue_id`（经原始 HTTP、ClickHouse `default.scores`、SDK API 面三方比对确证为服务端既有行为，非重构回归），且无公开单条 score 详情端点；`fetch_scores(..., enrich=True)` 经 ClickHouse HTTP（仅回填 SDK 返回为 None 的字段）best-effort 补全，未配置/不可达时静默降级不阻断主流程。配置：`LANGFUSE_CLICKHOUSE_URL`（默认 `http://localhost:8123`）/ `LANGFUSE_CLICKHOUSE_USER` / `LANGFUSE_CLICKHOUSE_PASSWORD`（默认 `langfuse`/`langfuse`），`LANGFUSE_CLICKHOUSE_ENABLED=false` 显式关闭。
 - **漂移检测**：`drift.py` 对比近 24h vs 前 24h 得分分布，z-score 判定（`|z| ≥ 2.0`，双边样本数 ≥5）触发告警。
+- **Datasets 栏目同步**：
+  - 背景（SDK v5 行为有依据）：`run_experiment.py` 向 Langfuse SDK v5 `run_experiment` 传入 `data=list[dict]` 时，SDK 使用 `LocalExperimentItem`（内存数据集），**不会**注册 Langfuse 托管数据集——只有传入 `DatasetItem` 或显式配置 `dataset_name` 才会填充 `experiment_dataset_id`（见 SDK `langfuse/_client/client.py` 取 dataset_id 的逻辑与 `experiment.py` 文档）。因此仅靠 experiment 运行，UI「Datasets」栏目恒为空，experiments 也不关联版本化数据集。
+  - 修复：`eval/scripts/sync_datasets_to_langfuse.py`（幂等可重入）把 `eval/datasets/{l1,l2,l3}` 下全部样本注册为 Langfuse 托管数据集 `agentportcore-eval-{l1,l2,l3}`（当前 L1 2274 / L2 715 / L3 65 = 3054 条），底层走 `evaluation/langfuse_client.py` 三个幂等辅助函数：`find_dataset_id(name)`（按名查找，不存在返回 None）、`ensure_dataset(name, ...)`（按名创建/复用，返回 id）、`upsert_dataset_item(dataset_name, *, item_id, input, expected_output, metadata, source_trace_id)`（SDK 按 `id` 字段 upsert，重入安全，无需先查后删）。
+  - 字段映射（`EvalSample` → dataset item）：`input`←`query`/`input_payload`、`expected_output`←`expected`、`metadata`←`{sample_id, level, tags, criteria, threshold, source_file}`，`source_trace_id`←`metadata.trace_id`（生产回放样本可回链原始 trace）。
+  - 入口：`make eval-sync-datasets`（全量）或 `python eval/scripts/sync_datasets_to_langfuse.py --level l2`（指定 level）、`--dry-run`（只统计不上传）。数据集样本增删后重跑即可同步，重跑不产生重复 dataset / item。
 - 生产闭环为 **best-effort**：Langfuse 不可达时不影响 L1 默认全绿。
+
+### 7.1 Langfuse v4.88 UI 栏目接通状态
+
+服务端采用 Langfuse v4.88（events-only 数据模型，根 trace 级属性存在 `events_core` 表 `is_app_root=1` 行上，公共 API 路径前缀与 v3 不同，SDK v5 原生方法自动适配）。经端到端真实流量（前端 dev → 产品 API → engine → Langfuse SDK v5 → ClickHouse）盘点，左侧各栏目状态如下（判定标准：SDK 对应资源 `list()` 可返回数据 / ClickHouse 对应表有非零行数 / 真实流量根 observation 携带对应维度字段）：
+
+| 栏目 | 状态 | 数据来源 / 接通方式 |
+|------|------|---------------------|
+| Home / Dashboards | ✅ 自动 | 由 Tracing / Scores / Sessions 等数据自动聚合，无需单独写入 |
+| Tracing | ✅ | 根 trace `trace_name=run.SwarmAgent`、子 span 全部继承属性（`run_executor.py` → `otel_tracer.py` 的 `propagate_attributes` 在根 observation 创建前进入上下文） |
+| Sessions | ✅ | 根 observation 携带 `session_id`（run 级会话 id），UI 按此字段聚合 |
+| Users | ✅ | 根 observation 携带 `user_id`（经 authz 解析的业务用户 id） |
+| Scores | ✅ | 17 维分经 `emit_dimension_score` 唯一落库（5 万+ 条）。events-only 模式下 UI `scores.all` tRPC 在 ClickHouse 侧 JOIN `traces` 表回填展示字段，但 v4.88 无独立 `traces` 表 → 500；通过 `make eval-ensure-views` 幂等创建 `default.traces` 视图（映射 `events_core` 中 `is_app_root=1` 根行）修复 |
+| Evaluators | ✅ | LLM-as-a-Judge evaluator 配置经 SDK 创建（3 个） |
+| Human annotation | ✅ | `ensure_annotation_queue` + 低分样本入队（3 个队列），UI 可评审 / `reflow` 回流 |
+| Experiments | ✅ | `run_experiment.py` 运行产生（24 条）；接入 Datasets 后可关联版本化数据集 |
+| Prompts | ✅ | 项目提示词经 SDK 注册为 Prompt（5 个），UI 可版本化管理 |
+| Datasets | ✅ | `sync_datasets_to_langfuse.py` 同步（3 数据集 / 3054 item），见上 |
+| Topics | ⚠️ 需 UI 手动配置 | Langfuse Topics 为 Beta 功能（2026-11-24 发布），自托管 v4 需在 UI 点击「Set up topics」配置 facets / 模型 / 覆盖范围，**无法通过 SDK 自动启用**；trace 属性（tags/metadata）已就绪，配置后即可聚类 |
+| Skills | ✅ | Langfuse Skills 是版本化文件包资源（`SkillMeta` + `create_version(files=...)`，skill 名取自 `SKILL.md` frontmatter，仅允许小写字母/数字/单连字符）。`make eval-sync-skills` 把 engine seed 的 7 个 Agent 能力（`agent_prompts_v20` 的 `system_prompt` + `tool_acl_v20` 的 block/allow 工具，来源 `engine/alembic/versions/a7b8c9d0e1f2_v30_swarm_seed_data.py`）注册为 skill 资源（每 skill 含 `SKILL.md`/`prompt.md`/`tool_acl.md` 3 文件），幂等可重入（已存在则跳过，`--force` 追加新版本） |
+| Alerts / AI Gateway | ➖ 不适用 | 两者为平台运维配置（告警规则 / 网关路由），非评测数据产物，SDK v5 无对应数据写入命名空间，不在评测体系接通范围 |
+| Playground | ➖ 交互式 UI | 为 UI 手动调试入口，无程序批量填充语义 |
+
+> 栏目接通的根属性透传前提（`propagate_attributes`）：Langfuse v5 SDK 要求 trace 级属性（`user_id` / `session_id` / `tags` / `trace_name`）必须在**根 observation 创建前**进入上下文，才能被后续所有子 span 继承，进而驱动 Sessions / Users / Topics 等栏目。此逻辑位于 `engine/.../otel_tracer.py::run_attributes_context`（由 `run_executor.py` 在 run 开始时进入），已通过真实端到端消息验证全部 11 个 observation 属性正确透传，**前序会话的 trace_id 映射统一与属性传播改动无需再修改**。
 
 ---
 
@@ -332,6 +364,9 @@ class EvalSample:
 | `verify_dataset.py` | 数据集终态校验 |
 | `regression_gate.py` | 版本回归对比守门 |
 | `capacity_gate.py` | locust 容量压测门禁（SUT 不可达优雅跳过） |
+| `sync_datasets_to_langfuse.py` | 同步本地数据集到 Langfuse Datasets 栏目（幂等可重入，`make eval-sync-datasets`） |
+| `sync_skills_to_langfuse.py` | 同步 engine seed 的 7 个 Agent 能力到 Langfuse Skills 栏目（幂等可重入，`make eval-sync-skills`；`--force` 追加新版本） |
+| `ensure_langfuse_clickhouse_views.py` | 幂等创建 ClickHouse `default.traces` 视图，修复 events-only 模式下 UI Scores 栏目 `scores.all` 的 500（`make eval-ensure-views`；HTTP 环境变量优先，否则回退 docker exec） |
 
 ---
 
@@ -373,6 +408,9 @@ make eval-check       # 终态验收校验（数量/覆盖/复现/全绿/真实�
 make eval-increment   # L2 每周增量样本生成（幂等可重入）
 make eval-regression  # 版本回归对比守门（最新快照 vs latest，仅参考；--block 需直接调脚本）
 make eval-capacity    # locust 容量压测门禁（SUT 不可达优雅跳过）
+make eval-sync-datasets  # 同步本地评测数据集到 Langfuse Datasets 栏目（幂等可重入）
+make eval-sync-skills    # 同步项目 Agent 能力到 Langfuse Skills 栏目（幂等可重入）
+make eval-ensure-views   # 幂等创建 ClickHouse default.traces 视图（修复 UI Scores 栏目 500）
 
 EVAL_USE_LLM=1 make eval-l2          # 启用真实 LLM Judge
 EVAL_USE_HARNESS=1 make eval-l1      # 对接 PlanBenchmarkHarness

@@ -53,12 +53,12 @@ def cmd_status(config: dict[str, Any]) -> int:
     pending = [i for i in items if i.get("status") == "PENDING"]
     completed = [i for i in items if i.get("status") == "COMPLETED"]
     print(f"queue: {qname}  id={qid}")
-    print(f"  scoreConfigIds: {queue.get('scoreConfigIds')}")
+    print(f"  scoreConfigIds: {queue.get('score_config_ids')}")
     print(f"  total items: {len(items)}  pending: {len(pending)}  completed: {len(completed)}")
     if pending:
         print("  recent pending (first 10):")
         for it in pending[:10]:
-            print(f"    - {it.get('objectId')}  created={it.get('createdAt')}")
+            print(f"    - {it.get('object_id')}  created={it.get('created_at')}")
     return 0
 
 
