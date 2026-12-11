@@ -55,7 +55,6 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       AGENTPORTCORE_REDIS_URL: redis://redis:6379
-      OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-api
@@ -97,7 +96,6 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       AGENTPORTCORE_REDIS_URL: redis://redis:6379
-      OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-worker

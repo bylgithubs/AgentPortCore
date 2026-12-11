@@ -33,7 +33,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 5. **双包分工，职责不混**（物理目录划分）：
    - `eval/`：**项目评测集体系**（数据集 + 运行器 + 样本生成 + 回归守门），关注「样本覆盖度与复现」。
    - `evaluation/`（`agentportcore.evaluation` 包）：**能力评分引擎**（17 维定义 + 归一化 + 官方 runner + scorers + 漂移），关注「能力分数怎么算」。
-6. **四层逻辑架构（已落地，见 §2.1）**：所有评测入口收敛到 L3 统一编排器 `EvaluationPipeline`，依赖自上而下——L4 消费/门禁（何时跑、卡不卡 CI）→ L3 编排（串流水线，不持有评分逻辑）→ L2 评分执行（17 维算分，经 `emit_dimension_score` 唯一落库）→ L1 Langfuse 单一数据平面（权威存储，`latest.json` 仅为离线缓存镜像）。
+6. **四层逻辑架构（已落地，见 §2.1）**：依赖自上而下——L4 消费/门禁（何时跑、卡不卡 CI）→ L3 编排（不持有评分逻辑）→ L2 评分执行（17 维算分，经 `emit_dimension_score` 唯一落库）→ L1 Langfuse 单一数据平面（权威存储，`latest-gate.json` / `latest.json` 仅为离线缓存镜像）。其中门禁主入口 `run_experiment.py` 直调各层 gate（需细粒度失败收集 / SLO 判定 / 降级逃生），`EvaluationPipeline` 仅承载回归 / 容量两个横切编排入口（`run_regression` / `run_capacity`），不重复持有门禁编排。
 
 ---
 
@@ -43,9 +43,10 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  L4  消费 / 门禁层   eval/runner.py · eval/scripts/* · .github/workflows │
+│  L4  消费 / 门禁层   eval/scripts/run_experiment.py · eval/scripts/* · CI │
 │      职责：何时跑、跑哪些、卡不卡 CI；不直接算分；只调 L3 统一入口          │
-│      入口：runner → pipeline.run() ；regression_gate → pipeline.run_regression() │
+│      入口：run_experiment → 各层 gate 直调（L1/L2/L3 离线门禁 + 降级逃生） │
+│            regression_gate → pipeline.run_regression()                   │
 │            capacity_gate → pipeline.run_capacity()                       │
 └───────────────────────────────────┬──────────────────────────────────────┘
                                     │ EvaluationPipeline
@@ -75,7 +76,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 
 > A1 单一事实来源：所有维度分必须经 `emit_dimension_score` 写入 Langfuse，禁止双发射与本地自留副本；`latest.json` / `snapshots/*.json` 仅为 L1 的离线缓存镜像，漂移 / 回归 / 看板均读同一源。
 
-> 在线评审入口已收敛为单一来源：`framework.py` 中 `_LegacyEvalEngine`（`eval_engine` 单例）是唯一在线评测入口，服务 engine 在线 port intervention 主路径（自包含 L1/L2 判定 + 三层加权聚合 + 经 `emit_dimension_score` 落库）。原 `EvaluationSuite` 及其 `/evaluations/run` HTTP API（无状态、调用方注入规则、不发射 Langfuse，违反 A1）因无仓外调用方已收敛移除，评测统一走 `eval_engine` 主路径。在线主路径额外经 `set_adapter_raw_collector` 注入 OTel 取数器，使 `auditability` / `latency` / `token_cost` 维度在在线评测直接产出分数（详见 §6 OpenTelemetry 条目）。
+> 在线评审入口已收敛为单一来源：`framework.py` 中 `OnlineEvalEngine`（`eval_engine` 单例）是唯一在线评测入口，服务 engine 在线 port intervention 主路径（自包含 L1/L2 判定 + 三层加权聚合 + 经 `emit_dimension_score` 落库）。原 `EvaluationSuite` 及其 `/evaluations/run` HTTP API（无状态、调用方注入规则、不发射 Langfuse，违反 A1）因无仓外调用方已收敛移除，评测统一走 `eval_engine` 主路径。在线主路径额外经 `set_adapter_raw_collector` 注入 OTel 取数器，使 `auditability` / `latency` / `token_cost` 维度在在线评测直接产出分数（详见 §6 OpenTelemetry 条目）。在线微维度（`completeness` / `correctness` / `actionability`）发射前经 `dimensions.normalize_online_dimension` 归一化到 SSoT 17 维 slug（`task_completion` / `instruction_following`），无 SSoT 对应的微检查仅随 `quality` 元数据 `dimensions_raw` 保留，不污染维度分命名空间（A1 单一事实来源）。
 
 ### 2.2 物理目录结构
 
@@ -90,7 +91,6 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   │
 │   ├── 统一样本 Schema  datasets/schema.py :: EvalSample（L1/L2/L3 共用 JSONL）
 │   ├── 加载器          loader.py :: load_samples（按 level 加载）
-│   ├── 运行器          runner.py（调度三层打分 + 聚合 + 产出 reports/latest.json + 快照存档）
 │   ├── 差分引擎        diff_engine.py（黄金轨迹差分）
 │   ├── 一致性          agreement.py（评分者间一致性 κ）
 │   ├── 故障注入        fault_injector.py
@@ -102,18 +102,19 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   │   ├── l2/  adversarial/ · memory/ · production/
 │   │   └── l3/  fault_injection/faults.jsonl · golden/golden.jsonl
 │   │
-│   ├── scripts/        数据生成与维护（全部幂等可重入）
+│   ├── scripts/        门禁入口与数据生成维护（全部幂等可重入）
+│   │   ├── ★ run_experiment（L4 统一门禁入口：L1/L2/L3 离线打分 + 聚合 + 降级逃生）
 │   │   ├── gen_golden_traces · convert_tests_to_eval · gen_protocol_contracts
 │   │   ├── extract_production_samples · extract_memory_corpus
 │   │   ├── gen_l2_samples · adversarial_augment · gen_l3_samples · increment_l2（每周≥50）
 │   │   └── drift_monitor · verify_dataset · regression_gate · capacity_gate
 │   │
 │   ├── locust/         locustfile.py（容量压测）
-│   └── reports/        latest.json · snapshots/report-<时间戳>.json · distribution_*.json · verify.json
+│   └── reports/        latest-gate.json · latest.json · snapshots/report-<时间戳>.json · distribution_*.json · verify.json
 │
 ├── evaluation/  agentportcore.evaluation 能力评分引擎（官方框架 17 维）
-│   ├── pipeline.py      ★ EvaluationPipeline（L3 统一编排入口：run / run_regression / run_capacity）
-│   ├── framework.py     EvaluationLevel（L1_RULE/L2_LLM_JUDGE/L3_HUMAN）· _LegacyEvalEngine（eval_engine 单例，唯一在线入口）· HumanReviewQueue
+│   ├── pipeline.py      ★ EvaluationPipeline（L3 横切编排：run_regression / run_capacity；门禁由 run_experiment 直调 gate）
+│   ├── framework.py     EvalLevel（L1/L2/L3）· OnlineEvalEngine（eval_engine 单例，唯一在线入口）· HumanReviewQueue
 │   ├── dimensions.py    ★ 17 维能力维度 + 4 种 score_type + 归一化（单一事实来源）
 │   ├── severity.py      CSA RiskRubric V2 风格 A–D 严重度 → 分数映射
 │   ├── scorers/         base · llm_judge · rag_scorer · safety_scorer · adapter_scorers
@@ -143,19 +144,19 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 
 ## 3. 三层评测集体系（`eval/`）
 
-与领域评估引擎 `agentportcore.evaluation.EvaluationLevel` 对齐，全部样本共用统一 JSONL Schema，由 `eval/runner.py` 调度打分并聚合产出报告。
+与领域评估引擎 `agentportcore.evaluation.EvalLevel` 对齐，全部样本共用统一 JSONL Schema，由 `eval/scripts/run_experiment.py` 调度打分并聚合产出报告。
 
-| 层级 | EvaluationLevel | 判定方式 | 外部依赖 | 目标耗时 | CI 角色 |
+| 层级 | EvalLevel | 判定方式 | 外部依赖 | 目标耗时 | CI 角色 |
 |------|----------------|---------|---------|---------|--------|
-| **L1** 确定性 | `L1_RULE` | 纯规则：黄金轨迹差分 / 测试存在性 / 协议契约自洽 | 零 LLM、零外部依赖 | ≤60s | PR 必过门禁 |
-| **L2** LLM-Judge | `L2_LLM_JUDGE` | 委托 `eval_engine.evaluate_run`；无 LLM gateway 时自动 SKIPPED（L1 规则兜底） | 可选 LLM | 视 gateway | 夜间非阻塞 |
-| **L3** 人工评审 | `L3_HUMAN` | Golden 场景取预置期望分；故障注入走 `fault_injector` 确定性判定 | 无（预置分） | 快 | 周度全量 |
+| **L1** 确定性 | `L1_RULE_BASED`（`L1`） | 纯规则：黄金轨迹差分 / 测试存在性 / 协议契约自洽 | 零 LLM、零外部依赖 | ≤60s | PR 必过门禁 |
+| **L2** LLM-Judge | `L2_LLM_JUDGE`（`L2`） | 委托 `eval_engine.evaluate_run`；无 LLM gateway 时自动 SKIPPED（L1 规则兜底） | 可选 LLM | 视 gateway | 夜间非阻塞 |
+| **L3** 人工评审 | `L3_HITL_REVIEW`（`L3`） | Golden 场景取预置期望分；故障注入走 `fault_injector` 确定性判定 | 无（预置分） | 快 | 周度全量 |
 
-**聚合权重**：`L1 × 0.3 + L2 × 0.4 + L3 × 0.3`（单一来源 `agentportcore.evaluation.dimensions.LAYER_WEIGHTS`，`eval/runner.py` 与 `evaluation/framework.py` 共同引用，无副本常量）。
+**聚合权重**：`L1 × 0.3 + L2 × 0.4 + L3 × 0.3`（单一来源 `agentportcore.evaluation.dimensions.LAYER_WEIGHTS`，`eval/scripts/run_experiment.py` 与 `evaluation/framework.py` 共同引用，无副本常量）。
 
 ### 3.1 L1 确定性评测（PR 必过）
 - **黄金轨迹差分**：`eval/diff_engine.py` 对 `datasets/l1/traces/trace-*.json` 与期望轨迹做结构化差分（覆盖 L1–L4 复杂度），断言拓扑 / 节点 / 关键路径一致。
-- **测试存在性检查**：`runner.py::TestPresenceChecker` 预扫描 `tests/` 与 `engine/tests/` 下所有 `test_*` 函数，校验样本声明的测试路径真实存在（`ast` 解析，避免重复扫描）。
+- **测试存在性检查**：`l1_gate.py::TestPresenceChecker` 预扫描 `tests/` 与 `engine/tests/` 下所有 `test_*` 函数，校验样本声明的测试路径真实存在（`ast` 解析，避免重复扫描）。
 - **协议契约自洽**：`datasets/l1/protocol/{a2a,ag_ui,mcp}.jsonl` 校验三层协议（MCP / A2A / AG-UI）的事件 / 消息契约是否与实现一致，零 LLM。
 - **复现要求**：L1 复现方差 = 0（纯确定性），全量 ≤60s。
 
@@ -278,7 +279,7 @@ class EvalSample:
 - **OpenTelemetry**：`auditability` / `token_cost` / `latency`（trace 完整性校验 + metrics）。追踪体系（OTel 全链路 / Metrics / SLO / 告警）的完整设计见 [OBSERVABILITY.md](./OBSERVABILITY.md)；本条目仅描述评测侧如何消费其产出的数据，两座桥梁的全貌见 §13。
   - 在线主路径已接通：`engine/.../observability/eval_trace_collector.build_adapter_raw` 按 run_id 从进程内 `tracer` / `metrics` / `token_governor` 采集 adapter 原始数据，经 `eval_engine.set_adapter_raw_collector` 注入，由 `score_adapter_dimension` 归一化后写入 `JudgeEvalResult.dimensions`；触发入口为 `eval_engine.evaluate_run_otel(run_id)`（`evaluation/framework.py`），由 `run_executor` 在 run 结束（`RunTraceContext` 退出、run 根 span 已 end）后自动调用，受配置 `auto_eval_otel_enabled`（默认 `True`，`engine/config/settings.py`）控制，仅覆盖 OTel 取数的 `auditability` / `latency` / `token_cost` 三维度、不触发 L1 规则 / L2 LLM-judge（L2 为夜间非阻塞），经 `emit_dimension_score` 落库（单一事实来源，不新增发射路径），任一环节异常均 best-effort 降级、不阻断 run 主路径。去重：`evaluate_run_otel` 镜像成功后会标记该 run；若后续运维通过 API 手动对同一 run 调用 `evaluate_run`，会跳过 `auditability` / `latency` / `token_cost` 三个 adapter 维度的重复发射（L1/L2 仍正常镜像、内存缓存仍保留 adapter 结果供查询），避免同一 run 同维度在 Langfuse 产生重复 score 污染看板聚合。任一数据源缺失时该维度静默跳过（best-effort），不阻断评测；`reliability` / `tenant_isolation` / `access_control` 因运行时口径不匹配暂不接入在线路径，仍走离线/故障注入评测。
   - 各维度取数口径：`auditability` 校验 trace 完备性，run 根 span 必现（`phase=run`，`RunTraceContext` 与 `Phase28SixLayerSpanBuilder` 统一设置）；必填/可选属性校验仅作用于 `phase` 属于六层契约（run/supervisor/wave/node/replanner/reflection）的 span，trace 中混入的其他追踪 span（如 `security_gate` / embeddings / llm_gateway，无 `phase`）不属于六层完备性契约、不计入缺失，避免对正常 run 误报；run 层不参与 optional 检查（run 根 span 来源两条、属性集不一致）。`latency` 在线评的是**单 run 端到端时延相对 SLO 阈值的达成比**：优先取 trace 级 duration（run 根 span `duration_ms` 或 trace min/max 推算），`run_stats.duration_ms` 仅兜底；为与 adapter 接口对齐，单 run duration 填入 `p95` 字段，并不代表群体 p95 分位数；SLO 阈值按 run 的 `complexity_level` 取 `l1_p95_latency`(10s)/`l2_p95_latency`(60s)，l3 暂无独立 p95 SLO、复用 l2 的 60s 阈值；群体 p95 / 吞吐 / 容量极限仍由离线 locust 压测（`capacity_gate`）覆盖。`token_cost` 优先取 `metrics` 中由 `record_token_usage(run_id=...)` 回填的真实 LLM usage（run_executor 主路径已传 `run_id`），`token_governor` 粗估仅作无真实数据时的兜底。
-  - 资源与生命周期：`MetricsCollector._run_metrics` 设有容量上限（`MAX_IN_MEMORY_RUN_METRICS=2000`，对齐 `OTelTracer` 的 trace 上限），超限时按插入顺序淘汰最旧记录；`_histograms` 同样设有滑动窗口上限（`MAX_IN_MEMORY_HISTOGRAM_SAMPLES=1000`，超出后保留最新样本），二者共同避免长期运行内存泄漏；run_executor 主路径 finally 块调用 `metrics.end_run` 回填终态与 `duration_ms`，使 `runs_active` gauge 准确反映在途 run 数，并恢复 run 完成时延/错误率告警（阈值门控，默认 p95 60s / 错误率 10%）。已结束 run 的指标在评测取数完成前不立即删除，由容量上限统一回收。同类内存防护还覆盖：`token_governor._budgets`（`MAX_IN_MEMORY_BUDGETS=2000`，主路径懒加载创建、`release()` 非必调，超限时按插入顺序淘汰最旧）与评测侧 `_LegacyEvalEngine._run_evaluations` / `_otel_mirrored_runs`（`MAX_IN_MEMORY_RUN_EVALUATIONS=2000`，手动 `evaluate_run` 与 L3 HITL 结果写入后同样按插入顺序淘汰最旧），共同避免长期运行内存无界累积。
+  - 资源与生命周期：`MetricsCollector._run_metrics` 设有容量上限（`MAX_IN_MEMORY_RUN_METRICS=2000`，对齐 `OTelTracer` 的 trace 上限），超限时按插入顺序淘汰最旧记录；`_histograms` 同样设有滑动窗口上限（`MAX_IN_MEMORY_HISTOGRAM_SAMPLES=1000`，超出后保留最新样本），二者共同避免长期运行内存泄漏；run_executor 主路径 finally 块调用 `metrics.end_run` 回填终态与 `duration_ms`，使 `runs_active` gauge 准确反映在途 run 数，并恢复 run 完成时延/错误率告警（阈值门控，默认 p95 60s / 错误率 10%）。已结束 run 的指标在评测取数完成前不立即删除，由容量上限统一回收。同类内存防护还覆盖：`token_governor._budgets`（`MAX_IN_MEMORY_BUDGETS=2000`，主路径懒加载创建、`release()` 非必调，超限时按插入顺序淘汰最旧）与评测侧 `OnlineEvalEngine._run_evaluations` / `_otel_mirrored_runs`（`MAX_IN_MEMORY_RUN_EVALUATIONS=2000`，手动 `evaluate_run` 与 L3 HITL 结果写入后同样按插入顺序淘汰最旧），共同避免长期运行内存无界累积。
 - **Chaos Toolkit**：`dynamic_replan` / `reliability`（故障注入验证恢复成功率）
 - **locust**：`latency`（p50/p95/p99 + 吞吐 QPS + 容量极限，`eval/locust/locustfile.py` + `metrics/capacity.py`）
 - **自研补全**：`dag_structure_diff`（`metrics/custom/`）为 L1 子检查 `dag_trace_diff` 提供 DAG 拓扑结构差分（`eval/l1_gate.py`），未聚合进 17 维能力评分；其 scorer 注册已按 P1-9 决策从 `build_scorer_registry()` 移除（原 `metric_kind=unknown` 被静默跳过，属注册但不生效的潜伏代码，违反 X-8 约束），`metrics/custom/dag_structure_diff.py` 仅保留为 L1 `dag_trace_diff` 子检查的 SSoT。
@@ -287,7 +288,7 @@ class EvalSample:
 
 ## 7. 生产闭环（Langfuse v4.88 self-hosted，best-effort）
 
-`evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环（Langfuse 为 L1 单一数据平面，所有 17 维分经 `emit_dimension_score` 唯一落库，本地 `latest.json` 仅为缓存镜像）：
+`evaluation/langfuse_client.py` + `evaluation/drift.py` 承载生产侧质量闭环（Langfuse 为 L1 单一数据平面，所有 17 维分经 `emit_dimension_score` 唯一落库；本地 `latest-gate.json`（门禁决策）与派生的 `latest.json`（回归兼容形状）均为缓存镜像，维度分以 Langfuse 为准）：
 
 - **HITL 人工标注**：低分样本（score < 0.6）推入 annotation queue，前端 UI 可评审，标注结果回流为 Golden 样本。
 - **漂移检测**：`drift.py` 对比近 24h vs 前 24h 得分分布，z-score 判定（`|z| ≥ 2.0`，双边样本数 ≥5）触发告警。
@@ -300,7 +301,7 @@ class EvalSample:
 - `eval/scripts/regression_gate.py`：经 `EvaluationPipeline.run_regression()` 调度，候选版本 vs 基线对比，默认仅参考输出，`--block` 接入 CI 阻塞。
 - 基线优先从 **Langfuse 数据平面** 拉取（`fetch_langfuse_baseline_report`，按 17 维白名单聚合 + 排除 capacity/locust 来源防污染），Langfuse 不可达时回退本地快照。
 - `eval/scripts/capacity_gate.py`：经 `EvaluationPipeline.run_capacity()` 调度，locust 压测 p95 归一化到 `latency` 维并发射到 Langfuse，默认仅参考输出。
-- `runner.py` 全量运行自动存档 `eval/reports/snapshots/report-<时间戳>.json`，作为 Langfuse 不可用时的兜底基线。
+- 全量运行（非 `--only-l1`）由 `run_experiment.py` 自动存档 `eval/reports/snapshots/report-<时间戳>.json`（与 `latest.json` 同形状、同源派生，gitignored 本地工件），作为 Langfuse 不可用时的兜底基线；`--baseline-source=auto` 按「Langfuse → 本地快照」顺序尝试。
 - `eval/scripts/verify_dataset.py`：校验数据集数量下限、维度覆盖、样本 Schema 合法性。
 
 ---
@@ -339,7 +340,7 @@ class EvalSample:
 | 验收项 | 阈值 |
 |--------|------|
 | 数量下限 | L1 ≥ 90 · L2 ≥ 400 · L3 ≥ 58 |
-| 维度覆盖 | ≥ 0.95（12 维每维 ≥5 条） |
+| 维度覆盖 | ≥ 0.95（12 维项目目标标签每维 ≥5 条，由 `verify_dataset` 按 `eval/project_metrics` 校验） |
 | L1 复现方差 | = 0（纯确定性） |
 | L1 耗时 | ≤ 60s |
 | 默认模式 | 全绿（pass 且 score ≥ 0.7） |
@@ -348,9 +349,9 @@ class EvalSample:
 
 ### 当前样本规模与得分
 
-数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio = 1.0`（12 维每维 ≥5 条，全部达标）。
+数据集样本规模（当前值，随数据集维护漂移）：**L1 2274 / L2 715 / L3 65**，项目目标标签覆盖率 `coverage_ratio = 1.0`（12 维每维 ≥5 条，由 `verify_dataset` 按 `eval/project_metrics` 校验；此为样本标注维度，与 17 维能力评分维度是不同概念，见 5.1 节）。L1 中 2214 条由 `convert_tests_to_eval.py` 静态扫描测试树生成，删除/重命名测试后需重跑该脚本同步样本，否则 L1「测试存在性」校验击穿。
 
-`eval/reports/latest.json` 当前快照（最近一次接入 Langfuse cache_mirror 的运行，`data_source.authority=langfuse`）：`total_score = 0.9567`，`overall_pass = false`，分层得分 `l1 0.9989 / l2 0.8925 / l3 1.0`，计数 `L1 passed 1852 / failed 2 · L2 585 · L3 65`。其中 **2 处 L1 失败**为「测试存在性」样本与实际测试函数名不同步：样本声明的 `tests/unit/test_port_api_e2e.py::test_share_department_visible_to_member` 与 `...::test_share_department_requires_nonempty_department_id` 在当前测试文件中不存在（`TestPresenceChecker` 以 `ast` 解析校验），需重新生成 / 同步该样本（`convert_tests_to_eval.py`），与评测引擎本身无关。
+已提交的 `eval/reports/latest-gate.json` / `latest.json` 为**默认 L1-only 离线种子**（零外部依赖、零 LLM，由 `run_experiment --only-l1` 一次运行同源写出两份工件保证一致）：`data_source.authority=local_gate`，`decision=PASS` / `overall_pass=true`，L1 全绿（`l1.total=2274`、`fail_count=0`、`avg=1.0`），L2/L3 未运行（`layers={}`、分层分为 0），故加权 `total_score` 仅反映 L1 权重（`LAYER_WEIGHTS` 中 `l1=0.3`）；`dimensions` 留空（A1：17 维分唯一落库于 Langfuse，本地门禁报告不持副本）。接入 Langfuse 的全量运行会覆盖为实时数据（`authority=langfuse`、含维度分）。得分以文件实际内容为准，不硬编码。
 
 默认（零外部依赖、零 LLM）模式的**设计目标**：`total_score = 1.0` 且 `overall_pass = true`（L1 全绿，L2/L3 无 gateway 时 SKIPPED 不阻塞），作为 PR 合并门禁基线；该目标由 `make eval-check` 的「默认全绿」验收项守护。`latest.json` 为最近运行快照，会随数据集维护与外部依赖接入状态变化，文档不硬编码其得分，以文件实际内容为准。
 

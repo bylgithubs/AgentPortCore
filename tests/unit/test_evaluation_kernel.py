@@ -21,9 +21,11 @@ from agentportcore.evaluation.dimensions import (
     EVAL_DIMENSION_BY_SLUG,
     EVAL_DIMENSION_SLUGS,
     NIST_TRUSTWORTHY_MAP,
+    ONLINE_DIMENSION_ALIASES,
     ScoreType,
     dimension_score,
     nist_trustworthy_aggregate,
+    normalize_online_dimension,
     normalize_score,
     weighted_aggregate,
 )
@@ -185,6 +187,32 @@ class TestDimensions:
         # fair 映射 (fairness, safety)：fairness 缺失 0 + safety 0.8 = 0.4
         assert chars["fair_with_harmful_bias_managed"]["score"] == pytest.approx(0.4)
         assert 0.0 < result["overall"] < 1.0
+
+
+class TestOnlineDimensionNormalization:
+    """在线微维度 → SSoT 17 维归一化（A1 单一事实来源守卫）。"""
+
+    def test_ssot_slug_passthrough(self):
+        for slug in EVAL_DIMENSION_SLUGS:
+            assert normalize_online_dimension(slug) == slug
+
+    def test_aliases_target_are_registered_ssot_slugs(self):
+        valid = set(EVAL_DIMENSION_SLUGS)
+        for alias, target in ONLINE_DIMENSION_ALIASES.items():
+            assert target in valid, f"alias {alias!r} 映射到未注册的 SSoT slug: {target!r}"
+            assert alias not in valid, f"alias {alias!r} 本身已是 SSoT slug，别名表冗余"
+
+    def test_completeness_and_correctness_collapse_to_task_completion(self):
+        assert normalize_online_dimension("completeness") == "task_completion"
+        assert normalize_online_dimension("correctness") == "task_completion"
+
+    def test_actionability_maps_to_instruction_following(self):
+        assert normalize_online_dimension("actionability") == "instruction_following"
+
+    def test_unmapped_micro_checks_return_none(self):
+        # 无 SSoT 对应的微检查：仅随 quality metadata dimensions_raw 保留，不发射维度分
+        for slug in ("length", "code_blocks", "has_answer", "no_refusal", "human_score", "unknown_x"):
+            assert normalize_online_dimension(slug) is None
 
 
 class TestAgreement:

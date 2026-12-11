@@ -18,7 +18,7 @@ Provider fallback（代码桥接）：当评测侧未显式配置任何 ``EVAL_L
 仅收录 OpenAI 兼容协议的 provider（anthropic 非兼容协议不收录）。
 
 默认（无 ``EVAL_USE_LLM=1`` 且无端点配置）下 ``available()`` 为 False，
-runner 走确定性规则兜底，保证零外部依赖全绿（与 ``eval/runner.py`` 既有约定一致）。
+离线门禁（``eval/scripts/run_experiment.py`` 直调各层 ``l1_gate`` / ``l2_judge`` / ``l3_gate``）走确定性规则兜底，保证零外部依赖全绿。
 本模块纯标准库，可离线导入与测试。
 """
 
@@ -110,7 +110,7 @@ def resolve_llm_config(environ: dict[str, str] | None = None) -> LLMEvalConfig:
 
 
 def is_llm_enabled(environ: dict[str, str] | None = None) -> bool:
-    """便捷判定：是否启用真实 LLM-judge（与 eval/runner.py 约定一致）。"""
+    """便捷判定：是否启用真实 LLM-judge（与 run_experiment / l2_judge 约定一致：仅 ``EVAL_USE_LLM=1`` 时启用）。"""
     env = environ if environ is not None else os.environ
     return env.get("EVAL_USE_LLM") == "1"
 

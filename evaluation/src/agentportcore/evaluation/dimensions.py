@@ -89,6 +89,28 @@ EVAL_DIMENSIONS: list[EvalDimension] = [
 EVAL_DIMENSION_SLUGS: tuple[str, ...] = tuple(d.slug for d in EVAL_DIMENSIONS)
 EVAL_DIMENSION_BY_SLUG: dict[str, EvalDimension] = {d.slug: d for d in EVAL_DIMENSIONS}
 
+# ── 在线评测微维度 → SSoT 17 维归一化映射（A1 单一事实来源） ──────────────
+# 在线主路径（framework 在线 L1 规则 / L2 RunVerifier、engine HITL）产出的是
+# 轻量化实时 rubric 微维度（completeness/correctness/actionability 等），其 slug
+# 不在 17 维 SSoT 内。为保证同一概念在 Langfuse 维度分命名空间只有一个名字、能被
+# weighted_aggregate / NIST 视图统一消费，在线微维度发射前须经本表归一化到 SSoT
+# slug；无 SSoT 对应的微检查不发射为维度分，仅随 quality 元数据 dimensions_raw 保留。
+#
+# 映射依据（非内部自洽，均有语义同一证据）：
+# - completeness → task_completion：在线 verifier 定义「任务完成度，是否完整覆盖
+#   用户请求所有方面」，与 SSoT task_completion（「端到端任务达成度，覆盖全部子目标
+#   无关键遗漏」，见本文件与 scorers/llm_judge rubric）语义同一。
+# - correctness → task_completion：SSoT task_completion rubric 已明确包含「正确地
+#   解决用户任务」，correctness 是其子面，无独立 SSoT 维。
+# - actionability → instruction_following：在线「输出是否直接可用、无需额外解释」
+#   对齐 SSoT instruction_following（「指令与输出格式契约遵守」）。
+# 本表是「政策」非「算法」，调整须有维度定义层的依据并同步更新本文档。
+ONLINE_DIMENSION_ALIASES: dict[str, str] = {
+    "completeness": "task_completion",
+    "correctness": "task_completion",
+    "actionability": "instruction_following",
+}
+
 # ── 17 维维度权重版本与决策追溯（D-3 / 7.6） ──────────────────────────────
 # 档级权重是「政策」不是「算法」；调整权重须升 WEIGHTS_VERSION 并更新 WEIGHTS_DECIDED_AT，
 # 供回归对比与治理视图识别权重口径变更。启动断言守卫「权重和恒为 1」（7.6）。
@@ -139,6 +161,18 @@ def dimension_score(slug: str, raw: object) -> float:
     if dim is None:
         raise ValueError(f"unknown evaluation dimension: {slug!r}")
     return normalize_score(raw, dim.score_type)
+
+
+def normalize_online_dimension(slug: str) -> str | None:
+    """将在线评测微维度 slug 归一化到 SSoT 17 维 slug。
+
+    已是 SSoT 维度则原样返回；命中 :data:`ONLINE_DIMENSION_ALIASES` 则返回映射目标；
+    无对应 SSoT 维返回 None（调用方应仅作元数据保留，不发射为维度分，避免污染 SSoT
+    命名空间）。
+    """
+    if slug in EVAL_DIMENSION_SLUGS:
+        return slug
+    return ONLINE_DIMENSION_ALIASES.get(slug)
 
 
 def weighted_aggregate(scores: dict[str, float]) -> float:
@@ -232,11 +266,13 @@ __all__ = [
     "NIST_MAP_VERSION",
     "NIST_TRUSTWORTHY_CHARACTERISTICS",
     "NIST_TRUSTWORTHY_MAP",
+    "ONLINE_DIMENSION_ALIASES",
     "WEIGHTS_DECIDED_AT",
     "WEIGHTS_VERSION",
     "ScoreType",
     "dimension_score",
     "nist_trustworthy_aggregate",
+    "normalize_online_dimension",
     "normalize_score",
     "weighted_aggregate",
 ]

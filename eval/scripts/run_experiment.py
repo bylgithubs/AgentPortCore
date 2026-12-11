@@ -45,9 +45,12 @@ from eval.l1_gate import L1_EVALUATORS, aggregate_l1_score, run_l1_gate_offline
 from eval.l2_judge import L2_EVALUATORS, aggregate_l2_score
 from eval.l3_gate import L3_EVALUATORS, aggregate_l3_score
 from eval.loader import load_samples_from_path
+from eval.report import gate_report_to_eval_report
 
 CONFIG_PATH = os.path.join(EVAL_ROOT, "gate_config.yaml")
 REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest-gate.json")
+EVAL_REPORT_PATH = os.path.join(EVAL_ROOT, "reports", "latest.json")
+SNAPSHOT_DIR = os.path.join(EVAL_ROOT, "reports", "snapshots")
 
 
 # ── 配置加载 ───────────────────────────────────────────────────────────────
@@ -883,6 +886,18 @@ def main(argv: list[str] | None = None) -> int:
     os.makedirs(os.path.dirname(args.report), exist_ok=True)
     with open(args.report, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
+
+    eval_report = gate_report_to_eval_report(report)
+    os.makedirs(os.path.dirname(EVAL_REPORT_PATH), exist_ok=True)
+    with open(EVAL_REPORT_PATH, "w", encoding="utf-8") as f:
+        json.dump(eval_report, f, ensure_ascii=False, indent=2)
+
+    if not args.only_l1:
+        os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        snap_path = os.path.join(SNAPSHOT_DIR, f"report-{stamp}.json")
+        with open(snap_path, "w", encoding="utf-8") as f:
+            json.dump(eval_report, f, ensure_ascii=False, indent=2)
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

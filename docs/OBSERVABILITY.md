@@ -62,7 +62,6 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
 │  契约层   contracts/observability/                                             │
 │   metrics.py        prometheus_client 全局 Registry 指标定义（ahex_*）          │
-│   otel_setup.py     setup_otel：OTEL_ENABLED 环境变量门控 + OTLP exporter       │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  启动层   engine/server/startup/observability.py                              │
 │   初始化 OTel exporter（none/console/otlp）· Langfuse · Prometheus metrics     │
@@ -288,7 +287,7 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 | `grafana/dashboards.yml` | Grafana 看板 provisioning |
 | `grafana/agentportcore-runs.json` | run 维度看板 |
 
-Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`、`OTEL_SERVICE_NAME=agentportcore-api`（worker 同理）。
+Engine 容器通过环境变量接入：`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`、`OTEL_SERVICE_NAME=agentportcore-api`（worker 同理）。
 
 ---
 
@@ -328,8 +327,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 
 | 配置 | 默认 | 位置 | 说明 |
 |------|------|------|------|
-| `OTEL_ENABLED` | `false` | 环境变量（`contracts/observability/otel_setup.py`） | 全局启用 OTel SDK |
-| `otel_exporter` | `"none"` | `engine/config/settings.py` | exporter 类型：`none` / `console` / `otlp` / `jaeger` |
+| `otel_exporter` | `"none"` | `engine/config/settings.py` | exporter 类型：`none` / `console` / `otlp` / `jaeger`；为 `otlp` 时由 `OpenTelemetrySetup.setup()` 初始化全链路 |
 | `otel_step_span_export` | `true` | `settings.py` | 是否导出 step 级 span |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | 环境变量 | OTLP 接收端（otel-collector） |
 | `OTEL_SERVICE_NAME` | `agentportcore` | 环境变量 | service.name 资源属性 |
@@ -348,7 +346,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 `engine/server/startup/observability.py` 在服务启动时初始化：
 
 1. 读取配置，确定 `otel_exporter` 模式（none / console / otlp / jaeger）。
-2. `setup_otel()`（契约层）：`OTEL_ENABLED=true` 时初始化 TracerProvider + OTLP exporter + FastAPI / Logging instrumentor；ImportError 或异常时返回 `False` 静默降级。
+2. `OpenTelemetrySetup.setup(app)`（`engine/infrastructure/observability/otel_tracer.py`）：`otel_exporter=otlp` 时初始化 TracerProvider + OTLP exporter + FastAPI / SQLAlchemy 自动埋点；ImportError 或异常时返回 `False` 静默降级，回退到 `tracer.initialize()` 内存模式。
 3. 初始化 Langfuse 客户端（`langfuse_enabled` 控制）。
 4. `ensure_metrics()` 注册 Prometheus 指标到全局 Registry。
 

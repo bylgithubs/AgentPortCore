@@ -27,8 +27,8 @@ from eval.loader import LEVELS, count_by_level, load_samples
 from eval.project_metrics import PROJECT_METRIC_NAMES, PROJECT_METRIC_SLUGS, coverage, dimensions_of_tags
 
 # 报告视图分层聚合权重：取自 dimensions.py 单一事实来源（L1×0.3 + L2×0.4 + L3×0.3），
-# 与 runner.build_report 的 total_score 口径保持一致；主门禁 gate_config.weights
-# （0.40/0.35/0.25）是另一套实验级聚合，二者数值不同为有意设计（见 runner._overall_threshold）。
+# 与 ``OnlineEvalEngine`` 在线聚合的 ``total_score`` 口径保持一致；主门禁 gate_config.weights
+# （0.40/0.35/0.25）是另一套实验级聚合，二者数值不同为有意设计（见 ``run_experiment.py`` 加权阻断逻辑，读 gate_config.weights / thresholds.overall）。
 # 不再保留本地第三套权重常量，避免与 SSoT 口径漂移（X-7 约束）。
 from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
 
@@ -120,7 +120,7 @@ def _to_item(sample: Any) -> dict[str, Any]:
 
 
 def _summarize(level: str, results: list[dict[str, Any]]) -> tuple[float, dict[str, int]]:
-    """对齐原 runner._summarize / build_report 口径：scored = passed|failed，skipped 不计入均分。"""
+    """scored = passed|failed，skipped 不计入均分（与 ``OnlineEvalEngine`` 在线计分口径一致）。"""
     counts = {"passed": 0, "failed": 0, "skipped": 0}
     scored_scores: list[float] = []
     for r in results:
@@ -138,7 +138,7 @@ def _summarize(level: str, results: list[dict[str, Any]]) -> tuple[float, dict[s
 
 
 def _build_offline_report(levels: list[str]) -> dict[str, Any]:
-    """离线运行指定层，产出与原 runner.build_report 同口径的报告（level_scores / counts / total_score / overall_pass）。
+    """离线运行指定层，产出与 ``OnlineEvalEngine`` 同口径的报告（level_scores / counts / total_score / overall_pass）。
 
     直接复用各层单一事实来源的离线 gate（eval.l1_gate / eval.l2_judge / eval.l3_gate），
     不再经由已删除的 eval.runner 旧三层运行器。

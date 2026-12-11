@@ -594,7 +594,7 @@ AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运�
 
 > 完整设计见 [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md)（四层防护评测体系 + 追踪-评测一体化）。本节为精简总览。
 
-AgentPortCore 采用 **四层防护评测体系**（本地 L1 确定性硬门禁 → Langfuse v4 Experiment 统一测量 → 本地脚本阈值决策 → 降级与逃生），与 `agentportcore.evaluation.EvaluationLevel` 对齐，全部样本共用统一 JSONL Schema。`eval/scripts/run_experiment.py` 是统一入口：离线先算 L1 硬门禁，再以 `data=` 直传本地 jsonl 到 v4 复算落库，最后读 `eval/gate_config.yaml` 阈值做 exit code 拦截。核心目标：**默认模式（零外部依赖、零 LLM、零平台密钥）下 L1 全绿可复现（方差=0）**，作为 PR 合并的质量门禁。
+AgentPortCore 采用 **四层防护评测体系**（本地 L1 确定性硬门禁 → Langfuse v4 Experiment 统一测量 → 本地脚本阈值决策 → 降级与逃生），与 `agentportcore.evaluation.EvalLevel` 对齐，全部样本共用统一 JSONL Schema。`eval/scripts/run_experiment.py` 是统一入口：离线先算 L1 硬门禁，再以 `data=` 直传本地 jsonl 到 v4 复算落库，最后读 `eval/gate_config.yaml` 阈值做 exit code 拦截。核心目标：**默认模式（零外部依赖、零 LLM、零平台密钥）下 L1 全绿可复现（方差=0）**，作为 PR 合并的质量门禁。
 
 ```
 评测集体系 (eval/)
@@ -651,9 +651,9 @@ AgentPortCore 采用 **四层防护评测体系**（本地 L1 确定性硬门禁
 
 ### 当前样本规模
 
-数据集样本规模（稳定值）：**L1 2243 / L2 715 / L3 65**，维度覆盖率 `coverage_ratio=1.0`。
+数据集样本规模（当前值，随数据集维护漂移）：**L1 2274 / L2 715 / L3 65**（L1 中 2214 条由 `convert_tests_to_eval.py` 从测试树静态扫描生成，删除/重命名测试后需重跑同步），维度覆盖率 `coverage_ratio=1.0`。
 
-`eval/reports/latest-gate.json` 当前快照（仅 L1 硬门禁，零外部依赖）：`decision=PASS`，L1 `total=2243 evaluated=2243 fail_count=0 avg=1.0`，耗时 `1.6s`，复现方差=0。平台不可用（鉴权失败/网络抖动/服务宕机）或实验执行超时（`gate_config.langfuse.timeout_seconds`，默认 120s，daemon 线程守护、超时即放弃不拖住 CI）时默认 fail-closed 阻断，显式 `--allow-platform-degraded` 逃生并留审计日志（`eval/reports/degrade-audit.log`），L1 硬门禁永远生效不可绕过。失败明细（含 avg 阈值击穿时拉低均值的最低分样本 drill-down 与统一追踪入口 `/trace-view/{trace_id}`）输出到 CI 日志与报告 `failures` 字段；得分以报告实际内容为准，详见 [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md)。
+`eval/reports/latest-gate.json` 当前快照（仅 L1 硬门禁，零外部依赖）：`decision=PASS`，L1 `total=2274 evaluated=2274 fail_count=0 avg=1.0`，复现方差=0。平台不可用（鉴权失败/网络抖动/服务宕机）或实验执行超时（`gate_config.langfuse.timeout_seconds`，默认 120s，daemon 线程守护、超时即放弃不拖住 CI）时默认 fail-closed 阻断，显式 `--allow-platform-degraded` 逃生并留审计日志（`eval/reports/degrade-audit.log`），L1 硬门禁永远生效不可绕过。失败明细（含 avg 阈值击穿时拉低均值的最低分样本 drill-down 与统一追踪入口 `/trace-view/{trace_id}`）输出到 CI 日志与报告 `failures` 字段；得分以报告实际内容为准，详见 [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md)。
 
 ### Makefile 命令
 
