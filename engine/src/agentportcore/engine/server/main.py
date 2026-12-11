@@ -27,6 +27,7 @@ from agentportcore.engine.server.startup import (
     init_observability,
     init_protocol_stack,
     init_runtime,
+    init_skills,
     register_all_tools,
     shutdown_all,
 )
@@ -251,6 +252,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_agents()
     except Exception as exc:
         logger.error(f"init_agents failed: {exc}")
+
+    try:
+        init_skills()
+    except Exception as exc:
+        logger.warning(f"init_skills skipped: {exc}")
 
     try:
         await init_domain_services()

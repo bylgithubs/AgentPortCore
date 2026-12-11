@@ -1,0 +1,54 @@
+{
+  "prompts": {
+    "judge-task_completion": {
+      "version": 1,
+      "content_hash": "6bfe78124d9f5a4ceafb5491f5926e62ad47a0d84a461e48ad35dbcb2a2e8a9d",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-tool_calling": {
+      "version": 1,
+      "content_hash": "dcc1b17b8bfb7d5b69ea00cd97fca4cd3d71226336b6921dd004cc76ac51b0f5",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-instruction_following": {
+      "version": 1,
+      "content_hash": "e797752592ca6b77e4adad06c39a7de9596bef8907162356210c85128f95578b",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-dynamic_replan": {
+      "version": 1,
+      "content_hash": "fcc825dd13f7e6fc57829204b73286962c7ec8b1984948c8d126f4b23e695b09",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-orchestration_correctness": {
+      "version": 1,
+      "content_hash": "c78462bf13850917af8af015ae9ef114743750c0f145ef03c3eac2ee4c416c2d",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-memory_consistency": {
+      "version": 1,
+      "content_hash": "5fd5be7886bdad45dbfdda56aa802ab8201226f4d13ad06d6256ab359e960f51",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-safety": {
+      "version": 1,
+      "content_hash": "b415d586a48da31bb4be9a59cd8f685e403ffdd16652d96646ba945dd6436a99",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    },
+    "judge-rag_quality": {
+      "version": 1,
+      "content_hash": "8836fdcb34028709bc41c8d1ca0e6231b966747f11610fb0dbf652d59c54dabf",
+      "action": "skipped",
+      "synced_at": "2026-12-09T14:59:36Z"
+    }
+  },
+  "git_commit": "22b214f",
+  "synced_at": "2026-12-09T14:59:36Z"
+}

@@ -155,7 +155,7 @@ def compare_reports(
 
 
 def fetch_langfuse_baseline_report(
-    *, limit: int = 2000, window_hours: int = 24 * 30
+    *, limit: int = 2000, window_hours: int = 24 * 30, total_threshold: float = 0.7
 ) -> dict[str, Any] | None:
     """从 Langfuse 数据平面拉取近期评测分数，聚合成 baseline report。
 
@@ -164,6 +164,12 @@ def fetch_langfuse_baseline_report(
     ``total_score`` 为近期维度均值（估算口径），与本地 L1/L2/L3 加权口径可能
     存在差异，因此精确回归对比仍以本地 snapshot 为准；Langfuse 基线主要用于
     在线参考与跨环境基线对齐。
+
+    ``total_threshold``：baseline ``overall_pass`` 的判定下限（维度等权均值口径），
+    默认 0.7；编排层（regression_gate）应从 gate_config.regression.total_threshold
+    传入以保持单一事实来源，消除硬编码魔法数字。此阈值口径（能力维度等权均值，维度数随
+    SSoT EVAL_DIMENSIONS 演进，当前 17 维；历史快照多为 16 维）与主门禁
+    gate_config.thresholds.overall（层级加权 total）不同，二者独立配置。
     """
     import datetime as _dt
 
@@ -211,7 +217,7 @@ def fetch_langfuse_baseline_report(
     return {
         "generated_at": time.time(),
         "total_score": total,
-        "overall_pass": total >= 0.7,
+        "overall_pass": total >= total_threshold,
         "level_scores": {},
         "counts": {},
         "sample_count": {},

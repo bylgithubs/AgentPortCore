@@ -56,9 +56,9 @@ class TestPrefixChainAndResourceId:
     def test_minio_resource_id_format_strips_slashes(self):
         from agentportcore.engine.server.deps.object_auth import minio_resource_id
 
-        assert minio_resource_id("mm", "uploads/general/") == "mm:uploads/general"
-        assert minio_resource_id("mm", "/uploads/") == "mm:uploads"
-        assert minio_resource_id("mm", "") == "mm:"
+        assert minio_resource_id("mm", "uploads/general/") == "mm/uploads/general"
+        assert minio_resource_id("mm", "/uploads/") == "mm/uploads"
+        assert minio_resource_id("mm", "") == "mm/"
 
 
 class TestRequireMinioAccessFailClose:
@@ -68,7 +68,7 @@ class TestRequireMinioAccessFailClose:
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
         with pytest.raises(HTTPException) as exc:
-            await require_minio_access("mm:uploads", "", capability="read")
+            await require_minio_access("mm/uploads", "", capability="read")
         assert exc.value.status_code == 403
 
     @pytest.mark.asyncio
@@ -77,7 +77,7 @@ class TestRequireMinioAccessFailClose:
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
         with pytest.raises(HTTPException) as exc:
-            await require_minio_access("mm:uploads", "default-user", capability="read")
+            await require_minio_access("mm/uploads", "default-user", capability="read")
         assert exc.value.status_code == 403
 
     @pytest.mark.asyncio
@@ -87,7 +87,7 @@ class TestRequireMinioAccessFailClose:
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
         with pytest.raises(HTTPException) as exc:
-            await require_minio_access("mm:uploads", "u1", capability="read")
+            await require_minio_access("mm/uploads", "u1", capability="read")
         assert exc.value.status_code == 403
 
     @pytest.mark.asyncio
@@ -98,7 +98,7 @@ class TestRequireMinioAccessFailClose:
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
         with pytest.raises(HTTPException) as exc:
-            await require_minio_access("mm:uploads", "u1", capability="read")
+            await require_minio_access("mm/uploads", "u1", capability="read")
         assert exc.value.status_code == 403
 
     @pytest.mark.asyncio
@@ -108,14 +108,14 @@ class TestRequireMinioAccessFailClose:
         _mock_adapter(monkeypatch, authorize_results=[True])
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
-        await require_minio_access("mm:uploads", "u1", capability="read")
+        await require_minio_access("mm/uploads", "u1", capability="read")
 
     @pytest.mark.asyncio
     async def test_trusted_internal_service_bypasses(self, monkeypatch):
         _setup_trusted(monkeypatch)
         from agentportcore.engine.server.deps.object_auth import require_minio_access
 
-        await require_minio_access("mm:uploads", "svc-1", capability="read")
+        await require_minio_access("mm/uploads", "svc-1", capability="read")
 
 
 class TestRequireMinioKeyAccessPrefixContainment:
@@ -148,7 +148,7 @@ class TestRequireMinioKeyAccessPrefixContainment:
 
         await require_minio_key_access("mm", "a.png", "u1", capability="read")
         args, _ = adapter.authorize.call_args
-        assert args[1] == "mm:"
+        assert args[1] == "mm/"
 
 
 class TestFilterMinioPrefixes:
@@ -162,14 +162,14 @@ class TestFilterMinioPrefixes:
     @pytest.mark.asyncio
     async def test_returns_only_readable_prefixes(self, monkeypatch):
         _resolve_identity(monkeypatch)
-        adapter = _mock_adapter(monkeypatch, filter_results=["mm:uploads", "mm:shared"])
+        adapter = _mock_adapter(monkeypatch, filter_results=["mm/uploads", "mm/shared"])
         from agentportcore.engine.server.deps.object_auth import filter_minio_prefixes
 
         result = await filter_minio_prefixes("mm", ["uploads", "secret", "shared"], "u1")
-        assert result == {"mm:uploads", "mm:shared"}
+        assert result == {"mm/uploads", "mm/shared"}
         args, kwargs = adapter.filter_readable.call_args
         assert args[0] == "minio"
-        assert set(args[1]) == {"mm:uploads", "mm:secret", "mm:shared"}
+        assert set(args[1]) == {"mm/uploads", "mm/secret", "mm/shared"}
         assert args[2] == "u1"
         assert kwargs["action"] == "read"
 
@@ -195,7 +195,7 @@ class TestGrantMinioOwner:
         adapter.grant.assert_awaited_once()
         kwargs = adapter.grant.call_args.kwargs
         assert kwargs["resource_type"] == "minio"
-        assert kwargs["resource_id"] == "mm:uploads/general"
+        assert kwargs["resource_id"] == "mm/uploads/general"
         assert kwargs["subject_type"] == "user"
         assert kwargs["subject_id"] == "u1"
         assert kwargs["role"] == "owner"

@@ -1,6 +1,6 @@
 """OTel trace / metrics → 评测 adapter 维度原始数据的取数器。
 
-为在线评测主路径（``_LegacyEvalEngine``）提供 adapter 维度的 SUT 侧原始数据，
+为在线评测主路径（``evaluation.framework.OnlineEvalEngine``）提供 adapter 维度的 SUT 侧原始数据，
 使 ``auditability`` / ``latency`` / ``token_cost`` 三个声明为 OTel 取数的维度
 真正产出分数（对齐 docs/EVALUATION.md 的四层评测架构）。
 

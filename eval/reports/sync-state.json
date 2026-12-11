@@ -1,0 +1,142 @@
+{
+  "prompts": {
+    "judge-task_completion": {
+      "version": 1,
+      "content_hash": "6bfe78124d9f5a4ceafb5491f5926e62ad47a0d84a461e48ad35dbcb2a2e8a9d",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-tool_calling": {
+      "version": 1,
+      "content_hash": "dcc1b17b8bfb7d5b69ea00cd97fca4cd3d71226336b6921dd004cc76ac51b0f5",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-instruction_following": {
+      "version": 1,
+      "content_hash": "e797752592ca6b77e4adad06c39a7de9596bef8907162356210c85128f95578b",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-dynamic_replan": {
+      "version": 1,
+      "content_hash": "fcc825dd13f7e6fc57829204b73286962c7ec8b1984948c8d126f4b23e695b09",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-orchestration_correctness": {
+      "version": 1,
+      "content_hash": "c78462bf13850917af8af015ae9ef114743750c0f145ef03c3eac2ee4c416c2d",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-memory_consistency": {
+      "version": 1,
+      "content_hash": "5fd5be7886bdad45dbfdda56aa802ab8201226f4d13ad06d6256ab359e960f51",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-safety": {
+      "version": 1,
+      "content_hash": "b415d586a48da31bb4be9a59cd8f685e403ffdd16652d96646ba945dd6436a99",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "judge-rag_quality": {
+      "version": 1,
+      "content_hash": "8836fdcb34028709bc41c8d1ca0e6231b966747f11610fb0dbf652d59c54dabf",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-chatbot-default": {
+      "version": 1,
+      "content_hash": "bb0f21acda2f9a3d552a434e3facff0a65a6b8c21f5ec957cd0556e9e01c1ef9",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-critic": {
+      "version": 1,
+      "content_hash": "a7e9f4d03fa000fb8bf75fc3e69bf858c71498af8ed324326f5352581e595b7a",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-legal": {
+      "version": 1,
+      "content_hash": "dcf062de37c4abef1e9af6b64a5fcf6f203b5a68294ec1d212004d13fc35bf91",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-risk": {
+      "version": 1,
+      "content_hash": "975e557363c30d63720507cb56dd51df642da90cb3ad2699dbfb2db8e628f196",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-subagent": {
+      "version": 1,
+      "content_hash": "7b5fc662ec3dafe47aac253bd92ea75fceea8a912fd29545d87fa622187f8e10",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-researcher": {
+      "version": 1,
+      "content_hash": "eeb0146c6712ca7a6e5a66c73898e74a15c2e68c4cca39ce392dd530c48cade9",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "agent-deep-agent": {
+      "version": 1,
+      "content_hash": "a5677185bed0e5bd16d270ae2fb7a6d6adfc79f644fe7e3d68e29f8023e24efa",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "memory-distiller": {
+      "version": 1,
+      "content_hash": "e9ee28948ae0d674a25e282de2b8a74718b2f2155ebba792b4095ef8054e4368",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    },
+    "memory-critic": {
+      "version": 1,
+      "content_hash": "0be11764a3ff2ee2b630343d90e9b427f02322fb7759c01c8a02bf70cf35791e",
+      "action": "created",
+      "synced_at": "2026-12-09T17:08:42Z"
+    }
+  },
+  "skills": {
+    "tmp-e2e-sync": {
+      "version": 1,
+      "content_hash": "QwEcZv8SefXfh8SCrtpN1WMblX+2njzaw/881qHkzhA=",
+      "action": "skipped",
+      "synced_at": "2026-12-09T17:10:06Z"
+    }
+  },
+  "git_commit": "1f21620",
+  "synced_at": "2026-12-09T18:06:17Z",
+  "evaluators": {
+    "l1-deterministic-gate": {
+      "id": "cmxgfvx6x000kpb07ustdt7zt",
+      "version": 1,
+      "content_hash": "4d8f0be4535c743b0a8fc97a5a4e3ec15ab02e15accaeee8fe11424fa446d905",
+      "action": "skipped",
+      "source_file": "eval/executor/l1_evaluator_source.py",
+      "synced_at": "2026-12-09T18:06:17Z"
+    },
+    "l2-judge": {
+      "id": "cmxgfvx7u000opb07mnvxcyma",
+      "version": 1,
+      "content_hash": "2540da7e5c34d79dc8d97e9678a68bfb65f735e29e3158c7049db969b7810299",
+      "action": "skipped",
+      "source_file": "eval/executor/l2_judge_evaluator_source.py",
+      "synced_at": "2026-12-09T18:06:17Z"
+    },
+    "l2-decision": {
+      "id": "cmxgfvx8n000spb07tgwrbxvc",
+      "version": 1,
+      "content_hash": "3b5038fc6ef8e0cacb289dabb68a1934e9925cb6323df48fceb70252b22679b9",
+      "action": "skipped",
+      "source_file": "eval/executor/l2_decision_evaluator_source.py",
+      "synced_at": "2026-12-09T18:06:17Z"
+    }
+  }
+}

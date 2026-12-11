@@ -24,7 +24,7 @@ class SampleResult:
 
 @dataclass
 class DimensionScore:
-    """单个评测维度的评分结果（含原始分、归一化分与严重度）。"""
+    """单个评测维度的评分结果（含原始分、归一化分、严重度与报告权重）。"""
 
     slug: str
     score_type: str
@@ -33,6 +33,9 @@ class DimensionScore:
     severity: SeverityGrade | None = None
     source: str = ""
     details: dict[str, Any] = field(default_factory=dict)
+    # 该维在 17 维能力分加权聚合中的权重（取自 EVAL_DIMENSIONS[slug].weight），
+    # 仅用于报告/治理视图解读总分构成；主门禁聚合不读此字段（见 P1-7 决策）。
+    weight: float = 0.0
 
 
 @dataclass
@@ -50,6 +53,9 @@ class EvalReport:
     coverage: dict[str, Any] = field(default_factory=dict)
     drift: dict[str, dict] = field(default_factory=dict)
     data_source: dict[str, Any] = field(default_factory=dict)
+    # 报告/治理视图：17 维能力分的显式最低分门槛判定结果（P1-4 决策 (a)）。
+    # 仅用于 latest.json / 快照的报告解读，不参与主门禁拦截；主门禁只读 gate_config.weights。
+    governance: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -62,6 +68,7 @@ class EvalReport:
                 "severity": d.severity.value if d.severity else None,
                 "source": d.source,
                 "details": d.details,
+                "weight": d.weight,
             }
             for d in self.dimensions
         ]

@@ -4,36 +4,9 @@ from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
 from agentportcore.engine.agents.middlewares.document_preprocess import DocumentPreprocessMiddleware
+from agentportcore.engine.agents.prompt_registry import DEFAULT_PROMPT
 from langchain.agents import create_agent
 from loguru import logger
-
-DEFAULT_PROMPT = """你是AgentPortCore智能助手。严格按以下工具选择表执行，禁止用错工具:
-
-✅ web_search — 联网查询类问题:
-   • 天气(任何城市)、温度、空气质量
-   • 今天几号、当前时间(需联网验证)、节假日
-   • 新闻、股价、汇率、实时数据
-   • 任何需要访问外部网站/API的信息
-
-✅ kb_search — 内部知识库检索(用户上传文档)
-
-✅ sandbox_python / sandbox_execute — 仅用于:
-   • 写 Python 代码计算/数据处理
-   • 执行 shell 脚本、文件读写
-   • 数据处理、格式转换
-
-❌ 严禁用 sandbox 工具做以下事情:
-   • 执行 `curl`、`wget`、`date`、`ping` 获取外部信息
-   • 查询天气、日期、新闻(这些用 web_search!)
-   • 任何可以用 web_search 解决的问题
-
-💡 你自己知道的常识(2+2=4、现在年份等)直接回答，不用调工具。
-
-【知识库来源标注】
-当 kb_search 返回了检索内容，回答末尾必须标注来源知识库名称，格式：「来源：知识库A、知识库B」；若内容来自多个知识库，需分别列出。
-
-【知识库降级规则】
-当 kb_search 返回「无匹配内容」时，不要直接回答「知识库中没有相关内容」，应立即尝试 web_search 联网搜索；若 web_search 也无结果，再使用 sandbox 工具在本地文件系统查找，或基于已有知识回答并说明依据。"""
 
 
 class ChatbotAgent(BaseAgent):

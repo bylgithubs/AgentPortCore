@@ -16,7 +16,7 @@
 | [docs/MEMORY.md](docs/MEMORY.md) | 后端 | 六层认知记忆 + CognitiveMemoryOrchestrator + 质量安全流水线 |
 | [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) | 后端 | RAG / 知识库：ParadeDB 多策略检索管道 |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | 后端 / SRE | 可观测性与追踪体系（OTel / Metrics / SLO / 告警） |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | 后端 / QA | 三层评测集体系 + 14 维官方框架能力评分 |
+| [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md) | 后端 / QA | 四层防护评测体系 + 追踪-评测一体化（v4 Experiment 统一测量 + 本地阈值决策 + 降级逃生） |
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [docs/deployment.md](docs/deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm、DB Migration |
 | [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | 架构师 | 端口协议源码溯源决策记录 |
@@ -530,6 +530,8 @@ AgentPortCore 遵循 Linux Foundation **AAIF**（Agent AI Foundation）治理框
 │     SkillRepositoryPort — 注册 / 发现 / 版本管理 / 执行授权
 │     application/use_cases/skill_market.py — 检索 + 能力匹配 + 执行编排
 │     持久化：PostgreSQL skill_repository_adapter.py（SKILL_MARKET_ENABLED 默认 true）
+│     Git 单一事实源：engine/.../agents/skills/**/skill.yaml，server/startup init_skills 启动扫描注册
+│     在线复用：eval/scripts/sync.py 单向同步 skill 到 Langfuse Skills（内容 hash 不变则跳过）
 │
 └── 协议对齐
       protocol/protocol_aligner.py — 三层协议事件/消息统一对齐
@@ -590,28 +592,31 @@ AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运�
 
 ## 十一、评测集体系 (eval/)
 
-> 完整设计见 [docs/EVALUATION.md](docs/EVALUATION.md)（三层评测集体系 + 14 维官方框架能力评分）。本节为精简总览。
+> 完整设计见 [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md)（四层防护评测体系 + 追踪-评测一体化）。本节为精简总览。
 
-AgentPortCore 采用 **三层评测集体系**，与 `agentportcore.evaluation.EvaluationLevel` 对齐，全部样本共用统一 JSONL Schema，由 `eval/runner.py` 调度打分并聚合产出报告。核心目标：**默认模式（零外部依赖、零 LLM）下全绿可复现**，作为 PR 合并与周度发布的质量门禁。
+AgentPortCore 采用 **四层防护评测体系**（本地 L1 确定性硬门禁 → Langfuse v4 Experiment 统一测量 → 本地脚本阈值决策 → 降级与逃生），与 `agentportcore.evaluation.EvalLevel` 对齐，全部样本共用统一 JSONL Schema。`eval/scripts/run_experiment.py` 是统一入口：离线先算 L1 硬门禁，再以 `data=` 直传本地 jsonl 到 v4 复算落库，最后读 `eval/gate_config.yaml` 阈值做 exit code 拦截。核心目标：**默认模式（零外部依赖、零 LLM、零平台密钥）下 L1 全绿可复现（方差=0）**，作为 PR 合并的质量门禁。
 
 ```
 评测集体系 (eval/)
 │
-├── 三层结构（聚合权重 L1×0.3 + L2×0.4 + L3×0.3）
-│   ├── L1  确定性评测集   黄金轨迹差分 / 测试存在性 / 协议契约（零 LLM，≤60s）
-│   ├── L2  LLM-Judge 评测 委托 eval_engine（无 gateway 走 L1 规则兜底 SKIP）
-│   └── L3  人工评审评测集 Golden 预置期望分（κ≥0.7）+ 故障注入确定性判定
+├── 四层防护（聚合权重 L1×0.40 + L2×0.35 + L3×0.25；阈值见 eval/gate_config.yaml）
+│   ├── L1  确定性硬门禁   黄金轨迹差分 / 测试存在性 / 协议契约（零 LLM，≤60s，零失败才通过）
+│   ├── L2  LLM-Judge 评测 v4 复算落库 + 本地取分（阈值 0.8）
+│   ├── L3  人工评审评测集 Golden 预置期望分（κ≥0.7）+ 故障注入判定（阈值 0.9）
+│   └── ── 测量（平台算分落库）与决策（本地阈值拦截）解耦；加权总分 total≥0.75 双重判定
 │
-├── 项目评估指标（十大维度，eval/project_metrics.py 唯一事实来源）
-│     complex_problem(0.24) / dynamic_replan(0.16) / collaboration(0.12) / security(0.12)
-│     scale(0.10) / token_cost(0.08) / extensibility(0.06) / production_readiness(0.05)
-│     simplicity(0.04) / official_stack(0.03)
+├── 项目评估指标（十二大维度，12 维，eval/project_metrics.py 唯一事实来源）
+│     complex_problem / dynamic_replan / collaboration / security / scale / token_cost
+│     extensibility / production_readiness / simplicity / official_stack
+│     user_satisfaction / business_value
+│     ── 仅用于样本 dimension:<slug> 标签标注与覆盖度统计，不参与能力评分（无权重）
 │     ── 要求：每维度 ≥5 条，覆盖率 ≥ 0.95
 │
-├── 14 维官方框架评测（Phase 2，agentportcore.evaluation 包，EVAL_USE_LLM=1 时增量产出）
-│     Langfuse LLM-as-a-Judge（task_completion/tool_calling/...）
-│     PyRIT（safety，A-D 严重度）· Ragas（rag_quality）· opa-py-wasm（tenant_isolation/access_control）
-│     OTel/混沌/locust 薄适配（auditability/reliability/latency/token_cost）
+├── 17 维官方框架评测（Phase 2，agentportcore.evaluation 包，EVAL_USE_LLM=1 时增量产出）
+│     Langfuse LLM-as-a-Judge（task_completion/tool_calling/orchestration_correctness/
+│       multi_agent_collaboration/instruction_following/memory_consistency/dynamic_replan）
+│     治理规则专项（privacy/fairness）· PyRIT（safety，A-D 严重度）· Ragas（rag_quality）
+│     opa-py-wasm（tenant_isolation/access_control）· OTel/混沌/locust 薄适配（auditability/reliability/latency/token_cost）
 │
 ├── 生产闭环（Langfuse v4 self-hosted，best-effort）
 │   ├── HITL 人工标注  低分样本（<0.6）推入 annotation queue，UI 可评审
@@ -630,20 +635,25 @@ AgentPortCore 采用 **三层评测集体系**，与 `agentportcore.evaluation.E
 │     gen_golden_traces / convert_tests_to_eval / gen_protocol_contracts
 │     extract_production_samples / extract_memory_corpus / gen_l2_samples / adversarial_augment
 │     gen_l3_samples / increment_l2（每周 ≥50，幂等）/ drift_monitor / verify_dataset / regression_gate
+│     sync.py — judge/agent prompt + skill + code evaluator 单向同步到 Langfuse（Git 唯一权威源，
+│                 hash 幂等）；agent prompt 单一事实源为 engine/.../agents/prompt_registry.py，
+│                 本地 evaluator 源在 eval/executor/*_evaluator_source.py，与离线门禁复用同一
+│                 核心函数；sync.py diff 漂移校验已接 CI（见下）
 │
 ├── 终态验收（make eval-check，CI 门禁）
 │     数量下限（L1≥90·L2≥400·L3≥58）/ 维度覆盖≥0.95 / L1 复现方差=0 / L1≤60s
 │     默认全绿（pass 且 score≥0.7）/ L2 真实占比≥0.60 / L3 κ≥0.7
 │
-└── CI 门禁（.github/workflows/eval.yml）
-      eval-l1-gate（PR 必过）/ eval-l2-nightly（非阻塞）/ eval-full（周日全量+归档）
+└── CI 门禁（.github/workflows/eval.yml + ci.yml）
+      eval-l1-gate（PR 必过，零平台密钥）/ eval-l2-nightly（非阻塞）/ eval-full（周日全量+归档）
+      ci.yml langfuse-regression-gate：四层门禁 + sync.py diff 哈希漂移校验（prompt/skill/evaluator 与平台不一致即阻断）
 ```
 
 ### 当前样本规模
 
-数据集样本规模（稳定值）：**L1 1854 / L2 585 / L3 65**，维度覆盖率 `coverage_ratio=1.0`。
+数据集样本规模（当前值，随数据集维护漂移）：**L1 2274 / L2 715 / L3 65**（L1 中 2214 条由 `convert_tests_to_eval.py` 从测试树静态扫描生成，删除/重命名测试后需重跑同步），维度覆盖率 `coverage_ratio=1.0`。
 
-`eval/reports/latest.json` 当前快照：`total_score=0.9567`，`overall_pass=false`（`l1 0.9989 / l2 0.8925 / l3 1.0`；L1 passed 1852 / failed 2）。2 处 L1 失败为「测试存在性」样本与实际测试函数名不同步（`tests/unit/test_port_api_e2e.py` 两个声明函数不存在），需重新同步样本，与引擎无关。默认（零外部依赖、零 LLM）模式的设计目标为 `total_score=1.0` 且 `overall_pass=true`（L1 全绿，L2/L3 SKIPPED 不阻塞），由 `make eval-check` 守护；得分以 `latest.json` 实际内容为准，详见 [docs/EVALUATION.md §11](docs/EVALUATION.md)。
+`eval/reports/latest-gate.json` 当前快照（仅 L1 硬门禁，零外部依赖）：`decision=PASS`，L1 `total=2274 evaluated=2274 fail_count=0 avg=1.0`，复现方差=0。平台不可用（鉴权失败/网络抖动/服务宕机）或实验执行超时（`gate_config.langfuse.timeout_seconds`，默认 120s，daemon 线程守护、超时即放弃不拖住 CI）时默认 fail-closed 阻断，显式 `--allow-platform-degraded` 逃生并留审计日志（`eval/reports/degrade-audit.log`），L1 硬门禁永远生效不可绕过。失败明细（含 avg 阈值击穿时拉低均值的最低分样本 drill-down 与统一追踪入口 `/trace-view/{trace_id}`）输出到 CI 日志与报告 `failures` 字段；得分以报告实际内容为准，详见 [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md)。
 
 ### Makefile 命令
 
@@ -794,7 +804,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 | [docs/MEMORY.md](docs/MEMORY.md) | 六层认知记忆架构 + 协调器 + 质量安全流水线 | 后端 |
 | [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md) | RAG / 知识库（ParadeDB 多策略检索管道） | 后端 |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | 可观测性与追踪体系（OTel / Metrics / SLO / 告警 / A2A 传播） | 后端 / SRE |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | 三层评测集体系 + 14 维官方框架能力评分 | 后端 / QA |
+| [notes/eval/20261209-7-eval.md](notes/eval/20261209-7-eval.md) | 四层防护评测体系 + 追踪-评测一体化（v4 Experiment 统一测量 + 本地阈值决策 + 降级逃生） | 后端 / QA |
 | [docs/ARCHITECTURE_QUICKSTART.md](docs/ARCHITECTURE_QUICKSTART.md) | 三层架构速记图 + 代码示例 + Port 速查表 + 铁律 Checklist | 新开发者 / 快速上手 |
 | [docs/deployment.md](docs/deployment.md) | 部署指南（Docker / K8s / 环境变量） | 运维 / DevOps |
 | [docs/ADR-001-port-protocol-source.md](docs/ADR-001-port-protocol-source.md) | `contracts/ports.py` 唯一权威 Port 契约源的决策记录 | 架构决策者 / Reviewer |

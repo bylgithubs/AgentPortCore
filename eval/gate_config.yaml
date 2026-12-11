@@ -1,0 +1,147 @@
+# 四层防护评测体系：阈值与门禁规则单一事实来源。
+# 本地脚本决策层只读此文件 + 环境变量（LANGFUSE_*），禁止把密钥写入本文件。
+# 修改阈值/规则只需改这里，CI 与本地同口径。
+# 设计来源：notes/eval/20261209-7-eval.md 第 6.4 节。
+
+version: 1
+
+# ── 数据集：data= 直传本地 jsonl，平台不维护镜像数据集 ──────────────────────
+# path 支持单个 .jsonl 文件或目录（目录时递归扫描所有 .jsonl，复用 eval.loader）。
+# 现有数据集按 eval/datasets/{l1,l2,l3}/ 递归组织，后续可按 smoke/regression/stress 拆分。
+datasets:
+  pr: eval/datasets/l1            # PR 阻塞：先跑 L1 硬门禁 + v4 复算落库
+  merge: eval/datasets            # merge 全量：L1+L2+L3 回归
+  stress: eval/datasets           # 定时压测：全量样本
+
+# ── 阈值（本地脚本据此做 exit code 拦截决策） ──────────────────────────────
+# 决策模型对齐方案 §6.3：分层阈值（硬门禁）+ 加权总分 total 双重判定，
+# 任一不满足即阻断。total = Σ(layer_avg × weight)，与平台 run_evaluators 同口径。
+thresholds:
+  l1: 1.0                         # 第一层：零失败硬门禁（0 个失败 = 通过）
+  l2: 0.8                         # 第二层：LLM Judge 均分
+  l3: 0.9                         # 第三层：Golden 对齐 + 故障注入
+  overall: 0.75                   # 加权总分下限（方案 §6.4 threshold）—— T-1 校准结论：维持 0.75（见下方注释）
+# 层级权重（实验级聚合）：把整个实验的 l1_avg / l2_avg / l3_avg 聚合成 total，
+# 由 run_experiment.py 读取做门禁拦截决策。
+# 与 dimensions.py 的 LAYER_WEIGHTS（l1=0.3/l2=0.4/l3=0.3）是两套作用于不同聚合
+# 层次的层级权重：本套作用于"实验级三层均分→total"，dimensions 那套作用于
+# "单 run 内分层合成 run 代表分"，数值不同是有意的（两个独立决策）。
+# 不要只改其中一处而忘另一处，详见 notes/eval/20261210-1-14-10-eval.md 第九节澄清 2。
+weights:
+  L1: 0.40
+  L2: 0.35
+  L3: 0.25
+
+# ── 报告 / 治理视图（不参与主门禁拦截，仅在 latest.json 显式标注） ──────────
+# min_score_per_dimension：17 维能力分的显式最低分门槛。任一已测维度（归一化分
+# [0,1]）低于此值即在报告 governance.below_min 中标注，governance_pass=False。
+# 这是把 weighted_aggregate「缺失按 0」的隐式惩罚显式化为可配置门槛（P1-4 决策 (a)）；
+# 不作用于主门禁（主门禁只读上方 weights 层级权重，见 P1-7 决策）。
+# 当前默认值 0.6 为保守起点，待 P0-2 拿到真实 17 维分布后再校准（X-3 约束）。
+report:
+  min_score_per_dimension: 0.6
+
+# ── T-1（重算 overall 阈值）校准记录 ──────────────────────────────────────
+# 基于 P0-2 真实分布（2026-12-11 实测 L2 全量 715 条 + 16 维深度评分）评估两处阈值：
+#   注：此处"16 维"为 2026-12-11 实测当时的历史口径（P2-3 新增 multi_agent_collaboration
+#   维前为 16 维，见 dimensions.py WEIGHTS_VERSION=2026.12.2 起扩展为 17 维）；
+#   当前能力评分 SSoT 为 17 维，下方实测数值属历史快照，保留用于说明阈值维持依据。
+#   1. 主门禁 thresholds.overall = 0.75：历史 18 份快照 total ∈ [0.9550, 0.9576]（stdev 0.0006），
+#      余量 0.20 不会误阻断正常版本；真实退化由 l2=0.8 分层阈值先行拦截（如本次 L2 全量 0.7792）。
+#      调高会与分层阈值重叠误阻断、调低无依据放松门禁 → 维持 0.75。
+#   2. 回归门禁 regression.total_threshold = 0.7：baseline overall_pass 口径为 16 维等权均值，
+#      本次实测等权均值 0.9667（仅 fairness=0.6667 低于 0.7），余量充足 → 维持 0.7。
+# 数据局限（不盲调的根本原因）：全链路离线回放 golden expected_output（无真实 SUT actual），
+# 分数系统性偏高；历史快照均为"好版本"无下尾，无法用分位数法定阈。真正校准需待：
+# 补充真实 SUT 回放样本 + 构造退化版本样本形成有下尾的分布后，再用分位数法 / P-FAR 重算。
+# 触发重算条件：满足上述数据条件，或主门禁出现"正常版本被 overall 误阻断 / 退化版本漏过"。
+
+# ── 回归门禁（版本回归对比 baseline overall_pass 判定） ────────────────────
+# total_threshold：从 Langfuse 拉取的 baseline 等权均值的 overall_pass 下限。
+# 注：历史快照 baseline 多为 16 维（P2-3 前），当前为 17 维；fetch_langfuse_baseline_report
+# 按 SSoT EVAL_DIMENSIONS 动态取分，维度数随 SSoT 演进，此处不硬编码维度数。
+# 口径与主门禁 thresholds.overall（层级加权 total）不同，二者独立配置；数值 0.7 为 T-1 维持值。
+# 由 regression_gate.py 读取传入 fetch_langfuse_baseline_report；配置缺失时回落 0.7。
+regression:
+  total_threshold: 0.7
+
+# ── RAG 检索质量门禁（hits@k / recall@k / MRR / NDCG） ─────────────────────
+# 独立维度门禁，由 eval/scripts/run_rag_eval.py 专用入口执行，复用统一 v4 测量
+# 管线与本配置（不与 L1/L2/L3 加权总分合并，决策模型不同）。阈值为各指标实验级
+# 均值下限，任一阻断指标不达标即 BLOCK；其余指标仅报告展示。
+# 此前阈值内联在 CI retrieval-ragas-eval 任务中（hits@1>=0.25 / hits@5>=0.55），
+# 现收敛为单一事实来源，CI 与本地同口径。
+rag:
+  strategy: hybrid_rerank           # 检索策略
+  top_k: 10                         # 召回 top-k
+  max_questions: 20                 # 动态生成 benchmark QA 对数上限（CI 用）
+  seed: 42                          # benchmark 生成随机种子
+  uid: eval-user
+  blocking_thresholds:              # 阻断指标：均值低于阈值即 BLOCK
+    hits_at_1: 0.25
+    hits_at_5: 0.55
+  report_metrics:                   # 报告展示指标（不阻断，仅落库/留痕）
+    - hits_at_3
+    - hits_at_10
+    - recall_at_10
+    - mrr
+    - ndcg_at_10
+  experiment_name: "agentportcore-rag-eval"   # v4 experiment 名（与主门禁隔离）
+
+# ── 硬门禁规则：任一不满足即阻断（exit 1） ──────────────────────────────────
+# 客观指标（latency / token_cost）阈值：仅当生产回放样本携带真实数据时才判定，
+# 合成/golden 样本无数据则显式跳过，避免无数据误阻断（追踪-评测一体化维度）。
+gate_rules:
+  # L1 零失败是方案 §7 铁律（硬编码，不暴露为可配置项，避免误调放松门禁）；
+  # 这里仅配置可按需调整的 L2/L3 阈值与客观指标阈值。
+  l2_min_score: 0.8
+  l3_min_score: 0.9
+  max_latency_p95_ms: 30000       # 延迟 p95 上限（毫秒），无样本数据时显式跳过
+  max_tokens_avg: null            # 单样本均值 token 上限；null=不阻断（仅报告展示统计），生产按需设值
+
+# ── Langfuse v4 Experiment 统一测量层 ─────────────────────────────────────
+# 密钥（PUBLIC_KEY/SECRET_KEY）一律走环境变量，不写本文件。
+langfuse:
+  experiment_name: "agentportcore-eval"
+  base_url: "http://localhost:3001"   # 本地自托管；生产改云地址同样走 env
+  timeout_seconds: 120
+
+# ── v4 run-level 聚合评估器（平台算分，本地取分做决策） ────────────────────
+# source=local_code：由 run_experiment.py 直接传入函数（aggregate_l1_score / aggregate_l2_score），
+# 与离线门禁同口径复算，不依赖平台模板注册，消除口径漂移。
+# latency / token_cost 等客观指标不在此注册：离线回放无真实执行 trace，统一由
+# 本地决策层从样本 metadata.latency_ms / metadata.tokens_used 聚合判定
+# （见 run_experiment.collect_latency_stats / collect_token_stats），有数据才生效。
+run_evaluators:
+  - name: avg_l1
+    source: local_code
+  - name: avg_l2
+    source: local_code
+
+# item-level code evaluator：本地复算后落库，与离线门禁/决策同口径（单一事实来源）。
+# l1_deterministic 仅对 L1 样本打分，l2_judge 仅对 L2 样本打分（按 metadata.level 选择性 SKIP），
+# 互不串扰；latency 为客观指标，不进样本级失败明细。
+item_evaluators:
+  - l1_deterministic
+  - l2_judge
+  - latency
+
+# ── 降级与逃生 ─────────────────────────────────────────────────────────────
+degrade:
+  default: fail_closed            # 平台不可用时默认阻断（安全侧）
+  allow_override: true            # 允许显式 --allow-platform-degraded 逃生
+  audit_log: eval/reports/degrade-audit.log
+
+# ── L3 人工标注闭环（HITL） ────────────────────────────────────────────────
+# 门禁跑完后把 L2 低分 / 高风险标签样本自动推入平台标注队列（软流程，不影响门禁决策）；
+# 人工在平台 UI 完成评审后，由 sync_hitl.py reflow 拉取标注结果回写本地 jsonl metadata。
+# 人工分值读取走 v3 Scores API（GET /api/public/v3/scores），按队列 scoreConfigId 过滤。
+hitl:
+  enabled: true                   # 总开关：merge/全量门禁跑完自动入队；pr 默认 --skip-hitl 不入队
+  queue_name: "AgentPortCore"     # 标注队列名（按名解析 id，不硬编码 id）
+  enqueue_on_l2_below: 0.8        # L2 样本分低于此值自动入队（与 l2 阈值同口径）
+  enqueue_high_risk_tags:         # 命中这些标签的样本（任意层）也入队
+    - "risk:high_risk"
+    - "suite:adversarial"
+  max_enqueue_per_run: 50         # 单次门禁最多入队数，防止刷屏
+  state_file: eval/reports/hitl-trace-state.json   # trace_id→sample 映射，供回流定位 jsonl

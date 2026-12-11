@@ -11,17 +11,19 @@ from typing import Any, Iterable, Mapping
 
 from .adapter_scorers import all_adapter_scorers
 from .base import ScorerSpec
-from .dag_scorer import DAG_SCORER
+from .governance_scorer import build_fairness_scorer, build_privacy_scorer
 from .llm_judge import LLM_JUDGE_DIMENSIONS, all_llm_judge_scorers
 from .rag_scorer import build_rag_scorer
 from .safety_scorer import build_safety_scorer
 
 
 def all_specialist_scorers() -> dict[str, ScorerSpec]:
-    """官方专项 scorer（pyrit 安全 / ragas RAG），覆盖同 slug 的 llm_judge。"""
+    """官方专项 scorer（pyrit 安全 / ragas RAG / 治理规则 privacy·fairness），覆盖同 slug 的 llm_judge。"""
     return {
         "safety": build_safety_scorer(),
         "rag_quality": build_rag_scorer(),
+        "privacy": build_privacy_scorer(),
+        "fairness": build_fairness_scorer(),
     }
 
 
@@ -35,7 +37,6 @@ def build_scorer_registry() -> dict[str, ScorerSpec]:
     registry.update(all_llm_judge_scorers())
     registry.update(all_specialist_scorers())
     registry.update(all_adapter_scorers())
-    registry["dag_structure"] = DAG_SCORER
     return registry
 
 
@@ -64,7 +65,6 @@ def run_scorers(
 
 
 __all__ = [
-    "DAG_SCORER",
     "LLM_JUDGE_DIMENSIONS",
     "ScorerSpec",
     "build_scorer_registry",

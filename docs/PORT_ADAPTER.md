@@ -18,7 +18,7 @@
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
 | [KNOWLEDGE.md](./KNOWLEDGE.md) | 后端 | RAG / 知识库（ParadeDB 多策略检索管道） |
 | [OBSERVABILITY.md](./OBSERVABILITY.md) | 后端 / SRE | 可观测性与追踪体系（OTel / Metrics / SLO / 告警） |
-| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 14 维官方框架能力评分 |
+| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 17 维官方框架能力评分 |
 | [ARCHITECTURE_QUICKSTART.md](./ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [ADR-001-port-protocol-source.md](./ADR-001-port-protocol-source.md) | 架构师 | 端口协议源码溯源决策记录 |
 | [deployment.md](./deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm、DB Migration |

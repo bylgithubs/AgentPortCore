@@ -7,13 +7,13 @@
 注意与 :mod:`agentportcore.evaluation.dimensions` 严格区分，二者职责不同、slug
 集合也不同，不可混用：
 
-  - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（14 维，
+  - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（17 维，
     task_completion / tool_calling / orchestration_correctness ...），是 metric
     计算与评分归一化的单一事实来源，参与能力评分。
-  - 本模块：**项目目标标签维度**（10 维），用于样本 ``dimension:<slug>`` 标签标注
+  - 本模块：**项目目标标签维度**（12 维），用于样本 ``dimension:<slug>`` 标签标注
     与覆盖度统计，**不参与能力评分计算**，runner 总分聚合不引用本模块。
 
-十大项目目标维度（仅 slug/name + 覆盖度 count 逻辑，无权重）：
+十二大项目目标维度（仅 slug/name + 覆盖度 count 逻辑，无权重）：
 
   | slug                  | 名称                     |
   |-----------------------|--------------------------|
@@ -27,6 +27,8 @@
   | production_readiness  | 生产就绪度               |
   | simplicity            | 架构简洁性               |
   | official_stack        | 官方技术栈利用           |
+  | user_satisfaction     | 用户满意度               |
+  | business_value        | 业务价值                 |
 """
 
 from __future__ import annotations
@@ -51,6 +53,8 @@ PROJECT_METRICS: list[ProjectMetric] = [
     ProjectMetric("production_readiness", "生产就绪度"),
     ProjectMetric("simplicity", "架构简洁性"),
     ProjectMetric("official_stack", "官方技术栈利用"),
+    ProjectMetric("user_satisfaction", "用户满意度"),
+    ProjectMetric("business_value", "业务价值"),
 ]
 
 PROJECT_METRIC_SLUGS: tuple[str, ...] = tuple(m.slug for m in PROJECT_METRICS)

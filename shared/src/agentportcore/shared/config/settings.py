@@ -30,8 +30,6 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = ""
 
     LOG_LEVEL: str = "INFO"
-    OTEL_ENABLED: bool = False
-    OTEL_ENDPOINT: str = "http://localhost:4317"
     METRICS_ENABLED: bool = True
 
     EVENT_BUS_BACKEND: str = "pg_persist"

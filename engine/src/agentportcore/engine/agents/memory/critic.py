@@ -5,21 +5,7 @@ from typing import Any
 
 from loguru import logger
 
-CRITIC_SYSTEM_PROMPT = """你是一个记忆质量审查员。评估给定记忆条目的质量，判断其是否应保留、归档或删除。
-
-输入是一条记忆（JSON），输出是审查结果 JSON：
-{
-  "action": "keep | archive | delete",
-  "quality_score": 0.0-1.0,
-  "reason": "简短理由"
-}
-
-评估标准：
-- 真实性：内容是否准确、可验证
-- 时效性：是否仍然有效，是否有过期风险
-- 重要性：对未来任务的价值
-- 唯一性：是否与其他记忆重复
-"""
+from agentportcore.engine.agents.prompt_registry import CRITIC_SYSTEM_PROMPT
 
 
 class MemoryCritic:

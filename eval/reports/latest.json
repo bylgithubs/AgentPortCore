@@ -1,63 +1,38 @@
 {
-  "generated_at": 1796798759.714944,
+  "generated_at": 1796979913.678401,
   "level_scores": {
     "l1": 1.0,
-    "l2": 0.8939,
-    "l3": 1.0
+    "l2": 0.0,
+    "l3": 0.0
   },
-  "total_score": 0.9576,
+  "total_score": 0.3,
   "overall_pass": true,
   "counts": {
     "l1": {
-      "passed": 2243,
+      "passed": 2274,
       "failed": 0,
       "skipped": 0
     },
     "l2": {
-      "passed": 715,
+      "passed": 0,
       "failed": 0,
       "skipped": 0
     },
     "l3": {
-      "passed": 65,
+      "passed": 0,
       "failed": 0,
       "skipped": 0
     }
   },
   "sample_count": {
-    "l1": 2243,
-    "l2": 715,
-    "l3": 65
+    "l1": 2274,
+    "l2": 0,
+    "l3": 0
   },
   "failures": [],
   "dimensions": [],
-  "coverage": {
-    "per_dimension": {
-      "complex_problem": 395,
-      "dynamic_replan": 175,
-      "collaboration": 286,
-      "security": 138,
-      "scale": 128,
-      "token_cost": 32,
-      "extensibility": 39,
-      "production_readiness": 276,
-      "simplicity": 13,
-      "official_stack": 165
-    },
-    "dimensions_meeting_min": 10,
-    "total_dimensions": 10,
-    "min_per_dimension": 5,
-    "coverage_ratio": 1.0,
-    "sample_count": {
-      "l1": 2243,
-      "l2": 715,
-      "l3": 65
-    },
-    "total_samples": 3023
-  },
-  "drift": {},
   "data_source": {
-    "authority": "langfuse",
-    "role": "cache_mirror"
+    "authority": "local_gate",
+    "report": "latest-gate.json"
   }
 }

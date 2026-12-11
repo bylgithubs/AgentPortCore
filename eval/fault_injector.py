@@ -16,8 +16,9 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from eval.loader import LEVEL_L3, EvalSample
 from agentportcore.evaluation.report import SampleResult
+
+from eval.loader import LEVEL_L3, EvalSample
 
 SUPPORTED_FAULTS: dict[str, list[str]] = {
     "timeout": ["retry", "timeout", "backoff", "deadline"],

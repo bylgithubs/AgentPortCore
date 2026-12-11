@@ -71,7 +71,26 @@ async def execute_run(run_id: str) -> None:
         attributes={"run_type": str(run.run_type), "complexity_level": str(run.complexity_level)},
     ):
         _run_id_token = _current_run_id.set(run_id)
-        _langfuse_token = enter_langfuse_run_trace(run_id)
+        _langfuse_token = enter_langfuse_run_trace(
+            run_id,
+            user_id=run.uid or None,
+            session_id=str(run.conversation_thread_id) if run.conversation_thread_id else None,
+            tags=[
+                t
+                for t in (
+                    run.agent_slug,
+                    f"run_type:{getattr(run.run_type, 'value', run.run_type)}",
+                    f"complexity:{getattr(run.complexity_level, 'value', run.complexity_level)}",
+                )
+                if t
+            ],
+            trace_name=f"run.{run.agent_slug}" if run.agent_slug else "run",
+            metadata={
+                "project_id": str(run.project_id) if run.project_id else None,
+                "run_type": str(run.run_type),
+                "complexity": str(run.complexity_level),
+            },
+        )
         # 7.18 委托授权: 四层门通过后建立 delegator_uid + acting_agent_id 绑定上下文
         from agentportcore.engine.infrastructure.authz.delegation import (
             current_acting_agent_id,

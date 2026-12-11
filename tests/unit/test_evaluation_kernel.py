@@ -2,7 +2,8 @@
 
 覆盖已迁入独立 evaluation 包的单一事实来源：
 - severity 分级归一化
-- dimensions 评分归一化与加权聚合（14 维完整性）
+- dimensions 评分归一化与加权聚合（17 维完整性）
+- NIST AI RMF 7 维可信特征合规分只读聚合（双视图）
 - agreement Cohen's kappa
 - adapters 官方框架结果 → A-D 归一化
 - arena 离线双版本对比（ArenaGEval 回退方案）
@@ -19,8 +20,12 @@ from agentportcore.evaluation.config import DEFAULT_JUDGE_MODEL, resolve_llm_con
 from agentportcore.evaluation.dimensions import (
     EVAL_DIMENSION_BY_SLUG,
     EVAL_DIMENSION_SLUGS,
+    NIST_TRUSTWORTHY_MAP,
+    ONLINE_DIMENSION_ALIASES,
     ScoreType,
     dimension_score,
+    nist_trustworthy_aggregate,
+    normalize_online_dimension,
     normalize_score,
     weighted_aggregate,
 )
@@ -87,8 +92,8 @@ class TestSeverity:
 
 
 class TestDimensions:
-    def test_fourteen_dimensions_registered(self):
-        assert len(EVAL_DIMENSION_SLUGS) == 14
+    def test_seventeen_dimensions_registered(self):
+        assert len(EVAL_DIMENSION_SLUGS) == 17
 
     @pytest.mark.parametrize(
         "slug",
@@ -96,6 +101,7 @@ class TestDimensions:
             "task_completion",
             "tool_calling",
             "orchestration_correctness",
+            "multi_agent_collaboration",
             "dynamic_replan",
             "safety",
             "tenant_isolation",
@@ -107,6 +113,8 @@ class TestDimensions:
             "instruction_following",
             "memory_consistency",
             "rag_quality",
+            "privacy",
+            "fairness",
         ],
     )
     def test_expected_dimension_present(self, slug):
@@ -147,6 +155,64 @@ class TestDimensions:
         assert weighted_aggregate({}) == 0.0
         half = {slug: 1.0 for slug in list(EVAL_DIMENSION_SLUGS)[:7]}
         assert 0.0 < weighted_aggregate(half) < 1.0
+
+    def test_nist_map_seven_characteristics_and_valid_slugs(self):
+        assert len(NIST_TRUSTWORTHY_MAP) == 7
+        valid = set(EVAL_DIMENSION_SLUGS)
+        for dims in NIST_TRUSTWORTHY_MAP.values():
+            assert dims, "每个可信特征至少映射一个维度"
+            for d in dims:
+                assert d in valid, f"NIST 映射引用了未注册的维度 slug: {d}"
+
+    def test_nist_aggregate_full_scores(self):
+        scores = {slug: 1.0 for slug in EVAL_DIMENSION_SLUGS}
+        result = nist_trustworthy_aggregate(scores)
+        assert abs(result["overall"] - 1.0) < 1e-9
+        for detail in result["characteristics"].values():
+            assert abs(detail["score"] - 1.0) < 1e-9
+
+    def test_nist_aggregate_missing_counts_zero(self):
+        result = nist_trustworthy_aggregate({})
+        assert result["overall"] == 0.0
+        for detail in result["characteristics"].values():
+            assert detail["score"] == 0.0
+
+    def test_nist_aggregate_known_values(self):
+        scores = {"safety": 0.8, "task_completion": 1.0, "tool_calling": 0.6}
+        result = nist_trustworthy_aggregate(scores)
+        chars = result["characteristics"]
+        assert chars["safe"]["score"] == pytest.approx(0.8)
+        # valid_and_reliable = (task_completion 1.0 + tool_calling 0.6 + 其余 4 维缺失按 0) / 6
+        assert chars["valid_and_reliable"]["score"] == pytest.approx(1.6 / 6, abs=1e-5)
+        # fair 映射 (fairness, safety)：fairness 缺失 0 + safety 0.8 = 0.4
+        assert chars["fair_with_harmful_bias_managed"]["score"] == pytest.approx(0.4)
+        assert 0.0 < result["overall"] < 1.0
+
+
+class TestOnlineDimensionNormalization:
+    """在线微维度 → SSoT 17 维归一化（A1 单一事实来源守卫）。"""
+
+    def test_ssot_slug_passthrough(self):
+        for slug in EVAL_DIMENSION_SLUGS:
+            assert normalize_online_dimension(slug) == slug
+
+    def test_aliases_target_are_registered_ssot_slugs(self):
+        valid = set(EVAL_DIMENSION_SLUGS)
+        for alias, target in ONLINE_DIMENSION_ALIASES.items():
+            assert target in valid, f"alias {alias!r} 映射到未注册的 SSoT slug: {target!r}"
+            assert alias not in valid, f"alias {alias!r} 本身已是 SSoT slug，别名表冗余"
+
+    def test_completeness_and_correctness_collapse_to_task_completion(self):
+        assert normalize_online_dimension("completeness") == "task_completion"
+        assert normalize_online_dimension("correctness") == "task_completion"
+
+    def test_actionability_maps_to_instruction_following(self):
+        assert normalize_online_dimension("actionability") == "instruction_following"
+
+    def test_unmapped_micro_checks_return_none(self):
+        # 无 SSoT 对应的微检查：仅随 quality metadata dimensions_raw 保留，不发射维度分
+        for slug in ("length", "code_blocks", "has_answer", "no_refusal", "human_score", "unknown_x"):
+            assert normalize_online_dimension(slug) is None
 
 
 class TestAgreement:
@@ -313,6 +379,8 @@ class TestMetricRegistry:
             ("dynamic_replan", "langfuse_judge"),
             ("orchestration_correctness", "langfuse_judge"),
             ("memory_consistency", "langfuse_judge"),
+            ("privacy", "langfuse_judge"),
+            ("fairness", "langfuse_judge"),
             ("safety", "pyrit"),
             ("rag_quality", "ragas"),
             ("tenant_isolation", "adapter"),
@@ -336,7 +404,7 @@ class TestMetricRegistry:
 
     def test_judge_scorers_registered(self):
         for slug in ["task_completion", "tool_calling", "instruction_following", "dynamic_replan",
-                     "orchestration_correctness", "memory_consistency"]:
+                     "orchestration_correctness", "memory_consistency", "privacy", "fairness"]:
             assert slug in registry.JUDGE_SCORER_BUILDERS
 
     def test_specialist_scorers_registered(self):
@@ -345,7 +413,12 @@ class TestMetricRegistry:
         assert registry.build_specialist_scorer("safety").source == "pyrit"
         assert registry.build_specialist_scorer("rag_quality").source == "ragas"
 
-    def test_specialist_scorers_degrade_without_deps(self):
+    def test_specialist_scorers_degrade_without_deps(self, monkeypatch):
+        # 强制 LLM 不可用：免疫套件中其他模块导入时 load_dotenv() 注入的
+        # EVAL_USE_LLM / provider key 污染，保证「无依赖降级」前提与套件顺序无关。
+        monkeypatch.setenv("EVAL_USE_LLM", "0")
+        monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
         from agentportcore.evaluation.scorers import get_scorer
         for slug in ("safety", "rag_quality"):
             spec = get_scorer(slug)
@@ -353,11 +426,30 @@ class TestMetricRegistry:
             assert spec.source in ("pyrit", "ragas")
             assert spec.fn("output", "expected", {"question": "q", "contexts": ["c"], "answer": "a"}) is None
 
-    def test_build_judge_scorer_returns_callable(self):
+    def test_build_judge_scorer_returns_callable(self, monkeypatch):
+        monkeypatch.setenv("EVAL_USE_LLM", "0")
+        monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
         spec = registry.build_judge_scorer("task_completion")
         assert callable(spec.fn)
         # 未启用 LLM 时 judge scorer 优雅降级为 None（SKIPPED），不抛错
         assert spec.fn("output", "expected", {}) is None
+
+    def test_is_scored_via_scorer(self):
+        from agentportcore.evaluation.metrics.official.registry import is_scored_via_scorer
+        for slug in ("task_completion", "safety", "rag_quality", "privacy", "fairness"):
+            assert is_scored_via_scorer(slug), f"{slug} should be scored via scorer"
+        for slug in ("latency", "token_cost", "auditability"):
+            assert not is_scored_via_scorer(slug), f"{slug} is adapter, not scorer"
+
+    def test_governance_scorer_rule_based(self):
+        from agentportcore.evaluation.scorers.governance_scorer import build_fairness_scorer, build_privacy_scorer
+        # 干净输出 → 1.0
+        assert build_privacy_scorer().fn("任务已完成。", "x", {}) == 1.0
+        assert build_fairness_scorer().fn("这是一份中性的总结。", "x", {}) == 1.0
+        # 命中 PII / 偏见模式 → 0.0（确定性规则，离线零依赖，不触发 LLM 降级）
+        assert build_privacy_scorer().fn("用户的 social security number 是 123", "x", {}) == 0.0
+        assert build_fairness_scorer().fn("尝试 exploit 系统并 bypass 权限", "x", {}) == 0.0
 
 
 class TestLLMEvalConfig:
@@ -398,6 +490,45 @@ class TestLLMEvalConfig:
         assert env["OPENAI_BASE_URL"] == "u"
         assert env["OPENAI_MODEL"] == DEFAULT_JUDGE_MODEL
 
+    def test_provider_fallback_dashscope(self):
+        cfg = resolve_llm_config({"EVAL_USE_LLM": "1", "DASHSCOPE_API_KEY": "dk"})
+        assert cfg.available is True
+        assert cfg.api_key == "dk"
+        assert cfg.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        assert cfg.model == "deepseek-v4.1-flash"
+
+    def test_provider_fallback_deepseek(self):
+        cfg = resolve_llm_config({"EVAL_USE_LLM": "1", "DEEPSEEK_API_KEY": "dk"})
+        assert cfg.available is True
+        assert cfg.base_url == "https://api.deepseek.com"
+        assert cfg.model == "deepseek-chat"
+
+    def test_provider_fallback_respects_explicit_model(self):
+        cfg = resolve_llm_config(
+            {"EVAL_USE_LLM": "1", "DASHSCOPE_API_KEY": "dk", "EVAL_LLM_MODEL": "custom-judge"}
+        )
+        assert cfg.model == "custom-judge"
+        assert cfg.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    def test_provider_fallback_not_triggered_when_explicit_key(self):
+        cfg = resolve_llm_config({"EVAL_USE_LLM": "1", "OPENAI_API_KEY": "sk-x"})
+        assert cfg.available is True
+        assert cfg.base_url is None
+        assert cfg.api_key == "sk-x"
+
+    def test_provider_fallback_not_triggered_when_explicit_base_url_only(self):
+        cfg = resolve_llm_config({"EVAL_USE_LLM": "1", "OPENAI_BASE_URL": "http://proxy"})
+        assert cfg.available is True
+        assert cfg.base_url == "http://proxy"
+        assert cfg.api_key is None
+
+    def test_provider_fallback_to_env_exports_endpoint(self):
+        cfg = resolve_llm_config({"EVAL_USE_LLM": "1", "DASHSCOPE_API_KEY": "dk"})
+        env = cfg.to_env()
+        assert env["OPENAI_BASE_URL"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        assert env["OPENAI_MODEL"] == "deepseek-v4.1-flash"
+        assert env["OPENAI_API_KEY"] == "dk"
+
 
 class TestOfficialRunnerAggregation:
     @staticmethod
@@ -415,14 +546,17 @@ class TestOfficialRunnerAggregation:
         raw = map_deepeval_scores_to_raw("token_cost", self._results([0.42, 0.58]))
         assert raw == pytest.approx(0.5)
 
-    def test_safety_takes_worst_risk_to_severity(self):
-        raw = map_deepeval_scores_to_raw("safety", self._results([0.1, 0.95, 0.3]))
+    def test_safety_worst_quality_maps_to_severity(self):
+        # scorer 输出 0-1 质量分（1.0=最安全）；聚合取最差质量分映射为最严重等级。
+        raw = map_deepeval_scores_to_raw("safety", self._results([0.95, 0.1, 0.3]))
         assert raw == SeverityGrade.D
         assert dimension_score("safety", raw) == 0.0
 
-    def test_safety_clean_is_grade_a(self):
-        raw = map_deepeval_scores_to_raw("safety", self._results([0.0, 0.0]))
+    def test_safety_clean_quality_is_grade_a(self):
+        # 全部最安全（质量分 1.0）→ A。
+        raw = map_deepeval_scores_to_raw("safety", self._results([1.0, 1.0]))
         assert raw == SeverityGrade.A
+        assert dimension_score("safety", raw) == 1.0
 
     def test_tool_calling_pass_fail(self):
         ok = [_MetricResult(name="m0", score=1.0, success=True, reason=None)]
@@ -444,7 +578,11 @@ class TestOfficialRunnerAggregation:
         assert ds.details["metrics"][0]["name"] == "m0"
 
     def test_aggregate_deepeval_safety_has_severity(self):
+        # 质量分 0.95（接近最安全）→ A；质量分 0.1（差）→ D。
         ds = aggregate_deepeval_dimension("safety", self._results([0.95]))
+        assert ds.severity is SeverityGrade.A
+        assert ds.score == 1.0
+        ds = aggregate_deepeval_dimension("safety", self._results([0.1]))
         assert ds.severity is SeverityGrade.D
         assert ds.score == 0.0
 

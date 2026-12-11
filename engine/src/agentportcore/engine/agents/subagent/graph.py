@@ -3,24 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
+from agentportcore.engine.agents.prompt_registry import SUBAGENT_PROMPT
 from langchain.agents import create_agent
 from loguru import logger
-
-SUBAGENT_PROMPT = """你是一个SubAgent（子智能体），由主Agent派生来执行特定子任务。
-
-你的职责：
-1. 聚焦执行主Agent分配的单一子任务，不要扩展到其他领域
-2. 使用可用工具高效完成目标
-3. 执行完毕后返回清晰的结果摘要
-4. 如果遇到阻塞，明确报告原因
-
-你不能：
-- 安装新技能/工具
-- 生成要呈现给最终用户的 artifacts
-- 向用户提问（通过 ask_user_question）
-- 再次派生子智能体（递归禁止）
-
-在回答前，先用简短的 TODO 列表规划你的执行步骤。"""
 
 
 class SubAgent(BaseAgent):

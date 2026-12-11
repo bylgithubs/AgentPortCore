@@ -9,11 +9,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import logging
 import os
+import re
 import threading
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from agentportcore.shared.observability import run_id_to_trace_id_hex
 
@@ -75,7 +78,9 @@ def get_client(*, force: bool = False) -> Any | None:
             client = Langfuse(
                 public_key=_env("LANGFUSE_PUBLIC_KEY", "AGENTPORTCORE_"),
                 secret_key=_env("LANGFUSE_SECRET_KEY", "AGENTPORTCORE_"),
-                host=_env("LANGFUSE_HOST", "AGENTPORTCORE_") or _env("LANGFUSE_BASE_URL", "AGENTPORTCORE_") or DEFAULT_BASE_URL,
+                host=_env("LANGFUSE_HOST", "AGENTPORTCORE_")
+                or _env("LANGFUSE_BASE_URL", "AGENTPORTCORE_")
+                or DEFAULT_BASE_URL,
             )
             client.auth_check()
         except Exception as exc:  # noqa: BLE001 - best-effort
@@ -190,6 +195,45 @@ def emit_categorical_score(
         return False
 
 
+def run_attributes_context(
+    *,
+    run_id: str,
+    user_id: str | None = None,
+    session_id: str | None = None,
+    tags: Sequence[str] | None = None,
+    trace_name: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """建立 Langfuse trace 级属性传播上下文（v5 SDK 官方 ``propagate_attributes``）。
+
+    在 ``with`` 块内创建的所有 observation（含 LangChain CallbackHandler 产生的）
+    自动继承 user_id / session_id / tags / trace_name / metadata，使 Langfuse UI 的
+    Sessions / Users / Topics / Tracing 栏目可按这些维度检索与聚合。
+
+    依据：Langfuse Python SDK v5 observations-first 数据模型 —— trace 级属性必须
+    通过 ``propagate_attributes`` 在根 span 创建前进入上下文；官方文档明确只有当前
+    活动 span 及之后创建的 span 才会获得属性，``trace_context`` dict 仅透传
+    trace_id / parent_span_id，传入其他 key 会被静默忽略。未配置 Langfuse 或 SDK
+    缺失时返回空上下文（no-op），绝不阻断主流程。
+    """
+    if not langfuse_configured():
+        return contextlib.nullcontext()
+    try:
+        from langfuse import propagate_attributes
+    except ImportError:
+        return contextlib.nullcontext()
+    trace_meta: dict[str, Any] = {"run_id": run_id}
+    if metadata:
+        trace_meta.update({k: v for k, v in metadata.items() if v is not None})
+    return propagate_attributes(
+        user_id=user_id or None,
+        session_id=session_id or None,
+        tags=list(tags) if tags else None,
+        trace_name=trace_name or None,
+        metadata=trace_meta or None,
+    )
+
+
 def emit_run_trace(
     run_id: str,
     name: str,
@@ -198,16 +242,18 @@ def emit_run_trace(
     output: Any = None,
     metadata: Mapping[str, Any] | None = None,
     tags: Sequence[str] | None = None,
+    user_id: str | None = None,
+    session_id: str | None = None,
 ) -> bool:
-    """创建/更新一条 run trace（带 input/output/metadata）。
+    """创建/更新一条 run trace（带 input/output/metadata/trace 级属性）。
 
     使用 ``start_as_current_observation`` 惰性建立 trace 上下文；调用方无需手动管理 span。
     trace_id 统一取 ``run_id_to_trace_id_hex(run_id)``（SDK v5 要求 32-hex，且与 OTel/Tempo
     链路一致），业务 run_id 写入 metadata.run_id 便于 UI 检索。
 
-    注意：Langfuse SDK v5 的 ``start_as_current_observation`` 不再接受 ``tags`` 关键字
-    （v4 读模型中 trace 级 tags 归属于 root observation，创建侧无对应入参），传入的
-    tags 降级写入 metadata.tags 保留信息，避免触发 TypeError 导致整条 trace 创建失败。
+    user_id / session_id / tags 通过 ``propagate_attributes`` 写入 trace 级属性（v5
+    observations-first 官方方式），接通 Langfuse UI 的 Sessions / Users / Topics 栏目，
+    不再降级写入 metadata.tags。
     """
     c = get_client()
     if c is None:
@@ -215,143 +261,27 @@ def emit_run_trace(
     try:
         trace_metadata: dict[str, Any] = {"run_id": run_id}
         if metadata:
-            trace_metadata.update(metadata)
-        if tags:
-            trace_metadata["tags"] = list(tags)
-        with c.start_as_current_observation(
-            name=name,
-            input=input,
-            output=output,
-            metadata=trace_metadata,
-            trace_context={"trace_id": run_id_to_trace_id_hex(run_id)},
+            trace_metadata.update({k: v for k, v in metadata.items() if v is not None})
+        with run_attributes_context(
+            run_id=run_id,
+            user_id=user_id,
+            session_id=session_id,
+            tags=tags,
+            trace_name=name,
+            metadata=metadata,
         ):
-            pass
+            with c.start_as_current_observation(
+                name=name,
+                input=input,
+                output=output,
+                metadata=trace_metadata or None,
+                trace_context={"trace_id": run_id_to_trace_id_hex(run_id)},
+            ):
+                pass
         return True
     except Exception as exc:  # noqa: BLE001
         logger.debug("langfuse start_as_current_observation(%s) failed: %s", name, exc)
         return False
-
-
-# ── Dataset / Experiment 辅助 ─────────────────────────────────────────────
-
-
-def _item_field(item: Any, name: str, default: Any = None) -> Any:
-    """兼容 dict / DatasetItem / LocalExperimentItem 的字段读取。"""
-    if isinstance(item, Mapping):
-        return item.get(name, default)
-    return getattr(item, name, default)
-
-
-def ensure_dataset(
-    name: str,
-    items: Iterable[Mapping[str, Any]] | None = None,
-    *,
-    description: str | None = None,
-) -> Any | None:
-    """确保 Langfuse 数据集存在，可选 upsert 数据项。返回 dataset 对象或 None。"""
-    c = get_client()
-    if c is None:
-        return None
-    ds: Any | None = None
-    try:
-        ds = c.get_dataset(name)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("get_dataset(%s) not found, will create: %s", name, exc)
-    if ds is None:
-        try:
-            c.create_dataset(name=name, description=description)
-            ds = c.get_dataset(name)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("create_dataset(%s) failed: %s", name, exc)
-            return None
-    if items is not None:
-        for item in items:
-            try:
-                c.create_dataset_item(
-                    dataset_name=name,
-                    input=_item_field(item, "input"),
-                    expected_output=_item_field(item, "expected_output"),
-                    metadata=_item_field(item, "metadata"),
-                    id=str(item["id"]) if isinstance(item, Mapping) and item.get("id") else None,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("create_dataset_item(%s) failed: %s", name, exc)
-    return ds
-
-
-def run_experiment(
-    name: str,
-    *,
-    task: Callable[..., Any],
-    dataset_name: str | None = None,
-    data: Sequence[Any] | None = None,
-    evaluators: Sequence[Callable[..., Any]] | None = None,
-    run_name: str | None = None,
-    max_concurrency: int = 10,
-    metadata: Mapping[str, Any] | None = None,
-) -> Any | None:
-    """运行一次 Langfuse 实验（A/B / 回归对比的统一入口）。失败返回 None。
-
-    ``dataset_name`` 走服务端数据集（``DatasetClient.run_experiment``），
-    ``data`` 走本地条目列表；二者二选一，``data`` 优先。
-    """
-    c = get_client()
-    if c is None:
-        return None
-    evals = list(evaluators) if evaluators else []
-    md = dict(metadata) if metadata else None
-    try:
-        if data is not None:
-            return c.run_experiment(
-                name=name,
-                data=list(data),
-                task=task,
-                evaluators=evals,
-                run_name=run_name,
-                max_concurrency=max_concurrency,
-                metadata=md,
-            )
-        if not dataset_name:
-            raise ValueError("run_experiment requires dataset_name or data")
-        ds = c.get_dataset(dataset_name)
-        return ds.run_experiment(
-            name=name,
-            task=task,
-            evaluators=evals,
-            run_name=run_name,
-            max_concurrency=max_concurrency,
-            metadata=md,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("langfuse run_experiment(%s) failed: %s", name, exc)
-        return None
-
-
-def run_batched_evaluation(
-    *,
-    mapper: Callable[..., Any],
-    evaluators: Sequence[Callable[..., Any]],
-    max_concurrency: int = 5,
-    filter: str | None = None,
-    max_items: int | None = None,
-    metadata: Mapping[str, Any] | None = None,
-) -> Any | None:
-    """对已落库 trace 批量重打分（在线生产采样闭环）。失败返回 None。"""
-    c = get_client()
-    if c is None:
-        return None
-    try:
-        return c.run_batched_evaluation(
-            mapper=mapper,
-            evaluators=list(evaluators),
-            max_concurrency=max_concurrency,
-            filter=filter,
-            max_items=max_items,
-            metadata=dict(metadata) if metadata else None,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("langfuse run_batched_evaluation failed: %s", exc)
-        return None
 
 
 # ── 分数拉取（漂移检测 / 人工标注回收） ────────────────────────────────────
@@ -376,7 +306,77 @@ def _score_to_dict(item: Any) -> dict[str, Any]:
         "trace_id": trace_id,
         "observation_id": observation_id,
         "metadata": getattr(item, "metadata", None),
+        "comment": getattr(item, "comment", None),
+        "config_id": getattr(item, "config_id", None),
     }
+
+
+def _clickhouse_config() -> tuple[str, str, str] | None:
+    """返回 ClickHouse HTTP 连接 (base_url, user, password)；显式禁用时返回 None。
+
+    用于兜底回填 v4.88 公共 API score 列表投影省略的字段，完全 best-effort：
+    未配置或不可达时调用方拿到空结果即等价于关闭回填，不阻断主流程。
+    """
+    if os.environ.get("LANGFUSE_CLICKHOUSE_ENABLED", "").lower() in ("0", "false", "no", "off"):
+        return None
+    url = os.environ.get("LANGFUSE_CLICKHOUSE_URL") or "http://localhost:8123"
+    user = os.environ.get("LANGFUSE_CLICKHOUSE_USER") or "langfuse"
+    pwd = os.environ.get("LANGFUSE_CLICKHOUSE_PASSWORD") or "langfuse"
+    return url.rstrip("/"), user, pwd
+
+
+def _clickhouse_query(sql: str) -> list[dict[str, Any]]:
+    """执行 ClickHouse HTTP 查询，返回 JSONEachRow 解析后的行；失败返回空列表。"""
+    cfg = _clickhouse_config()
+    if not cfg:
+        return []
+    import json
+    import urllib.parse
+    import urllib.request
+
+    base_url, user, pwd = cfg
+    full = (
+        f"{base_url}/?query={urllib.parse.quote(sql)}"
+        f"&user={urllib.parse.quote(user)}&password={urllib.parse.quote(pwd)}"
+    )
+    try:
+        with urllib.request.urlopen(full, timeout=8) as resp:  # noqa: S310
+            raw = resp.read().decode("utf-8")
+        return [json.loads(line) for line in raw.splitlines() if line.strip()]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("clickhouse enrichment query failed: %s", exc)
+        return []
+
+
+def _enrich_scores_from_clickhouse(scores: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """回填 v4.88 公共 score 列表省略的 comment/config_id/queue_id/author_user_id。
+
+    仅当 SDK 已返回值为 None 时才用 ClickHouse 值覆盖，避免覆盖已有数据；
+    不配置/不可达时原样返回，保证 best-effort 降级契约。
+    """
+    if not scores:
+        return scores
+    ids = [s.get("id") for s in scores]
+    safe = [i for i in ids if isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9_-]{6,64}", i)]
+    if not safe:
+        return scores
+    in_clause = ",".join(f"'{i}'" for i in safe)
+    sql = (
+        "SELECT id, comment, config_id, queue_id, author_user_id "
+        f"FROM default.scores WHERE id IN ({in_clause}) FORMAT JSONEachRow"
+    )
+    rows = _clickhouse_query(sql)
+    if not rows:
+        return scores
+    by_id = {r.get("id"): r for r in rows}
+    for s in scores:
+        row = by_id.get(s.get("id"))
+        if not row:
+            continue
+        for key in ("comment", "config_id", "queue_id", "author_user_id"):
+            if s.get(key) is None and row.get(key) not in (None, ""):
+                s[key] = row.get(key)
+    return scores
 
 
 def fetch_scores(
@@ -389,8 +389,13 @@ def fetch_scores(
     limit: int = 100,
     from_timestamp: _dt.datetime | None = None,
     to_timestamp: _dt.datetime | None = None,
+    enrich: bool = False,
 ) -> list[dict[str, Any]]:
-    """从 Langfuse 拉取分数列表（best-effort，失败返回空列表）。"""
+    """从 Langfuse 拉取分数列表（best-effort，失败返回空列表）。
+
+    ``enrich=True`` 时用 ClickHouse 兜底回填 v4.88 公共列表投影省略的
+    comment/config_id/queue_id/author_user_id 字段（仅 HITL 回收路径需要）。
+    """
     c = get_client()
     if c is None:
         return []
@@ -401,8 +406,8 @@ def fetch_scores(
                 from langfuse.api.commons.types.score_data_type import ScoreDataType
 
                 dt = _enum_value(ScoreDataType, data_type, data_type)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("langfuse ScoreDataType resolve failed: %s", exc)
         resp = c.api.scores.get_many(
             name=name,
             trace_id=trace_id,
@@ -413,7 +418,10 @@ def fetch_scores(
             from_timestamp=from_timestamp,
             to_timestamp=to_timestamp,
         )
-        return [_score_to_dict(item) for item in getattr(resp, "data", []) or []]
+        out = [_score_to_dict(item) for item in getattr(resp, "data", []) or []]
+        if enrich:
+            out = _enrich_scores_from_clickhouse(out)
+        return out
     except Exception as exc:  # noqa: BLE001
         logger.debug("langfuse fetch_scores failed: %s", exc)
         return []
@@ -429,8 +437,8 @@ def _enum_value(enum_cls: Any, value: str | None, default: Any) -> Any:
         for member in enum_cls:
             if member.value == value or str(member.name).lower() == str(value).lower():
                 return member
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("enum resolve failed: %s", exc)
     return default
 
 
@@ -459,18 +467,45 @@ def ensure_score_config(
         return None
 
 
-def _find_annotation_queue_id(name: str) -> str | None:
+def find_annotation_queue_id(name: str) -> str | None:
+    """按名称查找标注队列 id（遍历全部页，未找到/未配置返回 None）。"""
     c = get_client()
     if c is None:
         return None
     try:
-        resp = c.api.annotation_queues.list_queues(limit=100)
-        for q in getattr(resp, "data", []) or []:
-            if getattr(q, "name", None) == name:
-                return getattr(q, "id", None)
+        page = 1
+        while True:
+            resp = c.api.annotation_queues.list_queues(limit=100, page=page)
+            batch = getattr(resp, "data", []) or []
+            for q in batch:
+                if getattr(q, "name", None) == name:
+                    return getattr(q, "id", None)
+            if len(batch) < 100:
+                break
+            page += 1
     except Exception as exc:  # noqa: BLE001
         logger.debug("langfuse list_queues failed: %s", exc)
     return None
+
+
+def get_annotation_queue(queue_id: str) -> dict[str, Any] | None:
+    """获取标注队列详情（含绑定的 score config id 列表），未配置/失败返回 None。"""
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        q = c.api.annotation_queues.get_queue(queue_id=queue_id)
+        return {
+            "id": getattr(q, "id", None),
+            "name": getattr(q, "name", None),
+            "description": getattr(q, "description", None),
+            "score_config_ids": list(getattr(q, "score_config_ids", []) or []),
+            "created_at": getattr(q, "created_at", None),
+            "updated_at": getattr(q, "updated_at", None),
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse get_annotation_queue(%s) failed: %s", queue_id, exc)
+        return None
 
 
 def ensure_annotation_queue(
@@ -484,7 +519,7 @@ def ensure_annotation_queue(
     ``score_names`` 对应评审时需要填写的分数字段（0-1 NUMERIC）。
     已存在同名队列直接复用（官方优先，避免重复创建）。
     """
-    existing = _find_annotation_queue_id(name)
+    existing = find_annotation_queue_id(name)
     if existing:
         return existing
     config_ids: list[str] = []
@@ -498,9 +533,7 @@ def ensure_annotation_queue(
     if c is None:
         return None
     try:
-        q = c.api.annotation_queues.create_queue(
-            name=name, score_config_ids=config_ids, description=description
-        )
+        q = c.api.annotation_queues.create_queue(name=name, score_config_ids=config_ids, description=description)
         return getattr(q, "id", None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("langfuse create_annotation_queue(%s) failed: %s", name, exc)
@@ -525,10 +558,74 @@ def enqueue_annotation(queue_id: str, object_id: str, *, object_type: str = "TRA
         return False
 
 
-def list_annotation_items(
-    queue_id: str, *, status: str | None = None, limit: int = 100
-) -> list[dict[str, Any]]:
-    """列出队列中的标注条目（PENDING / COMPLETED）。"""
+def find_dataset_id(name: str) -> str | None:
+    """按名称查找 Langfuse 托管数据集，返回 dataset id；不存在返回 None。"""
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        ds = c.api.datasets.get(dataset_name=name)
+        return getattr(ds, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse get dataset(%s) not found: %s", name, exc)
+        return None
+
+
+def ensure_dataset(
+    name: str,
+    *,
+    description: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> str | None:
+    """确保 Langfuse 托管数据集存在（按 name 幂等），返回 dataset id。
+
+    已存在同名数据集直接复用（官方优先，避免重复创建）。把 ``eval/datasets``
+    下的本地 jsonl 注册到 Langfuse Datasets 栏目，使 experiment 可关联版本化数据集。
+    """
+    existing = find_dataset_id(name)
+    if existing:
+        return existing
+    c = get_client()
+    if c is None:
+        return None
+    try:
+        ds = c.api.datasets.create(name=name, description=description, metadata=metadata or {})
+        return getattr(ds, "id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("langfuse create dataset(%s) failed: %s", name, exc)
+        return None
+
+
+def upsert_dataset_item(
+    dataset_name: str,
+    *,
+    item_id: str,
+    input: Any,
+    expected_output: Any = None,
+    metadata: dict[str, Any] | None = None,
+    source_trace_id: str | None = None,
+) -> bool:
+    """幂等写入一条 dataset item（SDK 按 id upsert，重入安全）。"""
+    c = get_client()
+    if c is None:
+        return False
+    try:
+        c.api.dataset_items.create(
+            dataset_name=dataset_name,
+            input=input,
+            expected_output=expected_output,
+            metadata=metadata,
+            source_trace_id=source_trace_id,
+            id=item_id,
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse upsert dataset_item(%s/%s) failed: %s", dataset_name, item_id, exc)
+        return False
+
+
+def list_annotation_items(queue_id: str, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    """列出队列中的全部标注条目（PENDING / COMPLETED，自动翻页）。"""
     c = get_client()
     if c is None:
         return []
@@ -538,20 +635,26 @@ def list_annotation_items(
         )
 
         st = _enum_value(AnnotationQueueStatus, status, None) if status else None
-        resp = c.api.annotation_queues.list_queue_items(queue_id=queue_id, status=st, limit=limit)
         out: list[dict[str, Any]] = []
-        for it in getattr(resp, "data", []) or []:
-            out.append(
-                {
-                    "id": getattr(it, "id", None),
-                    "object_id": getattr(it, "object_id", None),
-                    "object_type": getattr(getattr(it, "object_type", None), "value", None)
-                    or getattr(it, "object_type", None),
-                    "status": getattr(getattr(it, "status", None), "value", None) or getattr(it, "status", None),
-                    "completed_at": getattr(it, "completed_at", None),
-                    "created_at": getattr(it, "created_at", None),
-                }
-            )
+        page = 1
+        while True:
+            resp = c.api.annotation_queues.list_queue_items(queue_id=queue_id, status=st, limit=limit, page=page)
+            batch = getattr(resp, "data", []) or []
+            for it in batch:
+                out.append(
+                    {
+                        "id": getattr(it, "id", None),
+                        "object_id": getattr(it, "object_id", None),
+                        "object_type": getattr(getattr(it, "object_type", None), "value", None)
+                        or getattr(it, "object_type", None),
+                        "status": getattr(getattr(it, "status", None), "value", None) or getattr(it, "status", None),
+                        "completed_at": getattr(it, "completed_at", None),
+                        "created_at": getattr(it, "created_at", None),
+                    }
+                )
+            if len(batch) < limit:
+                break
+            page += 1
         return out
     except Exception as exc:  # noqa: BLE001
         logger.debug("langfuse list_annotation_items(%s) failed: %s", queue_id, exc)
@@ -559,8 +662,11 @@ def list_annotation_items(
 
 
 def fetch_completed_annotations(queue_id: str, *, limit: int = 500) -> list[dict[str, Any]]:
-    """回收某队列已完成人工标注产生的分数（= 拉取带 queue_id 的分数）。"""
-    return fetch_scores(queue_id=queue_id, limit=limit)
+    """回收某队列已完成人工标注产生的分数（= 拉取带 queue_id 的分数）。
+
+    启用 enrich 以便通过 ClickHouse 取回 v4.88 公共列表省略的 comment/config_id。
+    """
+    return fetch_scores(queue_id=queue_id, limit=limit, enrich=True)
 
 
 # ── 漂移检测（生产采样闭环） ───────────────────────────────────────────────
@@ -582,7 +688,7 @@ def check_drift(
     """
     from agentportcore.evaluation.drift import detect_drift
 
-    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=window_hours)
+    since = _dt.datetime.now(_dt.UTC) - _dt.timedelta(hours=window_hours)
     scores = fetch_scores(name=metric_name, data_type="NUMERIC", limit=limit, from_timestamp=since)
     values: list[float] = []
     for s in scores:
@@ -599,3 +705,53 @@ def check_drift(
         min_samples=min_samples,
         metric=metric_name,
     )
+
+
+# ── Skills（Langfuse v4.88 UI Skills 栏目，版本化文件包资源） ────────────────
+
+
+def list_skill_names(*, limit: int = 100) -> list[str]:
+    """返回 Langfuse 已注册的 skill 名称列表（幂等判断用），未配置/失败返回空。
+
+    对应 SDK ``api.skills.list`` / 公共 API ``GET /api/public/skills``。
+    """
+    c = get_client()
+    if c is None:
+        return []
+    try:
+        names: list[str] = []
+        page = 1
+        while True:
+            resp = c.api.skills.list(limit=limit, page=page)
+            batch = getattr(resp, "data", []) or []
+            for s in batch:
+                nm = getattr(s, "name", None)
+                if nm:
+                    names.append(nm)
+            if len(batch) < limit:
+                break
+            page += 1
+        return names
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse list_skills failed: %s", exc)
+        return []
+
+
+def create_skill_version(files: list[dict[str, str]], *, commit_message: str | None = None) -> bool:
+    """创建一个 skill 版本（文件包），skill 名取自 ``SKILL.md`` 的 frontmatter ``name``。
+
+    背景（有依据）：Langfuse v4.88 UI 的 Skills 栏目读 Postgres
+    ``skills/skill_files/skill_blobs`` 三张表，数据只能通过版本化文件包注册产生；
+    SDK v5 提供 ``api.skills.create_version``（公共 API ``POST /api/public/skills``，
+    ``files`` 为 ``[{path, content}]`` 数组，skill 名由主文件 frontmatter 决定）。
+    成功返回 True，未配置/失败返回 False。
+    """
+    c = get_client()
+    if c is None:
+        return False
+    try:
+        c.api.skills.create_version(files=files, commit_message=commit_message)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("langfuse create_skill_version failed: %s", exc)
+        return False
