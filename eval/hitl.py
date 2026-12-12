@@ -44,18 +44,27 @@ def list_items(qid: str, status: str | None = None, limit: int = 100) -> list[di
 
 
 def enqueue_traces(qid: str, trace_ids: list[str]) -> dict[str, Any]:
-    """把 trace_id 列表推入标注队列，已存在的 object_id 自动跳过（幂等）。"""
+    """把 trace_id 列表推入标注队列，已存在的 object_id 自动跳过（幂等）。
+
+    入参为业务 trace_id / run_id；Langfuse 侧 object_id 统一归一为 32-hex
+    （``enqueue_annotation`` 内部转换），查重与去重集合均按 hex 比较，避免同一
+    业务 trace 因原始 / hex 形态不同被重复入队。
+    """
     existing = {it.get("object_id") for it in list_items(qid) if it.get("object_id")}
     enqueued: list[str] = []
     skipped: list[str] = []
     errors: list[str] = []
     for tid in trace_ids:
-        if not tid or tid in existing:
+        if not tid:
+            skipped.append(tid)
+            continue
+        oid = langfuse_client.normalize_trace_object_id(tid)
+        if oid in existing:
             skipped.append(tid)
             continue
         if langfuse_client.enqueue_annotation(qid, tid):
             enqueued.append(tid)
-            existing.add(tid)
+            existing.add(oid)
         else:
             errors.append(f"{tid}: enqueue failed (langfuse best-effort)")
     return {"enqueued": enqueued, "skipped": skipped, "errors": errors}
@@ -156,8 +165,10 @@ def record_enqueued(config: dict[str, Any], candidates: list[dict[str, Any]],
     n = 0
     for c in candidates:
         tid = c["trace_id"]
-        prev = state.get(tid) or {}
-        state[tid] = {**prev, **c, "dataset_path": dataset_path}
+        oid = langfuse_client.normalize_trace_object_id(tid)
+        prev = state.get(oid) or {}
+        state[oid] = {**prev, **c, "trace_id": tid, "langfuse_object_id": oid,
+                      "dataset_path": dataset_path}
         n += 1
     save_state(config, state)
     return n
@@ -236,18 +247,19 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
              "missing_score": 0, "not_found_in_jsonl": 0, "details": []}
 
     for it in items:
-        tid = it.get("object_id")
-        if not tid:
+        oid = it.get("object_id")
+        if not oid:
             continue
-        meta = state.get(tid)
+        meta = state.get(oid)
         if not meta:
             stats["missing_state"] += 1
             continue
+        tid = meta.get("trace_id") or oid
         sid = str(meta.get("sample_id") or "")
         dataset_path = meta.get("dataset_path")
         if not dataset_path or not os.path.exists(dataset_path):
             dataset_path = os.path.join(EVAL_ROOT, "datasets")
-        score = _fetch_human_score(tid, qid)
+        score = _fetch_human_score(oid, qid)
         if not score:
             stats["missing_score"] += 1
             continue
@@ -278,7 +290,7 @@ def reflow(config: dict[str, Any]) -> dict[str, Any]:
             stats["details"].append({"sample_id": sid, "file": os.path.relpath(fp, EVAL_ROOT),
                                      "score": score.get("value"), "passed": passed})
         # 已回流的 trace 从 state 标记，避免重复处理（保留记录但加 reflowed_at）
-        state[tid]["reflowed_at"] = hitl_meta["reviewed_at"]
+        state[oid]["reflowed_at"] = hitl_meta["reviewed_at"]
     save_state(config, state)
     return stats
 

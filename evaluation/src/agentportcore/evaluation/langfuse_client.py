@@ -26,6 +26,8 @@ _CLIENT: Any | None = None
 _CLIENT_LOCK = threading.Lock()
 _DISABLED = False  # 鉴权失败/未配置后置位，避免反复重试
 
+_HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+
 DEFAULT_BASE_URL = "http://localhost:3001"
 
 
@@ -540,6 +542,16 @@ def ensure_annotation_queue(
         return None
 
 
+def normalize_trace_object_id(object_id: str) -> str:
+    """把业务 run_id / 业务 trace_id 归一为 Langfuse 32-hex trace id。
+
+    已是 32-hex 时原样返回（幂等），与 ``emit_run_score`` / ``emit_run_trace``
+    共用 ``run_id_to_trace_id_hex`` 同一映射，确保队列 ``object_id`` 与 trace/score
+    存储键一致，避免 UI 点击队列项时报 ``Trace not found``。
+    """
+    return object_id if _HEX32_RE.match(object_id) else run_id_to_trace_id_hex(object_id)
+
+
 def enqueue_annotation(queue_id: str, object_id: str, *, object_type: str = "TRACE") -> bool:
     """把一条 trace/observation 推入人工标注队列（Langfuse UI 可见）。"""
     c = get_client()
@@ -551,6 +563,8 @@ def enqueue_annotation(queue_id: str, object_id: str, *, object_type: str = "TRA
         )
 
         ot = _enum_value(AnnotationQueueObjectType, object_type, AnnotationQueueObjectType.TRACE)
+        if ot == AnnotationQueueObjectType.TRACE:
+            object_id = normalize_trace_object_id(object_id)
         c.api.annotation_queues.create_queue_item(queue_id=queue_id, object_id=object_id, object_type=ot)
         return True
     except Exception as exc:  # noqa: BLE001

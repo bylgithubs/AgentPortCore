@@ -60,8 +60,8 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │ 依赖
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
-│  契约层   contracts/observability/                                             │
-│   metrics.py        prometheus_client 全局 Registry 指标定义（ahex_*）          │
+│  契约层   contracts/observability/（保留包路径，不再承载应用指标）                  │
+│   prometheus_client 默认 Registry 仅导出官方 python_* 运行时指标                  │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  启动层   engine/server/startup/observability.py                              │
 │   初始化 OTel exporter（none/console/otlp）· Langfuse · Prometheus metrics     │
@@ -156,23 +156,15 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 - **LatencyTracker**：滑动窗口（`window_size=100`）p50 / p95 / p99，高频 `observe` 下截断保留最新样本。
 - **run 级指标**：`start_run` / `end_run` / `record_step` 维护每个 run 的 start_time / status / duration_ms / steps / tokens；`end_run` 触发延迟与错误率告警门控（见 §5.3）。
 
-### 4.2 Prometheus 指标（契约层单一来源）
+### 4.2 Prometheus 导出（统一来源）
 
-`contracts/observability/metrics.py` 使用 `prometheus_client` 全局默认 Registry 注册业务指标（前缀 `ahex_`），Application / Domain Service 在 Layer 2/3 层 import 注册，Adapter 层 FastAPI `/metrics/prometheus` 自动 export：
+应用指标**统一**由 `MetricsCollector`（§4.1）采集并以 `agentportcore_*` 前缀导出，不再存在第二套指标来源。`engine/infrastructure/observability/metrics_prometheus.py` 的 `render_all()` 一次性拼接三段 Prometheus 文本：
 
-| 指标 | 类型 | 标签 | 含义 |
-|------|------|------|------|
-| `ahex_runs_total` | Counter | subject, status | run 调用总数 |
-| `ahex_aaif_checks_total` | Counter | checkpoint, result, severity | AAIF 治理检查总数 |
-| `ahex_circuit_breaker_state` | Counter | level, state | 熔断器状态转换 |
-| `ahex_circuit_breaker_failures_total` | Counter | level | 熔断器连续失败计数 |
-| `ahex_quota_tokens_consumed_total` | Counter | subject | 每 run 消耗 token |
-| `ahex_quota_calls_total` | Counter | subject | 计入配额的 API 调用数 |
-| `ahex_quota_concurrency_active` | Gauge | subject | 当前在途并发 run 数 |
-| `ahex_federation_router_duration_seconds` | Histogram | level | 联邦路由延迟 |
-| `ahex_run_duration_seconds` | Histogram | status | run 端到端时长 |
+1. `MetricsCollector` 快照（`agentportcore_*`：counters / gauges / histograms + run 级 + token/latency 摘要，`labels` 在渲染时展开为 Prometheus 标签维度）；
+2. SLO 合规快照（`get_slo_tracker().prometheus_snapshot()`，见 §5）；
+3. 官方运行时指标：`prometheus_client` 默认 Registry 仅导出 `python_*`（GC / 线程 / 内存等），**不再承载任何应用指标**。
 
-`ensure_metrics()` 幂等注册，重复调用直接返回已注册字典。
+FastAPI 端点 `/v1/metrics/prometheus` 调用 `render_all()`，由 Prometheus 抓取（见部署层 §2 架构图）。熔断器与联邦路由的写入点已迁入 `MetricsCollector`（`circuit_breaker_state` / `circuit_breaker_failures` / `federation_router_duration_seconds`），历史 `ahex_*` 前缀与 `contracts/observability/metrics.py` 已删除，避免新旧两套并存。
 
 ### 4.3 内存上限：指标缓存
 
@@ -288,6 +280,8 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 | `grafana/agentportcore-runs.json` | run 维度看板 |
 
 Engine 容器通过环境变量接入：`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`、`OTEL_SERVICE_NAME=agentportcore-api`（worker 同理）。
+
+> **本地 PyCharm 调试**：API 跑在宿主机（不在 Docker 网络）时，`agentportcore-api:5050` 服务名无法解析，且 `otel_exporter` 默认为 `none`（trace 仅内存保留、不导出），会导致 Grafana / Tempo / Prometheus 三路均无数据。需在 `.env` 显式设置 `AGENTPORTCORE_OTEL_EXPORTER=otlp` + `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`；`prometheus.yml` 中的 `agentportcore-api-pycharm` / `agentportcore-worker-pycharm` job 通过 `host.docker.internal` 抓取宿主机端口（生产环境这两个 job 会 down，不影响容器内同名服务的正常 job）。
 
 ---
 

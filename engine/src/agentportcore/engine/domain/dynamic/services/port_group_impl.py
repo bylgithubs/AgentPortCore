@@ -30,35 +30,22 @@ from agentportcore.evaluation import HumanReviewQueue, eval_engine
 from loguru import logger
 
 
-def _get_cb_metrics():
-    try:
-        from agentportcore.contracts.observability.metrics import ensure_metrics as _cb_em
-
-        _m = _cb_em()
-        return (
-            _m["counters"].get("circuit_breaker_state"),
-            _m["counters"].get("circuit_breaker_failures_total"),
-        )
-    except Exception:
-        return None, None
-
-
 def _cb_emit_state(level_key: str, new_state: str) -> None:
-    counter, _ = _get_cb_metrics()
-    if counter is not None:
-        try:
-            counter.labels(level=level_key, state=new_state).inc()
-        except Exception:
-            pass
+    try:
+        from agentportcore.engine.infrastructure.observability.metrics import metrics as _m
+
+        _m.incr("circuit_breaker_state", labels={"level": level_key, "state": new_state})
+    except Exception:
+        pass
 
 
 def _cb_emit_failure(level_key: str) -> None:
-    _, counter = _get_cb_metrics()
-    if counter is not None:
-        try:
-            counter.labels(level=level_key).inc()
-        except Exception:
-            pass
+    try:
+        from agentportcore.engine.infrastructure.observability.metrics import metrics as _m
+
+        _m.incr("circuit_breaker_failures", labels={"level": level_key})
+    except Exception:
+        pass
 
 
 class _DictKV:

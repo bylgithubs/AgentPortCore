@@ -11,6 +11,14 @@ scrape_configs:
     static_configs:
       - targets: ["agentportcore-api:5050"]
 
+  # 本地 PyCharm 调试兜底：API 在宿主机运行（5050），不在 docker 网络，
+  # agentportcore-api:5050 域名无法解析 → target down。通过 host.docker.internal 回环到宿主机。
+  # 生产/dev 下 API 在 docker 网络内，本 job 会 down（不影响 agentportcore-api job 正常抓取）。
+  - job_name: "agentportcore-api-pycharm"
+    metrics_path: "/v1/metrics/prometheus"
+    static_configs:
+      - targets: ["host.docker.internal:5050"]
+
   - job_name: "agentportcore-worker"
     metrics_path: "/v1/metrics/prometheus"
     dns_sd_configs:

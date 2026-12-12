@@ -66,16 +66,17 @@ class TestFederationRouterRouting:
         assert chosen.engine_id == FederationRouter.FALLBACK_ENGINE_ID
 
     def test_metrics_histogram_recorded(self) -> None:
-        from agentportcore.contracts.observability.metrics import ensure_metrics
+        from agentportcore.engine.infrastructure.observability.metrics import metrics
+        from agentportcore.engine.infrastructure.observability.metrics_prometheus import render_all
 
-        ensure_metrics()
+        metrics._histograms.clear()
         self.router.route_task(task_desc="t1", agent_type="code")
         self.router.route_task(task_desc="t2", agent_type="code")
-        from prometheus_client import generate_latest
-
-        output = generate_latest().decode()
+        output = render_all()
         router_lines = [
-            l for l in output.splitlines() if "ahex_federation_router_duration" in l and not l.startswith("#")
+            l
+            for l in output.splitlines()
+            if "agentportcore_federation_router_duration_seconds" in l and not l.startswith("#")
         ]
         assert len(router_lines) >= 2
 

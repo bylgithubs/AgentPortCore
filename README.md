@@ -562,9 +562,9 @@ AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运�
 │   ├── Phase28 六层 Span 契约（run/supervisor/wave/node/replanner/reflection）
 │   └── A2A 跨节点 W3C traceparent 传播（A2A_TRACE_CONTEXT_ENABLED 默认 true）
 │
-├── 指标体系（双轨）
-│   ├── 自研 MetricsCollector（/metrics JSON）：counters/gauges/histograms + run 级 + Token/Latency
-│   └── Prometheus（/metrics/prometheus）：契约层 ahex_* 指标，prometheus_client 全局 Registry
+├── 指标体系（统一来源）
+│   ├── MetricsCollector：counters/gauges/histograms + run 级 + Token/Latency，渲染为 agentportcore_*
+│   └── Prometheus（/v1/metrics/prometheus）：render_all 导出 agentportcore_* + SLO + 官方 python_* 运行时
 │
 ├── SLO 与告警  slo_tracker.py（9 项 SLO）+ alert_service + metrics_alert
 │   └── 同一 SLO 连续 3 次违约触发配置自动回滚（对接 config canary）

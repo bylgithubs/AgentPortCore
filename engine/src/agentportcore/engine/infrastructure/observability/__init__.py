@@ -33,25 +33,3 @@ __all__ = [
     "setup_langfuse",
     "tracer",
 ]
-
-try:
-    from agentportcore.contracts.observability.metrics import (
-        COUNTERS as _contract_counters,  # noqa: N811
-    )
-    from agentportcore.contracts.observability.metrics import (
-        GAUGES as _contract_gauges,  # noqa: N811
-    )
-    from agentportcore.contracts.observability.metrics import (
-        HISTOGRAMS as _contract_histograms,  # noqa: N811
-    )
-    from agentportcore.contracts.observability.metrics import (
-        ensure_metrics as ensure_prometheus_metrics,
-    )
-except Exception:
-    _contract_counters = {}
-    _contract_gauges = {}
-    _contract_histograms = {}
-    ensure_prometheus_metrics = None
-
-
-__all__ = [*list(__all__), "ensure_prometheus_metrics"]
