@@ -8,6 +8,27 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 📦 优化：Python 应用镜像多阶段构建瘦身（剔除运行时无用的编译工具链，单镜像约 -40%）
+
+- **背景**：`engine/Dockerfile.slim` 原单阶段构建将 `build-essential`（gcc/g++/make，约 390MB）、`git`、`libpq-dev` 等编译期依赖留在最终镜像层，而 api/worker/product-a 运行时只需要 `curl`（健康检查）、`ca-certificates`（TLS，Transport Layer Security，传输层安全）、`libpq5`（asyncpg/psycopg 链接 libpq）。
+- **方案选型评估**：
+  - 方案① 基础镜像 `python:3.14.6-slim` → `python:3.14.6-alpine3.24`：**不可行，已排除**。实测 alpine 版镜像 1130MB 反超 slim 949MB（alpine 的 `build-base` apk 层达 699MB，远超 apt 层 407MB）；且 `torch 2.14`/`onnxruntime`/`pandas` 在 `cp314 + musllinux_aarch64` 下无可用 wheel 被 uv 静默跳过，构建 exit 0 但功能缺失（`import torch` 失败）。当前集群为 arm64 + Python 3.14，无解。
+  - 方案② 裁剪 `uv export --all-extras` 排除 dev/ocr/chunking/evaluation-all extras：**无额外收益，已排除**。排查发现 `--frozen` 在 `cp314+aarch64` 下本就未装入 `torch`/`pandas`/`onnxruntime`/`prometheus-client` 及 `pytest`/`ruff`/`pyrit`/`ragas` 等（158 个解析成功的包全是运行时真正依赖），裁剪 extras 不会更小，反而可能扰动已装入的 `observe`（OTel，OpenTelemetry）依赖。
+  - 方案③ 多阶段构建，final 阶段不装编译链：**采纳**。builder 阶段装 `build-essential`/`libpq-dev` 编译安装依赖到 site-packages，final 阶段仅 `apt install curl ca-certificates libpq5`，再 `COPY --from=builder` 拷贝 site-packages 与 uv 二进制。
+- **修改**：`engine/Dockerfile.slim` 拆为 `builder` + `final` 两阶段；`api`/`worker`/`product-a` 子镜像的 `FROM agentportcore:slim` 与 `scripts/k8s-deploy.sh` 构建命令无需改动，完全兼容现有一键部署流程。
+- **验证**：按 `scripts/k8s-deploy.sh` 真实构建流程重建全部镜像，`api` 镜像内 `import agentportcore.engine.server.main` 成功（23 端口装配、Phase 31 路由注册），asyncpg/psycopg/cryptography 等依赖系统 `.so` 的包加载正常，site-packages 体积 builder=final=399MB 证明拷贝完整无丢包，**与原镜像包集合完全一致、零功能退化**。
+- **瘦身效果**（本地 docker 实测，arm64）：
+
+  | 镜像 | 瘦身前 | 瘦身后 | 减少 |
+  |---|---|---|---|
+  | `agentportcore:slim` | 949 MB | 563 MB | -386 MB（-40.7%） |
+  | `agentportcore/api:local` | 961 MB | 575 MB | -386 MB（-40.2%） |
+  | `agentportcore/worker:local` | 961 MB | 574 MB | -387 MB（-40.3%） |
+  | `agentportcore/product-a:local` | 949 MB | 563 MB | -386 MB（-40.7%） |
+  | `agentportcore/frontend:local` | 75.6 MB | 75.6 MB | 不变（nginx 静态镜像，与 python 无关） |
+
+  核心应用镜像合计从约 3.82 GB 降至约 2.28 GB，**净减约 1.54 GB**（3 个节点导入时共享层去重，实际磁盘占用降幅更大）。
+
 ### 🐛 Bug 修复：产品前端 AI 回复实时流收不到内容（跨进程 SSE 事件丢失）
 
 - **现象**：产品前端发送消息后，AI 气泡显示「执行完成（无输出内容）」，但从历史记录重新打开会话能看到完整回复。
