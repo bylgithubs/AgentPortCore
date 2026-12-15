@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: authz-service
+  namespace: agentportcore
+  labels:
+    app: authz-service
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 5052
+      targetPort: 5052
+      nodePort: 30052
+  selector:
+    app: authz-service
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authz-service
+  namespace: agentportcore
+  labels:
+    app: authz-service
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: authz-service
+  template:
+    metadata:
+      labels:
+        app: authz-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: authz-service
+          image: __IMAGE_API__
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "authz_service.main"]
+          ports:
+            - containerPort: 5052
+          envFrom:
+            - configMapRef: { name: agentportcore-dotenv }
+            - configMapRef: { name: agentportcore-shared }
+            - secretRef: { name: agentportcore-secrets }
+          env:
+            - name: AGENTPORTCORE_PROCESS_ROLE
+              value: all
+            - name: AGENTPORTCORE_PERMISSION_ADAPTER_IMPL
+              value: authz_service
+            - name: OTEL_SERVICE_NAME
+              value: agentportcore-authz
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5052
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5052
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }

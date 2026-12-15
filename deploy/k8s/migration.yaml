@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migration-runner
+  namespace: agentportcore
+  labels:
+    app: migration-runner
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: migration-runner
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: migration
+          image: __IMAGE_API__
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -c
+            - >-
+              import asyncio;
+              from agentportcore.engine.infrastructure.postgres.database import db_manager;
+              asyncio.run(db_manager.ensure_initialized())
+          envFrom:
+            - configMapRef: { name: agentportcore-dotenv }
+            - configMapRef: { name: agentportcore-shared }
+            - secretRef: { name: agentportcore-secrets }
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: agentportcore-migration
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }

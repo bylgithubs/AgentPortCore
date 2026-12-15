@@ -378,6 +378,40 @@ class DatabaseManager:
                 async with self._engine.begin() as conn:
                     await conn.run_sync(_patch_vector_columns_for_create_all)
                     await conn.run_sync(Base.metadata.create_all)
+                if not migrated:
+                    try:
+                        import subprocess as _sp_stamp
+                        import sys as _sys_stamp
+                        from pathlib import Path as _Path_stamp
+
+                        async with self._engine.begin() as _vconn:
+                            _has_ver = await _vconn.scalar(
+                                text("SELECT to_regclass('agentportcore.alembic_version')")
+                            )
+                        if not _has_ver:
+                            _here_s = _Path_stamp(__file__).resolve().parent
+                            _root_s = _here_s
+                            for _p in (_here_s, *_here_s.parents):
+                                if (_p / "alembic.ini").is_file():
+                                    _root_s = _p
+                                    break
+                            _cfg_s = _root_s / "alembic.ini"
+                            _url_s = url.replace("+asyncpg://", "+psycopg://").replace("+asyncpg", "+psycopg")
+                            _r = await asyncio.get_event_loop().run_in_executor(
+                                None,
+                                lambda: _sp_stamp.run(
+                                    [_sys_stamp.executable, "-m", "alembic",
+                                     "-c", str(_cfg_s), "-x", f"sqlalchemy.url={_url_s}",
+                                     "stamp", "head"],
+                                    cwd=str(_root_s), capture_output=True, text=True, timeout=60,
+                                ),
+                            )
+                            if _r.returncode == 0:
+                                _logger.info("Fresh schema stamped to Alembic head (create_all bootstrap)")
+                            else:
+                                _logger.warning(f"Alembic stamp head failed: {_r.stderr.strip()[:300]}")
+                    except Exception as _stamp_exc:
+                        _logger.warning(f"Alembic stamp skipped: {_stamp_exc}")
                 if migrated:
                     _logger.info("Schema ensured (Alembic 20/20 + create_all graceful fallback)")
                 else:

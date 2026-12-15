@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: agentportcore
+  labels:
+    app: worker
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: worker
+          image: __IMAGE_WORKER__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5051
+          envFrom:
+            - configMapRef: { name: agentportcore-dotenv }
+            - configMapRef: { name: agentportcore-shared }
+            - secretRef: { name: agentportcore-secrets }
+          env:
+            - name: AGENTPORTCORE_PROCESS_ROLE
+              value: worker
+            - name: AGENTPORTCORE_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OTEL_SERVICE_NAME
+              value: agentportcore-worker
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5051
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5051
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "2", memory: 2Gi }

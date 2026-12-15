@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentportcore-shared
+  namespace: agentportcore
+  labels:
+    app.kubernetes.io/part-of: agentportcore
+data:
+  AGENTPORTCORE_APP_ENV: "local"
+  AGENTPORTCORE_DEV_FAIL_OPEN: "true"
+  AGENTPORTCORE_SCHEDULER_MODE: "distributed"
+  AGENTPORTCORE_EVENT_BUS_BACKEND: "pg_persist"
+  AGENTPORTCORE_DB_URL: "postgresql+asyncpg://agentportcore:agentportcore@postgres:5432/agentportcore"
+  AGENTPORTCORE_DATABASE_URL: "postgresql+asyncpg://agentportcore:agentportcore@postgres:5432/agentportcore"
+  AGENTPORTCORE_REDIS_URL: "redis://redis:6379"
+  CB_REDIS_URL: "redis://redis:6379"
+  AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: "http://authz-service:5052"
+  AGENTPORTCORE_SPICEDB_HTTP_URL: "http://spicedb:8443"
+  AGENTPORTCORE_OPA_URL: "http://opa:8181"
+  AGENTPORTCORE_OBJECT_STORE_BACKEND: "minio"
+  AGENTPORTCORE_OBJECT_STORE_ENDPOINT: "minio:9000"
+  AGENTPORTCORE_OBJECT_STORE_BUCKET: "agentportcore-knowledge"
+  AGENTPORTCORE_OBJECT_STORE_USE_SSL: "false"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+  AGENTPORTCORE_LANGFUSE_BASE_URL: "http://langfuse-web:3000"
+  AGENTPORTCORE_CORS_ORIGINS: "http://localhost:3000,http://localhost:8765,http://localhost:30080,http://127.0.0.1:30080"
+  NO_PROXY: "localhost,127.0.0.1,.svc,.svc.cluster.local"
+  no_proxy: "localhost,127.0.0.1,.svc,.svc.cluster.local"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agentportcore-secrets
+  namespace: agentportcore
+  labels:
+    app.kubernetes.io/part-of: agentportcore
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "agentportcore"
+  POSTGRES_USER: "agentportcore"
+  POSTGRES_DB: "agentportcore"
+  AGENTPORTCORE_OBJECT_STORE_ACCESS_KEY: "agentportcore"
+  AGENTPORTCORE_OBJECT_STORE_SECRET_KEY: "agentportcore"
+  AGENTPORTCORE_SPICEDB_TOKEN: "spicedb-dev-key"
+  AGENTPORTCORE_AUTHZ_SERVICE_TOKEN: "authz-dev-token"
+  AGENTPORTCORE_SPICEDB_PRESHARRED_KEY: "spicedb-dev-key"
+  MINIO_ROOT_USER: "agentportcore"
+  MINIO_ROOT_PASSWORD: "agentportcore"

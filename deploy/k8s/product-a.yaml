@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-a
+  namespace: agentportcore
+  labels:
+    app: product-a
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30085
+  selector:
+    app: product-a
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-a
+  namespace: agentportcore
+  labels:
+    app: product-a
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: product-a
+  template:
+    metadata:
+      labels:
+        app: product-a
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: product-a
+          image: __IMAGE_PRODUCT_A__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: { name: agentportcore-dotenv }
+            - configMapRef: { name: agentportcore-shared }
+            - secretRef: { name: agentportcore-secrets }
+          env:
+            - name: AGENTPORTCORE_PROCESS_ROLE
+              value: api
+            - name: AGENTPORTCORE_SCHEDULER_MODE
+              value: local
+            - name: AGENTPORTCORE_EVENT_BUS_BACKEND
+              value: memory
+            - name: AGENTPORTCORE_ENGINES_MAP
+              value: '{"agentportcore":"http://agentportcore-api:5050"}'
+            - name: AGENTPORTCORE_DEFAULT_ENGINE_SLUG
+              value: agentportcore
+            - name: OTEL_SERVICE_NAME
+              value: product-a
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }

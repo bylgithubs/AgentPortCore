@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb
+  namespace: agentportcore
+  labels:
+    app: spicedb
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 8443
+      targetPort: 8443
+      nodePort: 30082
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+      nodePort: 30053
+  selector:
+    app: spicedb
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spicedb
+  namespace: agentportcore
+  labels:
+    app: spicedb
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: spicedb
+  template:
+    metadata:
+      labels:
+        app: spicedb
+    spec:
+      initContainers:
+        - name: ensure-db
+          image: __IMAGE_PARADEDB__
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: agentportcore-secrets, key: POSTGRES_PASSWORD } }
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h postgres -U agentportcore -d agentportcore; do echo "waiting postgres..."; sleep 2; done
+              psql -h postgres -U agentportcore -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='spicedb'" | grep -q 1 \
+                || psql -h postgres -U agentportcore -d postgres -c "CREATE DATABASE spicedb"
+              echo "spicedb db ready"
+        - name: migrate
+          image: __IMAGE_SPICEDB__
+          imagePullPolicy: IfNotPresent
+          command:
+            - spicedb
+            - migrate
+            - head
+            - --datastore-engine=postgres
+            - --datastore-conn-uri=postgres://agentportcore:agentportcore@postgres:5432/spicedb?sslmode=disable
+      enableServiceLinks: false
+      containers:
+        - name: spicedb
+          image: __IMAGE_SPICEDB__
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          ports:
+            - containerPort: 8443
+            - containerPort: 50051
+          env:
+            - name: SPICEDB_DATASTORE_ENGINE
+              value: postgres
+            - name: SPICEDB_DATASTORE_CONN_URI
+              value: postgres://agentportcore:agentportcore@postgres:5432/spicedb?sslmode=disable
+            - name: SPICEDB_GRPC_PRESHARED_KEY
+              valueFrom: { secretKeyRef: { name: agentportcore-secrets, key: AGENTPORTCORE_SPICEDB_PRESHARRED_KEY } }
+            - name: SPICEDB_HTTP_ENABLED
+              value: "true"
+            - name: SPICEDB_HTTP_ADDR
+              value: :8443
+            - name: SPICEDB_GRPC_ADDR
+              value: :50051
+            - name: SPICEDB_LOG_LEVEL
+              value: info
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8443
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }

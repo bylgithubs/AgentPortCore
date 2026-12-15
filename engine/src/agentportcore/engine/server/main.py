@@ -459,19 +459,29 @@ async def health() -> HealthResponse:
     db_heads_match: bool | None = None
     if db_version:
         try:
-            import os as _os
+            import subprocess as _sp
+            import sys as _sys
 
-            from alembic.config import Config as _AlembicConfig
-            from alembic.script import ScriptDirectory
+            from pathlib import Path as _Path
 
-            _cwd = _os.getcwd()
-            for _ini in [_os.path.join(_cwd, "alembic.ini"),
-                        _os.path.join(_cwd, "engine", "src", "agentportcore", "engine", "infrastructure", "postgres", "migrations", "alembic.ini")]:
-                if _os.path.exists(_ini):
-                    _cfg = _AlembicConfig(_ini)
-                    _heads = ScriptDirectory.from_config(_cfg).get_heads()
-                    db_heads_match = db_version in _heads if _heads else None
+            _here = _Path(__file__).resolve().parent
+            _proot: _Path | None = None
+            for _parent in (_here, *_here.parents):
+                if (_parent / "alembic.ini").is_file():
+                    _proot = _parent
                     break
+            if _proot is not None:
+                _r = _sp.run(
+                    [_sys.executable, "-m", "alembic", "-c", "alembic.ini", "heads"],
+                    cwd=str(_proot), capture_output=True, text=True, timeout=30,
+                )
+                if _r.returncode == 0:
+                    _heads = [
+                        ln.strip().removesuffix(" (head)").strip()
+                        for ln in _r.stdout.splitlines() if ln.strip()
+                    ]
+                    if _heads:
+                        db_heads_match = db_version in _heads
         except Exception:
             pass
 

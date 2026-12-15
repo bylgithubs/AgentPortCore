@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentportcore-api
+  namespace: agentportcore
+  labels:
+    app: api
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 5050
+      targetPort: 5050
+      nodePort: 30050
+  selector:
+    app: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: agentportcore
+  labels:
+    app: api
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: api
+          image: __IMAGE_API__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5050
+          envFrom:
+            - configMapRef: { name: agentportcore-dotenv }
+            - configMapRef: { name: agentportcore-shared }
+            - secretRef: { name: agentportcore-secrets }
+          env:
+            - name: AGENTPORTCORE_PROCESS_ROLE
+              value: api
+            - name: OTEL_SERVICE_NAME
+              value: agentportcore-api
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5050
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5050
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "2", memory: 2Gi }

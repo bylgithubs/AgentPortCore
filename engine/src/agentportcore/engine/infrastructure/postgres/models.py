@@ -1064,6 +1064,5 @@ class AuditLog(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
     __table_args__ = (
-        Index("ix_audit_logs_created_at", "created_at"),
         Index("ix_audit_logs_tenant_event", "tenant_id", "event_type"),
     )

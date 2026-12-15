@@ -1,0 +1,35 @@
+FROM python:3.13-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        build-essential \
+        git \
+        libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+
+# 仅复制 workspace 清单与 uv.lock (不复制源码), 导出第三方依赖并安装到系统环境.
+# workspace 成员包 (contracts/shared/engine/...) 由子镜像 api/worker 通过 PYTHONPATH
+# 指向源码方式导入, 因此这里不安装它们, 只安装其传递的第三方依赖.
+COPY pyproject.toml uv.lock ./
+COPY contracts/pyproject.toml contracts/pyproject.toml
+COPY shared/pyproject.toml shared/pyproject.toml
+COPY engine/pyproject.toml engine/pyproject.toml
+COPY apps/product_a/pyproject.toml apps/product_a/pyproject.toml
+COPY mcp_ecosystem/pyproject.toml mcp_ecosystem/pyproject.toml
+COPY evaluation/pyproject.toml evaluation/pyproject.toml
+
+RUN uv export --frozen --no-dev --all-extras -o /tmp/reqs.raw.txt \
+    && grep -vE '^-e ' /tmp/reqs.raw.txt > /tmp/reqs.txt \
+    && uv pip install --system --no-cache -r /tmp/reqs.txt \
+    && rm -f /tmp/reqs.raw.txt /tmp/reqs.txt

@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: agentportcore
+  labels:
+    app: frontend
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      nodePort: 30080
+  selector:
+    app: frontend
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: agentportcore
+  labels:
+    app: frontend
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: frontend
+          image: __IMAGE_FRONTEND__
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ENGINE_UPSTREAM
+              value: agentportcore-api:5050
+            - name: PRODUCT_UPSTREAM
+              value: product-a:8080
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }

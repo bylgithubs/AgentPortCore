@@ -1,0 +1,98 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: agentportcore
+  labels:
+    app: postgres
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  type: ClusterIP
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: 5432
+  selector:
+    app: postgres
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: agentportcore
+  labels:
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: agentportcore
+  labels:
+    app: postgres
+    app.kubernetes.io/part-of: agentportcore
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: __IMAGE_PARADEDB__
+          imagePullPolicy: IfNotPresent
+          args: ["postgres", "-c", "cron.database_name=agentportcore"]
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: agentportcore-secrets, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: agentportcore-secrets, key: POSTGRES_PASSWORD } }
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: agentportcore-secrets, key: POSTGRES_DB } }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init-sql
+              mountPath: /docker-entrypoint-initdb.d/1-init.sql
+              subPath: init-postgres.sql
+            - name: bootstrap
+              mountPath: /docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh
+              subPath: paradedb-bootstrap.sh
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "agentportcore", "-d", "agentportcore"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "agentportcore", "-d", "agentportcore"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: postgres-data }
+        - name: init-sql
+          configMap: { name: pg-init-sql }
+        - name: bootstrap
+          configMap: { name: pg-bootstrap, defaultMode: 0755 }
