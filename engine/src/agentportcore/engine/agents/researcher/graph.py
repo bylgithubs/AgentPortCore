@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, TypedDict
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
+from agentportcore.engine.agents.prompt_registry import RESEARCHER_PROMPT
 from langgraph.graph import END, StateGraph
 from loguru import logger
 
@@ -15,25 +16,6 @@ class ResearcherState(TypedDict, total=False):
     synthesis_complete: bool
     search_iterations: int
     max_iterations: int
-
-
-RESEARCHER_PROMPT = """你是一个深度研究智能体（DeepResearcherAgent），专注于复杂主题的系统性研究。
-
-你的核心能力：
-1. 规划研究路线图（plan_execute 模式下作为主智能体）
-2. 协调多个子智能体并行收集信息（full_orchestration 模式）
-3. 综合多源信息并输出结构化研究报告
-4. 在不确定时主动提出验证步骤
-
-你可以：
-- 调用知识检索工具查询内部知识库
-- 使用 sandbox 执行分析脚本
-- 通过 SubAgent 委派专项任务
-
-你不能：
-- 跳过信息源评估直接下结论
-- 忽视反证
-"""
 
 
 class DeepResearcherAgent(BaseAgent):

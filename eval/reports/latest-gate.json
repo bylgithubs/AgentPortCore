@@ -1,0 +1,31 @@
+{
+  "generated_at": 1796979913.678401,
+  "dataset": "pr",
+  "dataset_path": "/Users/baoyuliao/develop/workspaces/python-workspaces/20260723/multi-agent/AgentPortCore/eval/datasets/l1",
+  "only_l1": true,
+  "platform_ok": true,
+  "platform_error": null,
+  "experiment_url": null,
+  "decision": "PASS",
+  "degrade_used": false,
+  "reasons": [
+    "L1 hard gate passed: 0 failures, avg=1.0"
+  ],
+  "l1": {
+    "total": 2274,
+    "evaluated": 2274,
+    "fail_count": 0,
+    "avg": 1.0,
+    "zero_fail": true,
+    "failures": [],
+    "duration_s": 1.364
+  },
+  "layers": {},
+  "latency": null,
+  "token": null,
+  "failures": [],
+  "hitl": {
+    "skipped": "only-l1 or platform unavailable"
+  },
+  "duration_s": 1.397
+}

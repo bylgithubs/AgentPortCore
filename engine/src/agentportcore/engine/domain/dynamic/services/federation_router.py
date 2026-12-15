@@ -20,13 +20,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
-def _get_fed_hist():
+def _observe_fed_duration(seconds: float) -> None:
     try:
-        from agentportcore.contracts.observability.metrics import ensure_metrics as _ensure
+        from agentportcore.engine.infrastructure.observability.metrics import metrics as _m
 
-        return _ensure()["histograms"].get("federation_router_duration")
+        _m.observe("federation_router_duration_seconds", seconds)
     except Exception:
-        return None
+        pass
 
 
 @dataclass
@@ -165,12 +165,7 @@ class FederationRouter:
             chosen.engine_id,
             chosen.base_url,
         )
-        hist = _get_fed_hist()
-        if hist is not None:
-            try:
-                hist.labels(level="L4").observe(time.time() - _t0)
-            except Exception:
-                pass
+        _observe_fed_duration(time.time() - _t0)
         return chosen
 
     def _assign(self, ep: EngineEndpoint) -> None:

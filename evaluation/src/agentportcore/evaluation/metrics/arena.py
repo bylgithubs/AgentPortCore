@@ -1,13 +1,14 @@
 """双版本 A/B 并排对比（原 DeepEval Arena 封装已移除）。
 
 历史版本：``build_contestant`` / ``build_arena_test_case`` / ``build_arena_geval``
-封装官方 DeepEval Arena 做在线 LLM 裁决。评测体系切换到 Langfuse 后，A/B 对比
-改由 ``agentportcore.engine.infrastructure.observability.langfuse_engine.ab_compare``
-基于 Langfuse Experiments 完成，这些 DeepEval 构造函数已删除（全仓无引用）。
+封装官方 DeepEval Arena 做在线 LLM 裁决。评测体系切换到 Langfuse v4 后，A/B
+在线裁决直接复用 Experiment UI 原生对比能力（summary statistics vs baseline、
+item-by-item 按分数阈值过滤），不自研裁决模块，这些 DeepEval 构造函数已删除
+（全仓无引用）。
 
 本模块仅保留纯算法的离线并排对比 ``compare_versions``，用于 L3 回归守门脚本在
-缺在线 LLM 时做维度级轻量参考对比（对齐实施方案「风险与待验证项」回退约定），
-不替代 Langfuse Experiments 的在线裁决。
+缺在线裁决时做维度级轻量参考对比（对齐实施方案「风险与待验证项」回退约定），
+不替代 Langfuse Experiment 的在线裁决。
 """
 
 from __future__ import annotations

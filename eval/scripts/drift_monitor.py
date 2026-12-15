@@ -19,8 +19,8 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, PROJECT_ROOT)
 
 from eval import EVAL_ROOT
-from eval.project_metrics import PROJECT_METRIC_SLUGS, dimensions_of_tags
 from eval.loader import load_samples
+from eval.project_metrics import PROJECT_METRIC_SLUGS, dimensions_of_tags
 
 REPORTS_DIR = os.path.join(EVAL_ROOT, "reports")
 SNAPSHOT_RE = re.compile(r"distribution_(\d{4})-W(\d{2})\.json$")

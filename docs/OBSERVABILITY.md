@@ -16,7 +16,7 @@
 | [MEMORY.md](./MEMORY.md) | 后端 | 六层认知记忆架构与协调器 |
 | [KNOWLEDGE.md](./KNOWLEDGE.md) | 后端 | RAG / 知识库（ParadeDB 多策略检索管道） |
 | **[OBSERVABILITY.md](./OBSERVABILITY.md)** | **后端 / SRE** | **可观测性与追踪体系（本文档）** |
-| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 14 维官方框架能力评分 |
+| [EVALUATION.md](./EVALUATION.md) | 后端 / QA | 三层评测集体系 + 17 维官方框架能力评分 |
 | [ARCHITECTURE_QUICKSTART.md](./ARCHITECTURE_QUICKSTART.md) | 新入职者 | 5 分钟快速理解架构 |
 | [deployment.md](./deployment.md) | SRE / 运维 | 生产部署 Runbook、K8s Helm |
 
@@ -47,24 +47,21 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │ 调用
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
-│  基础设施层   engine/infrastructure/observability/（13 模块，2803 行）         │
-│   otel_tracer.py（709） ★ 全链路追踪核心                                       │
+│  基础设施层   engine/infrastructure/observability/（10 模块，2484 行）               │
+│   otel_tracer.py（700） ★ 全链路追踪 + Langfuse LLM span 镜像（setup_langfuse）      │
 │   metrics.py（220）        自研指标采集器（counters/gauges/histograms/run）     │
-│   metrics_prometheus.py    Prometheus 文本导出                                 │
-│   metrics_alert.py         错误率 / 延迟 / SLO 违约告警门控                    │
+│   metrics_prometheus.py（287）  Prometheus 文本导出                             │
+│   metrics_alert.py（73）   错误率 / 延迟 / SLO 违约告警门控                            │
 │   slo_tracker.py（245）  ★ SLO 合规追踪 + 连续违约自动回滚                      │
 │   alert_service.py（428）  AlertCategory / AlertSeverity / fire_and_forget    │
-│   root_cause_analyzer.py   根因分析                                            │
-│   langfuse_engine.py       Langfuse 追踪侧桥接（LLM span 镜像）                │
-│   eval_trace_collector.py  ★ 取数桥梁：tracer/metrics → 评测 adapter 维度       │
-│   step_tracer.py / step_span_bridge.py  step 级 span 桥接                      │
-│   logger_adapter.py        日志适配                                            │
+│   eval_trace_collector.py（205） ★ 取数桥梁：tracer/metrics → 评测 adapter 维度      │
+│   step_tracer.py（153）/ step_span_bridge.py（126）  step 级 span 桥接           │
+│   logger_adapter.py（47）  日志适配                                             │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │ 依赖
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
-│  契约层   contracts/observability/                                             │
-│   metrics.py        prometheus_client 全局 Registry 指标定义（ahex_*）          │
-│   otel_setup.py     setup_otel：OTEL_ENABLED 环境变量门控 + OTLP exporter       │
+│  契约层   contracts/observability/（保留包路径，不再承载应用指标）                  │
+│   prometheus_client 默认 Registry 仅导出官方 python_* 运行时指标                  │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  启动层   engine/server/startup/observability.py                              │
 │   初始化 OTel exporter（none/console/otlp）· Langfuse · Prometheus metrics     │
@@ -136,7 +133,7 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 
 ### 3.5 Langfuse LLM Span 镜像
 
-`langfuse_engine.py` 将 run 内的 LLM 调用 span 镜像到 Langfuse（与追踪的 OTel 路径并存），用于 LLM 可观测性看板。该镜像为 **best-effort**：Langfuse 不可达时静默降级，不影响 run。
+`otel_tracer.py` 的 `setup_langfuse` / `enter_langfuse_run_trace` 将 run 内的 LLM 调用 span 镜像到 Langfuse（与追踪的 OTel 路径并存），用于 LLM 可观测性看板。该镜像为 **best-effort**：Langfuse 不可达时静默降级，不影响 run。
 
 > Langfuse 同时是评测体系的 score 数据平面（`emit_dimension_score` 唯一落库），追踪侧的 span 镜像与评测侧的 score 镜像共享同一 Langfuse 实例，详见 §7 与 §13。
 
@@ -159,23 +156,15 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
 - **LatencyTracker**：滑动窗口（`window_size=100`）p50 / p95 / p99，高频 `observe` 下截断保留最新样本。
 - **run 级指标**：`start_run` / `end_run` / `record_step` 维护每个 run 的 start_time / status / duration_ms / steps / tokens；`end_run` 触发延迟与错误率告警门控（见 §5.3）。
 
-### 4.2 Prometheus 指标（契约层单一来源）
+### 4.2 Prometheus 导出（统一来源）
 
-`contracts/observability/metrics.py` 使用 `prometheus_client` 全局默认 Registry 注册业务指标（前缀 `ahex_`），Application / Domain Service 在 Layer 2/3 层 import 注册，Adapter 层 FastAPI `/metrics/prometheus` 自动 export：
+应用指标**统一**由 `MetricsCollector`（§4.1）采集并以 `agentportcore_*` 前缀导出，不再存在第二套指标来源。`engine/infrastructure/observability/metrics_prometheus.py` 的 `render_all()` 一次性拼接三段 Prometheus 文本：
 
-| 指标 | 类型 | 标签 | 含义 |
-|------|------|------|------|
-| `ahex_runs_total` | Counter | subject, status | run 调用总数 |
-| `ahex_aaif_checks_total` | Counter | checkpoint, result, severity | AAIF 治理检查总数 |
-| `ahex_circuit_breaker_state` | Counter | level, state | 熔断器状态转换 |
-| `ahex_circuit_breaker_failures_total` | Counter | level | 熔断器连续失败计数 |
-| `ahex_quota_tokens_consumed_total` | Counter | subject | 每 run 消耗 token |
-| `ahex_quota_calls_total` | Counter | subject | 计入配额的 API 调用数 |
-| `ahex_quota_concurrency_active` | Gauge | subject | 当前在途并发 run 数 |
-| `ahex_federation_router_duration_seconds` | Histogram | level | 联邦路由延迟 |
-| `ahex_run_duration_seconds` | Histogram | status | run 端到端时长 |
+1. `MetricsCollector` 快照（`agentportcore_*`：counters / gauges / histograms + run 级 + token/latency 摘要，`labels` 在渲染时展开为 Prometheus 标签维度）；
+2. SLO 合规快照（`get_slo_tracker().prometheus_snapshot()`，见 §5）；
+3. 官方运行时指标：`prometheus_client` 默认 Registry 仅导出 `python_*`（GC / 线程 / 内存等），**不再承载任何应用指标**。
 
-`ensure_metrics()` 幂等注册，重复调用直接返回已注册字典。
+FastAPI 端点 `/v1/metrics/prometheus` 调用 `render_all()`，由 Prometheus 抓取（见部署层 §2 架构图）。熔断器与联邦路由的写入点已迁入 `MetricsCollector`（`circuit_breaker_state` / `circuit_breaker_failures` / `federation_router_duration_seconds`），历史 `ahex_*` 前缀与 `contracts/observability/metrics.py` 已删除，避免新旧两套并存。
 
 ### 4.3 内存上限：指标缓存
 
@@ -255,8 +244,8 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 
 | 写入侧 | 内容 | 落库入口 | 性质 |
 |--------|------|---------|------|
-| 追踪侧 | run 的 LLM 调用 span 镜像 | `langfuse_engine.py` | best-effort，LLM 可观测看板 |
-| 评测侧 | 14 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
+| 追踪侧 | run 的 LLM 调用 span 镜像 | `otel_tracer.py` :: `setup_langfuse` | best-effort，LLM 可观测看板 |
+| 评测侧 | 17 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
 
 - 追踪侧的 span 镜像用于 LLM 调用链看板与耗时分析；评测侧的 score 镜像用于能力评分聚合、漂移检测、回归基线。
 - 二者通过同一 `run_id`（= trace_id）关联，可在 Langfuse trace 视图中同时看到 span 与 score。
@@ -290,7 +279,9 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 | `grafana/dashboards.yml` | Grafana 看板 provisioning |
 | `grafana/agentportcore-runs.json` | run 维度看板 |
 
-Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`、`OTEL_SERVICE_NAME=agentportcore-api`（worker 同理）。
+Engine 容器通过环境变量接入：`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`、`OTEL_SERVICE_NAME=agentportcore-api`（worker 同理）。
+
+> **本地 PyCharm 调试**：API 跑在宿主机（不在 Docker 网络）时，`agentportcore-api:5050` 服务名无法解析，且 `otel_exporter` 默认为 `none`（trace 仅内存保留、不导出），会导致 Grafana / Tempo / Prometheus 三路均无数据。需在 `.env` 显式设置 `AGENTPORTCORE_OTEL_EXPORTER=otlp` + `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`；`prometheus.yml` 中的 `agentportcore-api-pycharm` / `agentportcore-worker-pycharm` job 通过 `host.docker.internal` 抓取宿主机端口（生产环境这两个 job 会 down，不影响容器内同名服务的正常 job）。
 
 ---
 
@@ -330,8 +321,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 
 | 配置 | 默认 | 位置 | 说明 |
 |------|------|------|------|
-| `OTEL_ENABLED` | `false` | 环境变量（`contracts/observability/otel_setup.py`） | 全局启用 OTel SDK |
-| `otel_exporter` | `"none"` | `engine/config/settings.py` | exporter 类型：`none` / `console` / `otlp` / `jaeger` |
+| `otel_exporter` | `"none"` | `engine/config/settings.py` | exporter 类型：`none` / `console` / `otlp` / `jaeger`；为 `otlp` 时由 `OpenTelemetrySetup.setup()` 初始化全链路 |
 | `otel_step_span_export` | `true` | `settings.py` | 是否导出 step 级 span |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | 环境变量 | OTLP 接收端（otel-collector） |
 | `OTEL_SERVICE_NAME` | `agentportcore` | 环境变量 | service.name 资源属性 |
@@ -350,7 +340,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 `engine/server/startup/observability.py` 在服务启动时初始化：
 
 1. 读取配置，确定 `otel_exporter` 模式（none / console / otlp / jaeger）。
-2. `setup_otel()`（契约层）：`OTEL_ENABLED=true` 时初始化 TracerProvider + OTLP exporter + FastAPI / Logging instrumentor；ImportError 或异常时返回 `False` 静默降级。
+2. `OpenTelemetrySetup.setup(app)`（`engine/infrastructure/observability/otel_tracer.py`）：`otel_exporter=otlp` 时初始化 TracerProvider + OTLP exporter + FastAPI / SQLAlchemy 自动埋点；ImportError 或异常时返回 `False` 静默降级，回退到 `tracer.initialize()` 内存模式。
 3. 初始化 Langfuse 客户端（`langfuse_enabled` 控制）。
 4. `ensure_metrics()` 注册 Prometheus 指标到全局 Registry。
 
@@ -371,7 +361,7 @@ Engine 容器通过环境变量接入：`OTEL_ENABLED=true`、`AGENTPORTCORE_OTE
 
 ### 桥梁 2：Langfuse 共享数据平面
 
-- 追踪侧镜像 LLM span，评测侧镜像 14 维 score，二者通过同一 `run_id` 关联。
+- 追踪侧镜像 LLM span，评测侧镜像 17 维 score，二者通过同一 `run_id` 关联。
 - 评测的漂移检测（`drift.py`，近 24h vs 前 24h z-score，`|z|≥2.0`）与回归基线均从 Langfuse 拉取（详见 [EVALUATION.md §7](./EVALUATION.md)）。
 
 ### 单向依赖保证

@@ -276,12 +276,22 @@ metrics_adapter = MetricsPrometheusAdapter()
 
 
 def render_all(collector: MetricsCollector = metrics) -> str:
-    """统一渲染 Prometheus 文本：内部指标快照 + SLO 指标。供 API / Worker 复用。"""
+    """统一渲染 Prometheus 文本：内部指标快照 + SLO 指标 + 官方运行时指标。
+
+    供 API / Worker 复用。应用指标统一由 MetricsCollector 采集并渲染（``agentportcore_*``）；
+    prometheus_client 默认 Registry 仅导出官方 ``python_*`` 运行时指标，不再承载应用指标。
+    """
     text = metrics_adapter.render_prometheus(collector.snapshot(), collector=collector)
     try:
         from agentportcore.engine.infrastructure.observability.slo_tracker import get_slo_tracker
 
         text += get_slo_tracker().prometheus_snapshot()
+    except Exception:
+        pass
+    try:
+        from prometheus_client import generate_latest
+
+        text += generate_latest().decode("utf-8")
     except Exception:
         pass
     return text

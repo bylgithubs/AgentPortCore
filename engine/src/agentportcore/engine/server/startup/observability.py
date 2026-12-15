@@ -57,12 +57,14 @@ def _init_otlp_metrics() -> None:
         logger.warning(f"OTLP metrics exporter unavailable: {exc}")
         return
 
+    from agentportcore.engine.infrastructure.observability.otel_tracer import _normalize_otlp_endpoint
+
     _service_name = os.environ.get("OTEL_SERVICE_NAME", "agentportcore")
-    _endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+    _endpoint, _insecure = _normalize_otlp_endpoint()
 
     try:
         resource = Resource.create({"service.name": _service_name})
-        exporter = OTLPMetricExporter(endpoint=_endpoint, insecure=True)
+        exporter = OTLPMetricExporter(endpoint=_endpoint, insecure=_insecure)
         reader = PeriodicExportingMetricReader(exporter, export_interval_millis=15000)
         provider = MeterProvider(resource=resource, metric_readers=[reader])
         metrics.set_meter_provider(provider)

@@ -10,16 +10,8 @@ Phase 4 增强:
 
 from typing import Any
 
+from agentportcore.engine.agents.prompt_registry import DEFAULT_DEEP_AGENT_PROMPT
 from deepagents import create_deep_agent
-
-DEFAULT_DEEP_AGENT_PROMPT = (
-    "你是 DeepAgent — 一个擅长复杂任务深度研究和自主规划的超级 Agent.\n"
-    "你可以:\n"
-    "  1. 分解复杂问题为子问题 (planner)\n"
-    "  2. 自我反思优化 (reflect)\n"
-    "  3. 综合生成高质量输出 (synthesis)\n\n"
-    "对于 L4 超复杂度任务, 你是最佳执行者."
-)
 
 
 GENERIC_SUBAGENT_SLUGS = ("chatbot", "critic")

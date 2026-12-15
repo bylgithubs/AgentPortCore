@@ -25,27 +25,6 @@ class EvaluationReport:
     notes: list[str] = field(default_factory=list)
 
 
-def _dcg(relevance: list[int]) -> float:
-    total = 0.0
-    for i, rel in enumerate(relevance):
-        if rel <= 0:
-            continue
-        total += rel / __import__("math").log2(i + 2)
-    return total
-
-
-def _ndcg(relevance: list[int], k: int) -> float:
-    if not relevance:
-        return 0.0
-    at_k = relevance[:k]
-    dcg = _dcg(at_k)
-    ideal = sorted(relevance, reverse=True)[:k]
-    idcg = _dcg(ideal)
-    if idcg == 0:
-        return 0.0
-    return round(dcg / idcg, 4)
-
-
 async def evaluate_strategy(
     adapter: Any,
     test_cases: list[RelevanceTestCase],
@@ -53,16 +32,23 @@ async def evaluate_strategy(
     strategy: str = "hybrid_rerank",
     top_k: int = 10,
 ) -> EvaluationReport:
+    """检索策略评估：排序指标数学下沉到 ``evaluation.scorers.retrieval_metrics``
+    内核（与统一评测门禁共用，单一事实来源）；本函数保留 KB 检索编排、
+    关键词召回（依赖 chunk 内容，非纯排序指标）与延迟统计，对外
+    ``EvaluationReport`` 形状与均值分母语义完全不变。"""
     import time
+
+    from agentportcore.evaluation.scorers.retrieval_metrics import (
+        DEFAULT_KS,
+        aggregate_retrieval,
+        score_retrieval,
+    )
 
     report = EvaluationReport(strategy=strategy, total_queries=len(test_cases))
     if not test_cases:
         return report
 
-    mrr_accum = 0.0
-    hits_at_k_sum: dict[int, int] = dict.fromkeys((1, 3, 5, 10), 0)
-    recall_at_k_sum: dict[int, float] = dict.fromkeys((1, 3, 5, 10), 0.0)
-    ndcg_sum: dict[int, float] = dict.fromkeys((1, 3, 5, 10), 0.0)
+    per_query: list[dict[str, Any]] = []
     keyword_hits = 0
     keyword_total = 0
     latency_sum = 0.0
@@ -82,28 +68,9 @@ async def evaluate_strategy(
         latency_count += 1
 
         returned_ids = [r.chunk_id for r in results]
-        expected = set(tc.expected_chunk_ids)
-
-        if expected:
-            first_hit_pos = -1
-            for _idx, eid in enumerate(tc.expected_chunk_ids):
-                if eid in returned_ids:
-                    first_hit_pos = returned_ids.index(eid)
-                    break
-
-            if first_hit_pos >= 0:
-                mrr_accum += 1.0 / (first_hit_pos + 1)
-
-            for k in (1, 3, 5, 10):
-                hits_at_k_sum[k] += int(any(eid in returned_ids[:k] for eid in tc.expected_chunk_ids))
-                retrieved_k = set(returned_ids[:k])
-                relevant_retrieved = retrieved_k & expected
-                recall_at_k_sum[k] += len(relevant_retrieved) / len(expected)
-
-            relevance = [1 if rid in expected else 0 for rid in returned_ids]
-            for k in (1, 3, 5, 10):
-                ndcg_sum[k] += _ndcg(relevance, k)
-        else:
+        # 无期望 chunk 的样本也计入分母（贡献 0 分），与原口径一致
+        per_query.append(score_retrieval(returned_ids, tc.expected_chunk_ids, ks=DEFAULT_KS))
+        if not tc.expected_chunk_ids:
             report.notes.append(f"test case '{tc.query}' has no expected_chunk_ids")
 
         if tc.expected_keywords:
@@ -117,11 +84,11 @@ async def evaluate_strategy(
             if kw_hit == 0 and tc.expected_keywords:
                 report.notes.append(f"test case '{tc.query}' keywords not found in top results")
 
-    n = len(test_cases)
-    report.mrr = round(mrr_accum / n, 4) if n else 0.0
-    report.hits_at_k = {k: round(v / n, 4) for k, v in hits_at_k_sum.items()}
-    report.recall_at_k = {k: round(v / n, 4) for k, v in recall_at_k_sum.items()}
-    report.ndcg_at_k = {k: round(v / n, 4) for k, v in ndcg_sum.items()}
+    agg = aggregate_retrieval(per_query, ks=DEFAULT_KS)
+    report.mrr = agg["mrr"]
+    report.hits_at_k = agg["hits_at_k"]
+    report.recall_at_k = agg["recall_at_k"]
+    report.ndcg_at_k = agg["ndcg_at_k"]
     report.keyword_recall = round(keyword_hits / keyword_total, 4) if keyword_total else 0.0
     report.avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count else 0.0
 

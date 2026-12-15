@@ -125,7 +125,7 @@ def _emit_capacity_scores(stats: CapacityStats, thresholds: CapacityThresholds, 
                 },
             )
         langfuse_client.flush()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"[capacity] langfuse emit skipped: {exc}", file=sys.stderr)
 
 

@@ -27,12 +27,23 @@ class TestMetricsPrometheusAdapter:
             },
         }
         text = metrics_adapter.render_prometheus(snapshot)
-        assert "agentportcore_agentportcore_run_count" in text
-        assert "counter" in text
-        assert "agentportcore_agentportcore_active_runs" in text
-        assert "gauge" in text
-        assert "agentportcore_agentportcore_run_latency_p99" in text
-        assert "agentportcore_system_total_token_usage" in text
+        # counter：单前缀 + 强制 _total 后缀（Prometheus 规范），不得重复加前缀
+        assert "# TYPE agentportcore_run_count_total counter" in text
+        assert "agentportcore_run_count_total 42" in text
+        assert 'agentportcore_tool_calls_total{tool="shell"} 10' in text
+        assert "agentportcore_agentportcore_run_count" not in text
+        # gauge：单前缀，不得重复加前缀
+        assert "# TYPE agentportcore_active_runs gauge" in text
+        assert "agentportcore_active_runs 5" in text
+        assert "agentportcore_agentportcore_active_runs" not in text
+        # histogram：标准 _bucket/_sum/_count 格式（兼容 histogram_quantile）
+        assert "# TYPE agentportcore_run_latency histogram" in text
+        assert 'agentportcore_run_latency_bucket{le="+Inf"} 100' in text
+        assert "agentportcore_run_latency_sum 5000" in text
+        assert "agentportcore_run_latency_count 100" in text
+        # system：token 走专属映射名，其余数值为 gauge
+        assert "agentportcore_token_usage_total_tokens 12345" in text
+        assert "agentportcore_system_tracked_runs 100" in text
 
     def test_render_prometheus_empty(self):
         text = metrics_adapter.render_prometheus({"counters": {}, "gauges": {}, "histograms": {}, "system": {}})

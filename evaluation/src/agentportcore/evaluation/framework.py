@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -8,27 +7,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from agentportcore.evaluation.dimensions import LAYER_WEIGHTS
+from agentportcore.evaluation.dimensions import LAYER_WEIGHTS, normalize_online_dimension
 
 # 进程内保留的 run 级评测结果 / 已自动镜像标记上限，对齐 engine 侧
 # MetricsCollector.MAX_IN_MEMORY_RUN_METRICS / OTelTracer.MAX_IN_MEMORY_TRACES 的
 # 2000 量级；手动 evaluate_run 与 L3 HITL 结果只写不清理会无界累积，超出后按插入
 # 顺序淘汰最旧 run，避免长期运行内存泄漏。
 MAX_IN_MEMORY_RUN_EVALUATIONS = 2000
-
-
-class EvaluationLevel(StrEnum):
-    L1_RULE = "l1_rule"
-    L2_LLM_JUDGE = "l2_llm_judge"
-    L3_HUMAN = "l3_human"
-
-
-class EvaluationStatus(StrEnum):
-    PENDING = "pending"
-    PASSED = "passed"
-    FAILED = "failed"
-    SKIPPED = "skipped"
-    REVIEW_REQUIRED = "review_required"
 
 
 @dataclass
@@ -149,8 +134,8 @@ class HumanReviewQueue:
 
 
 # ═══════════════════════════════════════════════════════════
-# 向后兼容层：迁移自 three_layer_eval.py
-# 统一为单一 evaluation 包实现源（依赖倒置：不再反向 import engine）
+# 在线评测主路径（原 three_layer_eval.py 收敛至此）
+# 统一为单一 evaluation 包实现源（依赖倒置：不反向 import engine）
 # ═══════════════════════════════════════════════════════════
 
 
@@ -220,7 +205,7 @@ L1_EXACT_MATCH_RULES: dict[str, list[str] | int] = {
 L2Verifier = Callable[..., Awaitable[Any]]
 
 
-class _LegacyEvalEngine:
+class OnlineEvalEngine:
     """在线运行时评审主路径的实现（engine port intervention 调用方）。
 
     自包含 L1 规则判定（exact_match）+ L2 LLM-judge（注入 verifier）+ 全局状态管理
@@ -301,23 +286,41 @@ class _LegacyEvalEngine:
             if not langfuse_client.langfuse_configured():
                 return
             for r in results:
+                # A1 单一事实来源：在线微维度（completeness/correctness/...）先归一化
+                # 到 SSoT 17 维 slug 再发射；同一 SSoT 维命中多个微维度时取均值，避免
+                # 同一 trace 同维产生重复 score。无 SSoT 对应的微检查（length/
+                # code_blocks/has_answer/no_refusal/human_score 等）仅随 quality 元数据
+                # dimensions_raw 保留，不污染维度分命名空间。
+                grouped: dict[str, list[float]] = {}
+                raw_dimensions: dict[str, float] = {}
+                for dim, val in (r.dimensions or {}).items():
+                    if not isinstance(val, (int, float)):
+                        continue
+                    raw_dimensions[dim] = round(float(val), 3)
+                    normalized = normalize_online_dimension(dim)
+                    if normalized is None:
+                        continue
+                    grouped.setdefault(normalized, []).append(float(val))
+                quality_metadata: dict[str, Any] = {
+                    "level": r.level.value,
+                    "passed": r.passed,
+                    "judge_mode": r.judge_mode,
+                    "sample_id": run_id,
+                }
+                if raw_dimensions:
+                    quality_metadata["dimensions_raw"] = raw_dimensions
                 langfuse_client.emit_run_score(
                     run_id=run_id,
                     name="quality",
                     value=float(r.quality_score),
-                    metadata={
-                        "level": r.level.value,
-                        "passed": r.passed,
-                        "judge_mode": r.judge_mode,
-                        "sample_id": run_id,
-                    },
+                    metadata=quality_metadata,
                 )
-                for dim, val in (r.dimensions or {}).items():
+                for slug, values in grouped.items():
                     try:
                         langfuse_client.emit_dimension_score(
                             run_id=run_id,
-                            slug=dim,
-                            value=float(val),
+                            slug=slug,
+                            value=sum(values) / len(values),
                             level=r.level.value,
                             sample_id=run_id,
                         )
@@ -586,20 +589,13 @@ class _LegacyEvalEngine:
         }
 
 
-eval_engine = _LegacyEvalEngine()
-
-ThreeLayerEvalEngine = _LegacyEvalEngine
+eval_engine = OnlineEvalEngine()
 
 __all__ = [
     "L1_EXACT_MATCH_RULES",
     "EvalLevel",
-    "EvaluationLevel",
-    "EvaluationStatus",
     "HumanReviewQueue",
     "HumanReviewTicket",
     "JudgeEvalResult",
-    "ThreeLayerEvalEngine",
     "eval_engine",
 ]
-
-_logger = logging.getLogger(__name__)

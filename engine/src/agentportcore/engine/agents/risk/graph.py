@@ -3,16 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from agentportcore.engine.agents.base import BaseAgent, prepare_runtime_context
+from agentportcore.engine.agents.prompt_registry import RISK_PROMPT
 from langchain.agents import create_agent
 from loguru import logger
-
-RISK_PROMPT = """你是一个风险评估智能体，专注于项目风险识别、量化评估、缓解策略建议。
-
-你的原则：
-1. 以事实和证据为基础，不做无根据推断
-2. 识别信息缺口，明确标注不确定性
-3. 输出结构化结论：发现 → 分析 → 建议
-"""
 
 
 class RiskAssessorAgent(BaseAgent):

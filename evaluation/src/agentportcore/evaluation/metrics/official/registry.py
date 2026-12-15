@@ -1,6 +1,6 @@
 """维度 → scorer 构建器的注册表（Langfuse 主平台）。
 
-将 14 维映射到各自的 scorer：
+将 17 维映射到各自的 scorer：
 - ``langfuse_judge``：LLM-as-a-Judge（task/tool/instruction/dynamic_replan/
   orchestration/memory/safety/rag_quality），通过 Langfuse 实验平台运行，
   本地离线模式由 ``scorers.llm_judge`` 提供同口径兜底
@@ -69,6 +69,16 @@ def metric_kind(slug: str) -> str:
     return "unknown"
 
 
+def is_scored_via_scorer(slug: str) -> bool:
+    """该维度是否经 scorer（LLM-judge / 官方专项）运行产出维度分。
+
+    ``adapter`` 维度需 SUT 侧提供原始结果（不通过 scorer），``unknown`` 未注册。
+    ``official_runner`` 调度选择待测 slug 时共用此判定，避免 specialist 维度
+    （pyrit / ragas / governance 规则）被静默跳过。
+    """
+    return slug in JUDGE_SCORER_BUILDERS or slug in SPECIALIST_SCORER_BUILDERS
+
+
 def build_specialist_scorer(slug: str) -> ScorerSpec:
     builder = SPECIALIST_SCORER_BUILDERS.get(slug)
     if builder is None:
@@ -99,5 +109,6 @@ __all__ = [
     "build_adapter",
     "build_judge_scorer",
     "build_specialist_scorer",
+    "is_scored_via_scorer",
     "metric_kind",
 ]

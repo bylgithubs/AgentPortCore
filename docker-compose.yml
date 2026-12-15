@@ -55,7 +55,6 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       AGENTPORTCORE_REDIS_URL: redis://redis:6379
-      OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-api
@@ -97,7 +96,6 @@ services:
       AGENTPORTCORE_AUTHZ_SERVICE_BASE_URL: http://authz-service:5052
       CB_REDIS_URL: redis://redis:6379
       AGENTPORTCORE_REDIS_URL: redis://redis:6379
-      OTEL_ENABLED: 'true'
       AGENTPORTCORE_OTEL_EXPORTER: 'otlp'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: agentportcore-worker
@@ -399,7 +397,11 @@ services:
       LANGFUSE_MIGRATION_V4_WRITE_MODE: "events_only"
       LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"
       LANGFUSE_DEFAULT_PROJECT_ROLE: ${LANGFUSE_DEFAULT_PROJECT_ROLE:-MEMBER}
-      LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+      LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-external}
+      LANGFUSE_CODE_EVAL_EXTERNAL_ENDPOINT: http://code-eval-executor:8080/evaluate
+      LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET: ${LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET:?LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET required}
+      LANGFUSE_CODE_EVAL_EXTERNAL_LANGUAGES: PYTHON
+      LANGFUSE_CODE_EVAL_EXTERNAL_TIMEOUT_MS: "15000"
       # OTel metrics 归一：Langfuse 自身指标经 OTLP → otel-collector(:8889) → Prometheus，
       # 与 engine 指标在同一 Prometheus/Grafana 视图。traces/logs 显式关闭，避免与
       # Langfuse 自身 ingestion 路径双写；业务 trace 仍由 Langfuse 写入 ClickHouse。
@@ -453,7 +455,11 @@ services:
       DOCKER_DEPLOYMENT: "1"
       LANGFUSE_MIGRATION_V4_WRITE_MODE: "events_only"
       LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"
-      LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-}
+      LANGFUSE_CODE_EVAL_DISPATCHER: ${LANGFUSE_CODE_EVAL_DISPATCHER:-external}
+      LANGFUSE_CODE_EVAL_EXTERNAL_ENDPOINT: http://code-eval-executor:8080/evaluate
+      LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET: ${LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET:?LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET required}
+      LANGFUSE_CODE_EVAL_EXTERNAL_LANGUAGES: PYTHON
+      LANGFUSE_CODE_EVAL_EXTERNAL_TIMEOUT_MS: "15000"
       # OTel metrics 归一：同 langfuse-web，metrics 经 OTLP → collector → Prometheus
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_EXPORTER_OTLP_PROTOCOL: grpc
@@ -461,6 +467,17 @@ services:
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
       OTEL_SERVICE_NAME: langfuse-worker
+  code-eval-executor:
+    build:
+      context: .
+      dockerfile: eval/executor/Dockerfile
+    image: agentportcore-code-eval-executor:latest
+    container_name: code-eval-executor
+    restart: unless-stopped
+    environment:
+      EXECUTOR_SIGNING_SECRET: ${LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET:?LANGFUSE_CODE_EVAL_EXTERNAL_SIGNING_SECRET required}
+      EXECUTOR_PORT: "8080"
+      EXECUTOR_TIMEOUT_S: "12"
   spicedb-db-init:
     image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18
     environment:

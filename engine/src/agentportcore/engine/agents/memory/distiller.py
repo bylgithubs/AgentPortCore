@@ -5,40 +5,7 @@ from typing import Any
 
 from loguru import logger
 
-DISTILL_SYSTEM_PROMPT = """你是一个记忆蒸馏器。你的任务是从对话中提取关键信息，生成结构化的记忆条目。
-
-输出必须是 JSON 数组，每个元素代表一条记忆：
-[
-  {
-    "memory_type": "semantic",
-    "entity": "实体名（如产品/概念/规则），可空",
-    "content": "陈述句，描述该记忆的内容",
-    "scope": "session | user | agent | org",
-    "confidence": 0.0-1.0,
-    "valid_from": "ISO 时间戳或 null",
-    "valid_to": "ISO 时间戳或 null（永久记忆为 null）"
-  },
-  {
-    "memory_type": "procedural",
-    "trigger": "触发该流程的用户诉求模式",
-    "content": "执行步骤描述",
-    "scope": "agent"
-  },
-  {
-    "memory_type": "episodic",
-    "title": "事件标题",
-    "content": "事件详情：诉求+过程+结果",
-    "scene_tags": ["标签1", "标签2"],
-    "outcome": "success | failure | partial"
-  }
-]
-
-规则：
-1. 只提取重要、可复用的信息，忽略闲聊
-2. 每条记忆必须完整、可独立理解
-3. 不要重复相同内容
-4. 置信度低于 0.3 的不输出
-"""
+from agentportcore.engine.agents.prompt_registry import DISTILL_SYSTEM_PROMPT
 
 
 class MemoryDistiller:

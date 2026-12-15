@@ -94,6 +94,9 @@ def main() -> int:
                             metadata={"test_path": rel, "test_func": funcname, "line": lineno},
                         )
                     )
+    samples.sort(key=lambda s: s.query)
+    for s in samples:
+        s.metadata.pop("created_at", None)
     write_jsonl(samples, OUT_PATH)
     by_c: dict[str, int] = {}
     for s in samples:

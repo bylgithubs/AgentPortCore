@@ -71,6 +71,46 @@ def _read_existing(path: str) -> dict[str, EvalSample]:
     return out
 
 
+def _run_latency_ms(run: object) -> int | None:
+    """从 run 记录推断端到端耗时（毫秒）；取不到返回 None。
+
+    追踪-评测一体化：生产样本携带真实 latency_ms，使离线门禁的 latency 阈值
+    判定（gate_config.max_latency_p95_ms）在有数据时生效，无数据时显式跳过。
+    """
+    for field in ("duration_ms", "latency_ms", "total_latency_ms"):
+        val = getattr(run, field, None)
+        if isinstance(val, (int, float)) and val > 0:
+            return int(val)
+    start = getattr(run, "started_at", None) or getattr(run, "created_at", None)
+    end = getattr(run, "finished_at", None) or getattr(run, "completed_at", None)
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end > start:
+        return int((end - start) * 1000)
+    return None
+
+
+def _run_tokens_used(run: object) -> int | None:
+    """从 run.token_usage 聚合总 token 用量；取不到返回 None。
+
+    追踪-评测一体化：生产样本携带真实 tokens_used，使离线门禁的 token_cost
+    统计与阈值判定（gate_config.max_tokens_avg）在有数据时生效，无数据时跳过。
+    兼容多种回填口径：优先 total_tokens / total_token_usage，否则 prompt+completion。
+    """
+    usage = getattr(run, "token_usage", None)
+    if not isinstance(usage, dict) or not usage:
+        return None
+    for key in ("total_tokens", "total_token_usage", "tokens"):
+        val = usage.get(key)
+        if isinstance(val, (int, float)) and val > 0:
+            return int(val)
+    prompt = usage.get("prompt_tokens")
+    completion = usage.get("completion_tokens")
+    if isinstance(prompt, (int, float)) and isinstance(completion, (int, float)):
+        total = int(prompt) + int(completion)
+        if total > 0:
+            return total
+    return None
+
+
 def _run_to_sample(run: object, existing: set[str]) -> EvalSample | None:
     run_id = str(getattr(run, "id", "") or "")
     if not run_id:
@@ -86,6 +126,21 @@ def _run_to_sample(run: object, existing: set[str]) -> EvalSample | None:
     complexity = str(getattr(complexity_raw, "value", complexity_raw)).split("_")[0]
     out = _redact(getattr(run, "output_preview", "") or "completed the request")
     dims = ["complex_problem"]
+    metadata: dict[str, object] = {
+        "source": "production",
+        "complexity": complexity,
+        "run_id": run_id,
+        # 业务约定 trace_id == run_id（见 observability.trace_view_links），
+        # 显式写入使样本可被追踪体系定位、HITL 入队关联原始生产 trace。
+        "trace_id": run_id,
+        "origin": "real",
+    }
+    latency_ms = _run_latency_ms(run)
+    if latency_ms is not None:
+        metadata["latency_ms"] = latency_ms
+    tokens_used = _run_tokens_used(run)
+    if tokens_used is not None:
+        metadata["tokens_used"] = tokens_used
     return EvalSample(
         sample_id=sid,
         level="l2",
@@ -98,15 +153,10 @@ def _run_to_sample(run: object, existing: set[str]) -> EvalSample | None:
         ],
         query=query,
         input_payload={"complexity": complexity, "thread_id": getattr(run, "conversation_thread_id", None)},
-        expected={"final_output": out, "acceptance": dims, "run_status": str(getattr(run, "status", ""))},
+        expected={"final_output": out, "acceptance": dims, "run_status": str(getattr(run, "status", "")), "trace_id": run_id},
         criteria=["criterion:output_quality", "criterion:instruction_following"],
         threshold=0.7,
-        metadata={
-            "source": "production",
-            "complexity": complexity,
-            "run_id": str(getattr(run, "id", "")),
-            "origin": "real",
-        },
+        metadata=metadata,
     )
 
 

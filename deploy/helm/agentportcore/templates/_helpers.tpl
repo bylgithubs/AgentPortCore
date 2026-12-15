@@ -105,8 +105,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 - name: OTEL_EXPORTER
   value: {{ .Values.observability.otel.exporter | quote }}
 {{- if eq .Values.observability.otel.exporter "otlp" }}
-- name: OTEL_ENABLED
-  value: "true"
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: "http://{{ .Release.Name }}-otel-collector:4317"
 - name: OTEL_SERVICE_NAME

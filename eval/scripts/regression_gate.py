@@ -23,12 +23,13 @@ from typing import Any
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
-from eval import EVAL_ROOT  # noqa: E402
-from agentportcore.evaluation.metrics.regression import (  # noqa: E402
+from agentportcore.evaluation.metrics.regression import (
     compare_reports,
     fetch_langfuse_baseline_report,
 )
-from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks  # noqa: E402
+from agentportcore.evaluation.pipeline import EvaluationPipeline, PipelineHooks
+
+from eval import EVAL_ROOT
 
 REPORTS_DIR = os.path.join(EVAL_ROOT, "reports")
 SNAPSHOT_DIR = os.path.join(REPORTS_DIR, "snapshots")
@@ -38,6 +39,20 @@ LATEST_PATH = os.path.join(REPORTS_DIR, "latest.json")
 def _load(path: str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _regression_total_threshold() -> float:
+    """从 gate_config.regression.total_threshold 读取 baseline overall_pass 判定下限；缺失回落 0.7。"""
+    try:
+        from eval.scripts.run_experiment import CONFIG_PATH, load_config
+
+        cfg = load_config(CONFIG_PATH)
+        val = (cfg.get("regression") or {}).get("total_threshold")
+        if val is None:
+            return 0.7
+        return float(val)
+    except Exception:  # noqa: BLE001
+        return 0.7
 
 
 def _latest_snapshot(exclude: str | None = None) -> str | None:
@@ -54,7 +69,7 @@ def _resolve(path: str, *, is_baseline: bool, candidate_path: str | None) -> str
             return LATEST_PATH
         snap = _latest_snapshot(exclude=candidate_path)
         if snap is None:
-            print(f"[regression] no baseline snapshot found in {SNAPSHOT_DIR}; run `python -m eval.runner` first", file=sys.stderr)
+            print(f"[regression] no baseline snapshot found in {SNAPSHOT_DIR}; use --baseline-source=langfuse or --baseline <path>", file=sys.stderr)
             sys.exit(2)
         return snap
     if path == "latest":
@@ -70,7 +85,7 @@ def _resolve_baseline_report(args, candidate_path: str) -> tuple[dict[str, Any],
         path = _resolve(args.baseline, is_baseline=True, candidate_path=candidate_path)
         return _load(path), os.path.basename(path)
 
-    report = fetch_langfuse_baseline_report()
+    report = fetch_langfuse_baseline_report(total_threshold=_regression_total_threshold())
     if report is not None:
         authority = report.get("data_source", {}).get("authority", "langfuse")
         return report, f"langfuse({authority})"

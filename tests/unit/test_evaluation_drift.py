@@ -1,7 +1,6 @@
 """漂移检测 + HITL/漂移生产接入的单元测试（离线，无服务端依赖）。"""
 
-from agentportcore.evaluation import compute_baseline, detect_drift
-from agentportcore.evaluation import langfuse_client
+from agentportcore.evaluation import compute_baseline, detect_drift, langfuse_client
 
 
 def test_compute_baseline_empty():
@@ -86,15 +85,15 @@ def test_langfuse_client_degrades_without_config(monkeypatch):
     assert langfuse_client.check_drift("x", 0.8, 0.01) is None
 
 
-def test_runner_hitl_drift_degrade_without_langfuse(monkeypatch):
-    import sys
-    from pathlib import Path
+def test_hitl_degrades_without_langfuse(monkeypatch):
+    """HITL 软流程在 Langfuse 未配置时优雅降级：不抛异常、不影响门禁决策。
 
-    runner_path = Path(__file__).resolve().parents[2] / "eval"
-    sys.path.insert(0, str(runner_path))
-    import runner  # noqa: F401  -- 导入会触发 load_dotenv 回填环境变量
-
+    原实现位于已删除的 eval.runner（enqueue_for_human_review / run_drift_check），
+    新体系统一由 eval.hitl 承接（auto_enqueue / reflow），降级保障保持不变。
+    Langfuse client 侧的降级由 test_langfuse_client_degrades_without_config 覆盖。
+    """
     for key in (
+        "LANGFUSE_BASE_URL",
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_PUBLIC_KEY",
         "AGENTPORTCORE_LANGFUSE_SECRET_KEY",
@@ -103,5 +102,15 @@ def test_runner_hitl_drift_degrade_without_langfuse(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     langfuse_client.reset_client()
 
-    assert runner.enqueue_for_human_review(["s1", "s2"]) == 0
-    assert runner.run_drift_check() == {}
+    from eval import hitl
+
+    # 无凭证时解析队列优雅返回 None，不抛异常
+    assert hitl.resolve_queue_id("nonexistent-queue") is None
+
+    # auto_enqueue 在无平台时吞掉异常，返回降级结构（绝不影响门禁）
+    class _EmptyResult:
+        item_results: list = []
+        experiment_url = None
+
+    res = hitl.auto_enqueue(_EmptyResult(), {"hitl": {"enabled": True}}, "/tmp")
+    assert isinstance(res, dict)

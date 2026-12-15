@@ -55,6 +55,32 @@ def load_samples(
     return out
 
 
+def load_samples_from_path(path: str) -> list[EvalSample]:
+    """加载任意路径下的样本：单个 ``.jsonl`` 文件或目录递归扫描。
+
+    不按 level 过滤，用于 run_experiment 读取 gate_config 中配置的任意
+    pr/merge/stress 数据集路径（文件或目录）。扫描逻辑复用 ``_iter_jsonl_files``。
+    """
+    files: list[str] = []
+    if os.path.isfile(path):
+        files = [path]
+    elif os.path.isdir(path):
+        files = list(_iter_jsonl_files(path))
+    out: list[EvalSample] = []
+    for fp in files:
+        with open(fp, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                out.append(EvalSample.from_dict(data))
+    return out
+
+
 def load_all(datasets_dir: str | None = None) -> dict[str, list[EvalSample]]:
     return {lvl: load_samples(level=lvl, datasets_dir=datasets_dir) for lvl in LEVELS}
 

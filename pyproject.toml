@@ -90,6 +90,7 @@ ignore = [
 "engine/src/agentportcore/engine/server/middleware/__init__.py" = ["F401", "F841"]
 "engine/src/agentportcore/engine/workspaces/local_sandbox/manager.py" = ["E501"]
 "contracts/src/agentportcore/contracts/engine.py" = ["F821"]
+"eval/executor/l1_evaluator_source.py" = ["F821"]
 "tests/**/*.py" = ["S101", "S104", "S108", "SIM108", "T201"]
 
 [tool.ruff.format]

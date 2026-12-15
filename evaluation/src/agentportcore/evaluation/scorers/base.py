@@ -2,15 +2,15 @@
 
 一个 scorer 是形如 ``(output, expected, context) -> float | None`` 的纯函数：
 返回 ``[0, 1]`` 归一化分值；无法评分（缺数据 / 无 LLM / 不适用）返回 ``None``，
-由调用方按 SKIPPED 处理。所有 scorer 均为框架无关，可直接作为 Langfuse
-``run_experiment`` / ``run_batched_evaluation`` 的 evaluator 入参，也可在
-离线模式下本地调用。
+由调用方按 SKIPPED 处理。所有 scorer 均为框架无关，可直接作为 Langfuse SDK
+实验 / 批量评测的 evaluator 入参，也可在离线模式下本地调用。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 ScoreContext = Mapping[str, Any]
 
