@@ -2,7 +2,7 @@
 name = "agentportcore-mcp-ecosystem"
 version = "0.1.0"
 description = "AgentPortCore Layer5: External MCP Servers (OCR / Vision LLM / Image Gen / Custom)"
-requires-python = ">=3.13"
+requires-python = ">=3.14.6"
 dependencies = [
     "agentportcore-contracts",
     "agentportcore-engine",

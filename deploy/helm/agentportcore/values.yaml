@@ -237,6 +237,9 @@ frontend:
       cpu: 100m
       memory: 128Mi
   env:
+    NGINX_RESOLVER: '10.96.0.10'
+    ENGINE_UPSTREAM: agentportcore-api.agentportcore.svc.cluster.local:5050
+    PRODUCT_UPSTREAM: product-a.agentportcore.svc.cluster.local:8080
     VITE_API_BASE_URL: /api/v1
     VITE_OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     VITE_SENTRY_DSN: ''

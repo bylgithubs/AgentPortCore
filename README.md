@@ -781,7 +781,7 @@ FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:50
 
 | 域 | 选型 |
 |---|---|
-| 语言 | Python 3.13+ / TypeScript 5.x |
+| 语言 | Python 3.14.6 / TypeScript 5.x |
 | 后端框架 | FastAPI + **LangGraph 1.2+** + LangChain 1.3+ + deepagents 0.7+ |
 | 前端框架 | Vue 3.x + Vite + pnpm workspace |
 | 数据库 | ParadeDB pg18（pgvector + asyncpg + psycopg 双驱动） |

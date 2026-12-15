@@ -2,7 +2,7 @@
 name = "agentportcore-engine"
 version = "0.2.0"
 description = "AgentPortCore Engine: Dual-Core Ports and Adapters Architecture (DCPAA) — CAS Lease + DAG Planning + Knowledge Pipeline + MCP Tool Registry"
-requires-python = ">=3.13"
+requires-python = ">=3.14.6"
 dependencies = [
     "agentportcore-contracts",
     "agentportcore-shared",

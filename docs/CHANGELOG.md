@@ -8,6 +8,20 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🐛 Bug 修复：产品前端 AI 回复实时流收不到内容（跨进程 SSE 事件丢失）
+
+- **现象**：产品前端发送消息后，AI 气泡显示「执行完成（无输出内容）」，但从历史记录重新打开会话能看到完整回复。
+- **根因**：`PgPersistentEventBus` 采用「内存队列 + PostgreSQL 持久化 + `pg_notify` 广播」架构，worker 进程 publish 事件后通过 `pg_notify('run_event')` 通知，但 api 进程此前未 LISTEN 该通道，跨 worker 进程的事件无法投递到 api 本地的 SSE 订阅队列。前端 `EventSource` 连接 `/api/engine/v1/runs/{id}/events` 在 run 生命周期内收 0 字节，轮询到 run 完成后 `messages[pendingIdx].content` 仍为空，触发「执行完成（无输出内容）」兜底文案；事后重放走 DB 查询故可见内容。
+- **修复**：`PgPersistentEventBus` 新增独立 asyncpg 长连接 LISTEN `run_event` 通道（含指数退避重连），收到通知后按 `_delivered_seqs` 游标增量从 DB 拉取事件，经 per-run 异步锁与内存 history 去重后投递到 api 本地订阅队列；仅在 `process_role == "api"` 时于 `server/main.py` lifespan 启动 listener，不影响 worker 与本地单进程模式；`subscribe_queue` 回放后同步更新游标，保证早期事件不丢、不重复。
+- **验证**：重建 `agentportcore/api:local` 镜像并导入 3 节点 kind 集群、滚动重启 api 后，`pg_stat_activity` 可见 `LISTEN "run_event"` 活跃连接；经 nginx 前端真实链路（`30080 → /api/engine/v1/runs/{id}/events`）实时 SSE 收到完整事件流（`run_started → loading 分片 → assistant_message → run_completed`），seq 连续无重复，run 完成后 content 正常填充。
+
+### 🐛 Bug 修复：产品前端 AI 回复实时流仍无输出（前端 bundle 未更新致 SSE 鉴权 401）
+
+- **现象**：完成上述 api listener 修复并重启 api 后，浏览器侧仍复现「执行完成（无输出内容）」，run `64d96b78…` 实时无输出、历史重开可见。
+- **根因**：api 访问日志显示该 run 的 SSE（Server-Sent Events，服务器推送事件）请求 `GET /v1/runs/{id}/events` 返回 **401 Unauthorized**，且请求 URL 未携带 `access_token` 查询参数；而同会话的 `getRun` 轮询（axios 带 `Authorization` 头）返回 200。浏览器 `EventSource` 无法设置自定义请求头，鉴权只能走 query `access_token`，该参数由 `shared-lib` 的 `withAccessToken()` 拼接。排查运行中 frontend pod 内构建产物发现：线上 `index-*.js`（文件时间 `Nov 18`）的 `streamRun` 为 `new EventSource(S())`，**未调用 `withAccessToken`**，全量 JS 中 `access_token=` 出现 0 次；而当前源码 `engineClient.ts:158` 早已是 `new EventSource(withAccessToken(buildUrl()))`（Dec 6 修改）。即**线上运行的前端 bundle 是 11/18 的旧构建**，本地 docker 镜像虽已重建但从未部署到 k8s 节点，pod 仍跑旧镜像（节点 imageID 与本地镜像 ID 不一致佐证）。
+- **修复**：用最新源码重新确认 `agentportcore/frontend:local` 镜像产物正确（`index-CeST0D23.js` 含 `access_token=` 拼接、`new EventSource(Le(S()))` 即 `withAccessToken` 包裹，文件时间当天）；因 `imagePullPolicy: IfNotPresent` 且节点 containerd 缓存了旧同 tag 镜像，按 `scripts/k8s-deploy.sh` 的 `--rebuild` 流程，在 3 个节点执行 `ctr -n k8s.io images rm` 删除旧镜像后 `docker save | ctr import` 导入新镜像，再 `kubectl rollout restart deployment/frontend`，验证新 pod 产物已更新。
+- **验证**：经 nginx 前端真实链路（port-forward → `/api/engine`）端到端复现——product-a 登录（`user123`）→ `createRun`（`{message,uid}` 前端同款 payload）→ `GET /v1/runs/{id}/events?access_token=…`，api access log 返回 **200 OK**（对比此前 401），实时收到完整事件流（`run_started → run_input → loading 分片 → assistant_message → run_completed`，4370 字节 / seq 1–35 连续无重复），DB 中 `run_completed.output_preview` 含 AI 回复正文。用户侧需**强制刷新浏览器**（Cmd/Ctrl+Shift+R）加载新 bundle。
+
 ### 🔧 重构：HITL 标注队列统一到 Langfuse SDK + v4.88 score 投影裁剪的 ClickHouse 兜底回填
 
 - **消除两套实现冗余**：`eval/hitl.py` 原维护自研 HTTP 标注队列实现（`_credentials`/`_http_json` + 硬编码 `/api/public/v3/...` 路径），与 `evaluation/langfuse_client.py` 的 SDK 封装并存。现彻底移除自研 HTTP 层，`resolve_queue_id`/`get_queue`/`list_items`/`enqueue_traces` 全部委托 `langfuse_client`（Langfuse v5 SDK `annotation_queues.*` 原生接口），对外符号签名与返回结构保持兼容；`eval/scripts/sync_hitl.py` 字段名同步由 camelCase 适配为 snake_case（`scoreConfigIds→score_config_ids` / `objectId→object_id` / `createdAt→created_at`）。

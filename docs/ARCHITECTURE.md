@@ -168,8 +168,8 @@ WHERE id = $2 AND status = 'queued'
 
 ### 3.2 PG LISTEN/NOTIFY 事件流
 ```python
-await conn.add_listener("run_events", handler)
-await conn.execute("NOTIFY run_events, $1", payload_json)
+await conn.add_listener("run_event", handler)
+await conn.execute("NOTIFY run_event, $1", payload_json)
 ```
 Run/DAG/Ingest 全链路事件广播，跨节点实时感知状态变化，零额外消息队列依赖。
 
@@ -303,7 +303,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 
 | 域 | 选型 | 已安装版本 |
 |----|------|-----------|
-| 语言 | Python 3.13+ / TypeScript | Python 3.14 / TS 5.6.3 |
+| 语言 | Python 3.14.6 / TypeScript | Python 3.14.6 / TS 5.6.3 |
 | 后端框架 | FastAPI + LangGraph + LangChain | FastAPI 0.115 / LangGraph 1.2.16 / LangChain 1.3 |
 | 数据库 | ParadeDB pg18 | ParadeDB pg18 (内置 pgvector 兼容层 + pg_search) |
 | 授权（可选） | SpiceDB + OPA | authzed/spicedb v1.57.1 / openpolicyagent/opa 1.23.0 |

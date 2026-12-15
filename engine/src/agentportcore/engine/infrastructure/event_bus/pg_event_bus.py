@@ -176,10 +176,17 @@ class PgPersistentEventBus:
     3. 订阅方可以通过 resume_from_seq 实现断点恢复
     """
 
+    RUN_EVENT_CHANNEL = "run_event"
+
     def __init__(self) -> None:
         self._local: MemoryEventBus = MemoryEventBus()
         self._pg_conn: Any = None
         self._persist_tasks: set[asyncio.Task] = set()
+        self._delivered_seqs: dict[str, int] = {}
+        self._run_locks: dict[str, asyncio.Lock] = {}
+        self._listener_task: asyncio.Task | None = None
+        self._listener_started = False
+        self._listener_running = False
 
     def add_post_publish_hook(self, hook: Callable[[str, str, dict], Any]) -> None:
         self._local.add_post_publish_hook(hook)
@@ -212,19 +219,23 @@ class PgPersistentEventBus:
         run_id = _normalize_run_id(run_id)
         q = await self._local.subscribe_queue(run_id, resume_from_seq)
         from_seq = resume_from_seq if resume_from_seq is not None else 0
-        try:
-            local_seq_max = max((e.seq for e in self._local._history.get(run_id, [])), default=0)
-            async for row_dict in self._replay_from_db(run_id, max(from_seq, local_seq_max)):
-                await q.put(
-                    StreamEvent(
+        async with self._lock_for(run_id):
+            try:
+                local_seq_max = max((e.seq for e in self._local._history.get(run_id, [])), default=0)
+                replay_max = max(from_seq, local_seq_max)
+                async for row_dict in self._replay_from_db(run_id, max(from_seq, local_seq_max)):
+                    event = StreamEvent(
                         event_type=row_dict["event_type"],
                         payload=row_dict["payload"],
                         seq=row_dict["seq"],
                         thread_id=row_dict["thread_id"],
                     )
-                )
-        except Exception as exc:
-            logger.debug(f"pg replay into queue failed (non-critical): {exc}")
+                    await q.put(event)
+                    self._local._history.setdefault(run_id, []).append(event)
+                    replay_max = max(replay_max, event.seq)
+                self._delivered_seqs[run_id] = max(self._delivered_seqs.get(run_id, 0), replay_max)
+            except Exception as exc:
+                logger.debug(f"pg replay into queue failed (non-critical): {exc}")
         return q
 
     async def unsubscribe(self, run_id: str, queue: asyncio.Queue[StreamEvent] | None = None) -> None:
@@ -259,7 +270,7 @@ class PgPersistentEventBus:
                         """
                         INSERT INTO run_events (run_id, seq, event_type, payload, thread_id)
                         VALUES (:run_id,
-                                COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id = :run_id), 0) + 1,
+                                COALESCE((SELECT MAX(seq) FROM run_events WHERE run_id = :run_id_q), 0) + 1,
                                 :event_type,
                                 CAST(:payload AS jsonb),
                                 :thread_id)
@@ -267,6 +278,7 @@ class PgPersistentEventBus:
                     ),
                     {
                         "run_id": str(run_id),
+                        "run_id_q": str(run_id),
                         "event_type": event_type,
                         "payload": json.dumps(payload, default=str),
                         "thread_id": str(thread_id) if thread_id else None,
@@ -301,6 +313,105 @@ class PgPersistentEventBus:
                     }
         except Exception as exc:
             logger.debug(f"pg event replay failed (non-critical): {exc}")
+
+    def _lock_for(self, run_id: str) -> asyncio.Lock:
+        lock = self._run_locks.get(run_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._run_locks[run_id] = lock
+        return lock
+
+    async def start_listener(self) -> None:
+        if self._listener_started:
+            return
+        self._listener_started = True
+        self._listener_running = True
+        self._listener_task = safe_create_task(self._run_event_listener(), name="pg_event_bus_listener")
+
+    async def stop_listener(self) -> None:
+        self._listener_running = False
+        if self._listener_task is not None:
+            self._listener_task.cancel()
+            with contextlib.suppress(Exception):
+                await self._listener_task
+            self._listener_task = None
+        if self._pg_conn is not None:
+            with contextlib.suppress(Exception):
+                await self._pg_conn.close()
+            self._pg_conn = None
+        self._listener_started = False
+
+    async def _run_event_listener(self) -> None:
+        settings = get_settings()
+        reconnect = 0
+        while self._listener_running:
+            try:
+                db_url = settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
+                from agentportcore.engine.infrastructure.postgres.connection import asyncpg_connect
+
+                conn = await asyncpg_connect(db_url)
+                self._pg_conn = conn
+                reconnect = 0
+                await conn.add_listener(self.RUN_EVENT_CHANNEL, self._on_run_event_notify)
+                logger.info(f"[PgEventBus] LISTEN {self.RUN_EVENT_CHANNEL} connected")
+                while self._listener_running:
+                    await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if not self._listener_running:
+                    break
+                reconnect += 1
+                backoff = min(2**reconnect, 60)
+                logger.warning(
+                    f"[PgEventBus] listener error (attempt={reconnect}), reconnect in {backoff}s: {exc}"
+                )
+                self._pg_conn = None
+                await asyncio.sleep(backoff)
+
+    def _on_run_event_notify(self, conn: Any, pid: int, channel: str, payload: str) -> None:
+        try:
+            data = json.loads(payload) if payload else {}
+            run_id = data.get("run_id")
+            if not run_id:
+                return
+            run_id = _normalize_run_id(str(run_id))
+            safe_create_task(self._drain_run_events(run_id), name=f"pg_eb_drain:{run_id}")
+        except Exception as exc:
+            logger.warning(f"[PgEventBus] notify handler error: {exc}")
+
+    async def _drain_run_events(self, run_id: str) -> None:
+        async with self._lock_for(run_id):
+            try:
+                since = self._delivered_seqs.get(run_id, 0)
+                rows: list[dict] = []
+                async for row in self._replay_from_db(run_id, since):
+                    rows.append(row)
+                if not rows:
+                    return
+                subs = self._local._subscribers.get(run_id)
+                known_seqs = {e.seq for e in self._local._history.get(run_id, [])}
+                max_seq = since
+                for row in rows:
+                    seq = row["seq"]
+                    if seq in known_seqs:
+                        continue
+                    known_seqs.add(seq)
+                    max_seq = max(max_seq, seq)
+                    event = StreamEvent(
+                        event_type=row["event_type"],
+                        payload=row["payload"],
+                        seq=seq,
+                        thread_id=row["thread_id"],
+                    )
+                    self._local._history.setdefault(run_id, []).append(event)
+                    if subs:
+                        for q in list(subs):
+                            with contextlib.suppress(Exception):
+                                q.put_nowait(event)
+                self._delivered_seqs[run_id] = max_seq
+            except Exception as exc:
+                logger.debug(f"[PgEventBus] drain failed (non-critical): {exc}")
 
 
 class EventBusFactory:

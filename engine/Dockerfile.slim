@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.14.6-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -14,7 +14,7 @@ RUN apt-get update \
         libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir uv
+COPY --from=astral/uv:0.13-python3.14-alpine /usr/local/bin/uv /usr/local/bin/uv
 
 WORKDIR /app
 

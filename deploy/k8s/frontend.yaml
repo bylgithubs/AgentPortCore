@@ -41,9 +41,11 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: ENGINE_UPSTREAM
-              value: agentportcore-api:5050
+              value: agentportcore-api.agentportcore.svc.cluster.local:5050
             - name: PRODUCT_UPSTREAM
-              value: product-a:8080
+              value: product-a.agentportcore.svc.cluster.local:8080
+            - name: NGINX_RESOLVER
+              value: 10.96.0.10
           ports:
             - containerPort: 80
           readinessProbe:

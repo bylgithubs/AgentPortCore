@@ -285,7 +285,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         logger.error(f"object_store warmup fatal: {exc}")
 
+    if settings.process_role == "api":
+        try:
+            from agentportcore.engine.infrastructure.event_bus import event_bus as _event_bus
+
+            if hasattr(_event_bus, "start_listener"):
+                await _event_bus.start_listener()
+                logger.info("[PgEventBus] run_event listener started (api role)")
+        except Exception as exc:
+            logger.warning(f"event_bus listener start skipped: {exc}")
+
     yield
+
+    try:
+        from agentportcore.engine.infrastructure.event_bus import event_bus as _event_bus
+
+        if hasattr(_event_bus, "stop_listener"):
+            await _event_bus.stop_listener()
+    except Exception as exc:
+        logger.debug(f"event_bus listener stop skipped: {exc}")
 
     logger.info("shutting down AgentPortCore server")
     await shutdown_all()

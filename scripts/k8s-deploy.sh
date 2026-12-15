@@ -78,11 +78,11 @@ build_app_images() {
   fi
   if [[ "$WITH_UI" == "1" ]]; then
     if [[ "$REBUILD" == "1" ]] || ! image_local_exists "$IMG_PRODUCT_A"; then
-      info "构建 product-a 镜像 $IMG_PRODUCT_A (依赖 python:3.14-slim + ghcr.io/astral-sh/uv:latest)..."
+      info "构建 product-a 镜像 $IMG_PRODUCT_A (基于 agentportcore:slim)..."
       docker build -f "$ROOT/apps/product_a/Dockerfile" -t "$IMG_PRODUCT_A" "$ROOT" >/dev/null
     fi
     if [[ "$REBUILD" == "1" ]] || ! image_local_exists "$IMG_FRONTEND"; then
-      info "构建 frontend 镜像 $IMG_FRONTEND (依赖 node:20-alpine)..."
+      info "构建 frontend 镜像 $IMG_FRONTEND (依赖 node:27.0.0-alpha.0.3.0-alpine3.24 + nginx:1.31.7-alpine3.24)..."
       docker build -f "$ROOT/frontend/deploy/Dockerfile" -t "$IMG_FRONTEND" "$ROOT/frontend" >/dev/null
     fi
   fi

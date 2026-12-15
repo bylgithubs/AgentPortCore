@@ -210,7 +210,7 @@ trigger → plan → security_gate → approval ──approved──→ execute 
 
 | 层 | 选型 |
 |---|---|
-| 语言 | Python 3.13+ / TypeScript 5.x |
+| 语言 | Python 3.14.6 / TypeScript 5.x |
 | 后端编排 | LangGraph 1.2.16 StateGraph（**UnifiedOrchestrator**：L1-L4 路由 + OTel）+ LangChain 1.3 |
 | 前端 | Vue 3.x + Vite + pnpm workspace |
 | 数据库 | ParadeDB pg18 + asyncpg |

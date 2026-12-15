@@ -2,7 +2,7 @@
 name = "agentportcore-contracts"
 version = "0.1.0"
 description = "AgentPortCore: Contracts layer (pure ABC + dataclass)"
-requires-python = ">=3.13"
+requires-python = ">=3.14.6"
 dependencies = [
     "typing-extensions>=4.12",
     "pydantic>=2.9",

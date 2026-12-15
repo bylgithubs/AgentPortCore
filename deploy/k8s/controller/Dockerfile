@@ -1,4 +1,4 @@
-FROM python:3.13-slim AS builder
+FROM python:3.14.6-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -8,7 +8,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir aiohttp kubernetes
 
-FROM python:3.13-slim AS runtime
+FROM python:3.14.6-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -19,7 +19,7 @@ RUN apt-get update \
     && groupadd --system --gid 1000 agenthexcore \
     && useradd --system --uid 1000 --gid agenthexcore --shell /usr/sbin/nologin --create-home agenthexcore
 
-COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
+COPY --from=builder /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
 WORKDIR /controller
