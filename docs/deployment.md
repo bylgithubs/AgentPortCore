@@ -48,22 +48,157 @@
 | metrics-server | latest | `helm upgrade --install metrics-server bitnami/metrics-server` |
 | cert-manager | ≥ 1.14 | `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.14.0/cert-manager.yaml` |
 
-## 三、一键部署 (本地 kind)
+## 三、本地 K8s (kind) 一键部署
+
+> 本地集群部署的**唯一入口**是 `scripts/k8s-deploy.sh`（单一事实源）。它基于 `deploy/k8s/*.yaml` 原始 manifest，自动完成「镜像构建 → 分发到所有节点 → 占位符渲染 → ConfigMap 注入 → 按序 apply → 等待就绪 → 健康验证」全流程，**不使用 Helm**（Helm Chart 见第四章，用于生产 API/Worker 分离部署）。
+
+### 3.1 前置：准备 kind 集群
+
+脚本本身不创建集群，需先有一个 k8s 集群并将 `kubectl` context 指向它。本项目在 3 节点 kind 集群（控制面 + 2 worker）上验证：
 
 ```bash
-# 1. 创建 kind 集群
-make helm-install CLUSTER=kind
+# 1. 安装依赖 (macOS)
+brew install kind kubectl docker   # docker 用 Docker Desktop
 
-# 2. 等待 Pod Ready
-kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=api -n agentportcore --timeout=120s
-kubectl wait --for=condition=Ready pod -l app.kubernetes.io/component=worker -n agentportcore --timeout=120s
+# 2. 创建 3 节点 kind 集群 (可配国内镜像 mirror，避免基础镜像拉取失败)
+cat > /tmp/kind-cluster.yaml <<'EOF'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: desktop
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+EOF
+kind create cluster --config /tmp/kind-cluster.yaml
 
-# 3. 验证
-make helm-template           # dry-render Helm templates
-make helm-lint               # Helm Chart lint
-kubectl port-forward svc/agentportcore-api 5050:5050 -n agentportcore
-curl http://localhost:5050/health
+# 3. 确认 context 与节点就绪
+kubectl config current-context        # 期望指向该集群 (本项目验证环境为 docker-desktop)
+kubectl get nodes                     # 期望 3 个 Ready 节点
 ```
+
+> kind 集群数据存于 docker 容器（`desktop-control-plane` / `desktop-worker` / `desktop-worker2`）。`kind delete cluster --name desktop` 可销毁整个集群。
+
+### 3.2 启动 / 部署
+
+```bash
+# 默认: 部署核心引擎栈 (api + worker + postgres/redis/minio/opa/spicedb/authz) + 可观测性
+scripts/k8s-deploy.sh
+
+# 额外部署 UI 层 (product-a + frontend)，需其镜像本地已存在或由脚本构建
+scripts/k8s-deploy.sh --with-ui
+
+# 强制重新构建应用镜像 (api/worker; 配合 --with-ui 时同时重建 product-a/frontend)
+scripts/k8s-deploy.sh --rebuild
+scripts/k8s-deploy.sh --with-ui --rebuild
+```
+
+脚本内部执行顺序（幂等，可重复执行）：
+
+1. `build_app_images` — 本地构建 `agentportcore:slim` → `api:local` / `worker:local`（`--with-ui` 时含 `product-a:local` / `frontend:local`），已存在则跳过
+2. `load_images_to_nodes` — `docker save | ctr -n k8s.io images import` 把镜像分发到**所有** kind 节点（`--rebuild` 会先清节点旧镜像强制重导）
+3. `render_manifests` — 拷贝 `deploy/k8s/*.yaml` 到临时目录，用 `sed` 把 `__IMAGE_*__` 占位符替换为真实镜像 tag
+4. `apply_configmaps` — 从仓库文件创建 ConfigMap（pg-init-sql / otel / prometheus / tempo / grafana 等），并导入 `.env` 生成 `agentportcore-dotenv`
+5. `deploy_core` — 按序 apply：`00-namespace` → `01-config` → 基础设施 → authz → migration Job → api/worker，逐步 `rollout status` 等待就绪
+6. `deploy_observability` — apply otel-collector / tempo / prometheus / grafana
+7. `verify` — 先试 NodePort `:30050/health`，不可达（mac+kind 常见）则自动 port-forward 验证
+
+### 3.3 用环境变量覆盖镜像 tag
+
+所有镜像均可用同名环境变量覆盖（脚本 `default` 取值），便于指定唯一 tag 做滚动更新：
+
+| 变量 | 默认值 |
+|------|--------|
+| `IMG_API` | `agentportcore/api:local` |
+| `IMG_WORKER` | `agentportcore/worker:local` |
+| `IMG_PRODUCT_A` | `agentportcore/product-a:local` |
+| `IMG_FRONTEND` | `agentportcore/frontend:local` |
+| `IMG_PARADEDB` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18` |
+| `IMG_REDIS` / `IMG_MINIO` / `IMG_PROM` / `IMG_GRAFANA` | 阿里云 mirror 对应 tag |
+| `IMG_SPICEDB` / `IMG_OPA` / `IMG_TEMPO` / `IMG_OTEL` | 官方源 tag |
+
+```bash
+# 示例: 用指定 tag 部署 (镜像需已构建并分发到节点)
+IMG_API=agentportcore/api:fix-time3 IMG_WORKER=agentportcore/worker:fix-time3 scripts/k8s-deploy.sh
+```
+
+> 基础组件镜像（paradedb/redis/minio/prometheus/grafana）默认走阿里云 mirror；`spicedb/opa/tempo/otel` 默认走官方源，若官方源拉取失败请预先 `docker pull` 到本地，脚本会自动分发到节点。
+
+### 3.4 查看状态
+
+```bash
+scripts/k8s-deploy.sh --status
+# 等价于: kubectl -n agentportcore get deploy,svc,pods,pvc
+```
+
+### 3.5 停止（保留配置与数据，可恢复）
+
+Kubernetes（以下简称 **K8s**，开源容器编排系统）没有原生「stop」语义，等价操作是把 Deployment 副本数缩到 0——**保留 Deployment 定义与 PVC 数据**，需要时一键恢复：
+
+```bash
+# 停止所有服务 (副本缩 0，数据保留在 PVC)
+kubectl -n agentportcore scale deployment --replicas=0 --all
+
+# 只停止应用层，保留基础设施 (postgres/redis/minio/opa/spicedb)
+kubectl -n agentportcore scale deployment -l app.kubernetes.io/part-of=agentportcore --replicas=0
+
+# 恢复 (重新拉起所有副本)
+kubectl -n agentportcore scale deployment --replicas=1 --all
+
+# 或单独恢复某个服务
+kubectl -n agentportcore scale deployment/api --replicas=1
+kubectl -n agentportcore scale deployment/worker --replicas=1
+```
+
+> 注意：`migration-runner` 是一次性 Job，不在 `scale --all` 范围内；worker 无健康探针，以日志判断是否启动完成。
+
+### 3.6 删除 / 卸载
+
+```bash
+# 一键删除整个 namespace (含所有 Deployment / Service / ConfigMap / Secret / PVC 数据)
+scripts/k8s-deploy.sh --down
+# 等价于: kubectl delete namespace agentportcore --ignore-not-found --wait=false
+
+# 确认已删除
+kubectl get ns agentportcore        # 期望 NotFound
+```
+
+若只想删除应用层但**保留 namespace 与基础设施数据**：
+
+```bash
+kubectl -n agentportcore delete deployment api worker product-a frontend authz-service --ignore-not-found
+kubectl -n agentportcore delete job migration-runner --ignore-not-found
+# 保留 postgres / redis / minio 等基础设施及其 PVC
+```
+
+### 3.7 访问入口（NodePort）
+
+`deploy/k8s` 为各服务暴露了 NodePort（kind 节点 IP 可直连；macOS 下若不可达，用 `kubectl port-forward` 替代）：
+
+| 服务 | NodePort | 用途 | 凭据 |
+|------|----------|------|------|
+| Engine API | `30050` | API 入口 `/health`、`/docs` | — |
+| Authz | `30052` | 鉴权服务 `/healthz` | — |
+| Frontend | `30080` | 前端 UI | — |
+| Product A | `30085` | product-a BFF | — |
+| MinIO 控制台 | `30901` | 对象存储 | `agentportcore` / `agentportcore` |
+| Grafana | `30030` | 监控面板 | `admin123` / `admin123` |
+| Prometheus | `30090` | 指标查询 | — |
+| Tempo | `30084` | 链路追踪 | — |
+| OPA | `30081` | 策略引擎 | — |
+| SpiceDB | `30082` | 权限图 | token: `spicedb-dev-key` |
+
+```bash
+# macOS + kind 下 NodePort 常不可达，用端口转发
+kubectl -n agentportcore port-forward svc/agentportcore-api 5050:5050 &
+kubectl -n agentportcore port-forward svc/grafana 3000:3000 &
+
+# 排错常用
+kubectl -n agentportcore logs -l app=api --tail=100 -f
+kubectl -n agentportcore describe pod -l app=worker
+kubectl -n agentportcore get pods -o wide
+```
+
 
 ## 四、API / Worker 分离部署
 
