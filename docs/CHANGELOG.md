@@ -14,9 +14,12 @@
 - **方案选型评估**：
   - 方案① 基础镜像 `python:3.14.6-slim` → `python:3.14.6-alpine3.24`：**不可行，已排除**。实测 alpine 版镜像 1130MB 反超 slim 949MB（alpine 的 `build-base` apk 层达 699MB，远超 apt 层 407MB）；且 `torch 2.14`/`onnxruntime`/`pandas` 在 `cp314 + musllinux_aarch64` 下无可用 wheel 被 uv 静默跳过，构建 exit 0 但功能缺失（`import torch` 失败）。当前集群为 arm64 + Python 3.14，无解。
   - 方案② 裁剪 `uv export --all-extras` 排除 dev/ocr/chunking/evaluation-all extras：**无额外收益，已排除**。排查发现 `--frozen` 在 `cp314+aarch64` 下本就未装入 `torch`/`pandas`/`onnxruntime`/`prometheus-client` 及 `pytest`/`ruff`/`pyrit`/`ragas` 等（158 个解析成功的包全是运行时真正依赖），裁剪 extras 不会更小，反而可能扰动已装入的 `observe`（OTel，OpenTelemetry）依赖。
-  - 方案③ 多阶段构建，final 阶段不装编译链：**采纳**。builder 阶段装 `build-essential`/`libpq-dev` 编译安装依赖到 site-packages，final 阶段仅 `apt install curl ca-certificates libpq5`，再 `COPY --from=builder` 拷贝 site-packages 与 uv 二进制。
+  - 方案③ 多阶段构建，final 阶段不装编译链：**采纳**。builder 阶段装 `build-essential`/`libpq-dev` 编译安装依赖到系统环境，final 阶段仅 `apt install curl ca-certificates libpq5`，再 `COPY --from=builder` 拷贝完整 Python 运行环境：`/usr/local/lib/python3.14/site-packages`（包代码与 `.so` 扩展）+ `/usr/local/bin`（`uvicorn`/`alembic` 等 console_scripts 入口及 `uv` 二进制）。builder 与 final 同为 `python:3.14.6-slim`，bin 中 python 自带二进制一致，COPY 整个目录安全幂等。
 - **修改**：`engine/Dockerfile.slim` 拆为 `builder` + `final` 两阶段；`api`/`worker`/`product-a` 子镜像的 `FROM agentportcore:slim` 与 `scripts/k8s-deploy.sh` 构建命令无需改动，完全兼容现有一键部署流程。
-- **验证**：按 `scripts/k8s-deploy.sh` 真实构建流程重建全部镜像，`api` 镜像内 `import agentportcore.engine.server.main` 成功（23 端口装配、Phase 31 路由注册），asyncpg/psycopg/cryptography 等依赖系统 `.so` 的包加载正常，site-packages 体积 builder=final=399MB 证明拷贝完整无丢包，**与原镜像包集合完全一致、零功能退化**。
+- **迭代修正（部署验证中发现）**：多阶段首版 final 只 COPY 了 site-packages，遗漏 `/usr/local/bin`，导致 `uvicorn`/`alembic` 等 console_scripts 入口丢失；`api`/`product-a` 的 CMD 直接调用 `uvicorn`，k8s 部署时 pod `CrashLoopBackOff` 报 `exec: "uvicorn": executable file not found in $PATH`（`worker` 用 `python -m` 不受影响）。补充 `COPY --from=builder /usr/local/bin /usr/local/bin` 后恢复。教训：多阶段迁移运行时环境须同时拷贝包体与入口脚本，不能只验证 `import`。
+- **验证**：
+  - 镜像层：按 `scripts/k8s-deploy.sh` 真实构建流程重建全部镜像，`api` 镜像内 `import agentportcore.engine.server.main` 成功（23 端口装配、Phase 31 路由注册），asyncpg/psycopg/cryptography 等依赖系统 `.so`（Shared Object，共享库）的包加载正常，`uvicorn --version` 输出 0.54.0，site-packages 体积 builder=final=399MB 证明拷贝完整无丢包，**与原镜像包集合完全一致、零功能退化**。
+  - 端到端 k8s 部署：执行 `scripts/k8s-deploy.sh --rebuild --with-ui` 从 0 全量部署，14 个 deployment 全部 AVAILABLE、15 个 pod 运行（0 重启）、6 个 PVC Bound；API `/health` 返回 200（database:ok / object_store:minio / db_version:v49 / db_heads_match:true），前端首页 HTTP 200（`<title>Product A · AI 对话</title>`），product-a `/health` 200，worker 正常响应健康与 prometheus metrics 探针。
 - **瘦身效果**（本地 docker 实测，arm64）：
 
   | 镜像 | 瘦身前 | 瘦身后 | 减少 |
@@ -28,6 +31,12 @@
   | `agentportcore/frontend:local` | 75.6 MB | 75.6 MB | 不变（nginx 静态镜像，与 python 无关） |
 
   核心应用镜像合计从约 3.82 GB 降至约 2.28 GB，**净减约 1.54 GB**（3 个节点导入时共享层去重，实际磁盘占用降幅更大）。
+
+### 🐛 Bug 修复：k8s 一键部署脚本健康检查验证路径不一致（误报失败）
+
+- **现象**：`scripts/k8s-deploy.sh` 部署成功、所有 pod 就绪，但末尾 `verify` 报 `API 健康检查失败`。
+- **根因**：`verify()` 首次 NodePort 探测用正确路径 `/health`，但 mac+kind 下 NodePort 不可达后 fallback 到端口转发时，误把路径写成了 `/api/v1/health`；实际健康端点是 `/health`（无前缀），`/api/v1/health` 返回 404，导致验证误报。API 本身完全正常（pod 内 `curl /health` 返回 200，readiness 探针通过）。
+- **修复**：`scripts/k8s-deploy.sh` 的 `verify()` 统一两次探测路径为 `/health`，并修正成功日志文案。
 
 ### 🐛 Bug 修复：产品前端 AI 回复实时流收不到内容（跨进程 SSE 事件丢失）
 

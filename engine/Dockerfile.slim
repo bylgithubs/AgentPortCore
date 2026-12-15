@@ -52,8 +52,11 @@ RUN apt-get update \
         libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=astral/uv:0.13-python3.14-alpine /usr/local/bin/uv /usr/local/bin/uv
-
 WORKDIR /app
 
+# 从 builder 拷贝完整 Python 运行环境:
+#   - site-packages : 第三方包代码与 .so 扩展
+#   - /usr/local/bin: uvicorn/alembic 等 console_scripts 入口 + uv 二进制
+# builder 与 final 同为 python:3.14.6-slim, bin 中 python 自带二进制一致, COPY 整个目录安全幂等.
 COPY --from=builder /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin

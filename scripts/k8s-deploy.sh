@@ -262,15 +262,15 @@ verify() {
   local resp
   for i in $(seq 1 10); do
     resp="$(curl -fsS --max-time 5 http://localhost:30050/health 2>/dev/null || true)"
-    [[ -n "$resp" ]] && { ok "API /api/v1/health -> $resp"; return 0; }
+    [[ -n "$resp" ]] && { ok "API (NodePort 30050) /health -> $resp"; return 0; }
     sleep 3
   done
   warn "NodePort 30050 不可达 (mac+kind 常见), 改用端口转发验证 ..."
   kubectl -n "$NS" port-forward svc/agentportcore-api 15050:5050 >/dev/null 2>&1 &
   local pf=$!; sleep 3
-  resp="$(curl -fsS --max-time 5 http://localhost:15050/api/v1/health 2>/dev/null || true)"
+  resp="$(curl -fsS --max-time 5 http://localhost:15050/health 2>/dev/null || true)"
   kill "$pf" 2>/dev/null || true
-  [[ -n "$resp" ]] && { ok "API (port-forward 15050) /api/v1/health -> $resp"; return 0; }
+  [[ -n "$resp" ]] && { ok "API (port-forward 15050) /health -> $resp"; return 0; }
   err "API 健康检查失败, 请查看: kubectl -n $NS logs -l app=api"
   return 1
 }
