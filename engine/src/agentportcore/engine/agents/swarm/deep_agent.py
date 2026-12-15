@@ -137,10 +137,16 @@ class DeepAgentBuilder:
             "应立即尝试 web_search 联网搜索；若 web_search 也无结果，再使用 sandbox 工具在本地文件系统查找，"
             "或基于已有知识回答并说明依据。\n\n"
             "【联网搜索指引】\n"
-            "当用户询问需要实时/外部信息的问题（如天气、日期、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
+            "当用户询问需要实时/外部信息的问题（如天气、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
             "必须优先使用 web_search 工具联网搜索，不要使用文件系统工具(ls/read_file/glob/grep/execute)去查找这些信息。"
+            "当前日期/时间/星期已由系统注入（见末尾 [当前时间]），「现在几点/今天几号/今天星期几」直接据此回答，严禁用 web_search 或 sandbox 去获取时间。"
             "你自己明确知道的常识可直接回答，无需调工具。"
         )
+
+        if "[当前时间] 现在是" not in fallback_system_prompt:
+            from agentportcore.engine.agents.base import _current_datetime_note
+
+            fallback_system_prompt = fallback_system_prompt + _current_datetime_note()
 
         subagents: list[dict[str, Any]] | None = None
         if self._inject_subagents:

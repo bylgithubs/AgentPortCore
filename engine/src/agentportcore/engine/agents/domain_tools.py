@@ -530,8 +530,8 @@ def get_web_search_tools(*, skip: set[str] | None = None) -> list:
     if "web_search" not in skipped:
 
         async def web_search(query: str, max_results: int = 5) -> ToolResult:
-            """实时搜索工具。天气/日期/时间类 query 自动走精准 API，其他 query 走 Bing/DuckDuckGo。
-            适合回答：城市天气、今天几号、新闻、事实查询、API文档等需要联网的问题。"""
+            """实时搜索工具。天气类 query 自动走精准 API，其他 query 走 Bing/DuckDuckGo。
+            适合回答：城市天气、新闻、事实查询、API文档等需要联网的问题。当前日期/时间已由系统注入，不要用本工具查询现在几点/今天几号。"""
             from agentportcore.engine.infrastructure.observability.otel_tracer import _current_run_id
 
             run_id = _current_run_id.get() or "_global"

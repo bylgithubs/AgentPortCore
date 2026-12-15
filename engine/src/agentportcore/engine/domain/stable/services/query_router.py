@@ -66,7 +66,7 @@ _INTENT_TABLE: list[tuple[tuple[str, ...], tuple[str, ...], str, float]] = [
 
 _INTENT_TO_DISABLED: dict[str, list[str]] = {
     "weather_query":  [*ALL_SANDBOX_TOOLS, *ALL_MULTIMODAL_TOOLS],
-    "time_query":      [*ALL_SANDBOX_TOOLS, *ALL_MULTIMODAL_TOOLS, "kb_search"],
+    "time_query":      [*ALL_SANDBOX_TOOLS, *ALL_MULTIMODAL_TOOLS, "kb_search", "web_search"],
     "code_task":       [*ALL_MULTIMODAL_TOOLS, "web_search"],
     "knowledge_query": [*ALL_SANDBOX_TOOLS, *ALL_MULTIMODAL_TOOLS],
     "news_query":      [*ALL_SANDBOX_TOOLS, *ALL_MULTIMODAL_TOOLS, "kb_search"],
@@ -76,7 +76,7 @@ _INTENT_TO_DISABLED: dict[str, list[str]] = {
 
 _INTENT_TO_HINT: dict[str, str] = {
     "weather_query":   "[本轮意图: 天气/温度查询] web_search 已内置精准天气 API 路由，请直接用。严禁用 sandbox 系列工具查天气。",
-    "time_query":      "[本轮意图: 时间/日期查询] 简单的日期/星期直接回答，不确定时用 web_search。",
+    "time_query":      "[本轮意图: 时间/日期查询] 系统已注入当前时间(见 [当前时间])，「现在几点/今天几号/星期几」直接据此回答，无需调用任何工具；仅节假日等事实性日期问题才需联网。",
     "code_task":       "[本轮意图: 代码/计算任务] 直接用 sandbox_python 或 sandbox_execute，不需要联网搜索。",
     "knowledge_query": "[本轮意图: 知识库查询] 请先尝试 kb_search 从内部知识库检索。",
     "news_query":      "[本轮意图: 新闻/实时信息] 请用 web_search 联网检索。",

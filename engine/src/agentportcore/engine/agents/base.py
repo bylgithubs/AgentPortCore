@@ -485,7 +485,7 @@ async def prepare_runtime_context(
             ctx["disable_default_tools"] = True
 
     _sp = ctx.get("system_prompt") or ""
-    if "[当前时间]" not in _sp:
+    if "[当前时间] 现在是" not in _sp:
         ctx["system_prompt"] = _sp + _current_datetime_note()
 
     return ctx

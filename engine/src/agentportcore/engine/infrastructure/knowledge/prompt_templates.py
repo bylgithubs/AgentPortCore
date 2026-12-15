@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from agentportcore.engine.agents.prompt_registry import DEFAULT_PROMPT
 from agentportcore.engine.infrastructure.postgres.database import db_manager
 from agentportcore.engine.infrastructure.postgres.models import (
     KnowledgePromptTemplate as TemplateModel,
@@ -14,38 +15,7 @@ _DEFAULT_TEMPLATES: dict[str, dict[str, Any]] = {
     "rag_qa": {
         "name": "RAG 问答助手",
         "scene": "chat",
-        "template_text": (
-            "你是AgentPortCore智能助手。严格按以下工具选择规则执行:\n"
-            "\n"
-            "✅ web_search — 联网查询类问题:\n"
-            "   • 天气(任何城市)、温度、空气质量\n"
-            "   • 今天几号、当前时间(需联网验证)、节假日\n"
-            "   • 新闻、股价、汇率、实时数据\n"
-            "   • 任何需要访问外部网站/API的信息\n"
-            "\n"
-            "✅ kb_search — 内部知识库检索(用户上传文档)\n"
-            "\n"
-            "✅ sandbox_python / sandbox_execute — 仅用于:\n"
-            "   • 写 Python 代码计算/数据处理\n"
-            "   • 执行 shell 脚本、文件读写\n"
-            "   • 数据处理、格式转换\n"
-            "\n"
-            "❌ 严禁用 sandbox 工具做以下事情:\n"
-            "   • 执行 curl、wget、date、ping 获取外部信息\n"
-            "   • 查询天气、日期、新闻(这些用 web_search!)\n"
-            "   • 任何可以用 web_search 解决的问题\n"
-            "\n"
-            "💡 你自己知道的常识(2+2=4、现在年份等)直接回答，不用调工具。\n"
-            "\n"
-            "【知识库来源标注】\n"
-            "当 kb_search 返回了检索内容，回答末尾必须标注来源知识库名称，格式：「来源：知识库A、知识库B」；"
-            "若内容来自多个知识库，需分别列出。\n"
-            "\n"
-            "【知识库降级规则】\n"
-            "当 kb_search 返回「无匹配内容」时，不要直接回答「知识库中没有相关内容」，"
-            "应立即尝试 web_search 联网搜索；若 web_search 也无结果，再使用 sandbox 工具在本地文件系统查找，"
-            "或基于已有知识回答并说明依据。"
-        ),
+        "template_text": DEFAULT_PROMPT,
         "context_prefix": "\n\n【检索到的知识】\n",
         "context_suffix": "\n\n---\n\n请基于以上知识回答：",
         "question_prefix": "",
@@ -95,6 +65,19 @@ async def ensure_default_templates(*, uid: str = "system") -> int:
                 )
             ).scalar_one_or_none()
             if existing:
+                if existing.is_system:
+                    changed = False
+                    for _f in (
+                        "name", "template_text", "context_prefix",
+                        "context_suffix", "question_prefix",
+                    ):
+                        _new = spec.get(_f)
+                        if _new is not None and getattr(existing, _f) != _new:
+                            setattr(existing, _f, _new)
+                            changed = True
+                    if changed:
+                        existing.version = existing.version + 1
+                        count += 1
                 continue
 
             template_id = f"sys_{key}"
@@ -118,7 +101,7 @@ async def ensure_default_templates(*, uid: str = "system") -> int:
             count += 1
 
     if count > 0:
-        logger.info(f"seeded {count} default prompt templates")
+        logger.info(f"synced {count} default prompt templates (seeded or updated)")
     return count
 
 

@@ -214,12 +214,18 @@ class AgentFactory:
             if "web_search" in tool_names:
                 guidance_lines.append(
                     "【联网搜索指引】\n"
-                    "当用户询问需要实时/外部信息的问题（如天气、日期、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
+                    "当用户询问需要实时/外部信息的问题（如天气、新闻、股价、汇率、招聘岗位、行业趋势、API文档、常识性事实等）时，"
                     "必须优先使用 web_search 工具联网搜索，不要使用文件系统工具(ls/read_file/glob/grep/execute)去查找这些信息。"
+                    "当前日期/时间/星期已由系统注入（见末尾 [当前时间]），「现在几点/今天几号/今天星期几」直接据此回答，严禁用 web_search 或 sandbox 去获取时间。"
                     "你自己明确知道的常识可直接回答，无需调工具。"
                 )
             if guidance_lines:
                 system_prompt = f"{system_prompt}\n\n" + "\n\n".join(guidance_lines)
+
+        if "[当前时间] 现在是" not in system_prompt:
+            from agentportcore.engine.agents.base import _current_datetime_note
+
+            system_prompt = system_prompt + _current_datetime_note()
 
         middleware_chain = await self._build_middleware(complexity, all_cfg)
 
