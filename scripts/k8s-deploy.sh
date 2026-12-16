@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AgentPortCore 本地 k8s (kind) 一键部署脚本
+# AgentPortCore k8s 一键部署脚本 (兼容 kind 与 kubeadm / docker-desktop 集群)
 # 用法:
 #   scripts/k8s-deploy.sh              # 部署核心引擎栈 + 可观测性
 #   scripts/k8s-deploy.sh --with-ui    # 额外部署 product-a + frontend (需其镜像本地已存在)
@@ -55,6 +55,12 @@ preflight() {
   need kubectl; need docker
   info "当前 k8s context: $(kubectl config current-context)"
   info "节点:"; kubectl get nodes --no-headers
+  local n; n="$(node_names)"
+  local kind_cnt=0 other_cnt=0
+  for node in $n; do
+    if node_is_kind_container "$node"; then kind_cnt=$((kind_cnt+1)); else other_cnt=$((other_cnt+1)); fi
+  done
+  info "集群镜像分发模式: kind 容器节点 ${kind_cnt} 个 (ctr 导入), 非 kind 节点 ${other_cnt} 个 (本机共享/远程拉取)"
 }
 
 image_local_exists() { docker image inspect "$1" >/dev/null 2>&1; }
@@ -91,8 +97,17 @@ build_app_images() {
 
 node_names() { kubectl get nodes -o jsonpath='{.items[*].metadata.name}'; }
 
+# 判断节点是否为 kind 容器节点 (可 docker exec 进入, 用 ctr 管理镜像)
+# kubeadm / docker-desktop 等节点非 docker 容器, 返回 1; 这类节点与宿主机共享镜像或由 kubelet 远程拉取
+node_is_kind_container() {
+  local node="$1"
+  docker exec "$node" true >/dev/null 2>&1
+}
+
 image_in_node() {
   local node="$1" img="$2"
+  # 非 kind 节点: 镜像由宿主机共享 (docker runtime) 或 kubelet 拉取, 视为已满足
+  node_is_kind_container "$node" || return 0
   local refs; refs="$(docker exec "$node" ctr -n k8s.io images ls -q 2>/dev/null)"
   # 私有/带 registry 的镜像按原 tag 存储; docker hub 镜像存储为 docker.io/<tag>
   grep -Fxq "$img" <<<"$refs" && return 0
@@ -106,12 +121,13 @@ load_images_to_nodes() {
   [[ "$WITH_UI" == "1" ]] && all_images+=("$IMG_PRODUCT_A" "$IMG_FRONTEND")
   local nodes; nodes="$(node_names)"
   local missing=()
-  # --rebuild 重建过应用镜像后, 节点中同 tag 的旧镜像需先移除, 否则会被误判为已存在而跳过导入
+  # --rebuild 重建过应用镜像后, kind 节点中同 tag 的旧镜像需先移除 (非 kind 节点无 ctr, 跳过)
   if [[ "$REBUILD" == "1" ]]; then
     local app_imgs=("$IMG_API" "$IMG_WORKER")
     [[ "$WITH_UI" == "1" ]] && app_imgs+=("$IMG_PRODUCT_A" "$IMG_FRONTEND")
-    info "  --rebuild: 清除节点中旧的应用镜像以强制重新导入"
+    info "  --rebuild: 清除 kind 节点中旧的应用镜像以强制重新导入"
     for node in $nodes; do
+      node_is_kind_container "$node" || continue
       for img in "${app_imgs[@]}"; do
         docker exec "$node" ctr -n k8s.io images rm "$img" "docker.io/$img" >/dev/null 2>&1 || true
       done
@@ -122,6 +138,11 @@ load_images_to_nodes() {
       missing+=("$img"); continue
     fi
     for node in $nodes; do
+      if ! node_is_kind_container "$node"; then
+        # kubeadm / docker-desktop: 节点与宿主机共享镜像 (docker runtime) 或由 kubelet 拉取
+        info "  $node (非 kind 节点) 跳过导入, 依赖本机共享/远程拉取: $img"
+        continue
+      fi
       if image_in_node "$node" "$img"; then
         info "  $node 已存在 $img, 跳过"
       else

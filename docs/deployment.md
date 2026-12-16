@@ -48,13 +48,21 @@
 | metrics-server | latest | `helm upgrade --install metrics-server bitnami/metrics-server` |
 | cert-manager | ≥ 1.14 | `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.14.0/cert-manager.yaml` |
 
-## 三、本地 K8s (kind) 一键部署
+## 三、本地 K8s 一键部署 (kind / kubeadm · docker-desktop)
 
 > 本地集群部署的**唯一入口**是 `scripts/k8s-deploy.sh`（单一事实源）。它基于 `deploy/k8s/*.yaml` 原始 manifest，自动完成「镜像构建 → 分发到所有节点 → 占位符渲染 → ConfigMap 注入 → 按序 apply → 等待就绪 → 健康验证」全流程，**不使用 Helm**（Helm Chart 见第四章，用于生产 API/Worker 分离部署）。
+>
+> 脚本**自动识别集群类型**并切换镜像分发策略：
+> - **kind 节点**（节点是 docker 容器，可 `docker exec` 进入）→ 走 `docker save | ctr -n k8s.io images import` 把镜像导入每个节点；
+> - **kubeadm / docker-desktop 节点**（节点非 docker 容器）→ 跳过导入。其中 Docker Desktop 内置 K8s（底层即 kubeadm 单节点集群）与宿主机 Docker **共享镜像仓库**，本机构建/已有的镜像节点直接可用；纯 kubeadm 多节点集群则由 kubelet 按 `imagePullPolicy` 远程拉取（需确保节点能访问镜像源，或预先 `docker load` 到各节点）。
 
-### 3.1 前置：准备 kind 集群
+### 3.1 前置：准备集群
 
-脚本本身不创建集群，需先有一个 k8s 集群并将 `kubectl` context 指向它。本项目在 3 节点 kind 集群（控制面 + 2 worker）上验证：
+脚本本身不创建集群，需先有一个 k8s 集群并将 `kubectl` context 指向它。支持以下两种本地集群：
+
+#### 3.1.1 kind（多节点容器集群）
+
+本项目在 3 节点 kind 集群（控制面 + 2 worker）上验证：
 
 ```bash
 # 1. 安装依赖 (macOS)
@@ -73,20 +81,45 @@ EOF
 kind create cluster --config /tmp/kind-cluster.yaml
 
 # 3. 确认 context 与节点就绪
-kubectl config current-context        # 期望指向该集群 (本项目验证环境为 docker-desktop)
+kubectl config current-context        # 期望 kind-desktop
 kubectl get nodes                     # 期望 3 个 Ready 节点
 ```
 
 > kind 集群数据存于 docker 容器（`desktop-control-plane` / `desktop-worker` / `desktop-worker2`）。`kind delete cluster --name desktop` 可销毁整个集群。
 
-### 3.2 启动 / 部署
+#### 3.1.2 kubeadm · Docker Desktop（单节点，开箱即用）
+
+Docker Desktop 内置的 Kubernetes 底层就是 kubeadm 搭建的单节点集群，与宿主机 Docker **共享镜像仓库**，本机构建/已有的镜像节点直接可用，无需任何镜像分发操作，是本地最快的部署方式：
 
 ```bash
-# 默认: 部署核心引擎栈 (api + worker + postgres/redis/minio/opa/spicedb/authz) + 可观测性
-scripts/k8s-deploy.sh
+# 1. Docker Desktop → Settings → Kubernetes → 勾选 Enable Kubernetes → Apply & Restart
+#    (首次启用会自动拉取 k8s 组件镜像，需数分钟)
 
-# 额外部署 UI 层 (product-a + frontend)，需其镜像本地已存在或由脚本构建
+# 2. 确认 context 与节点就绪
+kubectl config current-context        # 期望 docker-desktop
+kubectl get nodes                     # 期望 1 个 Ready 节点 (docker-desktop)
+```
+
+> 纯 kubeadm 多节点集群（VM / 物理机）同样支持：确保 `kubectl` context 指向它，并保证各节点能拉取到 `deploy/k8s/*.yaml` 中声明的镜像（默认基础镜像走阿里云 mirror，`spicedb/opa/tempo/otel` 走官方源）。
+
+### 3.2 启动 / 部署
+
+> **一键启动完整全栈**（核心引擎 + 可观测性 + UI 层），推荐直接执行：
+>
+> ```bash
+> scripts/k8s-deploy.sh --with-ui
+> ```
+>
+> 部署完成后，按脚本输出提示或 [3.7 访问入口](#37-访问入口nodeport) 打开产品与控制台。脚本幂等，已运行的服务会自动跳过，可安全重复执行。
+
+完整命令矩阵：
+
+```bash
+# 一键启动完整全栈: 核心引擎 + 可观测性 + UI 层 (product-a 后端 + frontend 统一前端入口)
 scripts/k8s-deploy.sh --with-ui
+
+# 默认: 仅部署核心引擎栈 (api + worker + postgres/redis/minio/opa/spicedb/authz) + 可观测性 (不含 UI)
+scripts/k8s-deploy.sh
 
 # 强制重新构建应用镜像 (api/worker; 配合 --with-ui 时同时重建 product-a/frontend)
 scripts/k8s-deploy.sh --rebuild
@@ -96,12 +129,12 @@ scripts/k8s-deploy.sh --with-ui --rebuild
 脚本内部执行顺序（幂等，可重复执行）：
 
 1. `build_app_images` — 本地构建 `agentportcore:slim` → `api:local` / `worker:local`（`--with-ui` 时含 `product-a:local` / `frontend:local`），已存在则跳过
-2. `load_images_to_nodes` — `docker save | ctr -n k8s.io images import` 把镜像分发到**所有** kind 节点（`--rebuild` 会先清节点旧镜像强制重导）
+2. `load_images_to_nodes` — 自动按节点类型分发：kind 节点走 `docker save | ctr -n k8s.io images import` 导入；kubeadm / docker-desktop 节点跳过（依赖本机镜像共享或 kubelet 远程拉取）。`--rebuild` 会先清理 kind 节点中同 tag 的旧应用镜像强制重导
 3. `render_manifests` — 拷贝 `deploy/k8s/*.yaml` 到临时目录，用 `sed` 把 `__IMAGE_*__` 占位符替换为真实镜像 tag
 4. `apply_configmaps` — 从仓库文件创建 ConfigMap（pg-init-sql / otel / prometheus / tempo / grafana 等），并导入 `.env` 生成 `agentportcore-dotenv`
 5. `deploy_core` — 按序 apply：`00-namespace` → `01-config` → 基础设施 → authz → migration Job → api/worker，逐步 `rollout status` 等待就绪
 6. `deploy_observability` — apply otel-collector / tempo / prometheus / grafana
-7. `verify` — 先试 NodePort `:30050/health`，不可达（mac+kind 常见）则自动 port-forward 验证
+7. `verify` — 先试 NodePort `:30050/health`（docker-desktop 的 NodePort 经 Docker Desktop 转发可直接访问；kind + mac 下常不可达），失败则自动 port-forward 验证
 
 ### 3.3 用环境变量覆盖镜像 tag
 
@@ -173,23 +206,44 @@ kubectl -n agentportcore delete job migration-runner --ignore-not-found
 
 ### 3.7 访问入口（NodePort）
 
-`deploy/k8s` 为各服务暴露了 NodePort（kind 节点 IP 可直连；macOS 下若不可达，用 `kubectl port-forward` 替代）：
+`deploy/k8s` 为各服务暴露 NodePort。**docker-desktop（kubeadm）集群下，NodePort 经 Docker Desktop 转发可直接用 `http://localhost:<port>` 访问**；kind + macOS 下 NodePort 常不可达，改用本节末尾的 `kubectl port-forward`。
 
-| 服务 | NodePort | 用途 | 凭据 |
+#### 3.7.1 业务入口（产品 / 控制台）
+
+`frontend` 是 nginx 统一前端入口（NodePort `30080`），同时托管产品前端与控制台，并反向代理后端 API，是日常浏览器访问的**唯一入口**：
+
+| 入口 | 完整地址 | 说明 | 凭据 |
 |------|----------|------|------|
-| Engine API | `30050` | API 入口 `/health`、`/docs` | — |
-| Authz | `30052` | 鉴权服务 `/healthz` | — |
-| Frontend | `30080` | 前端 UI | — |
-| Product A | `30085` | product-a BFF | — |
-| MinIO 控制台 | `30901` | 对象存储 | `agentportcore` / `agentportcore` |
-| Grafana | `30030` | 监控面板 | `admin123` / `admin123` |
-| Prometheus | `30090` | 指标查询 | — |
-| Tempo | `30084` | 链路追踪 | — |
-| OPA | `30081` | 策略引擎 | — |
-| SpiceDB | `30082` | 权限图 | token: `spicedb-dev-key` |
+| 产品（Product A） | http://localhost:30080 | nginx 根路径 `/`，AI 对话产品前端 | `user123` / `user123` |
+| 控制台（AgentHexCore） | http://localhost:30080/admin/ | 引擎管理后台，路径前缀 `/admin/` | `admin123` / `admin123` |
+| frontend 健康检查 | http://localhost:30080/healthz | nginx 存活探针，返回 `ok` | — |
+
+> `frontend` 内部 nginx 路由：`/` → 产品前端；`/admin/` → 控制台；`/api/engine/` → 反代引擎 API；`/api/product/` → 反代 product-a 后端。浏览器访问产品/控制台时，前端经这些前缀调用后端，无需直连后端端口。
+
+#### 3.7.2 后端 API 入口
+
+| 服务 | NodePort | 完整地址 | 说明 | 凭据 |
+|------|----------|----------|------|------|
+| Engine API | `30050` | http://localhost:30050 | 引擎 REST API，健康检查 `/health`，Swagger 文档 `/docs` | — |
+| Authz | `30052` | http://localhost:30052 | 鉴权服务，健康检查 `/healthz` | — |
+| Product-A 后端 | `30085` | http://localhost:30085 | product-a BFF/后端 API，健康检查 `/health`，Swagger `/docs`、`/openapi.json` | — |
+
+> `product-a`（30085）是后端 API 服务，根路径 `/` 返回 404 属正常（仅暴露 `/health`、`/docs` 等 API 路由）；产品前端页面统一由 `frontend`（30080）托管。
+
+#### 3.7.3 可观测性 / 基础设施入口
+
+| 服务 | NodePort | 完整地址 | 说明 | 凭据 |
+|------|----------|----------|------|------|
+| Grafana | `30030` | http://localhost:30030 | 监控面板 | `admin123` / `admin123` |
+| Prometheus | `30090` | http://localhost:30090 | 指标查询 | — |
+| Tempo | `30084` | http://localhost:30084 | 链路追踪 | — |
+| MinIO 控制台 | `30901` | http://localhost:30901 | 对象存储控制台 | `agentportcore` / `agentportcore` |
+| OPA | `30081` | http://localhost:30081 | 策略引擎 | — |
+| SpiceDB | `30082` | http://localhost:30082 | 权限图 | token: `spicedb-dev-key` |
 
 ```bash
-# macOS + kind 下 NodePort 常不可达，用端口转发
+# macOS + kind 下 NodePort 常不可达，用端口转发 (docker-desktop 可省略)
+kubectl -n agentportcore port-forward svc/frontend 30080:80 &       # 产品/控制台
 kubectl -n agentportcore port-forward svc/agentportcore-api 5050:5050 &
 kubectl -n agentportcore port-forward svc/grafana 3000:3000 &
 
