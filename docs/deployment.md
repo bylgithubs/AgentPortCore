@@ -50,7 +50,7 @@
 
 ## 三、本地 K8s 一键部署 (kind / kubeadm · docker-desktop)
 
-> 本地集群部署的**唯一入口**是 `scripts/k8s-deploy.sh`（单一事实源）。它基于 `deploy/k8s/*.yaml` 原始 manifest，自动完成「镜像构建 → 分发到所有节点 → 占位符渲染 → ConfigMap 注入 → 按序 apply → 等待就绪 → 健康验证」全流程，**不使用 Helm**（Helm Chart 见第四章，用于生产 API/Worker 分离部署）。
+> 本地集群部署的**唯一入口**是 `scripts/k8s-deploy.sh`（单一事实源）。它基于 `deploy/k8s/*.yaml` 原始 manifest，自动完成「镜像构建 → 分发到所有节点 → 占位符渲染 → ConfigMap 注入 → 按序 apply → 等待就绪 → 健康验证」全流程，**不使用 Helm**（Helm Chart 见第五章，用于生产 API/Worker 分离部署）。
 >
 > 脚本**自动识别集群类型**并切换镜像分发策略：
 > - **kind 节点**（节点是 docker 容器，可 `docker exec` 进入）→ 走 `docker save | ctr -n k8s.io images import` 把镜像导入每个节点；
@@ -254,9 +254,72 @@ kubectl -n agentportcore get pods -o wide
 ```
 
 
-## 四、API / Worker 分离部署
+## 四、本地 Docker Compose 一键部署 (单主机 · docker compose)
 
-### 4.1 API Gateway (对外暴露)
+> 单主机部署的**唯一入口**是 `scripts/compose-deploy.sh`，与第三章 `k8s-deploy.sh` 对称，**镜像地址 / 版本完全统一**（paradedb / redis / minio / prometheus / grafana 走阿里云 mirror，spicedb / opa / tempo / otel 走官方源）。脚本自动完成「基础镜像构建 → 服务构建 → 按依赖启动 → 等待就绪 → 健康验证 → 入口打印」全流程。默认即包含完整全栈：前端 + 后端 + 基础设施 + 可观测性 + Langfuse，**无需额外参数**。
+
+### 4.1 前置依赖
+
+| 依赖 | 版本 | 说明 |
+| --- | --- | --- |
+| Docker | ≥ 24 | 含 docker compose v2 插件 |
+| docker compose | ≥ 2.20 | `docker compose version` 确认 |
+
+> 镜像均为本地已有 / 阿里云 mirror，无需翻墙。首次运行会自动构建 `agentportcore:slim` 基础镜像及各服务镜像（后续缓存命中，秒级）。
+
+### 4.2 一键部署
+
+```bash
+# 一键部署完整全栈 (前端 + 后端 + 基础设施 + 可观测性 + Langfuse)
+scripts/compose-deploy.sh
+
+# 强制重新构建应用镜像 (代码变更后)
+scripts/compose-deploy.sh --rebuild
+```
+
+> 初始化说明：`migration-runner` 调用 `db_manager.ensure_initialized()`，与 k8s 侧完全一致 —— 先尝试 Alembic `upgrade head`，空库上基线迁移为空时自动回退到 SQLAlchemy `Base.metadata.create_all()` 建表，再 `alembic stamp head` 标记版本，保证全新空库可正确初始化。
+
+### 4.3 查看状态 / 日志 / 卸载
+
+```bash
+scripts/compose-deploy.sh --status          # 查看服务状态
+docker compose logs -f agentportcore-api    # 查看某服务日志
+
+scripts/compose-deploy.sh --down            # 停止并移除容器 (保留数据卷, 可恢复)
+scripts/compose-deploy.sh --down -v         # 停止并移除容器 + 清空数据卷 (重置数据)
+```
+
+### 4.4 访问入口（端口映射，直接 localhost 访问）
+
+| 入口 | 地址 | 凭据 |
+| --- | --- | --- |
+| 产品 (Product A) | http://localhost | user123 / user123 |
+| 控制台 (AgentHex) | http://localhost/admin/ | admin123 / admin123 |
+| API 健康检查 | http://localhost:5050/health | — |
+| API / Swagger | http://localhost:5050/docs | — |
+| Authz | http://localhost:5052/healthz | — |
+| Product-A 后端 | http://localhost:8080/health | admin123 / admin123 |
+| MinIO 控制台 | http://localhost:9001 | agentportcore / agentportcore |
+| Grafana | http://localhost:3000 | admin123 / admin123 |
+| Prometheus | http://localhost:9091 | — |
+| Tempo | http://localhost:3200 | — |
+| OPA | http://localhost:8181 | — |
+| SpiceDB | http://localhost:8443 | token: spicedb-dev-key |
+| Langfuse | http://localhost:3001 | admin123@qq.com / admin123@ |
+
+### 4.5 与 K8s 部署的差异
+
+| 维度 | Docker Compose | K8s (kind / docker-desktop) |
+| --- | --- | --- |
+| 适用场景 | 单主机开发 / 演示 | 多节点 / 生产演练 |
+| UI 层 | 默认部署（含 product-a + frontend） | 需加 `--with-ui` |
+| 访问方式 | localhost 端口直连 | NodePort 或 port-forward |
+| 镜像分发 | 本地构建直接用 | 需 load 到各节点 |
+| 数据库初始化 | `ensure_initialized()`（create_all 兜底） | 同左 |
+
+## 五、API / Worker 分离部署
+
+### 5.1 API Gateway (对外暴露)
 
 ```bash
 helm upgrade --install agentportcore-api deploy/helm/agentportcore \
@@ -270,7 +333,7 @@ helm upgrade --install agentportcore-api deploy/helm/agentportcore \
   --set ingress.host=api.yourdomain.com
 ```
 
-### 4.2 Worker Pool (内部)
+### 5.2 Worker Pool (内部)
 
 ```bash
 helm upgrade --install agentportcore-worker deploy/helm/agentportcore \
@@ -284,7 +347,7 @@ helm upgrade --install agentportcore-worker deploy/helm/agentportcore \
   --set nodeSelector.role=worker
 ```
 
-### 4.3 Controller (单实例，watch CRDs)
+### 5.3 Controller (单实例，watch CRDs)
 
 ```bash
 helm upgrade --install agentportcore-controller deploy/helm/agentportcore \
@@ -295,7 +358,7 @@ helm upgrade --install agentportcore-controller deploy/helm/agentportcore \
   --set controller.replicaCount=1
 ```
 
-## 五、CRD 使用示例
+## 六、CRD 使用示例
 
 ### AgentRun (触发一次 Agent 运行)
 
@@ -363,7 +426,7 @@ spec:
 # DB: RLS ENABLE → USING (tenant_id = current_setting('app.tenant_id'))
 ```
 
-## 六、Helm Values.yaml 全参数注释表
+## 七、Helm Values.yaml 全参数注释表
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -383,7 +446,7 @@ spec:
 | `securityContext.seccompProfile.type` | RuntimeDefault | seccomp 沙箱 |
 | `securityContext.capabilities.drop` | [ALL] | 权限最小化 |
 
-## 七、CAS 租约抢占 · Worker 故障转移
+## 八、CAS 租约抢占 · Worker 故障转移
 
 ```
 Worker-1 acquire_lease("run-001", lease_timeout=30s) → ✅ owner
@@ -394,7 +457,7 @@ Worker-2 acquire_lease("run-001")                    → ✅ stale lease reclaim
 
 **关键保证**：Postgres `UPDATE ... WHERE owner IS NULL OR lease_expires_at < NOW()` 在多 worker 并发下**恰好一个成功**。集成测试验证了 3  workers 竞态 → 1 成功 2 失败。
 
-## 八、Observability 一键启动
+## 九、Observability 一键启动
 
 ```bash
 # 本地 Prometheus + Grafana + Tempo + OTel Collector 全套
@@ -414,9 +477,9 @@ make obs-down   # 关闭
 
 **已知项 · 采样策略（放量前评估）**：当前 OTel 业务 span 与 Langfuse LLM 观测均为全采，未配置独立采样率/尾采样。全采保证了开发期链路完整与评测样本不丢失，但生产放量前需结合 QPS、存储成本（Tempo 对象存储 / Langfuse ClickHouse）评估：OTel 侧通过 `otel-collector` 的 `probabilistic_sampler` / `tail_sampling` processor 配置采样，Langfuse 侧通过其采样配置控制写入；此项为放量前专项决策，当前默认全采。
 
-## 九、DB Migration 管理
+## 十、DB Migration 管理
 
-### 9.1 基本命令
+### 10.1 基本命令
 
 ```bash
 make migration-new MSG="add new table"  # 创建新 revision (autogenerate)
@@ -427,7 +490,7 @@ make migration-downgrade-all            # 清空 (开发用)
 make migration-check                    # CI 校验: 所有 migration 有真实 DDL
 ```
 
-### 9.2 完整 Revision ↔ 语义对照表 (20 步)
+### 10.2 完整 Revision ↔ 语义对照表 (20 步)
 
 | Revision | 说明 | 文件名 |
 |----------|------|--------|
@@ -451,7 +514,7 @@ make migration-check                    # CI 校验: 所有 migration 有真实 
 | `s1t2u3v4w5x6` | agent_config_instances 表 | `s1t2u3v4w5x6_add_agent_config_instances.py` |
 | `t1u2v3w4x5y6` | **HEAD** — 补齐 28 张缺失业务表 (a2a_tasks, agent_checkpoints, agent_runs 等) | `t1u2v3w4x5y6_add_missing_model_tables.py` |
 
-### 9.3 完整链路图 (20 步)
+### 10.3 完整链路图 (20 步)
 
 ```
 <base> → bbbad13ed06e → a1b2c3d4e5f6 → c7d8e9f0a1b2 → d8e9f0a1b2c3 →
@@ -465,7 +528,7 @@ j0k1l2m3n4o5 → k1l2m3n4o5p6 → l1m2n3o4p5q6 ─┬─→ m2n3o4p5q6r7 → n4o
                                                               t1u2v3w4x5y6 ← HEAD (42 表全覆盖)
 ```
 
-### 9.4 回滚策略 (Downgrade)
+### 10.4 回滚策略 (Downgrade)
 
 **生产回滚流程 (PIN 版本降级)：**
 
@@ -502,7 +565,7 @@ python -m alembic downgrade base
 3. 蓝环境 downgrade 到目标 PIN 版本 + 保留
 4. 如绿环境出问题，切回蓝 (downgrade 过的版本仍然在线)
 
-### 9.5 Schema 关键设计
+### 10.5 Schema 关键设计
 
 ```
 search_path = "$user", public
@@ -534,7 +597,7 @@ schema 自感知 (全部 3 个脚本):
   - check_migrations.py: DROP+CREATE DB 后重建 agentportcore schema + extension
   - import_from_agentorch.py: 源和目标各 detect schema, SQL 全加前缀
 
-### 9.6 生产安全加固
+### 10.6 生产安全加固
 
 ```
 prod-init-db.py --execute CONFIRM 二次确认:
@@ -591,7 +654,7 @@ script.py.mako AgentPortCore 改进模板:
 ```
 
 
-## 十、CI/CD Pipeline
+## 十一、CI/CD Pipeline
 
 ```yaml
 jobs:
@@ -605,7 +668,7 @@ jobs:
   8. docker-build     → 多阶段 uv sync 构建
 ```
 
-## 十一、Makefile 常用命令 (60 个)
+## 十二、Makefile 常用命令 (60 个)
 
 | 分类 | 命令 | 用途 |
 |------|------|------|
@@ -619,7 +682,7 @@ jobs:
 | Chaos | `make chaos-test` | CAS lease failover 模拟 |
 | Pre-commit | `make pre-commit-install` / `pre-commit-run` | hooks |
 
-## 十二、多租户 RLS 架构
+## 十三、多租户 RLS 架构
 
 ```python
 # middleware/__init__.py — 已实现
@@ -633,7 +696,7 @@ ALTER TABLE agent_runs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON agent_runs
     USING (tenant_id = current_setting('app.tenant_id', true));
 ```
-## 十三、pgvector 向量持久化 (PlanMemory)
+## 十四、pgvector 向量持久化 (PlanMemory)
 
 PlanMemory 采用 **pgvector 优先 + 内存自动降级** 双后端架构，无需 pgvector 即可运行，启用后提供生产级向量检索。
 

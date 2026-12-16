@@ -28,13 +28,15 @@ services:
     build:
       context: .
       dockerfile: engine/Dockerfile.api
+    env_file:
+    - .env
     environment:
       AGENTPORTCORE_DB_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
       AGENTPORTCORE_DATABASE_URL: postgresql+asyncpg://agentportcore:agentportcore@postgres/agentportcore
     command:
-    - sh
+    - python
     - -c
-    - "cd /app/engine && python -m alembic -c alembic.ini -x sqlalchemy.url=postgresql+psycopg://agentportcore:agentportcore@postgres/agentportcore upgrade head"
+    - "import asyncio; from agentportcore.engine.infrastructure.postgres.database import db_manager; asyncio.run(db_manager.ensure_initialized())"
     depends_on:
       postgres:
         condition: service_healthy
@@ -260,23 +262,6 @@ services:
       retries: 5
       start_period: "30s"
     restart: unless-stopped
-  minio-init:
-    image: minio/mc:RELEASE.2024-12-20T09-20-53Z
-    container_name: minio-init
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        mc alias set local http://minio:9000 agentportcore agentportcore &&
-        mc mb --ignore-existing local/agentportcore-models &&
-        mc mb --ignore-existing local/agentportcore-multimodal &&
-        mc mb --ignore-existing local/agentportcore-kb-files &&
-        mc mb --ignore-existing local/langfuse &&
-        echo '=== minio buckets ready ==='
-    restart: 'no'
   mineru:
     profiles: ["multimodal"]
     image: opendatalab/mineru:latest
