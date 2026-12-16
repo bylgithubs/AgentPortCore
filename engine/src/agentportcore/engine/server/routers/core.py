@@ -219,7 +219,7 @@ async def list_threads(
             stmt = select(Conversation).where(Conversation.is_deleted.is_(False))
             if uid:
                 stmt = stmt.where(Conversation.uid == uid)
-            stmt = stmt.order_by(Conversation.updated_at.desc()).offset(offset).limit(limit)
+            stmt = stmt.order_by(Conversation.is_pinned.desc(), Conversation.pinned_at.desc().nullslast(), Conversation.updated_at.desc()).offset(offset).limit(limit)
             result = await session.execute(stmt)
             rows = result.scalars().all()
 
@@ -256,6 +256,8 @@ async def list_threads(
                     "message_count": msg_count_map.get(c.conversation_thread_id, 0),
                     "created_at": c.created_at.isoformat() if c.created_at else None,
                     "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+                    "is_pinned": bool(c.is_pinned),
+                    "pinned_at": c.pinned_at.isoformat() if c.pinned_at else None,
                 }
                 for c in rows
             ]
@@ -313,6 +315,18 @@ async def rename_thread(thread_id: str, body: dict, current_user=Depends(get_cur
     if not ok:
         return _err("THREAD_NOT_FOUND", f"thread {thread_id} not found", status=404)
     return JSONResponse(content={"ok": True, "thread_id": thread_id, "title": title[:512]})
+
+
+@router.post("/threads/{thread_id}/pin")
+async def pin_thread(thread_id: str, body: dict, current_user=Depends(get_current_user)):
+    await _enforce_conversation_access(thread_id, current_user)
+    from agentportcore.engine.application.deps import conversation_repository
+
+    pinned = bool(body.get("pinned", False))
+    ok = await conversation_repository.update_pinned(thread_id, pinned)
+    if not ok:
+        return _err("THREAD_NOT_FOUND", f"thread {thread_id} not found", status=404)
+    return JSONResponse(content={"ok": True, "thread_id": thread_id, "is_pinned": pinned})
 
 
 @router.get("/runs")

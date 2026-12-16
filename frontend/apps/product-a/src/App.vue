@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { engineApi } from '@agentportcore/shared-lib'
 import { useAppI18n } from '@agentportcore/engine-ui-kit'
 import { useAuthStore } from './stores/auth'
@@ -16,6 +17,7 @@ interface Session {
   message_count?: number
   updated_at?: string
   agent_slug?: string
+  is_pinned?: boolean
 }
 
 const uid = computed(() => auth.user.value?.uid ?? 'default-user')
@@ -29,9 +31,10 @@ async function loadSessions() {
   loadingSessions.value = true
   try {
     const data = await engineApi.listThreads(uid.value, 50)
-    sessions.value = (data?.threads || []).sort(
-      (a: any, b: any) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime(),
-    )
+    sessions.value = (data?.threads || []).sort((a: any, b: any) => {
+      if (!!a.is_pinned !== !!b.is_pinned) return a.is_pinned ? -1 : 1
+      return new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime()
+    })
   } catch {
     sessions.value = []
   } finally {
@@ -48,6 +51,56 @@ function handleCommand(cmd: string) {
   if (cmd === 'logout') {
     auth.logout()
     router.replace('/login')
+  }
+}
+
+async function onSessionCommand(cmd: string, s: Session) {
+  if (cmd === 'pin') {
+    try {
+      await engineApi.pinThread(s.thread_id, !s.is_pinned, uid.value)
+      await loadSessions()
+    } catch {
+      ElMessage.error('操作失败，请重试')
+    }
+  } else if (cmd === 'rename') {
+    let value = ''
+    try {
+      const res = await ElMessageBox.prompt('请输入新的会话名称', '重命名会话', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        inputValue: displayTitle(s),
+        inputPattern: /\S+/,
+        inputErrorMessage: '名称不能为空',
+      })
+      value = (res.value || '').trim()
+    } catch {
+      return
+    }
+    try {
+      await engineApi.renameThread(s.thread_id, value, uid.value)
+      await loadSessions()
+    } catch {
+      ElMessage.error('重命名失败，请重试')
+    }
+  } else if (cmd === 'delete') {
+    try {
+      await ElMessageBox.confirm('确定删除该会话？删除后不可恢复。', '删除会话', {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+    try {
+      await engineApi.deleteThread(s.thread_id, uid.value)
+      if (route.query.thread === s.thread_id) {
+        newSession()
+      }
+      await loadSessions()
+    } catch {
+      ElMessage.error('删除失败，请重试')
+    }
   }
 }
 
@@ -114,12 +167,29 @@ watch(
           v-for="s in sessions"
           :key="s.thread_id"
           class="session-item"
-          :class="{ active: route.query.thread === s.thread_id }"
+          :class="{ active: route.query.thread === s.thread_id, pinned: s.is_pinned }"
           @click="router.push({ name: 'Chat', query: { thread: s.thread_id } })"
         >
-          <el-icon><ChatDotRound /></el-icon>
+          <el-icon class="session-pin-icon" v-if="s.is_pinned"><Top /></el-icon>
+          <el-icon v-else><ChatDotRound /></el-icon>
           <span class="session-title">{{ displayTitle(s) }}</span>
           <span v-if="s.message_count" class="session-count">{{ s.message_count }}</span>
+          <el-dropdown trigger="click" @command="(cmd: string) => onSessionCommand(cmd, s)">
+            <el-icon class="session-more" @click.stop><MoreFilled /></el-icon>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="pin">
+                  <el-icon><Top /></el-icon>{{ s.is_pinned ? '取消置顶' : '置顶' }}
+                </el-dropdown-item>
+                <el-dropdown-item command="rename">
+                  <el-icon><Edit /></el-icon>重命名
+                </el-dropdown-item>
+                <el-dropdown-item command="delete" divided>
+                  <el-icon><Delete /></el-icon>删除
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </div>
     </el-aside>
@@ -194,8 +264,15 @@ watch(
     margin-bottom: 2px;
     &:hover { background: #ecf5ff; }
     &.active { background: #ecf5ff; color: #409eff; font-weight: 500; }
+    &.pinned { font-weight: 500; }
+    .session-pin-icon { color: #e6a23c; }
     .session-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .session-count { font-size: 10px; color: #c0c4cc; }
+    .session-more {
+      opacity: 0; transition: opacity 0.15s; color: #909399; margin-left: auto;
+      &:hover { color: #409eff; }
+    }
+    &:hover .session-more, &.active .session-more { opacity: 1; }
   }
   .session-loading, .session-empty {
     font-size: 12px; color: #c0c4cc; padding: 8px 12px; text-align: center;

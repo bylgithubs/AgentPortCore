@@ -1069,7 +1069,9 @@ async function sendMessage() {
     if (resp && activeRunId === resp.run_id) { activeRunId = null; activePendingIdx = -1 }
     scrollToBottomIfAtBottom()
     localStorage.setItem(LS_THREAD_ID, threadId.value)
-    router.replace({ name: 'Chat', query: { ...(route.query || {}), thread: threadId.value } })
+    const cleanQuery: Record<string, any> = { ...(route.query || {}) }
+    delete cleanQuery._new
+    router.replace({ name: 'Chat', query: { ...cleanQuery, thread: threadId.value } })
   }
 }
 

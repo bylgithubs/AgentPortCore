@@ -2,11 +2,18 @@ import { ref, computed } from 'vue'
 import type { AuthUser, AuthResponse, LoginRequest, RegisterRequest } from '@agentportcore/shared-lib'
 import { authApi, setAccessToken, clearAuth, getAccessToken, getCachedUser, setCachedUser } from '@agentportcore/shared-lib'
 
-const user = ref<AuthUser | null>(getCachedUser<AuthUser>())
+const user = ref<AuthUser | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
+let cacheRestored = false
 
 export function useAuthStore() {
+  if (!cacheRestored) {
+    cacheRestored = true
+    if (user.value === null) {
+      user.value = getCachedUser<AuthUser>()
+    }
+  }
   const isLoggedIn = computed(() => user.value !== null)
   const tenantId = computed(() => user.value?.tenant_id ?? 'global')
   const uid = computed(() => user.value?.uid ?? 'product-b-user')

@@ -122,3 +122,18 @@ class PostgresConversationRepository(ConversationRepositoryPort):
                 return False
             conv.title = title[:512]
             return True
+
+    async def update_pinned(self, thread_id: str, pinned: bool) -> bool:
+        from agentportcore.engine.infrastructure.postgres.models import Conversation
+        from sqlalchemy import select
+
+        from datetime import datetime, timezone
+
+        async with self._db.session() as db:
+            result = await db.execute(select(Conversation).where(Conversation.conversation_thread_id == thread_id))
+            conv = result.scalar_one_or_none()
+            if conv is None:
+                return False
+            conv.is_pinned = bool(pinned)
+            conv.pinned_at = datetime.now(timezone.utc) if pinned else None
+            return True

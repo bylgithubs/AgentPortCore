@@ -198,7 +198,13 @@ export const engineApi = {
     engineClient.get<any>(`/v1/threads/${threadId}`, { params: { uid } }).then(r => r.data),
 
   renameThread: (threadId: string, title: string, uid = 'default-user') =>
-    engineClient.put<any>(`/v1/threads/${threadId}/rename`, { title, uid }).then(r => r.data),
+    engineClient.post<any>(`/v1/threads/${threadId}/rename`, { title, uid }).then(r => r.data),
+
+  deleteThread: (threadId: string, uid = 'default-user') =>
+    engineClient.delete<{ ok: boolean; thread_id: string }>(`/v1/threads/${threadId}`, { params: { uid } }).then(r => r.data),
+
+  pinThread: (threadId: string, pinned: boolean, uid = 'default-user') =>
+    engineClient.post<{ ok: boolean; thread_id: string; is_pinned: boolean }>(`/v1/threads/${threadId}/pin`, { pinned }, { params: { uid } }).then(r => r.data),
 
   listThreadMessages: (threadId: string, uid = 'default-user') =>
     engineClient.get<{ messages: any[] }>(`/v1/threads/${threadId}/messages`, { params: { uid } }).then(r => r.data),
