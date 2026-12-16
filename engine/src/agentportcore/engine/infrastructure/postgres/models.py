@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 
@@ -1068,4 +1069,53 @@ class AuditLog(Base):
 
     __table_args__ = (
         Index("ix_audit_logs_tenant_event", "tenant_id", "event_type"),
+    )
+
+
+class UnifiedConfig(Base):
+    """安全域单行嵌套 JSONB 配置: 主键 config_group, config_value 为该组完整 JSON 对象.
+
+    结构与 ConfigDomainLoader / federation / observability 的读写约定一致
+    (ON CONFLICT (config_group) 单行 upsert). Alembic 主链因迁移顺序损坏无法在空库
+    独立 upgrade head, 故由 create_all 兜底建表 + stamp head 标记版本, 生产/本地
+    双模式均走同一路径. updated_at 提供 server_default 以兼容省略该列的原生 INSERT.
+    """
+
+    __tablename__ = "unified_config"
+
+    config_group = Column(String(64), primary_key=True)
+    config_value = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    version = Column(Integer, nullable=False, server_default=text("1"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        nullable=False,
+        server_default=text("NOW()"),
+    )
+
+    __table_args__ = (
+        Index("ix_unified_config_value_gin", "config_value", postgresql_using="gin"),
+    )
+
+
+class UnifiedRuntimeConfig(Base):
+    """运行时域单行嵌套 JSONB 配置: 热加载链路
+    (pg_notify 'config_change' → pg_redis_relay → Redis → ConfigDomainLoader) 的落库载体."""
+
+    __tablename__ = "unified_runtime_config"
+
+    config_group = Column(String(64), primary_key=True)
+    config_value = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    version = Column(Integer, nullable=False, server_default=text("1"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        nullable=False,
+        server_default=text("NOW()"),
+    )
+
+    __table_args__ = (
+        Index("ix_unified_runtime_config_value_gin", "config_value", postgresql_using="gin"),
     )

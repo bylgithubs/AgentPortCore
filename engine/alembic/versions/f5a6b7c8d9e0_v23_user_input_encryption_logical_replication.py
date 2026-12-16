@@ -83,32 +83,6 @@ def upgrade() -> None:
         FROM plan_memory_v20;
     """))
 
-    conn.execute(text("""
-        CREATE TABLE IF NOT EXISTS audit_log_v20 (
-            entry_id TEXT PRIMARY KEY,
-            actor_id TEXT NOT NULL DEFAULT 'system',
-            action TEXT NOT NULL,
-            resource_type TEXT NOT NULL,
-            resource_id TEXT NOT NULL,
-            before_json JSONB,
-            after_json JSONB,
-            metadata_json JSONB,
-            timestamp DOUBLE PRECISION NOT NULL,
-            client_ip TEXT,
-            is_security_event BOOLEAN NOT NULL DEFAULT FALSE,
-            chain_hash TEXT NOT NULL
-        );
-    """))
-    conn.execute(text("""
-        CREATE INDEX IF NOT EXISTS idx_audit_log_timestamp
-        ON audit_log_v20 (timestamp DESC);
-    """))
-    conn.execute(text("""
-        CREATE INDEX IF NOT EXISTS idx_audit_log_security
-        ON audit_log_v20 (is_security_event, timestamp DESC)
-        WHERE is_security_event = TRUE;
-    """))
-
 
 def downgrade() -> None:
     conn = op.get_bind()

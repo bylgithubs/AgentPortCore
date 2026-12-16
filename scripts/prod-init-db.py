@@ -194,7 +194,7 @@ def _verify_schema(dsn: str) -> None:
 
     EXPECTED_TABLES = {
         "agent_capabilities", "agent_prompts", "agent_template_v20",
-        "audit_log", "audit_log_v20", "circuit_breaker_state_v20",
+        "audit_log", "audit_logs", "circuit_breaker_state_v20",
         "parallel_groups", "plan_feedback_v20", "plan_memory_archive_v20",
         "plan_memory_v20",
         "plan_memory_v20_p0", "plan_memory_v20_p1", "plan_memory_v20_p2",

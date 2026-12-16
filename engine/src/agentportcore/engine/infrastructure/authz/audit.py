@@ -91,6 +91,7 @@ def record_authz_deny(
                 "acting_agent_id": acting_agent_id,
             },
             is_security_event=True,
+            persist=False,
         )
 
     _safe(_do)
@@ -153,6 +154,7 @@ def record_authz_grant(
                 "tenant_id": tenant_id,
             },
             is_security_event=True,
+            persist=False,
         )
 
     _safe(_do)
@@ -183,6 +185,7 @@ def record_authz_revoke(
             actor_id=operator,
             metadata={"subject_type": subject_type, "subject_id": subject_id},
             is_security_event=True,
+            persist=False,
         )
 
     _safe(_do)
@@ -214,6 +217,7 @@ def record_login(
             metadata={"identifier": identifier, "tenant_id": tenant_id, "reason": reason},
             client_ip=client_ip,
             is_security_event=not success,
+            persist=False,
         )
 
     _safe(_do)

@@ -375,9 +375,47 @@ class DatabaseManager:
                     except Exception:
                         pass
 
+                def _ensure_config_change_triggers(sync_conn) -> None:
+                    is_pg = "postgres" in sync_conn.engine.url.drivername
+                    if not is_pg:
+                        return
+                    try:
+                        sync_conn.execute(text(
+                            "CREATE OR REPLACE FUNCTION agentportcore.trigger_config_change() "
+                            "RETURNS trigger AS $$\n"
+                            "BEGIN\n"
+                            "    PERFORM pg_notify('config_change', json_build_object(\n"
+                            "        'table', TG_TABLE_NAME,\n"
+                            "        'op', TG_OP,\n"
+                            "        'config_group', COALESCE(NEW.config_group, OLD.config_group),\n"
+                            "        'version', COALESCE(NEW.version, OLD.version)\n"
+                            "    )::text);\n"
+                            "    RETURN NULL;\n"
+                            "END;\n"
+                            "$$ LANGUAGE plpgsql;"
+                        ))
+                        for _tbl_name in ("unified_runtime_config", "unified_config"):
+                            _exists = sync_conn.execute(
+                                text(f"SELECT to_regclass('agentportcore.{_tbl_name}')")
+                            ).scalar()
+                            if not _exists:
+                                continue
+                            sync_conn.execute(text(
+                                f"DROP TRIGGER IF EXISTS trg_{_tbl_name}_config_change "
+                                f"ON agentportcore.{_tbl_name};"
+                            ))
+                            sync_conn.execute(text(
+                                f"CREATE TRIGGER trg_{_tbl_name}_config_change "
+                                f"AFTER INSERT OR UPDATE OR DELETE ON agentportcore.{_tbl_name} "
+                                f"FOR EACH ROW EXECUTE FUNCTION agentportcore.trigger_config_change();"
+                            ))
+                    except Exception as _trg_exc:
+                        _logger.warning(f"config_change trigger ensure skipped: {_trg_exc}")
+
                 async with self._engine.begin() as conn:
                     await conn.run_sync(_patch_vector_columns_for_create_all)
                     await conn.run_sync(Base.metadata.create_all)
+                    await conn.run_sync(_ensure_config_change_triggers)
                 if not migrated:
                     try:
                         import subprocess as _sp_stamp
