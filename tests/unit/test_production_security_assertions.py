@@ -64,6 +64,19 @@ def test_non_prod_allows_dev_fail_open():
     )
 
 
+def test_prod_rejects_dev_authz_deny_pg_recheck():
+    from agentportcore.engine.server.main import _assert_production_security
+
+    with pytest.raises(SystemExit):
+        _assert_production_security(_prod_settings(dev_authz_deny_pg_recheck=True))
+
+
+def test_non_prod_allows_dev_authz_deny_pg_recheck():
+    from agentportcore.engine.server.main import _assert_production_security
+
+    _assert_production_security(_prod_settings(app_env="dev", dev_authz_deny_pg_recheck=True))
+
+
 def test_dev_skip_production_assertions_silences_non_prod():
     from agentportcore.engine.server.main import _assert_production_security
 

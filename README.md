@@ -741,6 +741,18 @@ make test            # 全量 pytest
 make lint            # ruff 检查
 ```
 
+### 本地调试覆盖（`.env.local`，双模式零侵入切换）
+
+项目支持「Docker Compose 一键部署」与「PyCharm / uvicorn 本地调试」共用同一套基础设施（pg / redis / minio / otel / prometheus / grafana / langfuse 等）。仓库根目录的 `.env.local`（已被 `.gitignore` 忽略，不会进入镜像）会在 `.env` 之后以覆盖方式加载：
+
+- 加载优先级：**真实 shell 环境变量 > `.env.local` > `.env` > 字段默认值**。
+- **授权默认走 `authz_service`**（与容器内 `.env` 一致），本地调试无需在 `.env.local` 覆盖 `permission_adapter_impl`。
+- **运行时兜底**：当 `authz-service` 不可用（连接失败 / 超时）时，非 prod 环境会自动降级到 `postgres` 适配器兜底鉴权（PG 也失败才 fail-open 放行），prod 强制 fail-close 拒绝。降级告警与影子不一致告警均做 60s 节流，避免刷屏。
+- **误 deny 兜底（可选，仅非 prod）**：本地 `authz-service` 刚启动、数据未同步全导致误 deny 时，可在 `.env.local` 设 `AGENTPORTCORE_DEV_AUTHZ_DENY_PG_RECHECK=true`，此时 authz 返回 deny 但 PG 返回 allow 会以 PG 为准放行且不记 deny 审计；prod 下 authz 必须权威，开启此开关将拒绝启动。
+- `.env.local` 仅用于本地其他个性化覆盖；容器内不含该文件，仍以 `.env` 为准，双模式互不干扰。
+
+加载逻辑见 `engine/src/agentportcore/engine/config/settings.py`，降级逻辑见 `engine/src/agentportcore/engine/infrastructure/authz/authz_service_adapter.py`。
+
 ## Engine API 端点概览（:5050）
 
 FastAPI 路由全部挂载在 `/v1` 前缀下，Swagger UI: `http://localhost:5050/docs`。

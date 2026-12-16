@@ -2,11 +2,41 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import load_dotenv
 
-load_dotenv()
+
+def _find_repo_file(filename: str) -> Path | None:
+    """从 settings.py 父链与 cwd 父链向上查找仓库文件.
+
+    兼容: 源码运行任意 cwd (PyCharm 工作目录可能是 engine/src) /
+    site-packages 安装 (容器内 __file__ 在 site-packages, 回退到 cwd 父链).
+    """
+    seen: set[Path] = set()
+    candidates: list[Path] = []
+    for base in (Path(__file__).resolve(), Path.cwd().resolve()):
+        for d in (base, *base.parents):
+            if d not in seen:
+                seen.add(d)
+                candidates.append(d)
+    for d in candidates:
+        f = d / filename
+        if f.is_file():
+            return f
+    return None
+
+
+_env_path = _find_repo_file(".env")
+_env_local_path = _find_repo_file(".env.local")
+_env_snapshot = dict(os.environ)
+if _env_path is not None:
+    load_dotenv(_env_path)
+if _env_local_path is not None:
+    load_dotenv(_env_local_path, override=True)
+for _k, _v in _env_snapshot.items():
+    os.environ[_k] = _v
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -72,7 +102,7 @@ def _default_llm_providers() -> dict[str, LLMProviderConfig]:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", env_prefix="AGENTPORTCORE_", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(_env_path) if _env_path is not None else None, env_file_encoding="utf-8", env_prefix="AGENTPORTCORE_", extra="ignore")
 
     # ── Database ──────────────────────────────────────────────────────
     database_url: str = Field(default="postgresql+asyncpg://agentportcore:agentportcore@localhost:5432/agentportcore")
@@ -99,6 +129,12 @@ class Settings(BaseSettings):
         default=False,
         description="开发态 fail-open 降级: 授权上游异常/SpiceDB 不可达时降级放行并告警. "
         "仅 dev/local/test/staging 生效; prod 下强制 false, 显式开启将拒绝启动 (7.7.6 / 7.20.2)",
+    )
+    dev_authz_deny_pg_recheck: bool = Field(
+        default=False,
+        description="开发态误 deny 兜底: authz-service 正常返回 deny 但 postgres 影子返回 allow 时, "
+        "以 PG 为准放行 (用于本地 authz 数据同步窗口的误 deny). 仅 dev/local/test/staging 生效; "
+        "prod 下 authz 必须权威, 显式开启将拒绝启动 (7.20)",
     )
     dev_preset_accounts: bool = Field(
         default=True,

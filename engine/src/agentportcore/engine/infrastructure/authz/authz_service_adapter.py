@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
@@ -18,9 +19,12 @@ class AuthzServiceAdapter(ACLPort):
 
     - 端口方法签名不变 → 领域/应用层零改动;
     - 本地缓存 (TTL LRU) 降低网络跳数, grant/revoke 后全量失效;
-    - fail-close: 网络/上游异常 → 拒绝 (authorize=False / filter=[]) 并记安全违规;
-    - 影子验证 (可选): 同时调 PG 适配器对比, 不一致仅告警不切流 (7.16.3).
+    - 主链路默认走 authz-service; 上游不可用时 (非 prod) 降级到 postgres 适配器兜底鉴权,
+      PG 也失败才 fail-open 放行, 告警 60s 节流; prod 强制 fail-close 拒绝并记安全违规;
+    - 影子验证 (可选): 同时调 PG 适配器对比, 不一致仅节流告警不切流 (7.16.3).
     """
+
+    _FAILOPEN_WARN_INTERVAL = 60.0
 
     def __init__(
         self,
@@ -33,6 +37,7 @@ class AuthzServiceAdapter(ACLPort):
         shadow_adapter: Any = None,
         abac_mode: str = "off",
         fail_open: bool = False,
+        deny_pg_recheck: bool = False,
         bypass_actions: list[str] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -44,8 +49,14 @@ class AuthzServiceAdapter(ACLPort):
         self._shadow = shadow_adapter
         self._abac_mode = abac_mode
         self._fail_open = fail_open
+        self._deny_pg_recheck = deny_pg_recheck
         self._bypass_actions = set(bypass_actions or [])
         self._sub_started = False
+        self._failopen_active = False
+        self._failopen_warn_at = 0.0
+        self._mismatch_warn_at = 0.0
+        self._mismatch_count = 0
+        self._recheck_warn_at = 0.0
 
     async def aclose(self) -> None:
         if self._owned:
@@ -65,6 +76,36 @@ class AuthzServiceAdapter(ACLPort):
             await subscribe_authz_cache_invalidation(self._cache)
         except Exception as exc:
             logger.debug(f"[authz] start cache subscription failed (no multi-instance invalidation): {exc}")
+
+    def _get_fallback_pg(self) -> Any:
+        """authz-service 不可用时的 PG 兜底适配器: 优先复用影子适配器, 否则懒加载.
+
+        与影子验证共享同一 PG 适配器实例, 避免重复建连; 影子未启用时仍可独立兜底.
+        """
+        if self._shadow is not None:
+            return self._shadow
+        from agentportcore.engine.infrastructure.postgres.permission_adapter import (
+            _build_postgres_adapter,
+        )
+
+        self._shadow = _build_postgres_adapter()
+        return self._shadow
+
+    def _emit_mismatch(self, op: str, detail: str) -> None:
+        """影子不一致告警节流 (与 fail-open 共用 60s 窗口), 窗口内计数, 边界汇总."""
+        now = time.monotonic()
+        if now - self._mismatch_warn_at >= self._FAILOPEN_WARN_INTERVAL:
+            if self._mismatch_count > 0:
+                logger.warning(
+                    f"[authz-shadow] {self._mismatch_count} mismatch(es) suppressed in last "
+                    f"{int(self._FAILOPEN_WARN_INTERVAL)}s window"
+                )
+            self._mismatch_warn_at = now
+            self._mismatch_count = 0
+            logger.warning(f"[authz-shadow] MISMATCH {op}: {detail}")
+        else:
+            self._mismatch_count += 1
+            logger.debug(f"[authz-shadow] MISMATCH (suppressed) {op}: {detail}")
 
     # ── 内部 HTTP ──────────────────────────────────────────────
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -137,19 +178,34 @@ class AuthzServiceAdapter(ACLPort):
         reason = ""
         try:
             data = await self._post("/v1/authz/check", body)
+            if self._failopen_active:
+                self._failopen_active = False
+                logger.info("[authz] authz-service recovered from fail-open degraded state")
             allowed = bool(data.get("allow", False))
             if not allowed:
                 reason = data.get("reason", "")
         except AuthzUpstreamError as exc:
             if self._fail_open:
-                logger.warning(f"[authz] authorize fail-open degraded (dev, 7.7.6): {exc}")
-                record_authz_deny(
-                    resource_type=resource_type, resource_id=resource_id, uid=uid,
-                    action=action, tenant_id=tenant_id, layer="infra",
-                    reason="fail_open_degraded",
-                    delegator_uid=uid, acting_agent_id=acting_agent_id,
-                )
-                return True
+                pg = self._get_fallback_pg()
+                now = time.monotonic()
+                if not self._failopen_active or now - self._failopen_warn_at >= self._FAILOPEN_WARN_INTERVAL:
+                    self._failopen_active = True
+                    self._failopen_warn_at = now
+                    logger.warning(
+                        f"[authz] authz-service unavailable, degrade to PG fallback: {exc} "
+                        f"(repeats suppressed for {int(self._FAILOPEN_WARN_INTERVAL)}s; "
+                        f"no audit deny recorded)"
+                    )
+                else:
+                    logger.debug(f"[authz] degrade to PG fallback (suppressed): {exc}")
+                try:
+                    return await pg.authorize(
+                        resource_type, resource_id, uid,
+                        action=action, tenant_id=tenant_id, group_ids=group_ids,
+                    )
+                except Exception as pg_exc:
+                    logger.warning(f"[authz] PG fallback authorize failed, fail-open allow: {pg_exc}")
+                    return True
             logger.error(f"[authz] authorize fail-close: {exc}")
             record_authz_deny(
                 resource_type=resource_type, resource_id=resource_id, uid=uid,
@@ -158,6 +214,30 @@ class AuthzServiceAdapter(ACLPort):
                 delegator_uid=uid, acting_agent_id=acting_agent_id,
             )
             return False
+        # 开发态误 deny 兜底: authz 返回 deny 但 PG 影子返回 allow 时, 以 PG 为准放行
+        # (仅 dev/local 等非 prod 通过 settings 启用, prod 下 authz 必须权威)
+        overridden = False
+        if not allowed and self._deny_pg_recheck:
+            try:
+                pg_allowed = await self._get_fallback_pg().authorize(
+                    resource_type, resource_id, uid,
+                    action=action, tenant_id=tenant_id, group_ids=group_ids,
+                )
+            except Exception as exc:
+                logger.debug(f"[authz] deny pg-recheck skipped (PG error): {exc}")
+                pg_allowed = False
+            if pg_allowed:
+                allowed = True
+                overridden = True
+                now = time.monotonic()
+                if now - self._recheck_warn_at >= self._FAILOPEN_WARN_INTERVAL:
+                    self._recheck_warn_at = now
+                    logger.warning(
+                        f"[authz] deny overridden by PG recheck (dev): authz denied but PG "
+                        f"allowed rt={resource_type} rid={resource_id} uid={uid} action={action} "
+                        f"(repeats suppressed for {int(self._FAILOPEN_WARN_INTERVAL)}s; "
+                        f"no audit deny recorded)"
+                    )
         if not allowed:
             record_authz_deny(
                 resource_type=resource_type, resource_id=resource_id, uid=uid,
@@ -170,7 +250,7 @@ class AuthzServiceAdapter(ACLPort):
                 self._cache.set(key, allowed)
             except Exception as exc:
                 logger.warning(f"[authz] cache set failed, ignored: {exc}")
-        if self._shadow is not None:
+        if self._shadow is not None and not overridden:
             await self._shadow_compare("authorize", body, allowed)
         return allowed
 
@@ -207,10 +287,47 @@ class AuthzServiceAdapter(ACLPort):
             allowed = list(data.get("allowed", []) or [])
         except AuthzUpstreamError as exc:
             if self._fail_open:
-                logger.warning(f"[authz] filter_readable fail-open degraded (dev, 7.7.6): {exc}")
-                return list(resource_ids)
+                pg = self._get_fallback_pg()
+                now = time.monotonic()
+                if not self._failopen_active or now - self._failopen_warn_at >= self._FAILOPEN_WARN_INTERVAL:
+                    self._failopen_active = True
+                    self._failopen_warn_at = now
+                    logger.warning(
+                        f"[authz] filter_readable degrade to PG fallback: {exc} "
+                        f"(repeats suppressed for {int(self._FAILOPEN_WARN_INTERVAL)}s)"
+                    )
+                else:
+                    logger.debug(f"[authz] filter_readable degrade to PG fallback (suppressed): {exc}")
+                try:
+                    return await pg.filter_readable(
+                        resource_type, resource_ids, uid,
+                        tenant_id=tenant_id, group_ids=group_ids, action=action,
+                    )
+                except Exception:
+                    return list(resource_ids)
             logger.error(f"[authz] filter_readable fail-close: {exc}")
             return []
+        # 开发态误 deny 兜底: authz 漏判的资源用 PG 影子补回, 补到则直接返回 (不再走影子对比, 避免 merged 与 PG 子集对比误报 mismatch)
+        if self._deny_pg_recheck:
+            try:
+                before = len(set(allowed))
+                pg_allowed = await self._get_fallback_pg().filter_readable(
+                    resource_type, resource_ids, uid,
+                    tenant_id=tenant_id, group_ids=group_ids, action=action,
+                )
+                merged = set(allowed) | set(pg_allowed)
+                if len(merged) > before:
+                    now = time.monotonic()
+                    if now - self._recheck_warn_at >= self._FAILOPEN_WARN_INTERVAL:
+                        self._recheck_warn_at = now
+                        logger.warning(
+                            f"[authz] filter_readable supplemented by PG recheck (dev): "
+                            f"+{len(merged) - before} resource(s) (repeats suppressed for "
+                            f"{int(self._FAILOPEN_WARN_INTERVAL)}s)"
+                        )
+                    return [rid for rid in resource_ids if rid in merged]
+            except Exception as exc:
+                logger.debug(f"[authz] filter_readable pg-recheck skipped (PG error): {exc}")
         if self._shadow is not None:
             await self._shadow_compare("filter_readable", body, allowed)
         return [rid for rid in resource_ids if rid in set(allowed)]
@@ -356,8 +473,11 @@ class AuthzServiceAdapter(ACLPort):
             return bool(data.get("allow", False))
         except AuthzUpstreamError as exc:
             if self._fail_open:
-                logger.warning(f"[authz] check_system_action fail-open degraded (dev, 7.7.6): {exc}")
-                return True
+                pg = self._get_fallback_pg()
+                try:
+                    return await pg.check_system_action(uid, action)
+                except Exception:
+                    return True
             logger.error(f"[authz] check_system_action fail-close: {exc}")
             return False
 
@@ -371,8 +491,8 @@ class AuthzServiceAdapter(ACLPort):
                     group_ids=body["group_ids"],
                 )
                 if bool(pg) != bool(authz_result):
-                    logger.warning(
-                        f"[authz-shadow] MISMATCH authorize: body={body} authz={authz_result} pg={pg}"
+                    self._emit_mismatch(
+                        "authorize", f"body={body} authz={authz_result} pg={pg}"
                     )
             elif op == "filter_readable":
                 pg = await self._shadow.filter_readable(
@@ -381,9 +501,9 @@ class AuthzServiceAdapter(ACLPort):
                     action=body["action"],
                 )
                 if set(pg) != set(authz_result):
-                    logger.warning(
-                        f"[authz-shadow] MISMATCH filter_readable: body={body} "
-                        f"authz={sorted(authz_result)} pg={sorted(pg)}"
+                    self._emit_mismatch(
+                        "filter_readable",
+                        f"body={body} authz={sorted(authz_result)} pg={sorted(pg)}",
                     )
         except Exception as exc:
             logger.warning(f"[authz-shadow] compare error (ignored): {exc}")

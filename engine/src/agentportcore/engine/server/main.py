@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -88,6 +84,9 @@ def _collect_security_findings(settings) -> tuple[list[str], list[str]]:
     # 7.20.2 dev_fail_open 仅非 prod 生效
     if getattr(settings, "dev_fail_open", False):
         fatal.append("dev_fail_open 在 prod 环境不允许开启, 授权异常必须 fail-close (7.7.6/7.20.2)")
+    # 7.20 dev_authz_deny_pg_recheck 仅非 prod 生效 (prod 下 authz 必须权威)
+    if getattr(settings, "dev_authz_deny_pg_recheck", False):
+        fatal.append("dev_authz_deny_pg_recheck 在 prod 环境不允许开启, authz 必须权威 (7.20)")
     # 7.20.5 prod 强制走独立授权服务
     adapter_impl = getattr(settings, "permission_adapter_impl", "postgres")
     if adapter_impl != "authz_service":
@@ -164,6 +163,10 @@ def _log_security_config_summary(settings) -> None:
         _row(
             "dev_fail_open", settings.dev_fail_open,
             "仅非 prod 生效" if settings.dev_fail_open else "",
+        ),
+        _row(
+            "dev_authz_deny_pg_recheck", settings.dev_authz_deny_pg_recheck,
+            "仅非 prod 生效" if settings.dev_authz_deny_pg_recheck else "",
         ),
         _row("dev_preset_accounts", settings.dev_preset_accounts),
         _row("dev_skip_mfa", settings.dev_skip_mfa),
