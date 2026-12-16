@@ -1,19 +1,8 @@
 import { ref, computed } from 'vue'
 import type { AuthUser, AuthResponse, LoginRequest, RegisterRequest } from '@agentportcore/shared-lib'
-import { authApi, setAccessToken, clearAccessToken, getAccessToken } from '@agentportcore/shared-lib'
+import { authApi, setAccessToken, clearAuth, getAccessToken, getCachedUser, setCachedUser } from '@agentportcore/shared-lib'
 
-const USER_KEY = 'apc_pb_user'
-
-function loadCachedUser(): AuthUser | null {
-  try {
-    const raw = localStorage.getItem(USER_KEY)
-    return raw ? (JSON.parse(raw) as AuthUser) : null
-  } catch {
-    return null
-  }
-}
-
-const user = ref<AuthUser | null>(loadCachedUser())
+const user = ref<AuthUser | null>(getCachedUser<AuthUser>())
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -29,7 +18,7 @@ export function useAuthStore() {
       const resp = await authApi.login(req)
       user.value = resp.user
       setAccessToken(resp.access_token)
-      localStorage.setItem(USER_KEY, JSON.stringify(resp.user))
+      setCachedUser(resp.user)
       return resp
     } catch (e: any) {
       error.value = e?.response?.data?.detail || e?.message || '登录失败'
@@ -46,7 +35,7 @@ export function useAuthStore() {
       const resp = await authApi.register(req)
       user.value = resp.user
       setAccessToken(resp.access_token)
-      localStorage.setItem(USER_KEY, JSON.stringify(resp.user))
+      setCachedUser(resp.user)
       return resp
     } catch (e: any) {
       error.value = e?.response?.data?.detail || e?.message || '注册失败'
@@ -61,7 +50,7 @@ export function useAuthStore() {
     try {
       const u = await authApi.me()
       user.value = u
-      localStorage.setItem(USER_KEY, JSON.stringify(u))
+      setCachedUser(u)
       return u
     } catch {
       return null
@@ -70,8 +59,7 @@ export function useAuthStore() {
 
   function logout(): void {
     user.value = null
-    clearAccessToken()
-    localStorage.removeItem(USER_KEY)
+    clearAuth()
   }
 
   return { user, loading, error, isLoggedIn, tenantId, uid, login, register, fetchMe, logout }

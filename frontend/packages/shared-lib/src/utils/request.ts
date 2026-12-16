@@ -1,7 +1,23 @@
 import axios from 'axios'
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 
-const TOKEN_KEY = 'apc_access_token'
+let currentAppId = ''
+
+export function setAppContext(appId: string): void {
+  currentAppId = appId
+}
+
+export function getAppContext(): string {
+  return currentAppId
+}
+
+function tokenKey(): string {
+  return currentAppId ? `apc_token_${currentAppId}` : 'apc_access_token'
+}
+
+function userKey(): string {
+  return currentAppId ? `apc_user_${currentAppId}` : 'apc_user'
+}
 
 const LOGIN_PATH = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/login`
 
@@ -48,12 +64,20 @@ export const productClient = axios.create({
 })
 
 engineClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY)
+  const token = localStorage.getItem(tokenKey())
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
+
+function handleUnauthorized(): void {
+  localStorage.removeItem(tokenKey())
+  localStorage.removeItem(userKey())
+  if (typeof window !== 'undefined' && !window.location.pathname.startsWith(LOGIN_PATH)) {
+    window.location.href = LOGIN_PATH
+  }
+}
 
 engineClient.interceptors.response.use(
   (response) => response,
@@ -62,11 +86,7 @@ engineClient.interceptors.response.use(
     const silent = config?.silent === true
 
     if (error.response?.status === 401) {
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem('apc_user')
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith(LOGIN_PATH)) {
-        window.location.href = LOGIN_PATH
-      }
+      handleUnauthorized()
     }
 
     if (!silent && errorHandler) {
@@ -83,11 +103,7 @@ productClient.interceptors.response.use(
     const silent = config?.silent === true
 
     if (error.response?.status === 401) {
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem('apc_user')
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith(LOGIN_PATH)) {
-        window.location.href = LOGIN_PATH
-      }
+      handleUnauthorized()
     }
 
     if (!silent && errorHandler) {
@@ -98,7 +114,43 @@ productClient.interceptors.response.use(
 )
 
 export function getAccessToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return localStorage.getItem(tokenKey())
+}
+
+export function setAccessToken(token: string): void {
+  localStorage.setItem(tokenKey(), token)
+}
+
+export function clearAccessToken(): void {
+  localStorage.removeItem(tokenKey())
+}
+
+export function getCachedUser<T = unknown>(): T | null {
+  try {
+    const raw = localStorage.getItem(userKey())
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}
+
+export function setCachedUser(user: unknown): void {
+  localStorage.setItem(userKey(), JSON.stringify(user))
+}
+
+export function clearCachedUser(): void {
+  localStorage.removeItem(userKey())
+}
+
+export function clearAuth(): void {
+  clearAccessToken()
+  clearCachedUser()
+}
+
+export function isAppAuthenticated(): boolean {
+  if (!currentAppId) return !!getAccessToken()
+  const user = getCachedUser<{ app_id?: string | null }>()
+  return !!getAccessToken() && !!user && user.app_id === currentAppId
 }
 
 export function withAccessToken(url: string): string {
@@ -106,12 +158,4 @@ export function withAccessToken(url: string): string {
   if (!token) return url
   const sep = url.includes('?') ? '&' : '?'
   return `${url}${sep}access_token=${encodeURIComponent(token)}`
-}
-
-export function setAccessToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token)
-}
-
-export function clearAccessToken(): void {
-  localStorage.removeItem(TOKEN_KEY)
 }

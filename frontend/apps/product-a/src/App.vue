@@ -74,15 +74,14 @@ async function enrichSessionTitles() {
 }
 
 onMounted(async () => {
-  if (isPublicPage.value) return
+  if (isPublicPage.value || !auth.isLoggedIn.value) return
   await loadSessions()
   await enrichSessionTitles()
 })
-
 watch(
-  () => [route.query.thread, isPublicPage.value],
+  () => [route.query.thread, isPublicPage.value, auth.isLoggedIn.value],
   async () => {
-    if (isPublicPage.value) return
+    if (isPublicPage.value || !auth.isLoggedIn.value) return
     await loadSessions()
     await enrichSessionTitles()
   },

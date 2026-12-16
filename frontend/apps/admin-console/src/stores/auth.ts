@@ -1,21 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { AuthUser, AuthResponse, LoginRequest, RegisterRequest } from '@agentportcore/shared-lib'
-import { authApi, setAccessToken, clearAccessToken } from '@agentportcore/shared-lib'
-
-const USER_KEY = 'apc_user'
-
-function loadCachedUser(): AuthUser | null {
-  try {
-    const raw = localStorage.getItem(USER_KEY)
-    return raw ? (JSON.parse(raw) as AuthUser) : null
-  } catch {
-    return null
-  }
-}
+import { authApi, setAccessToken, clearAuth, getCachedUser, setCachedUser } from '@agentportcore/shared-lib'
 
 export const useAuthStore = defineStore('auth', () => {
-  const user = ref<AuthUser | null>(loadCachedUser())
+  const user = ref<AuthUser | null>(getCachedUser<AuthUser>())
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -29,7 +18,7 @@ export const useAuthStore = defineStore('auth', () => {
       const resp = await authApi.login(req)
       user.value = resp.user
       setAccessToken(resp.access_token)
-      localStorage.setItem(USER_KEY, JSON.stringify(resp.user))
+      setCachedUser(resp.user)
       return resp
     } catch (e: any) {
       error.value = e?.response?.data?.detail || e?.message || '登录失败'
@@ -46,7 +35,7 @@ export const useAuthStore = defineStore('auth', () => {
       const resp = await authApi.register(req)
       user.value = resp.user
       setAccessToken(resp.access_token)
-      localStorage.setItem(USER_KEY, JSON.stringify(resp.user))
+      setCachedUser(resp.user)
       return resp
     } catch (e: any) {
       error.value = e?.response?.data?.detail || e?.message || '注册失败'
@@ -60,7 +49,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const u = await authApi.me()
       user.value = u
-      localStorage.setItem(USER_KEY, JSON.stringify(u))
+      setCachedUser(u)
       return u
     } catch {
       return null
@@ -69,8 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout(): void {
     user.value = null
-    clearAccessToken()
-    localStorage.removeItem(USER_KEY)
+    clearAuth()
   }
 
   return { user, loading, error, isLoggedIn, tenantId, login, register, fetchMe, logout }

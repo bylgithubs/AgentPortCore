@@ -8,8 +8,10 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
 import { installErrorHandler, installI18n, getElementPlusLocale } from '@agentportcore/engine-ui-kit'
-import { setErrorHandler, getAccessToken } from '@agentportcore/shared-lib'
+import { setErrorHandler, getAccessToken, setAppContext } from '@agentportcore/shared-lib'
 import { useAuthStore } from './stores/auth'
+
+setAppContext('console')
 
 const REQUIRE_LOGIN = import.meta.env.VITE_REQUIRE_LOGIN !== 'false'
 
@@ -51,5 +53,6 @@ async function autoLogin() {
 
 ;(async () => {
   await autoLogin()
+  await router.isReady()
   app.mount('#app')
 })()

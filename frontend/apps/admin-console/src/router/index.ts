@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getAccessToken } from '@agentportcore/shared-lib'
+import { isAppAuthenticated, clearAuth } from '@agentportcore/shared-lib'
 
 const Dashboard = () => import('../views/Dashboard.vue')
 const Runs = () => import('../views/Runs.vue')
@@ -63,12 +63,13 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  const token = getAccessToken()
+  const ok = isAppAuthenticated()
+  if (!ok) clearAuth()
   const isPublic = to.meta.public === true
-  if (!isPublic && !token) {
+  if (!isPublic && !ok) {
     return { path: '/admin/login', query: { redirect: to.fullPath } }
   }
-  if (isPublic && token) {
+  if (isPublic && ok) {
     return { path: '/admin' }
   }
 })
