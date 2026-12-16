@@ -13,6 +13,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
+from idempotent import column_exists, index_exists
+
 revision: str = "v50_conversation_pinned"
 down_revision: Union[str, None] = "v49_minio_resource_id_slash"
 branch_labels: Union[str, Sequence[str], None] = None
@@ -20,12 +22,17 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "conversations",
-        sa.Column("is_pinned", sa.Boolean(), nullable=False, server_default=sa.text("false")),
-    )
-    op.add_column("conversations", sa.Column("pinned_at", sa.DateTime(timezone=True), nullable=True))
-    op.create_index("ix_conversations_pinned", "conversations", ["is_pinned", "pinned_at"])
+    conn = op.get_bind()
+
+    if not column_exists(conn, "conversations", "is_pinned"):
+        op.add_column(
+            "conversations",
+            sa.Column("is_pinned", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        )
+    if not column_exists(conn, "conversations", "pinned_at"):
+        op.add_column("conversations", sa.Column("pinned_at", sa.DateTime(timezone=True), nullable=True))
+    if not index_exists(conn, "ix_conversations_pinned"):
+        op.create_index("ix_conversations_pinned", "conversations", ["is_pinned", "pinned_at"])
 
 
 def downgrade() -> None:

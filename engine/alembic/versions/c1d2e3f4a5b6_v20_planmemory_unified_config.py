@@ -24,6 +24,29 @@ branch_labels = None
 depends_on = None
 
 
+def _unified_config_is_multirow(conn) -> bool:
+    """判断 unified_runtime_config 是否为旧"多行"结构(含 config_key 列).
+
+    现行 schema 以 ORM 模型为准: unified_config / unified_runtime_config 均为
+    单行嵌套 JSONB 结构(config_group 主键, 无 config_key 列), 由链根
+    bootstrap_orm_base 通过 Base.metadata.create_all 建立, 热加载触发器由
+    database.py._ensure_config_change_triggers 幂等补齐, 种子默认值由
+    ConfigDomainLoader 内置默认兜底.
+
+    仅当表已存在且仍为旧多行结构(含 config_key 列)时, 才执行本文件的
+    旧多行建表 / 旧触发器 / 旧种子逻辑; 单行结构下一律跳过, 避免破坏
+    现行触发器与写入链路.
+    """
+    row = conn.execute(text("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'unified_runtime_config'
+          AND column_name = 'config_key'
+        LIMIT 1
+    """)).fetchone()
+    return row is not None
+
+
 def upgrade() -> None:
     conn = op.get_bind()
 
@@ -41,14 +64,13 @@ def upgrade() -> None:
     _create_rate_limit_state_v20(conn)
     _create_plan_memory_archive_v20(conn)
 
-    _create_unified_config(conn)
-    _create_unified_runtime_config(conn)
-
-    _create_triggers(conn)
-
-    _insert_default_data(conn)
-
     _create_rls_policies(conn)
+
+    if _unified_config_is_multirow(conn):
+        _create_unified_config(conn)
+        _create_unified_runtime_config(conn)
+        _create_triggers(conn)
+        _insert_default_data(conn)
 
 
 def _create_plan_memory_v20(conn) -> None:

@@ -101,6 +101,15 @@ _RUNTIME_CONFIGS: list[tuple[str, str, dict]] = [
 
 def upgrade() -> None:
     conn = op.get_bind()
+    row = conn.execute(text("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'unified_runtime_config'
+          AND column_name = 'config_key'
+        LIMIT 1
+    """)).fetchone()
+    if row is None:
+        return
     for group, key, value in _RUNTIME_CONFIGS:
         conn.execute(
             text(

@@ -184,7 +184,12 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
     print("[LIVE] alembic upgrade head ...")
 
     env = {"DATABASE_URL": _sync_dsn}
-    res = _run([sys.executable, "-m", "alembic", "-x", f"sqlalchemy.url={_sync_dsn}", "upgrade", "head"], cwd, env=env)
+    _alembic_cwd = cwd / "engine"
+    res = _run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", "-x", f"sqlalchemy.url={_sync_dsn}", "upgrade", "head"],
+        _alembic_cwd,
+        env=env,
+    )
     if res.returncode != 0:
         issues.append(f"upgrade head FAILED:\n{res.stderr[-1500:]}")
         return False, issues
@@ -246,7 +251,21 @@ def live_check(dsn: str, super_dsn: str, cwd: Path) -> tuple[bool, list[str]]:
 
     # 7. alembic downgrade base
     print("[LIVE] alembic downgrade base ...")
-    res = _run([sys.executable, "-m", "alembic", "-x", f"sqlalchemy.url={_sync_dsn}", "downgrade", "base"], cwd, env=env)
+    res = _run(
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "-c",
+            "alembic.ini",
+            "-x",
+            f"sqlalchemy.url={_sync_dsn}",
+            "downgrade",
+            "base",
+        ],
+        _alembic_cwd,
+        env=env,
+    )
     if res.returncode != 0:
         issues.append(f"downgrade base FAILED:\n{res.stderr[-1000:]}")
     else:
@@ -264,9 +283,7 @@ def main() -> int:
     args = parser.parse_args()
 
     cwd = Path(args.cwd)
-    mig_dir = (
-        cwd / "engine" / "src" / "agentportcore" / "engine" / "infrastructure" / "postgres" / "migrations" / "versions"
-    )
+    mig_dir = cwd / "engine" / "alembic" / "versions"
 
     exit_code = 0
 

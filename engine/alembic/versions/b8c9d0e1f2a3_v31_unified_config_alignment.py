@@ -525,6 +525,18 @@ _CONFIGS: list[tuple[str, str, Any]] = [
 
 def upgrade() -> None:
     conn = op.get_bind()
+    row = conn.execute(text("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'unified_runtime_config'
+          AND column_name = 'config_key'
+        LIMIT 1
+    """)).fetchone()
+    if row is None:
+        # 现行 unified_runtime_config 为单行嵌套 JSONB 结构(无 config_key 列),
+        # 本迁移按扁平 config_key 写入的种子不再适用, 由 ConfigDomainLoader
+        # 内置默认值兜底, 直接跳过避免写入失败.
+        return
     for group, key, value in _CONFIGS:
         json_val = json.dumps(value, ensure_ascii=False)
         conn.execute(

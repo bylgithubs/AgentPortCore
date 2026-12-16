@@ -15,6 +15,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+# alembic/ 目录(含共享辅助 idempotent.py)由 alembic.ini 的 prepend_sys_path 注入,
+# 对 heads/current/history/upgrade/downgrade 等所有命令统一生效.
 
 from sqlalchemy import engine_from_config, pool, text
 from alembic import context

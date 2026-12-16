@@ -451,7 +451,7 @@ class DatabaseManager:
                     except Exception as _stamp_exc:
                         _logger.warning(f"Alembic stamp skipped: {_stamp_exc}")
                 if migrated:
-                    _logger.info("Schema ensured (Alembic 20/20 + create_all graceful fallback)")
+                    _logger.info("Schema ensured (Alembic upgrade head applied + create_all graceful fallback)")
                 else:
                     _logger.info("Schema ensured (create_all graceful fallback — Alembic skipped/failed)")
             except Exception as _exc:

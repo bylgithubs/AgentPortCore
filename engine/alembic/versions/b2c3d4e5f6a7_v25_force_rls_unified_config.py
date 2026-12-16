@@ -41,14 +41,25 @@ def upgrade() -> None:
         conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
         conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
 
-    conn.execute(text("ALTER TABLE unified_config ENABLE ROW LEVEL SECURITY"))
-    conn.execute(text("ALTER TABLE unified_config FORCE ROW LEVEL SECURITY"))
-    conn.execute(text("DROP POLICY IF EXISTS tenant_isolation ON unified_config"))
-    conn.execute(text("""
-        CREATE POLICY tenant_isolation ON unified_config
-            USING (tenant_id = current_setting('app.tenant_id', true) OR tenant_id = 'global')
-            WITH CHECK (tenant_id = current_setting('app.tenant_id', true) OR tenant_id = 'global')
-    """))
+    # unified_config 现行结构为单行嵌套 JSONB(config_group 主键, 无 tenant_id 列),
+    # 仅在表仍含 tenant_id 列(旧多行结构)时才建立基于 tenant_id 的 RLS 策略;
+    # 单行结构下跳过, 避免无对应策略的 FORCE RLS 阻断运行时读写.
+    has_tenant_col = conn.execute(text("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'unified_config'
+          AND column_name = 'tenant_id'
+        LIMIT 1
+    """)).fetchone()
+    if has_tenant_col is not None:
+        conn.execute(text("ALTER TABLE unified_config ENABLE ROW LEVEL SECURITY"))
+        conn.execute(text("ALTER TABLE unified_config FORCE ROW LEVEL SECURITY"))
+        conn.execute(text("DROP POLICY IF EXISTS tenant_isolation ON unified_config"))
+        conn.execute(text("""
+            CREATE POLICY tenant_isolation ON unified_config
+                USING (tenant_id = current_setting('app.tenant_id', true) OR tenant_id = 'global')
+                WITH CHECK (tenant_id = current_setting('app.tenant_id', true) OR tenant_id = 'global')
+        """))
 
 
 def downgrade() -> None:

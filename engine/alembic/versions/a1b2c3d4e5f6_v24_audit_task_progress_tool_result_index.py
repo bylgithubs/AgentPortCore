@@ -31,7 +31,16 @@ def upgrade() -> None:
     _create_task_progress(conn)
     _create_tool_result_index(conn)
     _create_rls_policies(conn)
-    _insert_seed_config(conn)
+
+    row = conn.execute(text("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'unified_runtime_config'
+          AND column_name = 'config_key'
+        LIMIT 1
+    """)).fetchone()
+    if row is not None:
+        _insert_seed_config(conn)
 
 
 def _create_audit_log(conn) -> None:

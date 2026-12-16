@@ -30,7 +30,7 @@
 │  ┌──────────────────────▼──────────────────────────┐   │
 │  │        ParadeDB pg18 (primary + replica)          │   │
 │  │   ── RLS row-level security on 20+ tables       │   │
-│  │   ── 20 Alembic migrations (41 表全覆盖)         │   │
+│  │   ── 35 Alembic migrations (48 表全覆盖)         │   │
 │  └─────────────────────────────────────────────────┘   │
 │                                                         │
 │  Observability: Prometheus → Grafana (+ Tempo + OTel)  │
@@ -277,7 +277,7 @@ scripts/compose-deploy.sh
 scripts/compose-deploy.sh --rebuild
 ```
 
-> 初始化说明：`migration-runner` 调用 `db_manager.ensure_initialized()`，与 k8s 侧完全一致 —— 先尝试 Alembic `upgrade head`，空库上基线迁移为空时自动回退到 SQLAlchemy `Base.metadata.create_all()` 建表，再 `alembic stamp head` 标记版本，保证全新空库可正确初始化。
+> 初始化说明：`migration-runner` 调用 `db_manager.ensure_initialized()`，与 k8s 侧完全一致 —— 执行 Alembic `upgrade head`；链根 `bootstrap_orm_base` 以 `Base.metadata.create_all(checkfirst=True)` 在空库上一次性幂等建出全部 ORM 表（含单行 `unified_config`/`unified_runtime_config`），后续增量迁移经 `alembic/idempotent.py` 的存在性守卫跳过与已建结构重复的 DDL，全新空库可原生执行到 head。若 Alembic 异常，仍回退 `create_all` + `stamp head` 作为安全网。
 
 ### 4.3 查看状态 / 日志 / 卸载
 
@@ -315,7 +315,7 @@ scripts/compose-deploy.sh --down -v         # 停止并移除容器 + 清空数�
 | UI 层 | 默认部署（含 product-a + frontend） | 需加 `--with-ui` |
 | 访问方式 | localhost 端口直连 | NodePort 或 port-forward |
 | 镜像分发 | 本地构建直接用 | 需 load 到各节点 |
-| 数据库初始化 | `ensure_initialized()`（create_all 兜底） | 同左 |
+| 数据库初始化 | `ensure_initialized()`（Alembic `upgrade head` 为主，create_all 兜底） | 同左 |
 
 ## 五、API / Worker 分离部署
 

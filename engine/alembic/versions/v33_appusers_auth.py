@@ -18,6 +18,8 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
+from idempotent import column_exists, constraint_exists, index_exists
+
 
 revision: str = "v33_appusers_auth"
 down_revision: Union[str, None] = "v32_plan_memory_plan_json"
@@ -26,18 +28,31 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("users", sa.Column("tenant_id", sa.String(64), nullable=False, server_default="global"))
-    op.add_column("users", sa.Column("email", sa.String(256), nullable=True))
-    op.add_column("users", sa.Column("password_hash", sa.String(256), nullable=True))
-    op.add_column("users", sa.Column("role", sa.String(32), nullable=False, server_default="member"))
-    op.add_column("users", sa.Column("is_active", sa.Boolean, nullable=False, server_default=sa.text("true")))
-    op.add_column("users", sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")))
-    op.add_column("users", sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True))
+    conn = op.get_bind()
 
-    op.create_index("ix_users_tenant_id", "users", ["tenant_id"])
-    op.create_index("ix_users_email", "users", ["email"])
-    op.create_unique_constraint("uq_users_tenant_email", "users", ["tenant_id", "email"])
-    op.create_unique_constraint("uq_users_tenant_username", "users", ["tenant_id", "username"])
+    if not column_exists(conn, "users", "tenant_id"):
+        op.add_column("users", sa.Column("tenant_id", sa.String(64), nullable=False, server_default="global"))
+    if not column_exists(conn, "users", "email"):
+        op.add_column("users", sa.Column("email", sa.String(256), nullable=True))
+    if not column_exists(conn, "users", "password_hash"):
+        op.add_column("users", sa.Column("password_hash", sa.String(256), nullable=True))
+    if not column_exists(conn, "users", "role"):
+        op.add_column("users", sa.Column("role", sa.String(32), nullable=False, server_default="member"))
+    if not column_exists(conn, "users", "is_active"):
+        op.add_column("users", sa.Column("is_active", sa.Boolean, nullable=False, server_default=sa.text("true")))
+    if not column_exists(conn, "users", "updated_at"):
+        op.add_column("users", sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")))
+    if not column_exists(conn, "users", "last_login_at"):
+        op.add_column("users", sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True))
+
+    if not index_exists(conn, "ix_users_tenant_id"):
+        op.create_index("ix_users_tenant_id", "users", ["tenant_id"])
+    if not index_exists(conn, "ix_users_email"):
+        op.create_index("ix_users_email", "users", ["email"])
+    if not constraint_exists(conn, "users", "uq_users_tenant_email"):
+        op.create_unique_constraint("uq_users_tenant_email", "users", ["tenant_id", "email"])
+    if not constraint_exists(conn, "users", "uq_users_tenant_username"):
+        op.create_unique_constraint("uq_users_tenant_username", "users", ["tenant_id", "username"])
 
 
 def downgrade() -> None:
