@@ -37,7 +37,7 @@ RUN uv export --frozen --no-dev --all-extras -o /tmp/reqs.raw.txt \
     && uv pip install --system --no-cache -r /tmp/reqs.txt \
     && rm -f /tmp/reqs.raw.txt /tmp/reqs.txt
 
-FROM python:3.14.6-slim
+FROM registry.cn-shenzhen.aliyuncs.com/bylaliyun/python:3.14.6-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

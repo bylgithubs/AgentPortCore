@@ -9,7 +9,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir aiohttp kubernetes
 
-FROM python:3.14.6-slim AS runtime
+FROM registry.cn-shenzhen.aliyuncs.com/bylaliyun/python:3.14.6-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
