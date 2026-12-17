@@ -18,14 +18,18 @@ trap 'rm -rf "$RENDER_DIR"' EXIT
 IMG_PARADEDB="${IMG_PARADEDB:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/paradedb:18}"
 IMG_REDIS="${IMG_REDIS:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/redis:7-alpine}"
 IMG_MINIO="${IMG_MINIO:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/minio:alpine-20251015}"
-IMG_SPICEDB="${IMG_SPICEDB:-authzed/spicedb:v1.57.1}"
-IMG_OPA="${IMG_OPA:-openpolicyagent/opa:1.23.0}"
+# original: authzed/spicedb:v1.57.1
+IMG_SPICEDB="${IMG_SPICEDB:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/spicedb:v1.57.1}"
+# original: openpolicyagent/opa:1.23.0
+IMG_OPA="${IMG_OPA:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/opa:1.23.0}"
 IMG_API="${IMG_API:-agentportcore/api:local}"
 IMG_WORKER="${IMG_WORKER:-agentportcore/worker:local}"
 IMG_PROM="${IMG_PROM:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0}"
 IMG_GRAFANA="${IMG_GRAFANA:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim}"
-IMG_TEMPO="${IMG_TEMPO:-grafana/tempo:latest}"
-IMG_OTEL="${IMG_OTEL:-otel/opentelemetry-collector-contrib:latest}"
+# original: grafana/tempo:latest
+IMG_TEMPO="${IMG_TEMPO:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1}"
+# original: otel/opentelemetry-collector-contrib:latest
+IMG_OTEL="${IMG_OTEL:-registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a}"
 IMG_PRODUCT_A="${IMG_PRODUCT_A:-agentportcore/product-a:local}"
 IMG_FRONTEND="${IMG_FRONTEND:-agentportcore/frontend:local}"
 

@@ -45,7 +45,8 @@ services:
       retries: 3
 
   tempo:
-    image: grafana/tempo:latest
+    # original: grafana/tempo:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1
     container_name: agentportcore-tempo
     command: ["--target=all", "-config.file=/etc/tempo.yaml"]
     ports:
@@ -55,7 +56,8 @@ services:
       - tempo_data:/var/tempo
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    # original: otel/opentelemetry-collector-contrib:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a
     container_name: agentportcore-otel-collector
     volumes:
       - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro

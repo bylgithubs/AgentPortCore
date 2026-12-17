@@ -206,7 +206,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
   tempo:
-    image: grafana/tempo:latest
+    # original: grafana/tempo:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1
     command:
     - --target=all
     - -config.file=/etc/tempo.yaml
@@ -217,7 +218,8 @@ services:
     - tempo_data:/var/tempo
     restart: unless-stopped
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    # original: otel/opentelemetry-collector-contrib:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a
     command:
     - --config=/etc/otel-collector-config.yaml
     volumes:
@@ -332,7 +334,8 @@ services:
     restart: unless-stopped
   # ── Langfuse v4 self-hosted（评测 / 可观测平台）──────────────────
   langfuse-clickhouse:
-    image: clickhouse/clickhouse-server:26.9
+    # original: clickhouse/clickhouse-server:26.9
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/clickhouse-server:26.9
     container_name: langfuse-clickhouse
     restart: unless-stopped
     ulimits:
@@ -354,7 +357,8 @@ services:
       timeout: 5s
       retries: 10
   langfuse-web:
-    image: langfuse/langfuse:4.88
+    # original: langfuse/langfuse:4.88
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/langfuse:4.88
     container_name: langfuse-web
     restart: unless-stopped
     depends_on:
@@ -415,7 +419,8 @@ services:
       retries: 10
       start_period: "120s"
   langfuse-worker:
-    image: langfuse/langfuse-worker:4.88
+    # original: langfuse/langfuse-worker:4.88
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/langfuse-worker:4.88
     container_name: langfuse-worker
     restart: unless-stopped
     depends_on:
@@ -486,7 +491,8 @@ services:
         condition: service_healthy
     restart: "no"
   spicedb-migrate:
-    image: authzed/spicedb:v1.57.1
+    # original: authzed/spicedb:v1.57.1
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/spicedb:v1.57.1
     command:
     - migrate
     - head
@@ -497,7 +503,8 @@ services:
         condition: service_completed_successfully
     restart: "no"
   spicedb:
-    image: authzed/spicedb:v1.57.1
+    # original: authzed/spicedb:v1.57.1
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/spicedb:v1.57.1
     command:
     - serve
     - --grpc-preshared-key=${SPICEDB_PRESHARED_KEY:-spicedb-dev-key}
@@ -514,7 +521,8 @@ services:
     # 就绪由 spicedb-migrate 一次性服务 (service_completed_successfully) 把门, 依赖方用 service_started + 自身重试兜底
     restart: unless-stopped
   opa:
-    image: openpolicyagent/opa:1.23.0
+    # original: openpolicyagent/opa:1.23.0
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/opa:1.23.0
     command:
     - run
     - --server

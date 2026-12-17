@@ -66,7 +66,8 @@ observability:
     exporter: otlp
   otelCollector:
     enabled: true
-    image: otel/opentelemetry-collector-contrib:0.112.0
+    # original: otel/opentelemetry-collector-contrib:0.112.0
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a
     sampling:
       policy: probabilistic
       rate: 1.0

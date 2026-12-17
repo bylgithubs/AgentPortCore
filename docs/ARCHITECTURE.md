@@ -306,7 +306,7 @@ server.request_handlers[CallToolRequest] = call_tool_handler
 | 语言 | Python 3.14.6 / TypeScript | Python 3.14.6 / TS 5.6.3 |
 | 后端框架 | FastAPI + LangGraph + LangChain | FastAPI 0.115 / LangGraph 1.2.16 / LangChain 1.3 |
 | 数据库 | ParadeDB pg18 | ParadeDB pg18 (内置 pgvector 兼容层 + pg_search) |
-| 授权（可选） | SpiceDB + OPA | authzed/spicedb v1.57.1 / openpolicyagent/opa 1.23.0 |
+| 授权（可选） | SpiceDB + OPA | authzed/spicedb v1.57.1 / openpolicyagent/opa 1.23.0（阿里云镜像 `bylaliyun/spicedb:v1.57.1` / `bylaliyun/opa:1.23.0`） |
 | ORM | SQLAlchemy 2.0 async | 2.0 |
 | 包管理 | uv workspace (backend) / pnpm workspaces (frontend) | uv 最新 / pnpm 最新 |
 | 异步 | asyncpg / httpx / sse-starlette | asyncpg 0.30 / httpx 0.27 |

@@ -1,6 +1,7 @@
 # 多阶段构建: builder 阶段装编译链 (build-essential/libpq-dev) 编译安装依赖,
 # final 阶段仅保留运行时库, 剔除 gcc/g++/make 等编译工具链 (~390MB).
-FROM python:3.14.6-slim AS builder
+# original: python:3.14.6-slim
+FROM registry.cn-shenzhen.aliyuncs.com/bylaliyun/python:3.14.6-slim AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

@@ -201,7 +201,8 @@ services:
           cpus: '1.0'
 
   nginx:
-    image: nginx:alpine
+    # original: nginx:alpine
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/nginx:1.31.7-alpine3.24
     volumes:
       - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:

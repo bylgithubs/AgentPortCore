@@ -1,4 +1,5 @@
-FROM node:27.0.0-alpha.0.3.0-alpine3.24 AS builder
+# original: node:27.0.0-alpha.0.3.0-alpine3.24
+FROM registry.cn-shenzhen.aliyuncs.com/bylaliyun/node:27.0.0-alpha.0.3.0-alpine3.24 AS builder
 WORKDIR /app
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./

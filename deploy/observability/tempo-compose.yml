@@ -1,6 +1,7 @@
 services:
   tempo:
-    image: grafana/tempo:latest
+    # original: grafana/tempo:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1
     command: ['--target=all', '--storage.trace.backend=local', '--storage.trace.local.path=/var/tempo', '--storage.trace.compactor.disable=false']
     container_name: agentportcore-tempo
     ports:
@@ -9,7 +10,8 @@ services:
       - tempo_data:/var/tempo
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    # original: otel/opentelemetry-collector-contrib:latest
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a
     command: ['--config=/etc/otel-collector-config.yaml']
     container_name: agentportcore-otel-collector
     volumes:

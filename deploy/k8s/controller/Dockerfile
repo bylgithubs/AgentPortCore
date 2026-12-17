@@ -1,4 +1,5 @@
-FROM python:3.14.6-slim AS builder
+# original: python:3.14.6-slim
+FROM registry.cn-shenzhen.aliyuncs.com/bylaliyun/python:3.14.6-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

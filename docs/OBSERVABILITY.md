@@ -259,8 +259,8 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 
 | 服务 | 镜像 | 职责 |
 |------|------|------|
-| `otel-collector` | `otel/opentelemetry-collector-contrib:latest` | 接收 OTLP trace/metrics，转发至 Tempo / Prometheus |
-| `tempo` | `grafana/tempo:latest` | trace 后端存储与查询 |
+| `otel-collector` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a`（原始 `otel/opentelemetry-collector-contrib`） | 接收 OTLP trace/metrics，转发至 Tempo / Prometheus |
+| `tempo` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1`（原始 `grafana/tempo`） | trace 后端存储与查询 |
 | `prometheus` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0`（原始 `prom/prometheus:v2.54`） | 指标抓取 + 告警规则评估 |
 | `grafana` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim`（原始 `grafana/grafana:11.6`） | trace / 指标看板，Tempo 数据源 |
 | `langfuse` (+ `langfuse-clickhouse`) | Langfuse v4 self-hosted | trace / score / annotation 数据平面 |
