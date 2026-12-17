@@ -672,6 +672,8 @@ jobs:
 
 | 分类 | 命令 | 用途 |
 |------|------|------|
+| 一键部署 | `make compose-up` / `compose-down` | Docker Compose 全栈（推荐，自动构建 + 健康检查 + 兜底拉起） |
+| 一键部署 | `make k8s-up` / `k8s-up-ui` / `k8s-down` | K8s 全栈（kubeadm / kind / docker-desktop 自适应） |
 | 开发 | `make dev-up` / `dev-down` | docker compose 本地开发 |
 | 测试 | `make test` / `make test-integration` | pytest |
 | Helm | `make helm-install` / `helm-uninstall` / `helm-lint` | K8s 部署 |

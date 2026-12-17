@@ -736,7 +736,12 @@ make api             # 只起 Engine API
 make worker          # 只起 Engine Worker
 make product-a       # 只起 Product A
 make frontend        # 只起 Frontend Gateway
-make dc-up           # Docker Compose 全栈
+make dc-up           # Docker Compose 全栈（裸命令，不构建）
+make compose-up      # Docker Compose 一键部署全栈（推荐：自动构建 slim + 健康检查 + 兜底拉起）
+make compose-down    # Docker Compose 停止并移除容器（保留数据卷）
+make k8s-up          # K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker-desktop 自适应）
+make k8s-up-ui       # K8s 一键部署（额外部署 product-a + frontend）
+make k8s-down        # K8s 删除整个 namespace
 make test            # 全量 pytest
 make lint            # ruff 检查
 ```

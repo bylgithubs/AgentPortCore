@@ -4,13 +4,18 @@
 #
 #  入口快速导航:
 #    make init             一键初始化（backend + frontend + postgres + migrate）
-#    make dev              一键全栈启动（authz + api + worker + frontend-gateway）
-#    make backend-all      仅后端 4 进程 (authz-service 前置健康等待)
-#    make backend-authz    仅独立启动 authz-service (port 5052)
-#    make dc-up            Docker Compose 一键拉起全栈
+#    make dev              一键全栈本地开发（authz + api + worker + frontend-gateway）
+#    make compose-up       Docker Compose 一键部署全栈（自动构建 + 健康检查 + 兜底拉起）
+#    make compose-down     Docker Compose 停止并移除容器（保留数据卷）
+#    make k8s-up           K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker-desktop 自适应）
+#    make k8s-up-ui        K8s 一键部署（额外部署 product-a + frontend）
+#    make k8s-down         K8s 删除整个 namespace
 #    make test             全量 pytest
 #
-#  后端服务:
+#  一键部署脚本:
+#    Docker Compose: scripts/compose-deploy.sh   K8s: scripts/k8s-deploy.sh
+#
+#  后端服务（本地开发端口）:
 #    authz      port 5052  authz_service.app:create_app (uvicorn --factory, 引擎权限链路前置依赖)
 #    api        port 5050  agentportcore.engine.server.main:app (uvicorn)
 #    worker     port 5051  agentportcore.engine.worker.main (独立进程)
@@ -43,24 +48,38 @@ PG_CONTAINER := agentportcore-postgres
 
 # ── 默认目标 ─────────────────────────────────────────────────────────
 .DEFAULT_GOAL := help
-.PHONY: help init init-backend init-frontend postgres-up postgres-down \
+.PHONY: help init init-backend init-frontend \
+  compose-up compose-down compose-down-v compose-status compose-rebuild \
+  k8s-up k8s-up-ui k8s-down k8s-status \
+  postgres-up postgres-down postgres-nuke migrate \
+  backend-api backend-worker backend-producta backend-authz backend-all backend-kill stop \
+  mcp-server-start mcp-server-start-http mcp-tools-list \
+  frontend frontend-gateway frontend-build \
+  run-authz run-api run-worker run-producta run-fe-producta run-fe-admin run-fe-productb run-fe-gateway \
+  dev \
+  dc-up dc-down dc-build dc-logs \
+  dev-up dev-down dev-lite-up dev-lite-down dev-logs dev-logs-api dev-logs-worker dev-status dev-restart dev-db-shell dev-db-reset \
+  lint lint-fix format check verify type-check test test-unit test-integration test-fusion cov \
+  gate-pr gate-merge gate-stress eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity eval-sync-datasets eval-sync-skills eval-ensure-views \
+  clean \
+  docker-build docker-push \
+  obs-up obs-down obs-logs \
   helm-lint helm-template helm-install helm-uninstall k8s-crds \
+  db-setup db-reset \
+  migration-new migration-up migration-down migration-head migration-check migration-downgrade-all \
+  db-backup db-restore db-snapshot \
   load-test benchmark-cp benchmark-scheduler benchmark-sandbox \
-  docker-build docker-push pre-commit-install pre-commit-run chaos-test \
-        postgres-nuke migrate backend-api backend-worker backend-all \
-        backend-kill stop mcp-server-start mcp-tools-list \
-        frontend frontend-gateway frontend-build dev \
-        dc-up dc-down dc-build dc-logs lint lint-fix type-check test \
-        test-unit test-integration clean db-setup db-reset format check verify \
-        eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity eval-sync-datasets eval-sync-skills eval-ensure-views
+  pre-commit-install pre-commit-run \
+  chaos-test \
+  openapi-gen openapi-check
 
 # ── help ──────────────────────────────────────────────────────────────
 help: ## 显示可用命令
 	@echo ""
-	@echo "  $(CYAN)AgentHexCore$(RESET) 可用命令:"
+	@echo "  $(CYAN)AgentPortCore$(RESET) 可用命令:"
 	@echo ""
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-20s$(RESET) %s\n", $$1, $$2}'
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-22s$(RESET) %s\n", $$1, $$2}'
 	@echo ""
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -77,7 +96,40 @@ init-frontend: ## 安装前端依赖
 	cd frontend && $(PNPM) install
 
 # ═══════════════════════════════════════════════════════════════════════
-#  二、Postgres (docker)
+#  二、一键部署（Docker Compose / K8s）
+#  ───────────────────────────────────────────────────────────────────────
+#  推荐入口：走 scripts/*-deploy.sh，自动构建公共基础镜像、健康检查、
+#  兜底拉起后置依赖；K8s 脚本兼容 kubeadm / kind / docker-desktop 三种集群。
+# ═══════════════════════════════════════════════════════════════════════
+compose-up: ## Docker Compose 一键部署全栈（自动构建 slim + 健康检查 + 兜底拉起）
+	bash scripts/compose-deploy.sh
+
+compose-rebuild: ## Docker Compose 一键部署并强制重建应用镜像
+	bash scripts/compose-deploy.sh --rebuild
+
+compose-down: ## Docker Compose 停止并移除容器（保留数据卷）
+	bash scripts/compose-deploy.sh --down
+
+compose-down-v: ## Docker Compose 停止并清空数据卷
+	bash scripts/compose-deploy.sh --down -v
+
+compose-status: ## 查看 Docker Compose 部署状态
+	bash scripts/compose-deploy.sh --status
+
+k8s-up: ## K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker-desktop 自适应）
+	bash scripts/k8s-deploy.sh
+
+k8s-up-ui: ## K8s 一键部署（额外部署 product-a + frontend）
+	bash scripts/k8s-deploy.sh --with-ui
+
+k8s-down: ## K8s 删除整个 namespace（含所有资源与 PVC 数据）
+	bash scripts/k8s-deploy.sh --down
+
+k8s-status: ## 查看 K8s 部署状态
+	bash scripts/k8s-deploy.sh --status
+
+# ═══════════════════════════════════════════════════════════════════════
+#  三、Postgres (本地 docker，供本地开发直连)
 # ═══════════════════════════════════════════════════════════════════════
 postgres-up: ## 启动 Postgres docker 容器
 	@if $(DOCKER) ps -a --format '{{.Names}}' | grep -q '^$(PG_CONTAINER)$$'; then \
@@ -110,7 +162,7 @@ migrate: ## 运行 Alembic 数据库迁移
 	@echo "$(GREEN)✔ 迁移完成$(RESET)"
 
 # ═══════════════════════════════════════════════════════════════════════
-#  三、后端服务
+#  四、后端服务（本地开发进程）
 # ═══════════════════════════════════════════════════════════════════════
 backend-api: ## Engine API (port $(API_PORT))
 	$(UVICORN) agentportcore.engine.server.main:app \
@@ -179,23 +231,10 @@ mcp-tools-list: ## 列出 MCP 已注册工具
 	$(PYTHON) -c "from agentportcore.mcp_ecosystem import get_multimodal_tools; tools = get_multimodal_tools(); print('Layer5 MCP Ecosystem Tools:'); [print(f'  {t[\"name\"]:20s} - {t[\"description\"]}') for t in tools]"
 
 # ═══════════════════════════════════════════════════════════════════════
-#  四、前端
-# ═══════════════════════════════════════════════════════════════════════
-frontend: ## 同时启动 product-a + admin-console (双端口)
-	cd frontend && $(PNPM) dev
-
-frontend-gateway: ## 前端合并网关 (单入口 port $(FRONTEND_PORT))
-	cd frontend && $(PNPM) dev:gateway
-
-frontend-build: ## 构建所有前端
-	cd frontend && $(PNPM) build
-
-# ═══════════════════════════════════════════════════════════════════════
-#  四-B、静态启动（固定端口，便于 IDE / 终端直接复制调试）
+#  五、前端
 #  ───────────────────────────────────────────────────────────────────────
-#  与上方 backend-* / frontend-* 的动态变量方式并存，互不影响。
-#  这里全部写死端口与 module:app，可直接复制到终端或 IDE Run Configuration：
-#
+#  动态变量方式（backend-* / frontend-*）与下方静态 run-* 并存，互不影响。
+#  run-* 全部写死端口与 module:app，可直接复制到终端或 IDE Run Configuration：
 #    后端:
 #      uvicorn authz_service.main:app                       --host 0.0.0.0 --port 5052 --reload
 #      uvicorn agentportcore.engine.server.main:app         --host 0.0.0.0 --port 5050 --reload
@@ -207,6 +246,15 @@ frontend-build: ## 构建所有前端
 #      pnpm --filter product-b dev          # 5175
 #      pnpm exec vite --config dev-gateway.vite.config.ts   # 5180
 # ═══════════════════════════════════════════════════════════════════════
+frontend: ## 同时启动 product-a + admin-console (双端口)
+	cd frontend && $(PNPM) dev
+
+frontend-gateway: ## 前端合并网关 (单入口 port $(FRONTEND_PORT))
+	cd frontend && $(PNPM) dev:gateway
+
+frontend-build: ## 构建所有前端
+	cd frontend && $(PNPM) build
+
 run-authz: ## [静态] authz-service 固定端口 5052 (module:app 形式)
 	$(UVICORN) authz_service.main:app --host 0.0.0.0 --port 5052 --reload
 
@@ -233,12 +281,12 @@ run-fe-gateway: ## [静态] 前端合并网关 固定端口 5180
 	cd frontend && $(PNPM) dev:gateway
 
 # ═══════════════════════════════════════════════════════════════════════
-#  五、一键开发
+#  六、一键开发
 # ═══════════════════════════════════════════════════════════════════════
 dev: backend-all frontend-gateway ## 一键全栈: 后端 4 进程 (含 authz-service) + 前端网关
 	@echo ""
 	@echo "$(GREEN)══════════════════════════════════════════════$(RESET)"
-	@echo "$(GREEN)  AgentHexCore 本地开发环境已启动$(RESET)"
+	@echo "$(GREEN)  AgentPortCore 本地开发环境已启动$(RESET)"
 	@echo "$(GREEN)══════════════════════════════════════════════$(RESET)"
 	@echo "  前端 (单入口)  -> http://localhost:$(FRONTEND_PORT)"
 	@echo "  authz-service  -> http://localhost:$(AUTHZ_PORT)/healthz"
@@ -248,28 +296,91 @@ dev: backend-all frontend-gateway ## 一键全栈: 后端 4 进程 (含 authz-se
 	@echo "$(YELLOW)  Ctrl+C 停后端；前端网关需单独 Ctrl+C$(RESET)"
 
 # ═══════════════════════════════════════════════════════════════════════
-#  六、Docker 全栈
+#  七、Docker Compose 运维
+#  ───────────────────────────────────────────────────────────────────────
+#  三层粒度，按需选用：
+#    make compose-up  : 推荐一键部署（脚本，自动构建 slim + 健康检查 + 兜底拉起）→ 见第二节
+#    make dc-up/build : 裸 docker compose 命令快捷（底层，不做健康检查）
+#    make dev-up/...  : 便捷运维（带 banner / status / logs / restart / db-shell）
 # ═══════════════════════════════════════════════════════════════════════
-dc-up: ## docker compose up -d 全栈
+dc-up: ## docker compose up -d 全栈（不构建，要求镜像已存在）
 	docker compose up -d
+
+dc-build: ## docker compose up -d --build（构建并启动）
+	docker compose up -d --build
 
 dc-down: ## docker compose down
 	docker compose down
 
-dc-build: ## docker compose up -d --build
-	docker compose up -d --build
-
 dc-logs: ## docker compose logs -f
 	docker compose logs -f
 
+dev-up: ## Full stack docker compose (API + Worker + Postgres + Grafana + Tempo)
+	docker compose up -d --build
+	@echo ""
+	@echo "  ┌─────────────────────────────────────┐"
+	@echo "  │ AgentPortCore dev stack is UP!      │"
+	@echo "  ├─────────────────────────────────────┤"
+	@echo "  │  API:       http://localhost:5050   │"
+	@echo "  │  Worker:    http://localhost:5051   │"
+	@echo "  │  Grafana:   http://localhost:3000   │"
+	@echo "  │  Tempo:     http://localhost:3200   │"
+	@echo "  │  Prometheus:http://localhost:9090   │"
+	@echo "  │  AlertMgr:  http://localhost:9093   │"
+	@echo "  └─────────────────────────────────────┘"
+
+dev-down: ## Full stack docker compose down
+	docker compose down --remove-orphans
+
+dev-lite-up: ## Lite stack (just Postgres + API + Worker, no obs)
+	docker compose -f docker-compose.dev.yml up -d --build
+
+dev-lite-down:
+	docker compose -f docker-compose.dev.yml down --remove-orphans
+
+dev-logs: ## Tail all container logs
+	docker compose logs -f --tail=100
+
+dev-logs-api:
+	docker compose logs -f agentportcore-api --tail=100
+
+dev-logs-worker:
+	docker compose logs -f agentportcore-worker --tail=100
+
+dev-status: ## ps + health check summary
+	docker compose ps
+	@echo ""
+	@echo "Health checks:"
+	-curl -sf http://localhost:5050/health && echo "  API:   ✅ UP" || echo "  API:   ❌ DOWN"
+	-curl -sf http://localhost:5051/health && echo "  Worker:✅ UP" || echo "  Worker:❌ DOWN"
+	-curl -sf http://localhost:3000/api/health && echo "  Grafana:✅ UP" || echo "  Grafana:❌ DOWN"
+
+dev-restart: ## Restart API + Worker (keeps Postgres + Grafana)
+	docker compose restart agentportcore-api agentportcore-worker
+
+dev-db-shell: ## Postgres interactive shell
+	docker compose exec postgres psql -U agentportcore -d agentportcore
+
+dev-db-reset: ## ⚠️  Reset DB (volume wipe)
+	docker compose down -v && docker compose up -d postgres
+	@echo "DB wiped. Run 'make migration-up' or 'make dev-up' to re-init."
+
 # ═══════════════════════════════════════════════════════════════════════
-#  七、质量 & 测试
+#  八、质量 & 测试（Lint / Format / Type / Test / 评测门禁）
 # ═══════════════════════════════════════════════════════════════════════
 lint: ## Ruff 代码检查
 	uv run ruff check .
 
 lint-fix: ## Ruff 自动修复 + 格式化
 	uv run ruff check --fix . && uv run ruff format .
+
+format: ## Ruff 格式化
+	uv run ruff format .
+
+check: ## Ruff check + format --check (CI gate)
+	uv run ruff check . && uv run ruff format --check . && echo "ALL GOOD"
+
+verify: check test ## 预提交全量验证 (ruff + pytest)
 
 type-check: ## 前后端类型检查
 	cd frontend && $(PNPM) type-check
@@ -327,43 +438,30 @@ eval-ensure-views: ## 幂等创建 Langfuse ClickHouse default.traces 视图（�
 	uv run python eval/scripts/ensure_langfuse_clickhouse_views.py
 
 # ═══════════════════════════════════════════════════════════════════════
-#  八、清理
+#  九、Docker 镜像构建
 # ═══════════════════════════════════════════════════════════════════════
-clean: backend-kill ## 清理临时文件、缓存、进程
-	-@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-	-@find . -type d -name .pytest_cache -exec rm -rf {} + 2>/dev/null || true
-	-@find . -type d -name .ruff_cache -exec rm -rf {} + 2>/dev/null || true
-	-@find frontend -type d -name .vite -exec rm -rf {} + 2>/dev/null || true
-	@echo "$(GREEN)✔ 清理完成$(RESET)"
-# ═══════════════════════════════════════════════════════════════════════
-#  九、数据库运维 (本地 psql)
-# ═══════════════════════════════════════════════════════════════════════
-db-setup: ## 本地 psql 创建数据库 + ParadeDB 扩展
-	@echo "$(CYAN)▶ psql: create database agentportcore + ParadeDB extensions (vector / pg_search / pg_trgm)$(RESET)"
-	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agentportcore'" | grep -q 1 2>/dev/null || \
-		psql -c "CREATE DATABASE agentportcore;" 2>/dev/null || true
-	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || true
-	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_search;" 2>/dev/null || true
-	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" 2>/dev/null || \
-		echo "$(YELLOW)  未检测到 pg_trgm (普通 Postgres 也自带)，跳过$(RESET)"
-	@echo "$(GREEN)✔ db-setup 完成（ParadeDB pg18 推荐容器启动后自动初始化）$(RESET)"
+docker-build: ## Build API + Worker images (多阶段 uv sync)
+	docker build -f engine/Dockerfile.api -t agentportcore/api:local .
+	docker build -f engine/Dockerfile.worker -t agentportcore/worker:local .
 
-db-reset: postgres-nuke postgres-up migrate ## 一键重置 Postgres + 重新迁移
-	@echo "$(GREEN)✔ db-reset 完成 (容器重建 + alembic upgrade head)$(RESET)"
+docker-push: ## Push 到 registry (需先 docker login)
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/api:latest
+	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/worker:latest
 
 # ═══════════════════════════════════════════════════════════════════════
-#  十、Lint / Format / Verify
+#  十、Observability 栈
 # ═══════════════════════════════════════════════════════════════════════
-format: ## Ruff 格式化
-	uv run ruff format .
+obs-up: ## 启动 Prometheus + Grafana + Tempo + OTel Collector
+	cd deploy/observability && docker compose up -d
 
-check: ## Ruff check + format --check (CI gate)
-	uv run ruff check . && uv run ruff format --check . && echo "ALL GOOD"
+obs-down: ## 关闭 observability 栈
+	cd deploy/observability && docker compose down
 
-verify: check test ## 预提交全量验证 (ruff + pytest)
+obs-logs: ## 查看 observability 日志
+	cd deploy/observability && docker compose logs -f
 
 # ═══════════════════════════════════════════════════════════════════════
-#  十一、Helm / K8s
+#  十一、Helm / K8s 运维
 # ═══════════════════════════════════════════════════════════════════════
 helm-lint: ## Helm Chart lint 验证
 	helm lint deploy/helm/agentportcore --set database.password=lint_secret
@@ -385,72 +483,23 @@ k8s-crds: ## Apply AgentPortCore CRDs
 	kubectl apply -f deploy/k8s/crds/
 
 # ═══════════════════════════════════════════════════════════════════════
-#  十二、Benchmarks / Load Test
+#  十二、数据库运维 (本地 psql)
 # ═══════════════════════════════════════════════════════════════════════
-load-test: benchmark-cp benchmark-scheduler benchmark-sandbox ## 全量性能基准测试汇总
+db-setup: ## 本地 psql 创建数据库 + ParadeDB 扩展
+	@echo "$(CYAN)▶ psql: create database agentportcore + ParadeDB extensions (vector / pg_search / pg_trgm)$(RESET)"
+	-@psql -c "SELECT 1 FROM pg_database WHERE datname='agentportcore'" | grep -q 1 2>/dev/null || \
+		psql -c "CREATE DATABASE agentportcore;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_search;" 2>/dev/null || true
+	@psql -d agentportcore -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" 2>/dev/null || \
+		echo "$(YELLOW)  未检测到 pg_trgm (普通 Postgres 也自带)，跳过$(RESET)"
+	@echo "$(GREEN)✔ db-setup 完成（ParadeDB pg18 推荐容器启动后自动初始化）$(RESET)"
 
-benchmark-cp: ## Delta Checkpoint 压缩率基准
-	@echo "$(CYAN)▶ checkpoint_delta_bench$(RESET)"
-	uv run python tests/benchmarks/checkpoint_delta_bench.py
-
-benchmark-scheduler: ## Scheduler 调度吞吐量基准
-	@echo "$(CYAN)▶ scheduler_bench$(RESET)"
-	uv run python tests/benchmarks/scheduler_bench.py
-
-benchmark-sandbox: ## Sandbox 并发压力测试
-	@echo "$(CYAN)▶ sandbox_stress_test$(RESET)"
-	uv run python tests/benchmarks/sandbox_stress_test.py
-
-# ═══════════════════════════════════════════════════════════════════════
-#  十三、Docker
-# ═══════════════════════════════════════════════════════════════════════
-docker-build: ## Build API + Worker images (多阶段 uv sync)
-	docker build -f engine/Dockerfile.api -t agentportcore/api:local .
-	docker build -f engine/Dockerfile.worker -t agentportcore/worker:local .
-
-docker-push: ## Push 到 registry (需先 docker login)
-	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/api:latest
-	docker push $(DOCKER_REGISTRY:-registry.local)/agentportcore/worker:latest
+db-reset: postgres-nuke postgres-up migrate ## 一键重置 Postgres + 重新迁移
+	@echo "$(GREEN)✔ db-reset 完成 (容器重建 + alembic upgrade head)$(RESET)"
 
 # ═══════════════════════════════════════════════════════════════════════
-#  十四、Pre-commit
-# ═══════════════════════════════════════════════════════════════════════
-pre-commit-install: ## Install pre-commit hooks
-	pip install pre-commit --quiet
-	pre-commit install
-
-pre-commit-run: ## Run pre-commit hooks on all files
-	pre-commit run --all-files
-
-# ═══════════════════════════════════════════════════════════════════════
-#  十五、Chaos / Failover
-# ═══════════════════════════════════════════════════════════════════════
-chaos-test: ## Run CAS lease failover + worker crash simulation tests
-	uv run pytest tests/integration/ -k "failover or chaos or lease" -v --tb=short
-
-# ═══════════════════════════════════════════════════════════════════════
-#  十六、Observability 栈
-# ═══════════════════════════════════════════════════════════════════════
-obs-up: ## 启动 Prometheus + Grafana + Tempo + OTel Collector
-	cd deploy/observability && docker compose up -d
-
-obs-down: ## 关闭 observability 栈
-	cd deploy/observability && docker compose down
-
-obs-logs: ## 查看 observability 日志
-	cd deploy/observability && docker compose logs -f
-
-# ═══════════════════════════════════════════════════════════════════════
-#  十七、OpenAPI
-# ═══════════════════════════════════════════════════════════════════════
-openapi-gen: ## 从 FastAPI 自动生成 OpenAPI spec 到 docs/openapi.json
-	uv run python scripts/generate_openapi.py
-
-openapi-check: ## CI 校验 OpenAPI spec 是否变更
-	uv run python scripts/generate_openapi.py --check
-
-# ═══════════════════════════════════════════════════════════════════════
-#  十八、DB Migrations (Alembic)
+#  十三、DB Migrations (Alembic)
 # ═══════════════════════════════════════════════════════════════════════
 migration-new: ## Create new migration revision (usage: make migration-new MSG="add foobar table")
 	cd engine/src/agentportcore/engine/infrastructure/postgres/migrations && alembic revision --autogenerate -m "$(MSG)"
@@ -471,60 +520,7 @@ migration-downgrade-all: ## Reset DB (all migrations down)
 	cd engine/src/agentportcore/engine/infrastructure/postgres/migrations && alembic downgrade base
 
 # ═══════════════════════════════════════════════════════════════════════
-#  十九、Docker Compose (两套部署方案 — 补全)
-# ═══════════════════════════════════════════════════════════════════════
-dev-up: ## Full stack docker compose (API + Worker + Postgres + Grafana + Tempo)
-	docker compose up -d --build
-	@echo ""
-	@echo "  ┌─────────────────────────────────────┐"
-	@echo "  │ AgentHexCore dev stack is UP!         │"
-	@echo "  ├─────────────────────────────────────┤"
-	@echo "  │  API:       http://localhost:5050   │"
-	@echo "  │  Worker:    http://localhost:5051   │"
-	@echo "  │  Grafana:   http://localhost:3000   │"
-	@echo "  │  Tempo:     http://localhost:3200   │"
-	@echo "  │  Prometheus:http://localhost:9090   │"
-	@echo "  │  AlertMgr:  http://localhost:9093   │"
-	@echo "  └─────────────────────────────────────┘"
-
-dev-down: ## Full stack docker compose down
-	docker compose down --remove-orphans
-
-dev-lite-up: ## Lite stack (just Postgres + API + Worker, no obs)
-	docker compose -f docker-compose.dev.yml up -d --build
-
-dev-lite-down:
-	docker compose -f docker-compose.dev.yml down --remove-orphans
-
-dev-logs: ## Tail all container logs
-	docker compose logs -f --tail=100
-
-dev-logs-api:
-	docker compose logs -f agentportcore-api --tail=100
-
-dev-logs-worker:
-	docker compose logs -f agentportcore-worker --tail=100
-
-dev-status: ## ps + health check summary
-	docker compose ps
-	@echo ""
-	@echo "Health checks:"
-	-curl -sf http://localhost:5050/health && echo "  API:   ✅ UP" || echo "  API:   ❌ DOWN"
-	-curl -sf http://localhost:5051/health && echo "  Worker:✅ UP" || echo "  Worker:❌ DOWN"
-	-curl -sf http://localhost:3000/api/health && echo "  Grafana:✅ UP" || echo "  Grafana:❌ DOWN"
-
-dev-restart: ## Restart API + Worker (keeps Postgres + Grafana)
-	docker compose restart agentportcore-api agentportcore-worker
-
-dev-db-shell: ## Postgres interactive shell
-	docker compose exec postgres psql -U agentportcore -d agentportcore
-
-dev-db-reset: ## ⚠️  Reset DB (volume wipe)
-	docker compose down -v && docker compose up -d postgres
-	@echo "DB wiped. Run 'make migration-up' or 'make dev-up' to re-init."
-
-# ═══════════════════════════════════════════════════════════════════════
-#  二十、Postgres Backup / Restore
+#  十四、Postgres Backup / Restore
 # ═══════════════════════════════════════════════════════════════════════
 db-backup: ## pg_dump (docker) → backups/agentportcore-YYYYMMDD-HHMMSS.sql
 	@mkdir -p backups
@@ -542,3 +538,55 @@ db-snapshot: ## pg_dump custom format (compressed, parallel)
 	docker compose exec -T postgres pg_dump -U agentportcore -Fc -f /tmp/agentportcore.backup agentportcore
 	docker compose cp postgres:/tmp/agentportcore.backup backups/agentportcore-$$(date +%Y%m%d-%H%M%S).backup
 	@echo "Custom-format snapshot saved to backups/"
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十五、Benchmarks / Load Test
+# ═══════════════════════════════════════════════════════════════════════
+load-test: benchmark-cp benchmark-scheduler benchmark-sandbox ## 全量性能基准测试汇总
+
+benchmark-cp: ## Delta Checkpoint 压缩率基准
+	@echo "$(CYAN)▶ checkpoint_delta_bench$(RESET)"
+	uv run python tests/benchmarks/checkpoint_delta_bench.py
+
+benchmark-scheduler: ## Scheduler 调度吞吐量基准
+	@echo "$(CYAN)▶ scheduler_bench$(RESET)"
+	uv run python tests/benchmarks/scheduler_bench.py
+
+benchmark-sandbox: ## Sandbox 并发压力测试
+	@echo "$(CYAN)▶ sandbox_stress_test$(RESET)"
+	uv run python tests/benchmarks/sandbox_stress_test.py
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十六、Pre-commit
+# ═══════════════════════════════════════════════════════════════════════
+pre-commit-install: ## Install pre-commit hooks
+	pip install pre-commit --quiet
+	pre-commit install
+
+pre-commit-run: ## Run pre-commit hooks on all files
+	pre-commit run --all-files
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十七、Chaos / Failover
+# ═══════════════════════════════════════════════════════════════════════
+chaos-test: ## Run CAS lease failover + worker crash simulation tests
+	uv run pytest tests/integration/ -k "failover or chaos or lease" -v --tb=short
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十八、OpenAPI
+# ═══════════════════════════════════════════════════════════════════════
+openapi-gen: ## 从 FastAPI 自动生成 OpenAPI spec 到 docs/openapi.json
+	uv run python scripts/generate_openapi.py
+
+openapi-check: ## CI 校验 OpenAPI spec 是否变更
+	uv run python scripts/generate_openapi.py --check
+
+# ═══════════════════════════════════════════════════════════════════════
+#  十九、清理
+# ═══════════════════════════════════════════════════════════════════════
+clean: backend-kill ## 清理临时文件、缓存、进程
+	-@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+	-@find . -type d -name .pytest_cache -exec rm -rf {} + 2>/dev/null || true
+	-@find . -type d -name .ruff_cache -exec rm -rf {} + 2>/dev/null || true
+	-@find frontend -type d -name .vite -exec rm -rf {} + 2>/dev/null || true
+	@echo "$(GREEN)✔ 清理完成$(RESET)"
