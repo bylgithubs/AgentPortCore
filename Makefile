@@ -60,7 +60,7 @@ PG_CONTAINER := agentportcore-postgres
   dc-up dc-down dc-build dc-logs \
   dev-up dev-down dev-lite-up dev-lite-down dev-logs dev-logs-api dev-logs-worker dev-status dev-restart dev-db-shell dev-db-reset \
   lint lint-fix format check verify type-check test test-unit test-integration test-fusion cov \
-  gate-pr gate-merge gate-stress eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity eval-sync-datasets eval-sync-skills eval-ensure-views \
+  gate-pr gate-merge gate-stress eval-l1 eval-all eval-check eval-increment eval-regression eval-capacity eval-sync-datasets eval-sync-skills eval-ensure-views eval-bootstrap-langfuse \
   clean \
   docker-build docker-push \
   obs-up obs-down obs-logs \
@@ -436,6 +436,9 @@ eval-sync-skills: ## 同步项目 Agent 能力定义到 Langfuse Skills 栏目�
 
 eval-ensure-views: ## 幂等创建 Langfuse ClickHouse default.traces 视图（修复 UI Scores 栏目 500）
 	uv run python eval/scripts/ensure_langfuse_clickhouse_views.py
+
+eval-bootstrap-langfuse: ## 一键初始化 Langfuse 全栏目数据（init key + 修复视图 + 同步 prompts/evaluators/skills/datasets/annotation + bootstrap experiment；幂等，compose-up 已自动调用）
+	bash scripts/bootstrap-langfuse.sh
 
 # ═══════════════════════════════════════════════════════════════════════
 #  九、Docker 镜像构建

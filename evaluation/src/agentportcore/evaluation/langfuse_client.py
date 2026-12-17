@@ -638,6 +638,52 @@ def upsert_dataset_item(
         return False
 
 
+def list_dataset_items(dataset_name: str, *, limit: int = 100) -> list[dict[str, Any]]:
+    """列出数据集当前活跃 item（自动翻页），仅返回当前有效版本。
+
+    用于同步前的内容哈希比对，避免未变更样本被重复 create 产生冗余历史版本。
+    Langfuse 服务端强制 ``limit <= 100``，这里自动夹紧。
+    """
+    c = get_client()
+    if c is None:
+        return []
+    limit = min(limit, 100)
+    out: list[dict[str, Any]] = []
+    page = 1
+    try:
+        while page <= 1000:
+            resp = c.api.dataset_items.list(dataset_name=dataset_name, limit=limit, page=page)
+            data = getattr(resp, "data", []) or []
+            for it in data:
+                out.append(
+                    {
+                        "id": getattr(it, "id", None),
+                        "input": getattr(it, "input", None),
+                        "expected_output": getattr(it, "expected_output", None),
+                        "metadata": getattr(it, "metadata", None) or {},
+                    }
+                )
+            if len(data) < limit:
+                break
+            page += 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("langfuse list dataset_items(%s) failed: %s", dataset_name, exc)
+    return out
+
+
+def delete_dataset_item(item_id: str) -> bool:
+    """删除一条 dataset item（按 id，幂等：不存在视为成功）。"""
+    c = get_client()
+    if c is None:
+        return False
+    try:
+        c.api.dataset_items.delete(item_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("langfuse delete dataset_item(%s) failed: %s", item_id, exc)
+        return False
+
+
 def list_annotation_items(queue_id: str, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
     """列出队列中的全部标注条目（PENDING / COMPLETED，自动翻页）。"""
     c = get_client()

@@ -579,6 +579,8 @@ AgentPortCore 以 **OpenTelemetry（OTel）+ Prometheus + Langfuse** 构建运�
       配置文件见 deploy/observability/
 ```
 
+**Langfuse 数据自动初始化**：`make compose-up` 在服务就绪后自动执行 `scripts/bootstrap-langfuse.sh`，幂等填充 Langfuse v4 UI 全栏目——创建 project API key（写回 `.env`，key 变化时自动重启 api/worker/collector）、修复 ClickHouse `default.traces` 视图（避免 Scores 栏目 500）、同步 Prompts / Evaluators / Skills / Datasets / Annotation Queues，并跑一条**无 LLM 依赖**的 L1 规则测量生成首个 Experiment run。Tracing / Sessions / Users / Models 栏目随真实业务流量自动填充（`enter_langfuse_run_trace` 已标注 `user_id` / `session_id`，业务 LLM span 已带 `provided_model_name` / input / output）。手动重跑用 `make eval-bootstrap-langfuse`；设 `SKIP_LANGFUSE_BOOTSTRAP=1` 可跳过自动初始化。
+
 ### 关键端点
 
 | 端点 | 用途 |
@@ -737,13 +739,14 @@ make worker          # 只起 Engine Worker
 make product-a       # 只起 Product A
 make frontend        # 只起 Frontend Gateway
 make dc-up           # Docker Compose 全栈（裸命令，不构建）
-make compose-up      # Docker Compose 一键部署全栈（推荐：自动构建 slim + 健康检查 + 兜底拉起）
+make compose-up      # Docker Compose 一键部署全栈（推荐：自动构建 slim + 健康检查 + 兜底拉起 + Langfuse 全栏目数据自动初始化）
 make compose-down    # Docker Compose 停止并移除容器（保留数据卷）
 make k8s-up          # K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker-desktop 自适应）
 make k8s-up-ui       # K8s 一键部署（额外部署 product-a + frontend）
 make k8s-down        # K8s 删除整个 namespace
 make test            # 全量 pytest
 make lint            # ruff 检查
+make eval-bootstrap-langfuse  # 手动重跑 Langfuse 全栏目数据初始化（幂等；SKIP_LANGFUSE_BOOTSTRAP=1 可跳过 compose-up 内的自动调用）
 ```
 
 ### 本地调试覆盖（`.env.local`，双模式零侵入切换）

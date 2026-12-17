@@ -84,7 +84,7 @@ def main() -> int:
                     seen.add(sid)
                     samples.append(
                         EvalSample(
-                            sample_id=sid.replace("/", "__").replace("::", "__")[:80],
+                            sample_id=sid.replace("/", "__").replace("::", "__")[:200],
                             level="l1",
                             tags=_infer_tags(rel, funcname),
                             query=f"{rel}::{funcname}",

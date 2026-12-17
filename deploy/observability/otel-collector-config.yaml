@@ -7,6 +7,15 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  # 过滤框架噪音 span：健康检查 / 指标采集 / FastAPI 内部 instrumentation
+  # （fastapi.dependencies / fastapi.serialization 的 input/output 恒为空）。
+  # 丢弃后 UI Tracing 列表由业务 trace（run.* / ChatOpenAI / llm_call.* 等）主导，
+  # input/output 等字段有意义；保留 fastapi.endpoint 作为业务 API 入口根 span。
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'name == "GET /health" or name == "GET /v1/metrics/prometheus" or name == "GET /metrics" or name == "fastapi.dependencies" or name == "fastapi.serialization"'
   batch:
     send_batch_size: 1024
     timeout: 10s
@@ -48,7 +57,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/noise, batch]
       exporters: [otlp/tempo, otlp_http/langfuse]
     metrics:
       receivers: [otlp]

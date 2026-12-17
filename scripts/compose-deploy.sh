@@ -134,6 +134,10 @@ main() {
   compose_up
   wait_ready || true
   ensure_all_started || true
+  if [[ "${SKIP_LANGFUSE_BOOTSTRAP:-0}" != "1" ]]; then
+    info "初始化 Langfuse 全栏目数据（幂等；设 SKIP_LANGFUSE_BOOTSTRAP=1 可跳过）..."
+    bash scripts/bootstrap-langfuse.sh || true
+  fi
   print_endpoints
 }
 

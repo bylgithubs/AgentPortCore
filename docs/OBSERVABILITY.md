@@ -285,6 +285,24 @@ Engine 容器通过环境变量接入：`AGENTPORTCORE_OTEL_EXPORTER=otlp`、`OT
 
 > **本地 PyCharm 调试**：API 跑在宿主机（不在 Docker 网络）时，`agentportcore-api:5050` 服务名无法解析，且 `otel_exporter` 默认为 `none`（trace 仅内存保留、不导出），会导致 Grafana / Tempo / Prometheus 三路均无数据。需在 `.env` 显式设置 `AGENTPORTCORE_OTEL_EXPORTER=otlp` + `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`；`prometheus.yml` 中的 `agentportcore-api-pycharm` / `agentportcore-worker-pycharm` job 通过 `host.docker.internal` 抓取宿主机端口（生产环境这两个 job 会 down，不影响容器内同名服务的正常 job）。
 
+### 8.3 Langfuse 全栏目数据初始化（一键部署自动完成）
+
+Langfuse v4 UI 各栏目数据来源不同，部分需主动初始化，否则重部署后栏目恒空。`make compose-up` 在服务就绪后自动执行 `scripts/bootstrap-langfuse.sh`（幂等 / best-effort，任一步失败仅告警不阻断部署），依次：
+
+| 步骤 | 脚本 | 填充的 UI 栏目 | 说明 |
+|------|------|---------------|------|
+| 1 | `scripts/init-langfuse.py` | —（基础设施） | 幂等创建 org / project / API key，写回 `.env`；key 变化时自动重启 `agentportcore-api` / `worker` / `otel-collector` 加载新 key |
+| 2 | `eval/scripts/ensure_langfuse_clickhouse_views.py` | Scores | 幂等创建 `default.traces` 视图，修复 v4 `events_only` 模式下 Scores 栏目 500 |
+| 3 | `eval/scripts/sync.py push` | Prompts / Evaluators | Git → Langfuse 单向同步 judge/agent prompt + code evaluator（内容 hash 不变则跳过） |
+| 4 | `eval/scripts/sync_skills_to_langfuse.py` | Skills | 同步 7 个 Agent 能力包 |
+| 5 | `eval/scripts/sync_datasets_to_langfuse.py` | Datasets | 上传 l1/l2/l3 共 3099 条评测样本 |
+| 6 | `eval/scripts/ensure_annotation_queues.py` | Human annotation | 幂等建标注队列并绑定 11 个 LLM judge 维度分 |
+| 7 | `eval/scripts/bootstrap_experiment.py` | Experiments / Scores | 仅 L1 子集规则测量（`offline_replay_task` 回放 golden 输出 + `L1_EVALUATORS`，**无 LLM 依赖**），产生首条 experiment run；已有分数时自动跳过避免重复 |
+
+运行时自动填充（无需初始化）：**Tracing / Generations**（业务 OTel trace 经 collector 双写 Tempo + Langfuse）、**Sessions / Users**（`enter_langfuse_run_trace` 标注 `user_id` / `session_id`，见 §3.5）、**Models**（LLM span 带 `provided_model_name` / input / output）。collector 已加 `filter/noise` 处理器过滤 `GET /health`、`fastapi.dependencies` 等框架噪音 span，避免业务根 trace 被空内容子 span 淹没。
+
+手动重跑：`make eval-bootstrap-langfuse`（或 `bash scripts/bootstrap-langfuse.sh`）；设 `SKIP_LANGFUSE_BOOTSTRAP=1` 可跳过 `compose-up` 内的自动调用。样本数可由 `BOOTSTRAP_EXPERIMENT_SAMPLES`（默认 100）控制。
+
 ---
 
 ## 9. 内存上限保护机制（统一）
