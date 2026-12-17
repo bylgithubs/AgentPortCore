@@ -227,8 +227,13 @@ services:
     ports:
     - 4317:4317
     - 4318:4318
+    environment:
+      # collector 将业务 trace 二次转发到 Langfuse v4 OTel 端点，用 Basic Auth 鉴权
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
     depends_on:
     - tempo
+    - langfuse-web
     restart: unless-stopped
   redis:
     # original: redis:7-alpine
@@ -272,6 +277,28 @@ services:
       retries: 5
       start_period: "30s"
     restart: unless-stopped
+  # MinIO bucket 预创建：Langfuse v4 要求 S3 事件上传 bucket（langfuse）预先存在，
+  # 不会自动创建；缺失会导致 web/worker 写入时抛 NoSuchBucket、事件链路中断。
+  # 与 docker-compose.prod.yml 的 minio-init 对称，幂等创建，重启不丢数据。
+  minio-init:
+    # original: minio/mc（Docker Hub 官方已下架，用维护 fork 同步至阿里云）
+    image: registry.cn-shenzhen.aliyuncs.com/bylaliyun/mc:RELEASE.2026-12-16T00-00-00Z
+    container_name: minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: agentportcore
+      MINIO_ROOT_PASSWORD: agentportcore
+    entrypoint: /bin/sh
+    command:
+    - "-c"
+    - |
+      mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" \
+        && mc mb --ignore-existing local/langfuse \
+        && mc mb --ignore-existing local/agentportcore-knowledge \
+        && echo '=== minio buckets ready (langfuse, agentportcore-knowledge) ==='
+    restart: "no"
   mineru:
     profiles: ["multimodal"]
     image: opendatalab/mineru:latest
@@ -368,6 +395,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      minio-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@postgres:5432/langfuse
       CLICKHOUSE_URL: http://langfuse-clickhouse:8123
@@ -432,6 +461,8 @@ services:
         condition: service_started
       langfuse-web:
         condition: service_started
+      minio-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD:-langfuse}@postgres:5432/langfuse
       CLICKHOUSE_URL: http://langfuse-clickhouse:8123

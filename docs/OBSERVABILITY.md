@@ -69,8 +69,8 @@ AgentPortCore 的可观测性体系以 **「全链路可定位 + 指标可度量
                                     │ 导出
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
 │  部署层   deploy/observability/ + docker-compose.yml                          │
-│   otel-collector → tempo（trace 后端）· prometheus → grafana（指标看板）        │
-│   langfuse（+ clickhouse）：trace / score / annotation 数据平面               │
+│   otel-collector → tempo（trace 后端）+ langfuse v4 OTel 端点（trace 镜像）     │
+│   prometheus → grafana（指标看板）· langfuse（+ clickhouse）：数据平面          │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -244,11 +244,13 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 
 | 写入侧 | 内容 | 落库入口 | 性质 |
 |--------|------|---------|------|
-| 追踪侧 | run 的 LLM 调用 span 镜像 | `otel_tracer.py` :: `setup_langfuse` | best-effort，LLM 可观测看板 |
+| 追踪侧 | 全链路 trace（含 LLM span）镜像 | 应用 OTel → `otel-collector` → Langfuse v4 OTel 端点 `/api/public/otel/v1/traces`（Basic Auth），写入 `events_full` | best-effort，LLM 可观测看板 |
 | 评测侧 | 17 维能力维度 score | `evaluation/langfuse_client.emit_dimension_score`（唯一落库点） | 单一事实来源 |
 
+- Langfuse v4 采用 `events_only` 写入模式：trace 必须走 OTel 端点（旧 `/api/public/ingestion` 被拒），UI 读取 `events_full` 表中 `is_root_observation = 1` 的根 span；collector 加 `x-langfuse-ingestion-version: 4` 头使 trace 直写新表、无 dual-write 延迟。
 - 追踪侧的 span 镜像用于 LLM 调用链看板与耗时分析；评测侧的 score 镜像用于能力评分聚合、漂移检测、回归基线。
 - 二者通过同一 `run_id`（= trace_id）关联，可在 Langfuse trace 视图中同时看到 span 与 score。
+- S3 事件上传 bucket（`langfuse`）由 `docker-compose.yml` 的 `minio-init` 服务预创建（幂等），缺失会导致 web/worker 写入抛 `NoSuchBucket`、事件链路中断。
 - Langfuse 不可达时，两侧均 best-effort 静默降级：追踪侧丢失 span 镜像但内存 trace 仍在；评测侧 L1 默认全绿不受影响（详见 [EVALUATION.md §7](./EVALUATION.md)）。
 
 ---
@@ -259,7 +261,7 @@ Langfuse v4 self-hosted 是追踪与评测共享的**数据平面**，承载两�
 
 | 服务 | 镜像 | 职责 |
 |------|------|------|
-| `otel-collector` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a`（原始 `otel/opentelemetry-collector-contrib`） | 接收 OTLP trace/metrics，转发至 Tempo / Prometheus |
+| `otel-collector` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/opentelemetry-collector-contrib:0.168.0-nightly.d6ea30a`（原始 `otel/opentelemetry-collector-contrib`） | 接收 OTLP trace/metrics；trace 双写 Tempo + Langfuse v4 OTel 端点（Basic Auth），metrics 转发 Prometheus |
 | `tempo` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/tempo:main-fe73c1d-2558-1`（原始 `grafana/tempo`） | trace 后端存储与查询 |
 | `prometheus` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/prometheus:v3.16.0`（原始 `prom/prometheus:v2.54`） | 指标抓取 + 告警规则评估 |
 | `grafana` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/grafana:13.2-slim`（原始 `grafana/grafana:11.6`） | trace / 指标看板，Tempo 数据源 |
