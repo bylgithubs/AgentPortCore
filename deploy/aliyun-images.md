@@ -21,15 +21,16 @@
 | 9 | `langfuse/langfuse:4.88` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/langfuse:4.88` |
 | 10 | `langfuse/langfuse-worker:4.88` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/langfuse-worker:4.88` |
 | 11 | `cleanstart/minio:0.20260330.001845` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/minio:0.20260330.001845` |
+| 12 | `pgsty/mc:RELEASE.2026-12-16T00-00-00Z` | `registry.cn-shenzhen.aliyuncs.com/bylaliyun/mc:RELEASE.2026-12-16T00-00-00Z` |
 
 > 说明：第 11 项由原清单 `minio/mc:RELEASE.2024-12-20T09-20-53Z` 调整替换而来。
+> 说明：第 12 项原引用 `minio/mc:RELEASE.2024-12-20T09-20-53Z`，但该镜像在 Docker Hub 官方已下架（拉取返回 401）；`pgsty/mc` 是基于 MinIO 技术的 `mc` 客户端维护 fork（命令行完全兼容 `mc alias set` / `mc mb`），镜像内含 `/bin/sh`、`cat`，可直接覆盖 `docker-compose.prod.yml` 中 `minio-init` 服务的 `entrypoint: /bin/sh` 用法。
 
 ## 二、未上传 / 暂不迁移
 
 | 镜像 | 原因 | 现状 |
 |------|------|------|
 | `alexsuntop/mineru:3.4.2` | 双架构压缩层合计约 26GB，体积过大，按「复杂先跳过」策略暂不迁移 | `docker-compose.yml` / `docker-compose.prod.yml` 实际引用的是 `opendatalab/mineru:latest`，亦未迁移，保持官方源 |
-| `minio/mc:RELEASE.2024-12-20T09-20-53Z` | 原清单第 11 项已被 `cleanstart/minio` 替换；`mc` 客户端镜像未上传到阿里云 | `docker-compose.prod.yml` 的 `minio-init` 服务仍引用官方源 `minio/mc`，待后续单独处理 |
 
 ## 三、迁移背景
 
