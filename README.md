@@ -607,14 +607,14 @@ AgentPortCore 采用 **四层防护评测体系**（本地 L1 确定性硬门禁
 │   ├── L3  人工评审评测集 Golden 预置期望分（κ≥0.7）+ 故障注入判定（阈值 0.9）
 │   └── ── 测量（平台算分落库）与决策（本地阈值拦截）解耦；加权总分 total≥0.75 双重判定
 │
-├── 项目评估指标（十二大维度，12 维，eval/project_metrics.py 唯一事实来源）
+├── 项目评估指标（十二大维度，12 维，数据 SSoT：eval/project_metrics.yaml；算法：eval/project_metrics.py）
 │     complex_problem / dynamic_replan / collaboration / security / scale / token_cost
 │     extensibility / production_readiness / simplicity / official_stack
 │     user_satisfaction / business_value
 │     ── 仅用于样本 dimension:<slug> 标签标注与覆盖度统计，不参与能力评分（无权重）
 │     ── 要求：每维度 ≥5 条，覆盖率 ≥ 0.95
 │
-├── 17 维官方框架评测（Phase 2，agentportcore.evaluation 包，EVAL_USE_LLM=1 时增量产出）
+├── 17 维官方框架评测（Phase 2，agentportcore.evaluation 包，数据 SSoT：data/dimensions.yaml；EVAL_USE_LLM=1 时增量产出）
 │     Langfuse LLM-as-a-Judge（task_completion/tool_calling/orchestration_correctness/
 │       multi_agent_collaboration/instruction_following/memory_consistency/dynamic_replan）
 │     治理规则专项（privacy/fairness）· PyRIT（safety，A-D 严重度）· Ragas（rag_quality）

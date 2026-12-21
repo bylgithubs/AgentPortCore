@@ -1,137 +1,174 @@
-"""项目目标与数据集标签维度（Project Metrics）。
+"""项目目标标签维度（12 维覆盖范围）与覆盖度统计。
 
-定位：本模块是 **评测集样本标签维度（``dimension:<slug>``）** 的定义，仅服务于
-数据集样本的标签标注与覆盖度统计（``verify_dataset`` / ``drift_monitor`` /
-样本生成脚本）。
+本模块的 12 维是**数据集样本标签维度**（样本 metadata 里的 ``dimension:<slug>``
+标签），仅用于样本标签标注与覆盖度统计（``verify_dataset`` / ``drift_monitor`` /
+样本生成脚本），**不参与能力评分计算**——runner 的总分聚合走
+``agentportcore.evaluation.dimensions`` 的 17 维，不引用本模块。
 
-注意与 :mod:`agentportcore.evaluation.dimensions` 严格区分，二者职责不同、slug
-集合也不同，不可混用：
+两套维度严格区分、不可混用：
+- 本套（eval/project_metrics）：项目目标标签维度，12 项，只统计 coverage。
+- dimensions（evaluation 子包）：能力评分维度，17 项，参与加权。
+  二者 slug 集合不同（如本套有 ``complex_problem/scale/simplicity``，dimensions
+  有 ``tool_calling/orchestration_correctness``），仅少量 slug 同名（如
+  ``token_cost`` 语义不同：标签维度 vs 能力维度），请勿合并或互相映射。
 
-  - ``agentportcore.evaluation.dimensions``：SUT 运行时 **能力评测维度**（17 维，
-    task_completion / tool_calling / orchestration_correctness ...），是 metric
-    计算与评分归一化的单一事实来源，参与能力评分。
-  - 本模块：**项目目标标签维度**（12 维），用于样本 ``dimension:<slug>`` 标签标注
-    与覆盖度统计，**不参与能力评分计算**，runner 总分聚合不引用本模块。
-
-十二大项目目标维度（仅 slug/name + 覆盖度 count 逻辑，无权重）：
-
-  | slug                  | 名称                     |
-  |-----------------------|--------------------------|
-  | complex_problem       | 复杂问题处理能力         |
-  | dynamic_replan        | 动态适应性与重规划能力   |
-  | collaboration         | Agent 协同与冲突消解能力 |
-  | security              | 安全性                   |
-  | scale                 | 支持项目规模             |
-  | token_cost            | Token 消耗成本           |
-  | extensibility         | 可扩展性                 |
-  | production_readiness  | 生产就绪度               |
-  | simplicity            | 架构简洁性               |
-  | official_stack        | 官方技术栈利用           |
-  | user_satisfaction     | 用户满意度               |
-  | business_value        | 业务价值                 |
+数据外置（SSoT）：12 维清单与向后兼容别名已迁移至本目录同级
+``project_metrics.yaml``，是这些「政策数据」的唯一来源；本模块只保留算法
+（``normalize_project_metric`` / ``coverage`` 等）与加载后构建的常量。模块导入
+时一次性读取 yaml 并做 fail-fast 校验（slug 唯一、别名目标必须已注册）。
 """
 
 from __future__ import annotations
 
+import os
+from collections import Counter
 from dataclasses import dataclass
+from typing import Any, Iterable, Optional
+from pathlib import Path
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATASETS_DIR = os.path.join(PROJECT_ROOT, "eval", "datasets")
+
+# SSoT 数据文件：与本模块同级（eval 目录为源码运行，非 wheel 打包，用 __file__ 定位）。
+_PROJECT_METRICS_YAML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "project_metrics.yaml")
 
 
 @dataclass(frozen=True)
 class ProjectMetric:
+    """项目目标标签维度定义（仅 slug/name，覆盖度统计不使用权重）。"""
+
     slug: str
     name: str
 
 
-PROJECT_METRICS: list[ProjectMetric] = [
-    ProjectMetric("complex_problem", "复杂问题处理能力"),
-    ProjectMetric("dynamic_replan", "动态适应性与重规划能力"),
-    ProjectMetric("collaboration", "Agent 协同与冲突消解能力"),
-    ProjectMetric("security", "安全性"),
-    ProjectMetric("scale", "支持项目规模"),
-    ProjectMetric("token_cost", "Token 消耗成本"),
-    ProjectMetric("extensibility", "可扩展性"),
-    ProjectMetric("production_readiness", "生产就绪度"),
-    ProjectMetric("simplicity", "架构简洁性"),
-    ProjectMetric("official_stack", "官方技术栈利用"),
-    ProjectMetric("user_satisfaction", "用户满意度"),
-    ProjectMetric("business_value", "业务价值"),
-]
+def _load_project_metrics_config() -> dict[str, Any]:
+    """读取同级 ``project_metrics.yaml``（SSoT），缺失/损坏即 fail-fast。"""
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - 顶层环境已含 pyyaml（gate_config 同款依赖）
+        raise RuntimeError(
+            "加载项目目标标签维度 SSoT 依赖 pyyaml，请确认环境已安装 PyYAML"
+        ) from exc
+    with open(_PROJECT_METRICS_YAML, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError("project_metrics.yaml 顶层必须是映射")
+    return cfg
 
+
+def _build_project_metrics(cfg: dict[str, Any]) -> list[ProjectMetric]:
+    """构建 12 维 ProjectMetric 列表，并校验 slug 唯一。"""
+    raw = cfg.get("metrics") or []
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("project_metrics.yaml: metrics 必须是非空列表")
+    seen: set[str] = set()
+    result: list[ProjectMetric] = []
+    for m in raw:
+        if not isinstance(m, dict):
+            raise ValueError(f"project_metrics.yaml: metrics 条目必须是映射: {m!r}")
+        slug = str(m["slug"])
+        if slug in seen:
+            raise ValueError(f"project_metrics.yaml: metrics slug 重复: {slug!r}")
+        seen.add(slug)
+        result.append(ProjectMetric(slug=slug, name=str(m["name"])))
+    return result
+
+
+_PROJECT_METRICS_CONFIG: dict[str, Any] = _load_project_metrics_config()
+
+PROJECT_METRICS: list[ProjectMetric] = _build_project_metrics(_PROJECT_METRICS_CONFIG)
 PROJECT_METRIC_SLUGS: tuple[str, ...] = tuple(m.slug for m in PROJECT_METRICS)
-PROJECT_METRIC_NAMES: dict[str, str] = {m.slug: m.name for m in PROJECT_METRICS}
+PROJECT_METRIC_NAMES: tuple[str, ...] = tuple(m.name for m in PROJECT_METRICS)
 
-# 向后兼容别名：旧代码 / 旧样本曾用这些名称，归一化到项目官方 slug。
+_VALID_SLUGS: set[str] = set(PROJECT_METRIC_SLUGS)
+
+# 向后兼容别名（旧代码 / 旧样本曾用名 → 项目官方 slug）
 _SLUG_ALIASES: dict[str, str] = {
-    "executable": "complex_problem",
-    "verify": "complex_problem",
-    "context_handling": "complex_problem",
-    "dynamic": "dynamic_replan",
-    "resilience": "production_readiness",
-    "memory": "collaboration",
-    "protocol": "official_stack",
+    str(k): str(v) for k, v in (_PROJECT_METRICS_CONFIG.get("slug_aliases") or {}).items()
 }
 
+# 加载期校验：别名映射目标必须已注册（否则归一化会指向不存在的维度）。
+for _alias, _target in _SLUG_ALIASES.items():
+    if _target not in _VALID_SLUGS:
+        raise ValueError(
+            f"project_metrics.yaml: slug_aliases alias {_alias!r} 映射到未注册 slug {_target!r}"
+        )
 
-def normalize_project_metric(slug: str) -> str | None:
-    """把任意维度标签归一化为项目官方 slug；无法识别返回 None。"""
+
+def normalize_project_metric(slug: Optional[str]) -> Optional[str]:
+    """归一化维度 slug（兼容历史别名），未识别返回 None。"""
     if not slug:
         return None
-    slug = slug.strip().lower()
-    if slug in PROJECT_METRIC_SLUGS:
-        return slug
-    return _SLUG_ALIASES.get(slug)
+    s = str(slug).strip()
+    if s in _VALID_SLUGS:
+        return s
+    return _SLUG_ALIASES.get(s)
 
 
-def dimension_tag(slug: str) -> str:
-    """生成 ``dimension:<slug>`` 形式的标签（自动归一化）。"""
-    norm = normalize_project_metric(slug)
-    if norm is None:
-        raise ValueError(f"unknown project metric: {slug!r}")
-    return f"dimension:{norm}"
+def coverage(samples: Iterable[dict]) -> dict[str, object]:
+    """统计样本集在 12 个项目目标维度上的覆盖度。
 
+    返回::
 
-def dimensions_of_tags(tags: list[str]) -> list[str]:
-    """从样本 tags 中提取去重、归一化后的项目官方维度 slug 列表。"""
-    out: list[str] = []
-    seen: set[str] = set()
-    for tag in tags or []:
-        if not isinstance(tag, str) or not tag.startswith("dimension:"):
-            continue
-        raw = tag.split(":", 1)[1]
-        norm = normalize_project_metric(raw)
-        if norm and norm not in seen:
-            seen.add(norm)
-            out.append(norm)
-    return out
-
-
-def coverage(counts: dict[str, int], min_per_dimension: int = 5) -> dict[str, object]:
-    """计算维度覆盖情况：每维度样本数、达标维度数、覆盖率。"""
-    per_dim: dict[str, int] = {}
-    meeting_min = 0
-    for slug in PROJECT_METRIC_SLUGS:
-        n = int(counts.get(slug, 0))
-        per_dim[slug] = n
-        if n >= min_per_dimension:
-            meeting_min += 1
-    total_dims = len(PROJECT_METRIC_SLUGS)
-    coverage_ratio = round(meeting_min / total_dims, 4) if total_dims else 0.0
+        {
+            "total": <样本数>,
+            "counts": {slug: 命中样本数},
+            "covered": [覆盖到的 slug, ...],
+            "missing": [未覆盖的 slug, ...],
+            "ratio": <已覆盖维度数 / 12>,
+        }
+    """
+    samples = list(samples)
+    counts: Counter[str] = Counter()
+    for s in samples:
+        for slug in dimension_labels(s):
+            counts[slug] += 1
+    covered = [slug for slug in PROJECT_METRIC_SLUGS if counts.get(slug, 0) > 0]
+    missing = [slug for slug in PROJECT_METRIC_SLUGS if counts.get(slug, 0) == 0]
     return {
-        "per_dimension": per_dim,
-        "dimensions_meeting_min": meeting_min,
-        "total_dimensions": total_dims,
-        "min_per_dimension": min_per_dimension,
-        "coverage_ratio": coverage_ratio,
+        "total": len(samples),
+        "counts": {slug: counts.get(slug, 0) for slug in PROJECT_METRIC_SLUGS},
+        "covered": covered,
+        "missing": missing,
+        "ratio": round(len(covered) / len(PROJECT_METRIC_SLUGS), 4) if PROJECT_METRIC_SLUGS else 0.0,
     }
 
 
+def dimension_labels(sample: dict) -> list[str]:
+    """从样本 metadata 提取并归一化其标注的项目目标维度 slug 列表（去重保序）。"""
+    raw = (sample or {}).get("metadata", {}) or {}
+    labels: list[str] = []
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.startswith("dimension:"):
+            continue
+        if v is False or v is None:
+            continue
+        slug = normalize_project_metric(k[len("dimension:") :])
+        if slug and slug not in labels:
+            labels.append(slug)
+    return labels
+
+
+def get_metric_definition(slug: str) -> Optional[ProjectMetric]:
+    """返回 slug 对应的维度定义（含别名归一化），未识别返回 None。"""
+    norm = normalize_project_metric(slug)
+    if not norm:
+        return None
+    for m in PROJECT_METRICS:
+        if m.slug == norm:
+            return m
+    return None
+
+
 __all__ = [
-    "PROJECT_METRICS",
+    "DATASETS_DIR",
     "PROJECT_METRIC_NAMES",
     "PROJECT_METRIC_SLUGS",
+    "PROJECT_METRICS",
+    "PROJECT_ROOT",
     "ProjectMetric",
     "coverage",
-    "dimension_tag",
-    "dimensions_of_tags",
+    "dimension_labels",
+    "get_metric_definition",
     "normalize_project_metric",
 ]

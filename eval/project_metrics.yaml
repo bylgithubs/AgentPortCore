@@ -1,0 +1,54 @@
+# =============================================================================
+# 项目目标标签维度 SSoT（12 维评测覆盖范围）—— 数据文件
+# -----------------------------------------------------------------------------
+# 本文件是「数据集样本标签维度（dimension:<slug>）」的唯一数据来源，仅服务于
+# 样本标签标注与覆盖度统计（verify_dataset / drift_monitor / 样本生成脚本）。
+#
+# 加载方：eval.project_metrics（模块导入时一次性读取并构建 PROJECT_METRICS 等
+# 常量，算法（normalize_project_metric / coverage 等）仍在 project_metrics.py）。
+#
+# 与 evaluation/src/agentportcore/evaluation/data/dimensions.yaml（17 维能力评分）
+# 严格区分：本套不参与能力评分计算，runner 总分聚合不引用本模块，slug 集合也
+# 不同，不可混用。
+#
+# 修改规则：
+#   - 新增/删除维度须同步更新 slug_aliases 的归一化目标（若有旧别名）。
+#   - slug_aliases 的映射目标必须已在 metrics 中注册（加载时校验）。
+# =============================================================================
+
+# ── 12 维项目目标标签维度（仅 slug/name + 覆盖度 count 逻辑，无权重） ────────
+metrics:
+  - slug: complex_problem
+    name: 复杂问题处理能力
+  - slug: dynamic_replan
+    name: 动态适应性与重规划能力
+  - slug: collaboration
+    name: Agent 协同与冲突消解能力
+  - slug: security
+    name: 安全性
+  - slug: scale
+    name: 支持项目规模
+  - slug: token_cost
+    name: Token 消耗成本
+  - slug: extensibility
+    name: 可扩展性
+  - slug: production_readiness
+    name: 生产就绪度
+  - slug: simplicity
+    name: 架构简洁性
+  - slug: official_stack
+    name: 官方技术栈利用
+  - slug: user_satisfaction
+    name: 用户满意度
+  - slug: business_value
+    name: 业务价值
+
+# ── 向后兼容别名（旧代码 / 旧样本曾用名 → 项目官方 slug） ───────────────────
+slug_aliases:
+  executable: complex_problem
+  verify: complex_problem
+  context_handling: complex_problem
+  dynamic: dynamic_replan
+  resilience: production_readiness
+  memory: collaboration
+  protocol: official_stack

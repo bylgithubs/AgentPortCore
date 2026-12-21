@@ -95,7 +95,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 │   ├── 一致性          agreement.py（评分者间一致性 κ）
 │   ├── 故障注入        fault_injector.py
 │   ├── 报告            report.py
-│   ├── 项目目标 12 维   project_metrics.py（样本标签 dimension:<slug> + 覆盖度，不参与评分）
+│   ├── 项目目标 12 维   project_metrics.py（算法）+ project_metrics.yaml（数据 SSoT：样本标签 dimension:<slug> + 覆盖度，不参与评分）
 │   │
 │   ├── datasets/       样本数据（JSONL）
 │   │   ├── l1/  from_tests/ · from_traces/ · protocol/(a2a·ag_ui·mcp) · traces/(trace-l1..l4-*.json)
@@ -115,7 +115,7 @@ AgentPortCore 的评测体系以**「默认模式（零外部依赖、零 LLM）
 ├── evaluation/  agentportcore.evaluation 能力评分引擎（官方框架 17 维）
 │   ├── pipeline.py      ★ EvaluationPipeline（L3 横切编排：run_regression / run_capacity；门禁由 run_experiment 直调 gate）
 │   ├── framework.py     EvalLevel（L1/L2/L3）· OnlineEvalEngine（eval_engine 单例，唯一在线入口）· HumanReviewQueue
-│   ├── dimensions.py    ★ 17 维能力维度 + 4 种 score_type + 归一化（单一事实来源）
+│   ├── dimensions.py    ★ 算法：4 种 score_type + 归一化（数据 SSoT 在 data/dimensions.yaml，模块导入时加载）
 │   ├── severity.py      CSA RiskRubric V2 风格 A–D 严重度 → 分数映射
 │   ├── scorers/         base · llm_judge · rag_scorer · safety_scorer · adapter_scorers
 │   ├── metrics/
@@ -195,26 +195,30 @@ class EvalSample:
 
 > ⚠️ 「项目目标 12 维」与「能力评测 17 维」slug 集合不同、职责不同，**不可混用**。
 
-### 5.1 项目目标 12 维（`eval/project_metrics.py`）
-仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不引用本模块（12 维仅保留 slug/name + 覆盖度 count 逻辑，无权重）。
+### 5.1 项目目标 12 维（`eval/project_metrics.py` · 数据 SSoT：`eval/project_metrics.yaml`）
+仅服务于**数据集样本的 `dimension:<slug>` 标签标注与覆盖度统计**（`verify_dataset` / `drift_monitor` / 样本生成脚本），**不参与能力评分计算**，runner 总分聚合不引用本模块（12 维仅保留 slug/name + 覆盖度 count 逻辑，无权重）。12 维清单与向后兼容别名的**单一事实来源为 `eval/project_metrics.yaml`**，`project_metrics.py` 模块导入时加载该 yaml 并构建 `PROJECT_METRICS` 常量（算法保留在 .py，加载失败 fail-fast），调整维度只改 yaml。
 
 | slug | 名称 |
 |------|------|
 | complex_problem | 复杂问题处理能力 |
-| dynamic_replan | 动态重规划 | scale_1_5 | LLM judge + Chaos Toolkit 故障注入 |
+| dynamic_replan | 动态适应性与重规划能力 |
 | collaboration | Agent 协同与冲突消解能力 |
 | security | 安全性 |
 | scale | 支持项目规模 |
-| token_cost | Token 成本 | numeric_0_1 | OpenTelemetry metrics + prometheus_client |
+| token_cost | Token 消耗成本 |
 | extensibility | 可扩展性 |
 | production_readiness | 生产就绪度 |
 | simplicity | 架构简洁性 |
 | official_stack | 官方技术栈利用 |
+| user_satisfaction | 用户满意度 |
+| business_value | 业务价值 |
 
-要求：每维度 ≥5 条样本，覆盖率 ≥ 0.95（`project_metrics.coverage(counts, min_per_dimension=5)`）。提供 `normalize_project_metric`（含旧 slug 别名归一化，如 `executable→complex_problem`、`memory→collaboration`）。
+> 本表为文档镜像，以 `project_metrics.yaml` 为准。
 
-### 5.2 能力评测 17 维（`agentportcore.evaluation.dimensions.py`）
-**SUT 运行时能力评测维度**，是 metric 计算与评分归一化的**单一事实来源**，参与能力评分。维度按业务重要程度分档非等权（权重和恒为 1，版本与决策日期见 `dimensions.py` 的 `WEIGHTS_VERSION` / `WEIGHTS_DECIDED_AT`），当前仅用于报告/治理视图的 `weighted_aggregate`（未接入主门禁拦截，主门禁只读 `gate_config.yaml` 层级权重，详见决策记录 P1-7）；层级权重 `L1 0.3 / L2 0.4 / L3 0.3`。
+要求：每维度 ≥5 条样本，覆盖率 ≥ 0.95（`project_metrics.coverage(counts, min_per_dimension=5)`）。提供 `normalize_project_metric`（含旧 slug 别名归一化，别名表见 `project_metrics.yaml` 的 `slug_aliases`，如 `executable→complex_problem`、`memory→collaboration`）。
+
+### 5.2 能力评测 17 维（`agentportcore.evaluation.dimensions` · 数据 SSoT：`data/dimensions.yaml`）
+**SUT 运行时能力评测维度**，是 metric 计算与评分归一化的**单一事实来源**，参与能力评分。17 维清单 / 权重 / 别名映射 / 层级权重 / NIST 映射 / 版本元数据的**数据 SSoT 为包内 `data/dimensions.yaml`**，`dimensions.py` 模块导入时加载该 yaml 并构建 `EVAL_DIMENSIONS` 等常量（算法如 `normalize_score` / `weighted_aggregate` 保留在 .py，加载失败 fail-fast），调整维度或权重只改 yaml 并升 `weights_version`。维度按业务重要程度分档非等权（权重和恒为 1，版本与决策日期见 `data/dimensions.yaml` 的 `WEIGHTS_VERSION` / `WEIGHTS_DECIDED_AT`），当前仅用于报告/治理视图的 `weighted_aggregate`（未接入主门禁拦截，主门禁只读 `gate_config.yaml` 层级权重，详见决策记录 P1-7）；层级权重 `L1 0.3 / L2 0.4 / L3 0.3`。
 
 | slug | 名称 | score_type | weight | 来源 |
 |------|------|-----------|--------|------|
@@ -236,7 +240,7 @@ class EvalSample:
 | token_cost | Token 成本 | numeric_0_1 | 0.02 | OpenTelemetry metrics + prometheus_client |
 | latency | 延迟与吞吐 | numeric_0_1 | 0.02 | OpenTelemetry metrics + locust |
 
-> 权重按业务重要程度分档非等权（档1 核心任务 0.14 / 档2 安全治理七维合计 0.50 / 档3 工具·编排·协同 0.20 / 档4 适应·交互·检索四维合计 0.12 / 档5 成本与延迟两维合计 0.04），权重和恒为 1.0，版本与决策日期见 `dimensions.py` 的 `WEIGHTS_VERSION` / `WEIGHTS_DECIDED_AT`；SSoT 为 `EVAL_DIMENSIONS`，本表仅为文档镜像，以代码为准。`multi_agent_collaboration` 为 P2-3 新增（对齐 T/SAIAS 059 / T/ISC 0175 / REPS E12），`privacy` / `fairness` 为档2 安全治理维，三者补全后能力评分维共 17 维。
+> 权重按业务重要程度分档非等权（档1 核心任务 0.14 / 档2 安全治理七维合计 0.50 / 档3 工具·编排·协同 0.20 / 档4 适应·交互·检索四维合计 0.12 / 档5 成本与延迟两维合计 0.04），权重和恒为 1.0，版本与决策日期见 `data/dimensions.yaml` 的 `WEIGHTS_VERSION` / `WEIGHTS_DECIDED_AT`；数据 SSoT 为 `data/dimensions.yaml`，`EVAL_DIMENSIONS` 为其加载后的常量，本表仅为文档镜像，以 yaml 为准。`multi_agent_collaboration` 为 P2-3 新增（对齐 T/SAIAS 059 / T/ISC 0175 / REPS E12），`privacy` / `fairness` 为档2 安全治理维，三者补全后能力评分维共 17 维。
 
 ### 5.3 评分归一化（4 种 score_type）
 `dimensions.normalize_score(raw, score_type)` 统一归一化到 `[0, 1]`：
@@ -248,7 +252,7 @@ class EvalSample:
 | `pass_fail` | 二值断言 → pass/true/1/yes = 1.0，否则 0.0 |
 | `severity_ad` | CSA RiskRubric V2 风格 A–D 严重度 → A=1.0 / B=0.75 / C=0.5 / D=0.0（`severity.py`） |
 
-`weighted_aggregate(scores)` 按 17 维分档权重（`dimensions.py`，版本 `WEIGHTS_VERSION`）加权聚合，缺失维度按 0 计；报告另输出 `governance` 块（`min_score_per_dimension` 显式最低分门槛标注，见 `gate_config.yaml`，仅用于报告/治理视图、不参与主门禁拦截）。
+`weighted_aggregate(scores)` 按 17 维分档权重（`data/dimensions.yaml`，版本 `WEIGHTS_VERSION`）加权聚合，缺失维度按 0 计；报告另输出 `governance` 块（`min_score_per_dimension` 显式最低分门槛标注，见 `gate_config.yaml`，仅用于报告/治理视图、不参与主门禁拦截）。
 
 ### 5.4 NIST 可信特征合规分聚合（只读视图，P3-1）
 
