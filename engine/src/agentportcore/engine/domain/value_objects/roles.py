@@ -74,16 +74,65 @@ def system_action_allowed(action: str, role: str) -> bool:
     return role in allowed
 
 
-# ── 资源级角色权限矩阵 (resource_type=kb/project/agent_instance) ──
-RESOURCE_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    ROLE_OWNER: frozenset({"read", "write", "delete", "share", "manage"}),
-    ROLE_MEMBER: frozenset({"read", "write"}),
-    ROLE_VIEWER: frozenset({"read"}),
+def authorize_tenant(
+    user_role: str, user_tenant_id: str, target_tenant_id: str, action: str
+) -> bool:
+    """租户级 RBAC 判定 (system / tenant 资源): 系统角色可跨租户, 产品角色仅限本租户.
+
+    纯函数, 仅依赖角色矩阵; 身份 (role / tenant_id) 由调用方解析后传入,
+    PG 适配器查 DB 解析、authz-service 经 user_resolver 解析, 判定逻辑仅此一份.
+    """
+    if not user_role:
+        return False
+    if is_at_least(user_role, ROLE_SUPPORT):
+        return system_action_allowed(action, user_role)
+    if user_tenant_id != target_tenant_id:
+        return False
+    return system_action_allowed(action, user_role)
+
+
+# ── 资源级角色 → 动作矩阵 (resource_type → role → 动作集) ──────────
+# 全体系唯一声明源 (single source of truth): ReBAC 角色翻译 (各适配器经
+# role_permissions 读取) 与展示层 /meta 元数据均从此处取值; schema 模块仅 re-export,
+# 不再维护第二份拷贝, 杜绝双处漂移.
+RESOURCE_ROLE_PERMISSIONS: dict[str, dict[str, frozenset[str]]] = {
+    "default": {
+        ROLE_OWNER: frozenset({"read", "write", "delete", "share", "manage"}),
+        ROLE_MEMBER: frozenset({"read", "write"}),
+        ROLE_VIEWER: frozenset({"read"}),
+    },
+    "tool": {
+        ROLE_OWNER: frozenset({"invoke", "manage", "share"}),
+        ROLE_MEMBER: frozenset({"invoke"}),
+        ROLE_VIEWER: frozenset(),
+    },
+    "skill": {
+        ROLE_OWNER: frozenset({"invoke", "manage", "share"}),
+        ROLE_MEMBER: frozenset({"invoke"}),
+        ROLE_VIEWER: frozenset(),
+    },
+    "sandbox": {
+        ROLE_OWNER: frozenset({"execute", "manage"}),
+        ROLE_MEMBER: frozenset({"execute"}),
+        ROLE_VIEWER: frozenset(),
+    },
+    "mcp": {
+        ROLE_OWNER: frozenset({"invoke", "manage"}),
+        ROLE_MEMBER: frozenset({"invoke"}),
+        ROLE_VIEWER: frozenset(),
+    },
+    "minio": {
+        ROLE_OWNER: frozenset({"read", "write", "manage", "share"}),
+        ROLE_MEMBER: frozenset({"read"}),
+        ROLE_VIEWER: frozenset(),
+    },
 }
 
 
-def resource_role_allows(role: str, action: str) -> bool:
-    return action in RESOURCE_ROLE_PERMISSIONS.get(role or ROLE_VIEWER, frozenset())
+def role_permissions(resource_type: str, role: str) -> frozenset[str]:
+    """resource_type 命中则取该资源矩阵, 否则回退 default; 未知角色返回空集."""
+    matrix = RESOURCE_ROLE_PERMISSIONS.get(resource_type) or RESOURCE_ROLE_PERMISSIONS["default"]
+    return matrix.get(role or ROLE_VIEWER, frozenset())
 
 
 def validate_role(role: str) -> str:

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
+
+from agentportcore.engine.domain.value_objects.roles import (
+    RESOURCE_ROLE_PERMISSIONS,
+    role_permissions,
+)
 
 # ── 资源类型 (7.3.2 扩展, 替代 permission_adapter.RESOURCE_TYPES 硬编码) ──
 RESOURCE_TYPES: frozenset[str] = frozenset(
@@ -76,44 +81,8 @@ def build_relationship(
         }
     }
 
-# 资源角色 → 动作矩阵 (集中声明, 与 roles.py RESOURCE_ROLE_PERMISSIONS 对齐并扩展)
-RESOURCE_ROLE_PERMISSIONS: dict[str, dict[str, frozenset[str]]] = {
-    "default": {
-        "owner": frozenset({"read", "write", "delete", "share", "manage"}),
-        "member": frozenset({"read", "write"}),
-        "viewer": frozenset({"read"}),
-    },
-    "tool": {
-        "owner": frozenset({"invoke", "manage", "share"}),
-        "member": frozenset({"invoke"}),
-        "viewer": frozenset(),
-    },
-    "skill": {
-        "owner": frozenset({"invoke", "manage", "share"}),
-        "member": frozenset({"invoke"}),
-        "viewer": frozenset(),
-    },
-    "sandbox": {
-        "owner": frozenset({"execute", "manage"}),
-        "member": frozenset({"execute"}),
-        "viewer": frozenset(),
-    },
-    "mcp": {
-        "owner": frozenset({"invoke", "manage"}),
-        "member": frozenset({"invoke"}),
-        "viewer": frozenset(),
-    },
-    "minio": {
-        "owner": frozenset({"read", "write", "manage", "share"}),
-        "member": frozenset({"read"}),
-        "viewer": frozenset(),
-    },
-}
-
-
-def role_permissions(resource_type: str, role: str) -> frozenset[str]:
-    matrix = RESOURCE_ROLE_PERMISSIONS.get(resource_type) or RESOURCE_ROLE_PERMISSIONS["default"]
-    return matrix.get(role or "viewer", frozenset())
+# 资源角色 → 动作矩阵与 role_permissions 统一在 domain/value_objects/roles.py 声明,
+# 本模块从 roles.py 导入并 re-export, 保持对外 API 不变 (单一声明源, 杜绝双处漂移).
 
 
 # ── SpiceDB Schema (7.3.7, 集中声明资源类型/关系/继承推理) ──

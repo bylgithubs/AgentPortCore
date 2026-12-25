@@ -132,7 +132,7 @@ async def iam_meta(_: AppUser = Depends(get_current_user)) -> IamMetaResponse:
         resource_types=resource_types,
         subject_types=["user", "group", "tenant", "agent"],
         resource_role_permissions={
-            role: sorted(perms) for role, perms in RESOURCE_ROLE_PERMISSIONS.items()
+            role: sorted(perms) for role, perms in RESOURCE_ROLE_PERMISSIONS["default"].items()
         },
     )
 

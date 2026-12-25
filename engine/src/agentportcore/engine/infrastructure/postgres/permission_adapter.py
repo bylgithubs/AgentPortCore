@@ -5,7 +5,7 @@ from typing import Any
 
 from agentportcore.engine.domain.ports.acl import ACLPort, ResourceAccess
 from agentportcore.engine.domain.value_objects.roles import (
-    is_at_least,
+    authorize_tenant,
     system_action_allowed,
 )
 from agentportcore.engine.infrastructure.authz.audit import (
@@ -26,8 +26,29 @@ from agentportcore.engine.infrastructure.postgres.models import (
 SUBJECT_TYPES = frozenset({"user", "group", "tenant"})
 
 
-def _role_allows(resource_type: str, role: str, action: str) -> bool:
-    return action in role_permissions(resource_type, role)
+async def resolve_group_ancestor_ids(db, group_id: str, tenant_id: str) -> list[str]:
+    """解析组及其祖先链 (含自身), 用于组授权递归匹配.
+
+    授予父组权限时, 子组成员应继承可见; 带环检测避免脏数据导致死循环.
+    PostgresPermissionAdapter 与 authz-service 共享此查询 (消除跨类调私有方法).
+    """
+    from sqlalchemy import select
+
+    ids: list[str] = []
+    seen: set[str] = set()
+    current: str | None = group_id
+    while current and current not in seen:
+        seen.add(current)
+        ids.append(current)
+        row = await db.execute(
+            select(Group.parent_id).where(
+                Group.id == current,
+                Group.tenant_id == tenant_id,
+                ~Group.is_deleted,
+            )
+        )
+        current = row.scalar_one_or_none()
+    return ids
 
 
 class PostgresPermissionAdapter(ACLPort):
@@ -61,7 +82,7 @@ class PostgresPermissionAdapter(ACLPort):
         """查询用户直属的组 ID 列表 (数据源自 group_members, 由 SCIM 同步写入).
 
         供鉴权入口 (knowledge_auth 等) 调用, 将结果作为 group_ids 传入 authorize/filter_readable.
-        嵌套祖先组由 _resolve_group_ancestor_ids 在适配器内部展开, 此处只返回直属组.
+        嵌套祖先组由 resolve_group_ancestor_ids (模块级) 内部展开, 此处只返回直属组.
         """
         from sqlalchemy import select
 
@@ -98,7 +119,7 @@ class PostgresPermissionAdapter(ACLPort):
             ]
             ancestor_group_ids: list[str] = []
             for gid in (group_ids or []):
-                ancestor_group_ids.extend(await self._resolve_group_ancestor_ids(db, gid, tenant_id))
+                ancestor_group_ids.extend(await resolve_group_ancestor_ids(db, gid, tenant_id))
             if ancestor_group_ids:
                 subject_filters.append(
                     (ResourcePermission.subject_type == "group")
@@ -141,31 +162,6 @@ class PostgresPermissionAdapter(ACLPort):
         stmt = select(KnowledgeBase.project_id).where(KnowledgeBase.id == kb_id)
         row = (await db.execute(stmt)).first()
         return row[0] if row and row[0] is not None else None
-
-    @staticmethod
-    async def _resolve_group_ancestor_ids(db, group_id: str, tenant_id: str) -> list[str]:
-        """解析组及其祖先链 (含自身), 用于组授权递归匹配.
-
-        替代非递归的精确匹配: 授予父组权限时, 子组成员应继承可见.
-        带环检测避免脏数据导致死循环.
-        """
-        from sqlalchemy import select
-
-        ids: list[str] = []
-        seen: set[str] = set()
-        current: str | None = group_id
-        while current and current not in seen:
-            seen.add(current)
-            ids.append(current)
-            row = await db.execute(
-                select(Group.parent_id).where(
-                    Group.id == current,
-                    Group.tenant_id == tenant_id,
-                    ~Group.is_deleted,
-                )
-            )
-            current = row.scalar_one_or_none()
-        return ids
 
     async def check_system_action(self, uid: str, action: str) -> bool:
         """控制台系统级权限校验 — 基于 users.role 全局身份.
@@ -239,12 +235,15 @@ class PostgresPermissionAdapter(ACLPort):
         )
         if not roles:
             return False
-        return any(_role_allows(resource_type, role, action) for role in roles)
+        return any(action in role_permissions(resource_type, role) for role in roles)
 
     async def _authorize_tenant(
         self, uid: str, target_tenant_id: str, action: str, *, tenant_id: str = ""
     ) -> bool:
-        """租户级权限校验 — 系统角色可跨租户, 产品角色仅限本租户."""
+        """租户级权限校验 — 系统角色可跨租户, 产品角色仅限本租户.
+
+        身份查 DB 解析, 判定逻辑委托给 roles.authorize_tenant (与 authz-service 共享).
+        """
         from sqlalchemy import select
 
         async with db_manager.read_session() as db:
@@ -252,15 +251,7 @@ class PostgresPermissionAdapter(ACLPort):
                 select(AppUser.role, AppUser.tenant_id).where(AppUser.uid == uid)
             )
             user_role, user_tenant = row.first() or (None, None)
-        if not user_role:
-            return False
-
-        if is_at_least(user_role, "support"):
-            return system_action_allowed(action, user_role)
-
-        if user_tenant != target_tenant_id:
-            return False
-        return system_action_allowed(action, user_role)
+        return authorize_tenant(user_role or "", user_tenant or "", target_tenant_id, action)
 
     async def filter_readable(
         self,
@@ -283,7 +274,7 @@ class PostgresPermissionAdapter(ACLPort):
             ]
             ancestor_group_ids: list[str] = []
             for gid in (group_ids or []):
-                ancestor_group_ids.extend(await self._resolve_group_ancestor_ids(db, gid, tenant_id))
+                ancestor_group_ids.extend(await resolve_group_ancestor_ids(db, gid, tenant_id))
             if ancestor_group_ids:
                 subject_filters.append(
                     (ResourcePermission.subject_type == "group")
@@ -306,7 +297,7 @@ class PostgresPermissionAdapter(ACLPort):
 
             allowed: set[str] = set()
             for rid, role in rows:
-                if _role_allows(resource_type, role or "viewer", action):
+                if action in role_permissions(resource_type, role or "viewer"):
                     allowed.add(rid)
 
             if resource_type == "kb":
@@ -328,7 +319,7 @@ class PostgresPermissionAdapter(ACLPort):
                     )
                     inherit_rows = (await db.execute(inherit_stmt)).fetchall()
                     for project_id_str, role in inherit_rows:
-                        if _role_allows(resource_type, role or "viewer", action):
+                        if action in role_permissions(resource_type, role or "viewer"):
                             for kb_id in project_to_kbs.get(int(project_id_str), []):
                                 allowed.add(kb_id)
 

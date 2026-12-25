@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agentportcore.engine.domain.value_objects.roles import is_at_least, system_action_allowed
+from agentportcore.engine.domain.value_objects.roles import authorize_tenant, system_action_allowed
 from agentportcore.engine.infrastructure.authz.errors import AuthzUpstreamError
 from agentportcore.engine.infrastructure.authz.opa_client import OPAClient
 from agentportcore.engine.infrastructure.authz.schema import build_relationship
@@ -39,11 +39,7 @@ class AuthzService:
     # ── 系统级 / 租户级 (RBAC, 与 PG 适配器行为对齐) ────────────
     @staticmethod
     def _authorize_tenant(identity: UserIdentity, target_tenant_id: str, action: str) -> bool:
-        if is_at_least(identity.role, "support"):
-            return system_action_allowed(action, identity.role)
-        if identity.tenant_id != target_tenant_id:
-            return False
-        return system_action_allowed(action, identity.role)
+        return authorize_tenant(identity.role, identity.tenant_id, target_tenant_id, action)
 
     async def system_check(self, uid: str, action: str) -> dict[str, Any]:
         identity = await self._resolve(uid)
@@ -223,14 +219,12 @@ class AuthzService:
             return []
         from agentportcore.engine.infrastructure.postgres.database import db_manager
         from agentportcore.engine.infrastructure.postgres.permission_adapter import (
-            PostgresPermissionAdapter,
+            resolve_group_ancestor_ids,
         )
 
         try:
             async with db_manager.read_session() as db:
-                return await PostgresPermissionAdapter._resolve_group_ancestor_ids(
-                    db, group_id, tenant_id
-                )
+                return await resolve_group_ancestor_ids(db, group_id, tenant_id)
         except Exception as exc:
             logger.debug(f"[authz] group ancestor resolve skipped: {exc}")
             return []

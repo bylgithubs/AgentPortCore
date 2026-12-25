@@ -5,24 +5,72 @@ from agentportcore.engine.domain.value_objects.roles import system_action_allowe
 from agentportcore.engine.infrastructure.authz.schema import role_permissions
 
 
-def _role_allows(resource_type: str, role: str, action: str) -> bool:
-    return action in role_permissions(resource_type, role)
-
-
 class InMemoryPermissionAdapter(ACLPort):
     """零依赖内存 ReBAC 适配器 (dev/local 启动 + 契约测试, 7.5.2).
 
-    行为与 PostgresPermissionAdapter 对齐 (直接授权 + 角色→动作矩阵),
-    不含 project→kb 继承 / 组祖先链递归 (简化实现, 仅用于无外部依赖场景).
+    行为与 PostgresPermissionAdapter 对齐: 直接授权 + 组祖先链递归 + project→kb 继承,
+    角色→动作统一查 role_permissions 矩阵. 组树 / kb→project 映射由测试辅助方法注入.
     """
 
     def __init__(self) -> None:
         # (resource_type, resource_id, subject_type, subject_id) -> role
         self._grants: dict[tuple[str, str, str, str], str] = {}
         self._system_roles: dict[str, str] = {}  # uid -> global role
+        self._group_parents: dict[str, str] = {}  # group_id -> parent_group_id
+        self._kb_project: dict[str, str] = {}  # kb_id -> project_id
 
     def set_user_role(self, uid: str, role: str) -> None:
         self._system_roles[uid] = role
+
+    def set_group_parent(self, group_id: str, parent_id: str) -> None:
+        """测试辅助: 构造组嵌套树 (parent_id 为空串表示根组)."""
+        if parent_id:
+            self._group_parents[group_id] = parent_id
+        else:
+            self._group_parents.pop(group_id, None)
+
+    def set_kb_project(self, kb_id: str, project_id: str) -> None:
+        """测试辅助: 建立 kb → project 归属, 用于 project→kb 权限继承."""
+        self._kb_project[kb_id] = project_id
+
+    def _expand_group_ancestors(self, group_ids: list[str]) -> set[str]:
+        """展开组及其祖先链 (含自身), 带环检测, 与 PG 适配器 _resolve_group_ancestor_ids 对齐."""
+        result: set[str] = set()
+        for gid in group_ids:
+            current: str | None = gid
+            seen: set[str] = set()
+            while current and current not in seen:
+                seen.add(current)
+                result.add(current)
+                current = self._group_parents.get(current)
+        return result
+
+    async def _resolve_user_roles(
+        self, resource_type: str, resource_id: str, uid: str, *,
+        tenant_id: str, group_ids: list[str] | None,
+    ) -> set[str]:
+        """解析用户对资源的所有角色 (直接 / 组祖先 / 租户 / project 继承), 与 PG 适配器口径对齐."""
+        ancestor_groups = self._expand_group_ancestors(group_ids or [])
+        roles: set[str] = set()
+
+        def _matches(st: str, sid: str) -> bool:
+            return (
+                (st == "user" and sid == uid)
+                or (st == "tenant" and tenant_id and sid == tenant_id)
+                or (st == "group" and ancestor_groups and sid in ancestor_groups)
+            )
+
+        for (rt, rid, st, sid), role in self._grants.items():
+            if rt == resource_type and rid == resource_id and _matches(st, sid):
+                roles.add(role)
+
+        if resource_type == "kb":
+            project_id = self._kb_project.get(resource_id)
+            if project_id is not None:
+                for (rt, rid, st, sid), role in self._grants.items():
+                    if rt == "project" and rid == project_id and _matches(st, sid):
+                        roles.add(role)
+        return roles
 
     async def check_system_action(self, uid: str, action: str) -> bool:
         role = self._system_roles.get(uid)
@@ -45,13 +93,10 @@ class InMemoryPermissionAdapter(ACLPort):
     ) -> bool:
         if resource_type == "system":
             return await self.check_system_action(uid, action)
-        roles: set[str] = set()
-        group_id_set = set(group_ids or [])
-        for (rt, rid, st, sid), role in self._grants.items():
-            if rt == resource_type and rid == resource_id:
-                if (st == "user" and sid == uid) or (st == "tenant" and tenant_id and sid == tenant_id) or (st == "group" and group_id_set and sid in group_id_set):
-                    roles.add(role)
-        return any(_role_allows(resource_type, r, action) for r in roles)
+        roles = await self._resolve_user_roles(
+            resource_type, resource_id, uid, tenant_id=tenant_id, group_ids=group_ids
+        )
+        return any(action in role_permissions(resource_type, r) for r in roles)
 
     async def filter_readable(
         self, resource_type: str, resource_ids: list[str], uid: str, *,
