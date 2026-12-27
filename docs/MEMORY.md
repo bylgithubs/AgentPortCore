@@ -19,7 +19,7 @@
 │  ② Semantic 语义记忆  事实 / 偏好 / 约束（带有效期 + confidence）    │
 │  ③ Episodic 情景记忆  过往任务事件（诉求 + 过程 + 结果）             │
 │  ④ Procedural 程序记忆 可复用执行套路（trigger → steps）            │
-│  ⑤ Session 会话记忆   单次会话摘要 + 近期消息（短期）                │
+│  ⑤ Session 会话记忆   会话摘要 + 近期消息 + 摘要树节点（短期）        │
 │  ⑥ Working 工作记忆   当前任务的检索片段组装（运行时瞬时）           │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -30,7 +30,7 @@
 | **Semantic** | `SemanticMemoryStore` | 事实、偏好、约束，带 `expires_at` 与 `confidence` | 长期（可过期） | 向量检索召回 |
 | **Episodic** | `EpisodicMemoryStore` | 任务事件：诉求 + 过程 + 结果 | 长期 | 向量检索召回 |
 | **Procedural** | `ProceduralMemoryStore` | 可复用套路：trigger → steps | 长期 | 向量检索召回 |
-| **Session** | `SessionMemoryService` | 会话摘要 + 近期消息 | 单次会话 | 按 `conversation_thread_id` 取 |
+| **Session** | `SessionMemoryService` | 会话根摘要 + 近期消息 + 摘要树节点 | 单次会话 | 按 `conversation_thread_id` 取；有 query 时对摘要节点向量召回 top_k |
 | **Working** | `WorkingMemory` / `WorkingMemoryAssembler` | 当前任务组装后的上下文片段 | 运行时瞬时 | `build_context` 生成 |
 
 > Agent 侧提示（`AGENT_MEMORY_POLICY_HINT`）面向 LLM 暴露四类可读写记忆：semantic / episodic / procedural / core；session 与 working 由编排器自动管理，不直接暴露给 LLM 写入。
@@ -69,7 +69,7 @@
 | `coder` | session + episodic + procedural |
 | `analyst` | session + semantic + episodic |
 
-`build_context` 按 `agent_slug` 取策略：对策略中的 `semantic/episodic/procedural` 调 `HybridRetriever.retrieve` 召回，对 `session` 取会话摘要与近期消息，最终组装为 `WorkingMemory`。
+`build_context` 按 `agent_slug` 取策略：对策略中的 `semantic/episodic/procedural` 调 `HybridRetriever.retrieve` 召回，对 `session` 调 `build_session_context` 取会话根摘要、近期消息与摘要树节点（有 query 时对摘要节点做向量召回 top_k，无 query 时返回全量节点；向量召回为空时回退全量），最终组装为 `WorkingMemory`。摘要树节点在组装优先级中位于 `recent_message` 之后、`recalled_fragment` 之前。
 
 总开关：`cognitive_memory_enabled`（关则 `build_context` 返回空 WorkingMemory）；Core 层另有 `memory_core_enabled` / `memory_core_max_entries`。
 

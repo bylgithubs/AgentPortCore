@@ -85,13 +85,15 @@ class SessionMemoryService:
 
         summary = await self.get_session_summary(conversation_thread_id)
         recent = await self.get_recent_messages(conversation_thread_id, limit=limit)
-        nodes = await self.get_summary_nodes(conversation_thread_id)
 
-        relevant_nodes = nodes
         if query and settings.memory_session_vector_top_k > 0:
             relevant_nodes = await self._vector_search_nodes(
                 conversation_thread_id, query, settings.memory_session_vector_top_k
             )
+            if not relevant_nodes:
+                relevant_nodes = await self.get_summary_nodes(conversation_thread_id)
+        else:
+            relevant_nodes = await self.get_summary_nodes(conversation_thread_id)
 
         return {
             "conversation_thread_id": conversation_thread_id,

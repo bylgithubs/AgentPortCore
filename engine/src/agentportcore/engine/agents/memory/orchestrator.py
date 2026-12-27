@@ -129,20 +129,15 @@ class CognitiveMemoryOrchestrator:
 
             if "session" in policy and conversation_thread_id:
                 try:
-                    wm.session_summary = await SessionMemoryService(_uid).get_session_summary(
-                        conversation_thread_id
-                    )
-                except Exception as exc:
-                    logger.debug(f"session summary fetch failed: {exc}")
-
-                try:
-                    recent = await SessionMemoryService(_uid).get_recent_messages(
+                    session_ctx = await SessionMemoryService(_uid).build_session_context(
                         conversation_thread_id,
-                        limit=settings.memory_session_recent_window,
+                        query=current_query,
                     )
-                    wm.session_recent_messages = recent
+                    wm.session_summary = session_ctx.get("summary") or ""
+                    wm.session_recent_messages = session_ctx.get("recent_messages") or []
+                    wm.summary_nodes = session_ctx.get("summary_nodes") or []
                 except Exception as exc:
-                    logger.debug(f"recent messages fetch failed: {exc}")
+                    logger.debug(f"session context fetch failed: {exc}")
 
             assembler = WorkingMemoryAssembler(token_budget=settings.memory_working_token_budget)
             wm = await assembler.assemble(
@@ -153,6 +148,7 @@ class CognitiveMemoryOrchestrator:
                 procedural=wm.procedural_materials,
                 session_summary=wm.session_summary,
                 recent_messages=wm.session_recent_messages,
+                summary_nodes=wm.summary_nodes,
                 recalled_fragments=wm.recalled_fragments,
             )
 

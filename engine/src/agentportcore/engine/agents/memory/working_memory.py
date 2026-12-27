@@ -20,6 +20,7 @@ class WorkingMemory:
     procedural_materials: list[dict] = field(default_factory=list)
     session_summary: str = ""
     session_recent_messages: list[dict] = field(default_factory=list)
+    summary_nodes: list[dict] = field(default_factory=list)
     recalled_fragments: list[dict] = field(default_factory=list)
 
     merged_context: str = ""
@@ -44,6 +45,7 @@ class WorkingMemoryAssembler:
         procedural: list[dict] | None = None,
         session_summary: str = "",
         recent_messages: list[dict] | None = None,
+        summary_nodes: list[dict] | None = None,
         recalled_fragments: list[dict] | None = None,
     ) -> WorkingMemory:
         wm = WorkingMemory(
@@ -55,6 +57,7 @@ class WorkingMemoryAssembler:
             procedural_materials=procedural or [],
             session_summary=session_summary,
             session_recent_messages=recent_messages or [],
+            summary_nodes=summary_nodes or [],
             recalled_fragments=recalled_fragments or [],
             token_budget=self.token_budget,
         )
@@ -119,6 +122,18 @@ class WorkingMemoryAssembler:
                 "content": str(msg.get("content", "")),
                 "role": msg.get("role", "user"),
                 "quality_score": 0.7,
+            })
+
+        for node in wm.summary_nodes:
+            content = node.get("summary") or node.get("content") or ""
+            if not content:
+                continue
+            items.append({
+                "priority": "summary_node",
+                "content": content,
+                "level": node.get("level"),
+                "score": node.get("score"),
+                "quality_score": node.get("score", 0.65),
             })
 
         for f in wm.recalled_fragments:
@@ -197,7 +212,7 @@ class WorkingMemoryAssembler:
     def _trim_to_budget(self, items: list[dict], budget: int) -> tuple[str, int]:
         priority_order = [
             "current_query", "pending_plan", "tool_result",
-            "session_summary", "recent_message", "recalled_fragment",
+            "session_summary", "recent_message", "summary_node", "recalled_fragment",
             "semantic", "episodic", "procedural",
         ]
         by_priority: dict[str, list[dict]] = {p: [] for p in priority_order}
@@ -231,6 +246,8 @@ class WorkingMemoryAssembler:
         if priority == "recent_message":
             role = item.get("role", "user")
             return f"[{role}]\n{content}"
+        if priority == "summary_node":
+            return f"[会话摘要节点]\n{content}"
         if priority == "recalled_fragment":
             return f"[召回片段]\n{content}"
         if priority == "semantic":
