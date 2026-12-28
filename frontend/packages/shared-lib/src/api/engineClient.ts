@@ -764,6 +764,47 @@ export interface ResetPasswordRequest {
   client?: 'console' | `product-${string}`
 }
 
+export interface MfaStatusResponse {
+  mfa_enabled: boolean
+  recovery_codes_remaining?: number
+}
+
+export interface MfaEnrollRequest {
+  password: string
+}
+
+export interface MfaEnrollResponse {
+  secret: string
+  otpauth_uri: string
+}
+
+export interface MfaActivateResponse {
+  mfa_enabled?: boolean
+  recovery_codes: string[]
+}
+
+export interface MfaVerifyRequest {
+  mfa_challenge: string
+  code: string
+}
+
+export interface MfaRecoveryCodesRequest {
+  password: string
+}
+
+export interface MfaRecoveryCodesResponse {
+  recovery_codes: string[]
+  remaining: number
+}
+
+export interface MfaChallengeResponse {
+  mfa_required: boolean
+  mfa_challenge: string
+  expires_in?: number
+}
+
+export type LoginResult = AuthResponse | MfaChallengeResponse
+
 export const authApi = {
   sendCode: (req: SendCodeRequest) =>
     engineClient.post<SendCodeResponse>('/v1/auth/send-code', req).then(r => r.data),
@@ -772,7 +813,7 @@ export const authApi = {
     engineClient.post<AuthResponse>('/v1/auth/register', req).then(r => r.data),
 
   login: (req: LoginRequest) =>
-    engineClient.post<AuthResponse>('/v1/auth/login', req).then(r => r.data),
+    engineClient.post<LoginResult>('/v1/auth/login', req).then(r => r.data),
 
   resetPassword: (req: ResetPasswordRequest) =>
     engineClient.post<{ reset: boolean; uid: string }>('/v1/auth/reset-password', req).then(r => r.data),
@@ -781,6 +822,23 @@ export const authApi = {
     engineClient.post<AuthResponse>('/v1/auth/refresh', { refresh_token: refreshToken }).then(r => r.data),
 
   me: () => engineClient.get<AuthUser>('/v1/auth/me').then(r => r.data),
+
+  mfaStatus: () => engineClient.get<MfaStatusResponse>('/v1/auth/mfa/status').then(r => r.data),
+
+  mfaEnroll: (req: MfaEnrollRequest) =>
+    engineClient.post<MfaEnrollResponse>('/v1/auth/mfa/enroll', req).then(r => r.data),
+
+  mfaActivate: (req: { code: string }) =>
+    engineClient.post<MfaActivateResponse>('/v1/auth/mfa/activate', req).then(r => r.data),
+
+  mfaVerify: (req: MfaVerifyRequest) =>
+    engineClient.post<AuthResponse>('/v1/auth/mfa/verify', req).then(r => r.data),
+
+  mfaDisable: (req: { code: string }) =>
+    engineClient.post<MfaStatusResponse>('/v1/auth/mfa/disable', req).then(r => r.data),
+
+  mfaRecoveryCodes: (req: MfaRecoveryCodesRequest) =>
+    engineClient.post<MfaRecoveryCodesResponse>('/v1/auth/mfa/recovery-codes', req).then(r => r.data),
 }
 
 export interface ListUsersParams {

@@ -10,7 +10,7 @@ from agentportcore.engine.domain.stable.services.verification_code_service impor
 from agentportcore.engine.domain.stable.services.mfa_service import get_mfa_service
 from agentportcore.engine.domain.stable.services.sso_service import SsoError, get_sso_service
 from agentportcore.engine.domain.stable.services.passkey_service import PasskeyError, get_passkey_service
-from agentportcore.engine.infrastructure.authz.audit import record_login
+from agentportcore.engine.infrastructure.authz.audit import record_login, record_mfa_change
 from agentportcore.engine.infrastructure.postgres.user_repository import UserRepository
 from agentportcore.engine.server.deps.auth import get_current_user
 from agentportcore.engine.server.schemas.auth_schemas import (
@@ -24,8 +24,12 @@ from agentportcore.engine.server.schemas.auth_schemas import (
     SendCodeResponse,
     UserResponse,
     MfaActivateRequest,
+    MfaActivateResponse,
     MfaChallengeResponse,
+    MfaEnrollRequest,
     MfaEnrollResponse,
+    MfaRecoveryCodesRequest,
+    MfaRecoveryCodesResponse,
     MfaStatusResponse,
     MfaVerifyRequest,
     PasskeyCredentialsResponse,
@@ -42,6 +46,20 @@ from sqlalchemy.exc import IntegrityError
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _logout_bearer = HTTPBearer(auto_error=False)
+
+
+def _verify_mfa_second_factor(user, code: str, mfa_svc) -> tuple[bool, bool, str | None]:
+    """校验 MFA 第二因子: 先 TOTP (带防重放), 失败再尝试一次性恢复码.
+
+    返回 (是否通过, 是否用了恢复码, 恢复码命中后的新加密串; 未命中为 None).
+    """
+    secret = mfa_svc.decrypt_secret(user.mfa_secret)
+    if mfa_svc.verify_totp_once(uid=user.uid, secret=secret, code=code):
+        return True, False, None
+    matched, _remaining, new_enc = mfa_svc.consume_recovery_code(user.mfa_recovery_codes, code)
+    if matched:
+        return True, True, new_enc
+    return False, False, None
 
 
 async def _blacklist_token_string(auth_service, token: str, *, expected_type: str | None = None) -> None:
@@ -234,12 +252,18 @@ async def login(req: LoginRequest, request: Request) -> MfaChallengeResponse | A
         if user.mfa_enabled:
             mfa_svc = get_mfa_service()
             if req.mfa_code is not None:
-                secret = mfa_svc.decrypt_secret(user.mfa_secret)
-                if not mfa_svc.verify_totp(secret, req.mfa_code):
+                ok, is_recovery, new_enc = _verify_mfa_second_factor(user, req.mfa_code, mfa_svc)
+                if not ok:
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="MFA 验证码错误或已过期",
+                        detail="MFA 验证码或恢复码错误或已过期",
                     )
+                if is_recovery:
+                    await repo.update_mfa(
+                        user.uid, mfa_secret=user.mfa_secret, mfa_enabled=True,
+                        mfa_recovery_codes=new_enc or "",
+                    )
+                    record_mfa_change(uid=user.uid, tenant_id=user.tenant_id, action="recovery_used", detail="login", client_ip=client_ip)
             else:
                 challenge = mfa_svc.create_challenge_token(
                     uid=user.uid, tenant_id=user.tenant_id
@@ -385,13 +409,34 @@ async def get_me(current_user=Depends(get_current_user)) -> MeResponse:
 
 @router.get("/mfa/status", response_model=MfaStatusResponse)
 async def mfa_status(current_user=Depends(get_current_user)) -> MfaStatusResponse:
-    """7.8.1 查询当前用户 MFA 激活状态."""
-    return MfaStatusResponse(mfa_enabled=bool(current_user.mfa_enabled))
+    """7.8.1 查询当前用户 MFA 激活状态与剩余恢复码数量."""
+    mfa_svc = get_mfa_service()
+    remaining = len(mfa_svc.decrypt_recovery_codes(current_user.mfa_recovery_codes))
+    return MfaStatusResponse(
+        mfa_enabled=bool(current_user.mfa_enabled),
+        recovery_codes_remaining=remaining,
+    )
 
 
 @router.post("/mfa/enroll", response_model=MfaEnrollResponse)
-async def mfa_enroll(current_user=Depends(get_current_user)) -> MfaEnrollResponse:
-    """7.8.1 开始绑定 TOTP: 生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活."""
+async def mfa_enroll(req: MfaEnrollRequest, request: Request, current_user=Depends(get_current_user)) -> MfaEnrollResponse:
+    """7.8.1 开始绑定 TOTP: step-up 重输密码后生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.
+
+    重输密码防止会话被劫持后攻击者反绑 MFA 锁定原用户.
+    """
+    client_ip = request.client.host if request.client else None
+    auth_service = get_auth_service()
+    if not auth_service.verify_password(req.password, current_user.password_hash):
+        record_mfa_change(uid=current_user.uid, tenant_id=current_user.tenant_id, action="enroll", success=False, detail="password_mismatch", client_ip=client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="密码错误, 无法开始绑定 MFA",
+        )
+    if current_user.mfa_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MFA 已激活, 如需重新绑定请先关闭",
+        )
     mfa_svc = get_mfa_service()
     secret = mfa_svc.generate_secret()
     repo = UserRepository()
@@ -402,24 +447,30 @@ async def mfa_enroll(current_user=Depends(get_current_user)) -> MfaEnrollRespons
     )
 
 
-@router.post("/mfa/activate", response_model=MfaStatusResponse)
-async def mfa_activate(req: MfaActivateRequest, current_user=Depends(get_current_user)) -> MfaStatusResponse:
-    """7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA."""
+@router.post("/mfa/activate", response_model=MfaActivateResponse)
+async def mfa_activate(req: MfaActivateRequest, request: Request, current_user=Depends(get_current_user)) -> MfaActivateResponse:
+    """7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA, 并生成一次性恢复码 (仅本次返回明文)."""
+    client_ip = request.client.host if request.client else None
     repo = UserRepository()
     mfa_svc = get_mfa_service()
     secret = mfa_svc.decrypt_secret(current_user.mfa_secret)
-    if not mfa_svc.verify_totp(secret, req.code):
+    if not mfa_svc.verify_totp_once(uid=current_user.uid, secret=secret, code=req.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="MFA 验证码错误或已过期, 无法激活",
         )
-    await repo.update_mfa(current_user.uid, mfa_secret=current_user.mfa_secret, mfa_enabled=True)
-    return MfaStatusResponse(mfa_enabled=True)
+    recovery_codes = mfa_svc.generate_recovery_codes()
+    await repo.update_mfa(
+        current_user.uid, mfa_secret=current_user.mfa_secret, mfa_enabled=True,
+        mfa_recovery_codes=mfa_svc.encrypt_recovery_codes(recovery_codes),
+    )
+    record_mfa_change(uid=current_user.uid, tenant_id=current_user.tenant_id, action="enable", client_ip=client_ip)
+    return MfaActivateResponse(mfa_enabled=True, recovery_codes=recovery_codes)
 
 
 @router.post("/mfa/verify", response_model=AuthResponse)
 async def mfa_verify(req: MfaVerifyRequest, request: Request) -> AuthResponse:
-    """7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码换取正式访问令牌."""
+    """7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码 (或恢复码) 换取正式访问令牌."""
     client_ip = request.client.host if request.client else None
     mfa_svc = get_mfa_service()
     payload = mfa_svc.verify_challenge_token(req.mfa_challenge)
@@ -437,13 +488,19 @@ async def mfa_verify(req: MfaVerifyRequest, request: Request) -> AuthResponse:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="用户不存在或已被禁用",
         )
-    secret = mfa_svc.decrypt_secret(user.mfa_secret)
-    if not mfa_svc.verify_totp(secret, req.code):
+    ok, is_recovery, new_enc = _verify_mfa_second_factor(user, req.code, mfa_svc)
+    if not ok:
         record_login(identifier=user.username, tenant_id=user.tenant_id, success=False, reason="mfa_invalid", client_ip=client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="MFA 验证码错误或已过期",
+            detail="MFA 验证码或恢复码错误或已过期",
         )
+    if is_recovery:
+        await repo.update_mfa(
+            user.uid, mfa_secret=user.mfa_secret, mfa_enabled=True,
+            mfa_recovery_codes=new_enc or "",
+        )
+        record_mfa_change(uid=user.uid, tenant_id=user.tenant_id, action="recovery_used", detail="mfa_verify", client_ip=client_ip)
     await repo.update_last_login(user.id)
     auth_service = get_auth_service()
     access_token = auth_service.create_access_token(uid=user.uid, tenant_id=user.tenant_id, role=user.role, mfa_verified=True)
@@ -457,21 +514,39 @@ async def mfa_verify(req: MfaVerifyRequest, request: Request) -> AuthResponse:
     )
 
 
-@router.post("/mfa/disable", response_model=MfaStatusResponse)
-async def mfa_disable(req: MfaActivateRequest, current_user=Depends(get_current_user)) -> MfaStatusResponse:
-    """7.8.1 关闭 MFA: 需校验当前 TOTP 验证码, 通过后清除密钥并停用."""
+@router.post("/mfa/recovery-codes", response_model=MfaRecoveryCodesResponse)
+async def mfa_recovery_codes(req: MfaRecoveryCodesRequest, request: Request, current_user=Depends(get_current_user)) -> MfaRecoveryCodesResponse:
+    """7.8.1 查看恢复码: step-up 重输密码后返回剩余恢复码明文 (仅本次返回)."""
+    client_ip = request.client.host if request.client else None
     if not current_user.mfa_enabled:
-        return MfaStatusResponse(mfa_enabled=False)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA 未启用")
+    auth_service = get_auth_service()
+    if not auth_service.verify_password(req.password, current_user.password_hash):
+        record_mfa_change(uid=current_user.uid, tenant_id=current_user.tenant_id, action="recovery_view", success=False, detail="password_mismatch", client_ip=client_ip)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="密码错误")
+    mfa_svc = get_mfa_service()
+    codes = mfa_svc.decrypt_recovery_codes(current_user.mfa_recovery_codes)
+    record_mfa_change(uid=current_user.uid, tenant_id=current_user.tenant_id, action="recovery_view", client_ip=client_ip)
+    return MfaRecoveryCodesResponse(recovery_codes=codes, remaining=len(codes))
+
+
+@router.post("/mfa/disable", response_model=MfaStatusResponse)
+async def mfa_disable(req: MfaActivateRequest, request: Request, current_user=Depends(get_current_user)) -> MfaStatusResponse:
+    """7.8.1 关闭 MFA: 需校验当前 TOTP 验证码 (防重放), 通过后清除密钥/恢复码并停用."""
+    client_ip = request.client.host if request.client else None
+    if not current_user.mfa_enabled:
+        return MfaStatusResponse(mfa_enabled=False, recovery_codes_remaining=0)
     mfa_svc = get_mfa_service()
     secret = mfa_svc.decrypt_secret(current_user.mfa_secret)
-    if not mfa_svc.verify_totp(secret, req.code):
+    if not mfa_svc.verify_totp_once(uid=current_user.uid, secret=secret, code=req.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="MFA 验证码错误, 无法关闭",
         )
     repo = UserRepository()
-    await repo.update_mfa(current_user.uid, mfa_secret=None, mfa_enabled=False)
-    return MfaStatusResponse(mfa_enabled=False)
+    await repo.update_mfa(current_user.uid, mfa_secret=None, mfa_enabled=False, mfa_recovery_codes="")
+    record_mfa_change(uid=current_user.uid, tenant_id=current_user.tenant_id, action="disable", client_ip=client_ip)
+    return MfaStatusResponse(mfa_enabled=False, recovery_codes_remaining=0)
 
 
 def _sso_callback_url(request: Request, provider: str) -> str:

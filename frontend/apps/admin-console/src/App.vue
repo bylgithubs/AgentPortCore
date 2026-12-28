@@ -24,7 +24,7 @@ const menuGroupOf: Record<string, string> = {
   '/admin/swarm-monitor': 'observability', '/admin/plan-diff': 'observability',
   '/admin/wave-gantt': 'observability', '/admin/reflection-insights': 'observability',
   '/admin/causal-graph': 'observability', '/admin/checkpoints': 'observability',
-  '/admin/users': 'system', '/admin/permissions': 'system', '/admin/audit-logs': 'system',
+  '/admin/users': 'system', '/admin/permissions': 'system', '/admin/audit-logs': 'system', '/admin/mfa-settings': 'system',
 }
 const openedMenus = computed(() => (menuGroupOf[route.path] ? [menuGroupOf[route.path]] : []))
 
@@ -84,6 +84,9 @@ watch(
           </el-menu-item>
           <el-menu-item index="/admin/audit-logs" v-if="permissionStore.canSystemAction('audit:view')">
             <el-icon><Document /></el-icon><span>{{ $t('admin.auditLogs') }}</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/mfa-settings">
+            <el-icon><Key /></el-icon><span>MFA 安全设置</span>
           </el-menu-item>
         </el-sub-menu>
 

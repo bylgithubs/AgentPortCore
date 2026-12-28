@@ -252,3 +252,38 @@ def record_key_rotation(
         layer="infra",
         metadata=metadata or {},
     )
+
+
+def record_mfa_change(
+    *,
+    uid: str,
+    tenant_id: str,
+    action: str,
+    success: bool = True,
+    detail: str = "",
+    client_ip: str | None = None,
+) -> None:
+    """7.8.1 记录 MFA 绑定/解绑/恢复码使用等安全事件 (fail-open, 绝不影响主流程)."""
+
+    def _do() -> None:
+        _audit().log(
+            action=f"mfa.{action}",
+            resource_type="auth",
+            resource_id=tenant_id or "global",
+            actor_id=uid,
+            metadata={"uid": uid, "tenant_id": tenant_id, "detail": detail},
+            client_ip=client_ip,
+            is_security_event=True,
+            persist=False,
+        )
+
+    _safe(_do)
+    _persist_db(
+        f"mfa.{action}",
+        tenant_id=tenant_id,
+        uid=uid,
+        action=action,
+        result="success" if success else "failure",
+        metadata={"detail": detail},
+        ip=client_ip,
+    )

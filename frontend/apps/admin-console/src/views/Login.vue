@@ -3,7 +3,7 @@ import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { useAuthStore } from '../stores/auth'
+import { useAuthStore, MFA_REQUIRED } from '../stores/auth'
 import { authApi } from '@agentportcore/shared-lib'
 
 const router = useRouter()
@@ -22,6 +22,10 @@ const loading = ref(false)
 const sendingCode = ref(false)
 const countdown = ref(0)
 let timer: any = null
+
+const mfaStep = ref(false)
+const mfaCode = ref('')
+const mfaLoading = ref(false)
 
 const isPhone = computed(() => /^1[3-9]\d{9}$/.test(form.identifier))
 const isEmail = computed(() => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.identifier))
@@ -76,11 +80,40 @@ async function handleLogin() {
     if (form.tenant_id) payload.tenant_id = form.tenant_id
     await authStore.login(payload)
     ElMessage.success('登录成功')
+    mfaStep.value = false
+    const redirect = (route.query.redirect as string) || '/admin'
+    router.replace(redirect)
+  } catch (e: any) {
+    if (e?.code === MFA_REQUIRED) {
+      mfaStep.value = true
+      mfaCode.value = ''
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+function backToFirstStep() {
+  authStore.clearMfaPending()
+  mfaStep.value = false
+  mfaCode.value = ''
+}
+
+async function handleMfaVerify() {
+  if (!mfaCode.value.trim()) {
+    ElMessage.warning('请输入动态验证码或恢复码')
+    return
+  }
+  mfaLoading.value = true
+  try {
+    await authStore.loginMfa(mfaCode.value.trim())
+    ElMessage.success('登录成功')
+    mfaStep.value = false
     const redirect = (route.query.redirect as string) || '/admin'
     router.replace(redirect)
   } catch {
   } finally {
-    loading.value = false
+    mfaLoading.value = false
   }
 }
 </script>
@@ -97,6 +130,7 @@ async function handleLogin() {
       </div>
 
       <el-form
+        v-if="!mfaStep"
         ref="formRef"
         :model="form"
         :rules="rules"
@@ -163,6 +197,32 @@ async function handleLogin() {
           <router-link to="/admin/forgot-password" class="auth-link">忘记密码</router-link>
         </div>
       </el-form>
+
+      <div v-else class="mfa-form">
+        <h3 class="mfa-title">二次验证</h3>
+        <p class="mfa-hint">
+          账号 <b>{{ authStore.mfaPending?.identifier }}</b> 已启用 MFA，请输入验证器 App 中的 6 位动态码，或使用恢复码。
+        </p>
+        <el-input
+          v-model="mfaCode"
+          placeholder="6 位动态码 / 恢复码"
+          size="large"
+          clearable
+          autocomplete="one-time-code"
+          @keyup.enter="handleMfaVerify"
+        />
+        <el-button
+          type="primary"
+          class="auth-btn"
+          :loading="mfaLoading"
+          @click="handleMfaVerify"
+        >
+          验证并登录
+        </el-button>
+        <div class="auth-footer">
+          <el-link type="primary" :underline="false" @click="backToFirstStep">← 返回账号登录</el-link>
+        </div>
+      </div>
     </el-card>
   </div>
 </template>
@@ -200,6 +260,21 @@ async function handleLogin() {
 }
 .auth-form {
   :deep(.el-form-item__label) { font-weight: 500; }
+}
+.mfa-form {
+  .mfa-title {
+    margin: 0 0 8px;
+    font-size: 18px;
+    font-weight: 600;
+    color: #303133;
+  }
+  .mfa-hint {
+    margin: 0 0 16px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #606266;
+  }
+  .auth-btn { margin-top: 14px; }
 }
 .code-row {
   display: flex;

@@ -190,7 +190,7 @@ export interface paths {
         };
         /**
          * Mfa Status
-         * @description 7.8.1 查询当前用户 MFA 激活状态.
+         * @description 7.8.1 查询当前用户 MFA 激活状态与剩余恢复码数量.
          */
         get: operations["mfa_status_v1_auth_mfa_status_get"];
         put?: never;
@@ -212,7 +212,9 @@ export interface paths {
         put?: never;
         /**
          * Mfa Enroll
-         * @description 7.8.1 开始绑定 TOTP: 生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.
+         * @description 7.8.1 开始绑定 TOTP: step-up 重输密码后生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.
+         *
+         *     重输密码防止会话被劫持后攻击者反绑 MFA 锁定原用户.
          */
         post: operations["mfa_enroll_v1_auth_mfa_enroll_post"];
         delete?: never;
@@ -232,7 +234,7 @@ export interface paths {
         put?: never;
         /**
          * Mfa Activate
-         * @description 7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA.
+         * @description 7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA, 并生成一次性恢复码 (仅本次返回明文).
          */
         post: operations["mfa_activate_v1_auth_mfa_activate_post"];
         delete?: never;
@@ -252,9 +254,29 @@ export interface paths {
         put?: never;
         /**
          * Mfa Verify
-         * @description 7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码换取正式访问令牌.
+         * @description 7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码 (或恢复码) 换取正式访问令牌.
          */
         post: operations["mfa_verify_v1_auth_mfa_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/mfa/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mfa Recovery Codes
+         * @description 7.8.1 查看恢复码: step-up 重输密码后返回剩余恢复码明文 (仅本次返回).
+         */
+        post: operations["mfa_recovery_codes_v1_auth_mfa_recovery_codes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -272,7 +294,7 @@ export interface paths {
         put?: never;
         /**
          * Mfa Disable
-         * @description 7.8.1 关闭 MFA: 需校验当前 TOTP 验证码, 通过后清除密钥并停用.
+         * @description 7.8.1 关闭 MFA: 需校验当前 TOTP 验证码 (防重放), 通过后清除密钥/恢复码并停用.
          */
         post: operations["mfa_disable_v1_auth_mfa_disable_post"];
         delete?: never;
@@ -543,6 +565,23 @@ export interface paths {
         put?: never;
         /** Rename Thread */
         post: operations["rename_thread_v1_threads__thread_id__rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/threads/{thread_id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pin Thread */
+        post: operations["pin_thread_v1_threads__thread_id__pin_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7245,7 +7284,7 @@ export interface components {
             tenant_id?: string | null;
             /**
              * Mfa Code
-             * @description MFA TOTP 验证码 (登录第二步或一步完成时提交)
+             * @description MFA TOTP 验证码或恢复码 (登录第二步或一步完成时提交)
              */
             mfa_code?: string | null;
             /**
@@ -7311,6 +7350,19 @@ export interface components {
              */
             code: string;
         };
+        /** MfaActivateResponse */
+        MfaActivateResponse: {
+            /**
+             * Mfa Enabled
+             * @default true
+             */
+            mfa_enabled: boolean;
+            /**
+             * Recovery Codes
+             * @description 恢复码明文列表, 仅本次返回, 请妥善保存 (单码一次性消费)
+             */
+            recovery_codes: string[];
+        };
         /** MfaChallengeResponse */
         MfaChallengeResponse: {
             /**
@@ -7330,6 +7382,14 @@ export interface components {
              */
             expires_in: number;
         };
+        /** MfaEnrollRequest */
+        MfaEnrollRequest: {
+            /**
+             * Password
+             * @description 当前登录密码 (step-up 强验证, 防止会话被劫持后反绑 MFA)
+             */
+            password: string;
+        };
         /** MfaEnrollResponse */
         MfaEnrollResponse: {
             /**
@@ -7343,10 +7403,37 @@ export interface components {
              */
             otpauth_uri: string;
         };
+        /** MfaRecoveryCodesRequest */
+        MfaRecoveryCodesRequest: {
+            /**
+             * Password
+             * @description 当前登录密码 (step-up 强验证, 查看恢复码需重输密码)
+             */
+            password: string;
+        };
+        /** MfaRecoveryCodesResponse */
+        MfaRecoveryCodesResponse: {
+            /**
+             * Recovery Codes
+             * @description 恢复码明文列表, 仅本次返回
+             */
+            recovery_codes: string[];
+            /**
+             * Remaining
+             * @description 剩余可用恢复码数量
+             */
+            remaining: number;
+        };
         /** MfaStatusResponse */
         MfaStatusResponse: {
             /** Mfa Enabled */
             mfa_enabled: boolean;
+            /**
+             * Recovery Codes Remaining
+             * @description 剩余可用恢复码数量
+             * @default 0
+             */
+            recovery_codes_remaining: number;
         };
         /** MfaVerifyRequest */
         MfaVerifyRequest: {
@@ -7357,7 +7444,7 @@ export interface components {
             mfa_challenge: string;
             /**
              * Code
-             * @description 当前 TOTP 验证码
+             * @description 当前 TOTP 验证码, 或恢复码 (手机丢失时兜底)
              */
             code: string;
         };
@@ -8684,7 +8771,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaEnrollRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -8693,6 +8784,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MfaEnrollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8716,7 +8816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MfaStatusResponse"];
+                    "application/json": components["schemas"]["MfaActivateResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8750,6 +8850,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mfa_recovery_codes_v1_auth_mfa_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaRecoveryCodesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaRecoveryCodesResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9236,6 +9369,43 @@ export interface operations {
         };
     };
     rename_thread_v1_threads__thread_id__rename_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_thread_v1_threads__thread_id__pin_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12155,6 +12325,7 @@ export interface operations {
     revoke_acl_v1_knowledge_kbs__kb_id__acls__grantee_uid__delete: {
         parameters: {
             query?: {
+                subject_type?: "user" | "group" | "tenant";
                 uid?: string;
             };
             header?: never;

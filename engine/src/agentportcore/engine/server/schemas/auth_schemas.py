@@ -95,7 +95,7 @@ class LoginRequest(BaseModel):
         default=None,
         description="租户ID；多租户模式下必填，单租户模式下使用默认 global",
     )
-    mfa_code: str | None = Field(default=None, min_length=6, max_length=8, description="MFA TOTP 验证码 (登录第二步或一步完成时提交)")
+    mfa_code: str | None = Field(default=None, min_length=4, max_length=32, description="MFA TOTP 验证码或恢复码 (登录第二步或一步完成时提交)")
     mfa_challenge: str | None = Field(default=None, description="MFA 挑战令牌 (登录第二步提交, 由 /auth/login 第一步返回)")
     client: str = Field(
         default="console",
@@ -196,9 +196,27 @@ class MfaActivateRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=8, description="当前 TOTP 验证码, 用于确认绑定并激活 MFA")
 
 
+class MfaEnrollRequest(BaseModel):
+    password: str = Field(..., min_length=8, max_length=256, description="当前登录密码 (step-up 强验证, 防止会话被劫持后反绑 MFA)")
+
+
+class MfaActivateResponse(BaseModel):
+    mfa_enabled: bool = True
+    recovery_codes: list[str] = Field(description="恢复码明文列表, 仅本次返回, 请妥善保存 (单码一次性消费)")
+
+
+class MfaRecoveryCodesRequest(BaseModel):
+    password: str = Field(..., min_length=8, max_length=256, description="当前登录密码 (step-up 强验证, 查看恢复码需重输密码)")
+
+
+class MfaRecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str] = Field(description="恢复码明文列表, 仅本次返回")
+    remaining: int = Field(description="剩余可用恢复码数量")
+
+
 class MfaVerifyRequest(BaseModel):
     mfa_challenge: str = Field(..., description="/auth/login 第一步返回的 MFA 挑战令牌")
-    code: str = Field(..., min_length=6, max_length=8, description="当前 TOTP 验证码")
+    code: str = Field(..., min_length=4, max_length=32, description="当前 TOTP 验证码, 或恢复码 (手机丢失时兜底)")
 
 
 class MfaChallengeResponse(BaseModel):
@@ -209,6 +227,7 @@ class MfaChallengeResponse(BaseModel):
 
 class MfaStatusResponse(BaseModel):
     mfa_enabled: bool
+    recovery_codes_remaining: int = Field(default=0, description="剩余可用恢复码数量")
 
 
 class PasskeyOptionsResponse(BaseModel):

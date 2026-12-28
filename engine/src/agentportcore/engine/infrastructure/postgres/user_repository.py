@@ -201,9 +201,19 @@ class UserRepository:
             return user
 
     async def update_mfa(
-        self, uid: str, *, mfa_secret: str | None, mfa_enabled: bool
+        self,
+        uid: str,
+        *,
+        mfa_secret: str | None,
+        mfa_enabled: bool,
+        mfa_recovery_codes: str | None = None,
     ) -> AppUser | None:
-        """7.8.1 更新 MFA 配置: mfa_secret 为已加密的 TOTP 密钥, mfa_enabled 标记激活态."""
+        """7.8.1 更新 MFA 配置.
+
+        - mfa_secret: 已加密的 TOTP 密钥
+        - mfa_enabled: 激活态标记
+        - mfa_recovery_codes: 已加密的恢复码 JSON (传 None 表示不修改该字段, 传空串/显式值则覆盖)
+        """
         async with db_manager.session() as session:
             row = await session.execute(select(AppUser).where(AppUser.uid == uid))
             user = row.scalar_one_or_none()
@@ -211,6 +221,8 @@ class UserRepository:
                 return None
             user.mfa_secret = mfa_secret
             user.mfa_enabled = mfa_enabled
+            if mfa_recovery_codes is not None:
+                user.mfa_recovery_codes = mfa_recovery_codes or None
             user.updated_at = datetime.now(UTC)
             await session.commit()
             await session.refresh(user)

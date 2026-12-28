@@ -38,6 +38,8 @@ class AppUser(Base):
     # 7.8.1 MFA (TOTP): mfa_secret 经 SecretManager Fernet 加密后落盘, mfa_enabled 表示已激活
     mfa_secret = Column(Text, nullable=True)
     mfa_enabled = Column(Boolean, default=False, nullable=False, server_default="false")
+    # 7.8.1 MFA 恢复码: 加密后的 JSON 列表 (单码一次性消费), 手机丢失时兜底登录
+    mfa_recovery_codes = Column(Text, nullable=True)
     # 7.8.1 SSO: 企业 IdP 身份 {provider, sub, email, name}, 同一 provider+sub 唯一对应用户
     sso_identity = Column(JSONB, nullable=True)
     # 7.8.7 Passkey/WebAuthn: 公钥凭证列表 [{credential_id, public_key, sign_count, transports}]

@@ -27,6 +27,7 @@ const Login = () => import('../views/Login.vue')
 const Register = () => import('../views/Register.vue')
 const ForgotPassword = () => import('../views/ForgotPassword.vue')
 const AuditLogs = () => import('../views/AuditLogs.vue')
+const MfaSettings = () => import('../views/MfaSettings.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -46,6 +47,7 @@ const router = createRouter({
     { path: '/admin/permissions', name: 'PermissionManagement', component: PermissionManagement, meta: { title: 'admin.permissionMgmt' } },
     { path: '/admin/users', name: 'UserManagement', component: UserManagement, meta: { title: 'admin.userMgmt' } },
     { path: '/admin/audit-logs', name: 'AuditLogs', component: AuditLogs, meta: { title: 'admin.auditLogs' } },
+    { path: '/admin/mfa-settings', name: 'MfaSettings', component: MfaSettings, meta: { title: 'MFA 安全设置' } },
     { path: '/admin/dynamic', name: 'DynamicOrchestration', component: DynamicOrchestration, meta: { title: 'admin.dynamicOrchestration' } },
     { path: '/admin/federation-circuit', name: 'FederationCircuit', component: FederationCircuitDashboard, meta: { title: 'admin.federationCircuit' } },
     { path: '/admin/causal-graph', name: 'CausalGraph', component: CausalGraphCanvas, meta: { title: 'admin.causalGraph' } },

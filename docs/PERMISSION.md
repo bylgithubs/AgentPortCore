@@ -373,7 +373,7 @@ authz_service/
     └── PUT    /abac/classification        # 设置资源密级
 ```
 
-认证侧（`server/routers/auth.py`，`/v1/auth`）提供登录/注册/JWT 刷新/TOTP MFA/OIDC SSO/WebAuthn Passkey；`mfa_verified` 状态会传入 ABAC 决策。
+认证侧（`server/routers/auth.py`，`/v1/auth`）提供登录/注册/JWT 刷新/TOTP MFA（含一次性恢复码、动态码防重放、绑定/解绑 step-up 强校验，默认关闭）/OIDC SSO/WebAuthn Passkey；`mfa_verified` 状态会传入 ABAC 决策。
 
 ---
 
