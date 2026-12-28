@@ -8,6 +8,18 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🛡️ 优化：权限矩阵表化查漏补缺（修复 TTL 兜底刷新死代码 + 展示层与判定脱节）
+
+- **背景**：权限矩阵已表化（4 张 `authz_*` 配置表 → `matrix_store` 内存缓存判定，`roles.py` 常量兜底）。深度扫描发现两处实现缺口：
+  - `matrix_store.ensure_loaded()` 定义后无任何调用方，仅靠 Redis（Remote Dictionary Server，远程字典服务）Pub/Sub（Publish/Subscribe，发布/订阅）广播失效；一旦外部直改表、广播丢失，缓存陈旧无法靠 TTL（Time To Live，生存时间）兜底自愈；
+  - `/iam/meta`、`/me/permissions` 展示层直接遍历 `roles.py` 代码常量，表化后管理员在表中新增/删除的动作不会反映到前端展示，前端展示与实际 `system_action_allowed` 判定脱节。
+- **修改**：
+  - `engine/.../infrastructure/authz/matrix_store.py`：在 `start_matrix_refresh_listener()` 内并行启动 `_ttl_loop()` 协程，每 600s 调用 `ensure_loaded()` 兜底刷新，与 Pub/Sub 监听并存；外部直改表后缓存最长 10 分钟自动刷新。
+  - `engine/.../server/routers/iam.py`：新增 `_effective_system_actions()` / `_effective_default_resource_permissions()` 返回当前生效矩阵（已加载取表，否则回退常量），`/iam/meta`、`/me/permissions`、`/iam/matrix/*` 全部改用，展示层与判定层数据源统一。
+  - `docs/PERMISSION.md`：结构图、资源角色权限矩阵章节补充表化说明与 SpiceDB 模式边界提示，新增 §2.3「矩阵动态化（表化配置）」。
+  - 新增 5 项单元测试覆盖展示层一致性与 `ensure_loaded` TTL 语义。
+- **验证**：全量单元测试 1149 passed / 76 skipped / 0 failed；ruff 全绿；前端无硬编码动作列表（从 `/iam/meta` 动态获取，后端修复后自动适配，无需前端改动）。
+
 ### 📦 优化：Python 应用镜像多阶段构建瘦身（剔除运行时无用的编译工具链，单镜像约 -40%）
 
 - **背景**：`engine/Dockerfile.slim` 原单阶段构建将 `build-essential`（gcc/g++/make，约 390MB）、`git`、`libpq-dev` 等编译期依赖留在最终镜像层，而 api/worker/product-a 运行时只需要 `curl`（健康检查）、`ca-certificates`（TLS，Transport Layer Security，传输层安全）、`libpq5`（asyncpg/psycopg 链接 libpq）。

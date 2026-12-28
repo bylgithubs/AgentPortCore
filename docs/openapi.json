@@ -353,7 +353,7 @@
           "auth"
         ],
         "summary": "Mfa Status",
-        "description": "7.8.1 查询当前用户 MFA 激活状态.",
+        "description": "7.8.1 查询当前用户 MFA 激活状态与剩余恢复码数量.",
         "operationId": "mfa_status_v1_auth_mfa_status_get",
         "responses": {
           "200": {
@@ -380,8 +380,18 @@
           "auth"
         ],
         "summary": "Mfa Enroll",
-        "description": "7.8.1 开始绑定 TOTP: 生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.",
+        "description": "7.8.1 开始绑定 TOTP: step-up 重输密码后生成共享密钥 (明文仅返回一次), 加密写入 mfa_secret 但不激活.\n\n重输密码防止会话被劫持后攻击者反绑 MFA 锁定原用户.",
         "operationId": "mfa_enroll_v1_auth_mfa_enroll_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MfaEnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -389,6 +399,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MfaEnrollResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -407,7 +427,7 @@
           "auth"
         ],
         "summary": "Mfa Activate",
-        "description": "7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA.",
+        "description": "7.8.1 确认绑定: 校验当前 TOTP 验证码通过后激活 MFA, 并生成一次性恢复码 (仅本次返回明文).",
         "operationId": "mfa_activate_v1_auth_mfa_activate_post",
         "requestBody": {
           "content": {
@@ -425,7 +445,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MfaStatusResponse"
+                  "$ref": "#/components/schemas/MfaActivateResponse"
                 }
               }
             }
@@ -454,7 +474,7 @@
           "auth"
         ],
         "summary": "Mfa Verify",
-        "description": "7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码换取正式访问令牌.",
+        "description": "7.8.1 登录第二步: 凭挑战令牌 + TOTP 验证码 (或恢复码) 换取正式访问令牌.",
         "operationId": "mfa_verify_v1_auth_mfa_verify_post",
         "requestBody": {
           "content": {
@@ -490,13 +510,60 @@
         }
       }
     },
+    "/v1/auth/mfa/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Mfa Recovery Codes",
+        "description": "7.8.1 查看恢复码: step-up 重输密码后返回剩余恢复码明文 (仅本次返回).",
+        "operationId": "mfa_recovery_codes_v1_auth_mfa_recovery_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MfaRecoveryCodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaRecoveryCodesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/auth/mfa/disable": {
       "post": {
         "tags": [
           "auth"
         ],
         "summary": "Mfa Disable",
-        "description": "7.8.1 关闭 MFA: 需校验当前 TOTP 验证码, 通过后清除密钥并停用.",
+        "description": "7.8.1 关闭 MFA: 需校验当前 TOTP 验证码 (防重放), 通过后清除密钥/恢复码并停用.",
         "operationId": "mfa_disable_v1_auth_mfa_disable_post",
         "requestBody": {
           "content": {
@@ -1185,6 +1252,63 @@
         ],
         "summary": "Rename Thread",
         "operationId": "rename_thread_v1_threads__thread_id__rename_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{thread_id}/pin": {
+      "post": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Pin Thread",
+        "operationId": "pin_thread_v1_threads__thread_id__pin_post",
         "security": [
           {
             "HTTPBearer": []
@@ -5734,6 +5858,21 @@
             "schema": {
               "type": "string",
               "title": "Grantee Uid"
+            }
+          },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "user",
+                "group",
+                "tenant"
+              ],
+              "type": "string",
+              "default": "user",
+              "title": "Subject Type"
             }
           },
           {
@@ -19658,15 +19797,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 8,
-                "minLength": 6
+                "maxLength": 32,
+                "minLength": 4
               },
               {
                 "type": "null"
               }
             ],
             "title": "Mfa Code",
-            "description": "MFA TOTP 验证码 (登录第二步或一步完成时提交)"
+            "description": "MFA TOTP 验证码或恢复码 (登录第二步或一步完成时提交)"
           },
           "mfa_challenge": {
             "anyOf": [
@@ -19836,6 +19975,28 @@
         ],
         "title": "MfaActivateRequest"
       },
+      "MfaActivateResponse": {
+        "properties": {
+          "mfa_enabled": {
+            "type": "boolean",
+            "title": "Mfa Enabled",
+            "default": true
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes",
+            "description": "恢复码明文列表, 仅本次返回, 请妥善保存 (单码一次性消费)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "MfaActivateResponse"
+      },
       "MfaChallengeResponse": {
         "properties": {
           "mfa_required": {
@@ -19861,6 +20022,22 @@
         ],
         "title": "MfaChallengeResponse"
       },
+      "MfaEnrollRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Password",
+            "description": "当前登录密码 (step-up 强验证, 防止会话被劫持后反绑 MFA)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "MfaEnrollRequest"
+      },
       "MfaEnrollResponse": {
         "properties": {
           "secret": {
@@ -19881,11 +20058,56 @@
         ],
         "title": "MfaEnrollResponse"
       },
+      "MfaRecoveryCodesRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Password",
+            "description": "当前登录密码 (step-up 强验证, 查看恢复码需重输密码)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "MfaRecoveryCodesRequest"
+      },
+      "MfaRecoveryCodesResponse": {
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes",
+            "description": "恢复码明文列表, 仅本次返回"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining",
+            "description": "剩余可用恢复码数量"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recovery_codes",
+          "remaining"
+        ],
+        "title": "MfaRecoveryCodesResponse"
+      },
       "MfaStatusResponse": {
         "properties": {
           "mfa_enabled": {
             "type": "boolean",
             "title": "Mfa Enabled"
+          },
+          "recovery_codes_remaining": {
+            "type": "integer",
+            "title": "Recovery Codes Remaining",
+            "description": "剩余可用恢复码数量",
+            "default": 0
           }
         },
         "type": "object",
@@ -19903,10 +20125,10 @@
           },
           "code": {
             "type": "string",
-            "maxLength": 8,
-            "minLength": 6,
+            "maxLength": 32,
+            "minLength": 4,
             "title": "Code",
-            "description": "当前 TOTP 验证码"
+            "description": "当前 TOTP 验证码, 或恢复码 (手机丢失时兜底)"
           }
         },
         "type": "object",

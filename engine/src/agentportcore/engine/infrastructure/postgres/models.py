@@ -1121,3 +1121,70 @@ class UnifiedRuntimeConfig(Base):
     __table_args__ = (
         Index("ix_unified_runtime_config_value_gin", "config_value", postgresql_using="gin"),
     )
+
+
+# ── 权限矩阵配置表 (矩阵动态化: 表为配置源, 判定走内存缓存, 代码常量兜底) ──
+# 矩阵2: 系统级动作 → 允许的系统角色 (RBAC 粗粒度入口)
+class AuthzSystemActionRole(Base):
+    """矩阵2: 系统级功能动作 → 允许的系统角色集合.
+
+    表为配置源, 由 AuthzMatrixStore 加载到内存供 system_action_allowed 判定;
+    表为空/加载失败时回退 roles.py 中的 SYSTEM_ACTION_ROLES 常量, 不放宽.
+    """
+
+    __tablename__ = "authz_system_action_roles"
+
+    action = Column(String(64), primary_key=True)
+    role = Column(String(32), primary_key=True)
+    description = Column(String(256), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+# 矩阵4: 资源类型 × 资源角色 → 可执行动作集合 (ReBAC 角色翻译)
+class AuthzResourceRoleAction(Base):
+    """矩阵4: 资源类型 × 资源角色 → 可执行动作集合.
+
+    表为配置源, 由 AuthzMatrixStore 加载到内存供 role_permissions 判定 (PG 适配器).
+    注意: SpiceDB 模式下动作翻译由 SPICEDB_SCHEMA 完成, 本表种子须与 schema 的
+    permission 定义保持语义一致; 变更本表时须同步评估 schema. 回退 RESOURCE_ROLE_PERMISSIONS.
+    """
+
+    __tablename__ = "authz_resource_role_actions"
+
+    resource_type = Column(String(32), primary_key=True)
+    role = Column(String(32), primary_key=True)
+    action = Column(String(64), primary_key=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+# 矩阵7: 风险等级 → 收紧 (禁止) 的动作集合 (ABAC 风险门)
+class AuthzRiskGateRule(Base):
+    """矩阵7: 风险等级 → 在该等级下被收紧 (禁止) 的动作集合.
+
+    表为配置源, 由 AuthzMatrixStore 加载, 供 abac_risk_gate 使用;
+    回退 risk_profile.py 中的 _ELEVATED_RESTRICTED_ACTIONS / _HIGH_RESTRICTED_ACTIONS.
+    """
+
+    __tablename__ = "authz_risk_gate_rules"
+
+    risk_level = Column(String(16), primary_key=True, comment="low|elevated|high")
+    action = Column(String(64), primary_key=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+# 矩阵8: 资源密级 → 约束规则 (restricted 允许的写角色 / confidential 禁止的写动作)
+class AuthzClassificationRule(Base):
+    """矩阵8: 资源密级 → 约束规则.
+
+    rule_type:
+      - restricted_allowed_role: restricted 密级下允许写入的角色 (白名单, 默认 super_admin/ops)
+      - confidential_write_action: confidential 密级下禁止的写动作 (黑名单)
+    回退 risk_profile.py 中的 _RESTRICTED_ALLOWED_ROLES / _CONFIDENTIAL_WRITE_ACTIONS.
+    """
+
+    __tablename__ = "authz_classification_rules"
+
+    classification = Column(String(32), primary_key=True)
+    rule_type = Column(String(48), primary_key=True, comment="restricted_allowed_role|confidential_write_action")
+    value = Column(String(64), primary_key=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)

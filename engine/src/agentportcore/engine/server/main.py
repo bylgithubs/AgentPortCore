@@ -229,6 +229,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database()
     except Exception as exc:
         logger.warning(f"init_database failed (no Postgres?): {exc}")
+    # 权限矩阵动态化: 启动时加载 4 张配置表到内存 (失败回退代码常量, 不阻断启动),
+    # 并启动 Pub/Sub 监听, 使其他实例的矩阵变更能同步刷新本实例缓存.
+    try:
+        from agentportcore.engine.infrastructure.authz.matrix_store import (
+            matrix_store,
+            start_matrix_refresh_listener,
+        )
+
+        await matrix_store.refresh()
+        await start_matrix_refresh_listener()
+    except Exception as exc:
+        logger.debug(f"[authz] matrix store init skipped (fallback to code constants): {exc}")
     await _warn_legacy_weak_accounts(settings)
     if settings.rls_policies_auto_create:
         try:

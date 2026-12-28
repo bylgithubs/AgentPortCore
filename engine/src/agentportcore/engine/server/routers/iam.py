@@ -40,6 +40,9 @@ from agentportcore.engine.server.schemas.iam_schemas import (
     GroupMeta,
     GroupUpdate,
     IamMetaResponse,
+    MatrixEntry,
+    MatrixSnapshotResponse,
+    MatrixValuesUpdate,
     MyPermissionsResponse,
     PermissionListResponse,
     PermissionRecord,
@@ -112,7 +115,7 @@ async def iam_meta(_: AppUser = Depends(get_current_user)) -> IamMetaResponse:
             roles=sorted(allowed, key=lambda x: -ROLE_RANK.get(x, 0)),
             description=_SYSTEM_ACTION_DESCRIPTIONS.get(action, action),
         )
-        for action, allowed in SYSTEM_ACTION_ROLES.items()
+        for action, allowed in sorted(_effective_system_actions().items())
     ]
     resource_types = [
         ResourceTypeMeta(
@@ -132,14 +135,19 @@ async def iam_meta(_: AppUser = Depends(get_current_user)) -> IamMetaResponse:
         resource_types=resource_types,
         subject_types=["user", "group", "tenant", "agent"],
         resource_role_permissions={
-            role: sorted(perms) for role, perms in RESOURCE_ROLE_PERMISSIONS["default"].items()
+            role: sorted(perms)
+            for role, perms in _effective_default_resource_permissions().items()
         },
     )
 
 
 @router.get("/me/permissions", response_model=MyPermissionsResponse)
 async def my_permissions(user: AppUser = Depends(get_current_user)) -> MyPermissionsResponse:
-    actions = [action for action in SYSTEM_ACTION_ROLES if system_action_allowed(action, user.role)]
+    actions = [
+        action
+        for action in sorted(_effective_system_actions())
+        if system_action_allowed(action, user.role)
+    ]
     return MyPermissionsResponse(uid=user.uid, role=user.role, system_actions=actions)
 
 
@@ -781,3 +789,357 @@ async def set_resource_classification(
         "resource_id": req.resource_id,
         "classification": req.classification,
     }
+
+
+# ── 权限矩阵动态化管理 ──────────────────────────────────────────
+def _effective_system_actions() -> dict[str, frozenset[str]]:
+    """当前生效的系统动作矩阵 (已加载取表, 否则回退代码常量).
+
+    供展示层 (/iam/meta, /me/permissions) 使用, 确保前端看到的动作列表
+    与 system_action_allowed 的实际判定保持一致 (表化后管理员可动态增删动作).
+    """
+    from agentportcore.engine.infrastructure.authz.matrix_store import matrix_store
+
+    if matrix_store.is_loaded():
+        snap = matrix_store.snapshot()
+        if snap is not None:
+            return {k: frozenset(v) for k, v in snap["system_actions"].items()}
+    return {k: frozenset(v) for k, v in SYSTEM_ACTION_ROLES.items()}
+
+
+def _effective_default_resource_permissions() -> dict[str, frozenset[str]]:
+    """当前生效的 default 资源角色权限 (已加载取表 default 行, 否则回退常量)."""
+    from agentportcore.engine.infrastructure.authz.matrix_store import matrix_store
+
+    if matrix_store.is_loaded():
+        snap = matrix_store.snapshot()
+        if snap is not None:
+            out: dict[str, frozenset[str]] = {}
+            for key, vals in snap["resource_role_actions"].items():
+                rt, _, role = key.partition(":")
+                if rt == "default":
+                    out[role] = frozenset(vals)
+            if out:
+                return out
+    return {k: frozenset(v) for k, v in RESOURCE_ROLE_PERMISSIONS["default"].items()}
+
+
+def _matrix_snapshot(dim: str) -> MatrixSnapshotResponse:
+    """构造某维度矩阵的当前生效快照 (已加载取表, 否则回退代码常量)."""
+    from agentportcore.engine.infrastructure.authz.matrix_store import matrix_store
+
+    snap = matrix_store.snapshot()
+    if snap is not None:
+        items = [MatrixEntry(key=k, values=v) for k, v in snap[dim].items()]
+        return MatrixSnapshotResponse(loaded=True, source="table", items=items)
+
+    if dim == "system_actions":
+        from agentportcore.engine.domain.value_objects.roles import SYSTEM_ACTION_ROLES
+
+        data = {k: sorted(v) for k, v in SYSTEM_ACTION_ROLES.items()}
+    elif dim == "resource_role_actions":
+        from agentportcore.engine.domain.value_objects.roles import RESOURCE_ROLE_PERMISSIONS
+
+        data = {
+            f"{rt}:{role}": sorted(v)
+            for rt, matrix in RESOURCE_ROLE_PERMISSIONS.items()
+            for role, v in matrix.items()
+        }
+    elif dim == "risk_gate":
+        from agentportcore.engine.infrastructure.authz.risk_profile import (
+            _ELEVATED_RESTRICTED_ACTIONS,
+            _HIGH_RESTRICTED_ACTIONS,
+        )
+
+        data = {
+            "elevated": sorted(_ELEVATED_RESTRICTED_ACTIONS),
+            "high": sorted(_HIGH_RESTRICTED_ACTIONS),
+        }
+    else:  # classification
+        from agentportcore.engine.infrastructure.authz.risk_profile import (
+            _CONFIDENTIAL_WRITE_ACTIONS,
+            _RESTRICTED_ALLOWED_ROLES,
+        )
+
+        data = {
+            "restricted:restricted_allowed_role": sorted(_RESTRICTED_ALLOWED_ROLES),
+            "confidential:confidential_write_action": sorted(_CONFIDENTIAL_WRITE_ACTIONS),
+        }
+    items = [MatrixEntry(key=k, values=v) for k, v in data.items()]
+    return MatrixSnapshotResponse(loaded=False, source="fallback", items=items)
+
+
+async def _matrix_publish() -> None:
+    """矩阵变更后: 刷新本实例内存 + 跨实例广播 + 清鉴权结果缓存."""
+    from agentportcore.engine.infrastructure.authz.matrix_store import (
+        broadcast_matrix_invalidation,
+        matrix_store,
+    )
+
+    await matrix_store.refresh()
+    await broadcast_matrix_invalidation()
+    _invalidate_authz_cache()
+
+
+@router.get("/matrix/system-actions", response_model=MatrixSnapshotResponse)
+async def get_matrix_system_actions(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """查看矩阵2 (系统动作 → 允许角色), 展示当前生效配置."""
+    return _matrix_snapshot("system_actions")
+
+
+@router.put("/matrix/system-actions/{action}", response_model=MatrixSnapshotResponse)
+async def update_matrix_system_action(
+    action: str,
+    req: MatrixValuesUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """全量替换某系统动作的允许角色集合 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzSystemActionRole
+
+    async with db_manager.session() as db:
+        await db.execute(delete(AuthzSystemActionRole).where(AuthzSystemActionRole.action == action))
+        for role in req.values:
+            db.add(AuthzSystemActionRole(action=action, role=role))
+        await db.commit()
+    logger.info(f"[iam] matrix system-action '{action}' updated to {req.values} by {user.uid}")
+    await _matrix_publish()
+    return _matrix_snapshot("system_actions")
+
+
+@router.get("/matrix/resource-role-actions", response_model=MatrixSnapshotResponse)
+async def get_matrix_resource_role_actions(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """查看矩阵4 (资源类型 × 角色 → 动作), 展示当前生效配置."""
+    return _matrix_snapshot("resource_role_actions")
+
+
+@router.put("/matrix/resource-role-actions/{resource_type}/{role}", response_model=MatrixSnapshotResponse)
+async def update_matrix_resource_role_action(
+    resource_type: str,
+    role: str,
+    req: MatrixValuesUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """全量替换某 (资源类型, 角色) 的动作集合 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzResourceRoleAction
+
+    async with db_manager.session() as db:
+        await db.execute(
+            delete(AuthzResourceRoleAction).where(
+                AuthzResourceRoleAction.resource_type == resource_type,
+                AuthzResourceRoleAction.role == role,
+            )
+        )
+        for action in req.values:
+            db.add(AuthzResourceRoleAction(resource_type=resource_type, role=role, action=action))
+        await db.commit()
+    logger.info(
+        f"[iam] matrix resource-role-action '{resource_type}:{role}' updated to {req.values} by {user.uid}"
+    )
+    await _matrix_publish()
+    return _matrix_snapshot("resource_role_actions")
+
+
+@router.get("/matrix/risk-gate", response_model=MatrixSnapshotResponse)
+async def get_matrix_risk_gate(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """查看矩阵7 (风险等级 → 收紧动作集), 展示当前生效配置."""
+    return _matrix_snapshot("risk_gate")
+
+
+@router.put("/matrix/risk-gate/{risk_level}", response_model=MatrixSnapshotResponse)
+async def update_matrix_risk_gate(
+    risk_level: str,
+    req: MatrixValuesUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """全量替换某风险等级的收紧动作集合 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzRiskGateRule
+
+    async with db_manager.session() as db:
+        await db.execute(
+            delete(AuthzRiskGateRule).where(AuthzRiskGateRule.risk_level == risk_level)
+        )
+        for action in req.values:
+            db.add(AuthzRiskGateRule(risk_level=risk_level, action=action))
+        await db.commit()
+    logger.info(f"[iam] matrix risk-gate '{risk_level}' updated to {req.values} by {user.uid}")
+    await _matrix_publish()
+    return _matrix_snapshot("risk_gate")
+
+
+@router.get("/matrix/classification", response_model=MatrixSnapshotResponse)
+async def get_matrix_classification(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """查看矩阵8 (密级 → 约束规则), 展示当前生效配置."""
+    return _matrix_snapshot("classification")
+
+
+@router.put("/matrix/classification/{classification}/{rule_type}", response_model=MatrixSnapshotResponse)
+async def update_matrix_classification(
+    classification: str,
+    rule_type: str,
+    req: MatrixValuesUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """全量替换某 (密级, 规则类型) 的值集合 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationRule
+
+    async with db_manager.session() as db:
+        await db.execute(
+            delete(AuthzClassificationRule).where(
+                AuthzClassificationRule.classification == classification,
+                AuthzClassificationRule.rule_type == rule_type,
+            )
+        )
+        for value in req.values:
+            db.add(
+                AuthzClassificationRule(classification=classification, rule_type=rule_type, value=value)
+            )
+        await db.commit()
+    logger.info(
+        f"[iam] matrix classification '{classification}:{rule_type}' updated to {req.values} by {user.uid}"
+    )
+    await _matrix_publish()
+    return _matrix_snapshot("classification")
+
+
+@router.delete("/matrix/system-actions/{action}", response_model=MatrixSnapshotResponse)
+async def delete_matrix_system_action(
+    action: str,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """删除某系统动作的矩阵行 (键缺失视为无授权, 写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzSystemActionRole
+
+    async with db_manager.session() as db:
+        res = await db.execute(delete(AuthzSystemActionRole).where(AuthzSystemActionRole.action == action))
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"系统动作 '{action}' 不存在")
+        await db.commit()
+    logger.info(f"[iam] matrix system-action '{action}' deleted by {user.uid}")
+    await _matrix_publish()
+    return _matrix_snapshot("system_actions")
+
+
+@router.delete(
+    "/matrix/resource-role-actions/{resource_type}/{role}", response_model=MatrixSnapshotResponse
+)
+async def delete_matrix_resource_role_action(
+    resource_type: str,
+    role: str,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """删除某 (资源类型, 角色) 的矩阵行 (键缺失视为无授权, 写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzResourceRoleAction
+
+    async with db_manager.session() as db:
+        res = await db.execute(
+            delete(AuthzResourceRoleAction).where(
+                AuthzResourceRoleAction.resource_type == resource_type,
+                AuthzResourceRoleAction.role == role,
+            )
+        )
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"资源角色动作 '{resource_type}:{role}' 不存在",
+            )
+        await db.commit()
+    logger.info(f"[iam] matrix resource-role-action '{resource_type}:{role}' deleted by {user.uid}")
+    await _matrix_publish()
+    return _matrix_snapshot("resource_role_actions")
+
+
+@router.delete("/matrix/risk-gate/{risk_level}", response_model=MatrixSnapshotResponse)
+async def delete_matrix_risk_gate(
+    risk_level: str,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """删除某风险等级的收紧动作矩阵行 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzRiskGateRule
+
+    async with db_manager.session() as db:
+        res = await db.execute(
+            delete(AuthzRiskGateRule).where(AuthzRiskGateRule.risk_level == risk_level)
+        )
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"风险等级 '{risk_level}' 不存在"
+            )
+        await db.commit()
+    logger.info(f"[iam] matrix risk-gate '{risk_level}' deleted by {user.uid}")
+    await _matrix_publish()
+    return _matrix_snapshot("risk_gate")
+
+
+@router.delete(
+    "/matrix/classification/{classification}/{rule_type}", response_model=MatrixSnapshotResponse
+)
+async def delete_matrix_classification(
+    classification: str,
+    rule_type: str,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """删除某 (密级, 规则类型) 的约束矩阵行 (键缺失视为无约束, 写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationRule
+
+    async with db_manager.session() as db:
+        res = await db.execute(
+            delete(AuthzClassificationRule).where(
+                AuthzClassificationRule.classification == classification,
+                AuthzClassificationRule.rule_type == rule_type,
+            )
+        )
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"密级规则 '{classification}:{rule_type}' 不存在",
+            )
+        await db.commit()
+    logger.info(
+        f"[iam] matrix classification '{classification}:{rule_type}' deleted by {user.uid}"
+    )
+    await _matrix_publish()
+    return _matrix_snapshot("classification")
+
+
+@router.post("/matrix/reload", response_model=dict[str, object])
+async def reload_matrix(
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> dict[str, object]:
+    """手动从 DB 重载矩阵缓存并跨实例广播 (迁移后 / 外部直改表后调用)."""
+    await _matrix_publish()
+    from agentportcore.engine.infrastructure.authz.matrix_store import matrix_store
+
+    logger.info(f"[iam] matrix reloaded by {user.uid}")
+    return {"ok": True, "loaded": matrix_store.is_loaded()}

@@ -68,9 +68,17 @@ SYSTEM_ACTION_ROLES: dict[str, frozenset[str]] = {
 
 
 def system_action_allowed(action: str, role: str) -> bool:
-    allowed = SYSTEM_ACTION_ROLES.get(action)
-    if allowed is None:
+    if not action or not role:
         return False
+    # 矩阵动态化: 表为全量真源, 未加载 (表全空/DB 不可用) 时回退代码常量, 不放宽.
+    try:
+        from ...infrastructure.authz.matrix_store import matrix_store
+
+        allowed = matrix_store.get_system_action_roles(action)
+    except Exception:
+        allowed = None
+    if allowed is None:
+        allowed = SYSTEM_ACTION_ROLES.get(action, frozenset())
     return role in allowed
 
 
@@ -130,9 +138,24 @@ RESOURCE_ROLE_PERMISSIONS: dict[str, dict[str, frozenset[str]]] = {
 
 
 def role_permissions(resource_type: str, role: str) -> frozenset[str]:
-    """resource_type 命中则取该资源矩阵, 否则回退 default; 未知角色返回空集."""
+    """resource_type 命中则取该资源矩阵, 否则回退 default; 未知角色返回空集.
+
+    矩阵动态化: 表为全量真源 (PG 适配器), 未加载时回退代码常量.
+    SpiceDB 模式下角色→动作翻译由 SPICEDB_SCHEMA 完成, 不依赖本表.
+    """
+    if not resource_type:
+        return frozenset()
+    role = role or ROLE_VIEWER
+    try:
+        from ...infrastructure.authz.matrix_store import matrix_store
+
+        perms = matrix_store.get_resource_role_actions(resource_type, role)
+    except Exception:
+        perms = None
+    if perms is not None:
+        return perms
     matrix = RESOURCE_ROLE_PERMISSIONS.get(resource_type) or RESOURCE_ROLE_PERMISSIONS["default"]
-    return matrix.get(role or ROLE_VIEWER, frozenset())
+    return matrix.get(role, frozenset())
 
 
 def validate_role(role: str) -> str:

@@ -177,3 +177,24 @@ class ClassificationUpdate(BaseModel):
     resource_type: Literal["kb", "project"]
     resource_id: str = Field(..., min_length=1)
     classification: Classification
+
+
+# ── 权限矩阵动态化管理 ──────────────────────────────────────────
+class MatrixValuesUpdate(BaseModel):
+    """全量替换某矩阵键对应的值集合."""
+
+    values: list[str] = Field(default_factory=list, description="该键的完整值集合 (全量替换)")
+
+
+class MatrixEntry(BaseModel):
+    key: str = Field(
+        ...,
+        description="复合键, 如 system:view / tool:owner / elevated / restricted:restricted_allowed_role",
+    )
+    values: list[str] = Field(default_factory=list)
+
+
+class MatrixSnapshotResponse(BaseModel):
+    loaded: bool = Field(..., description="矩阵缓存是否已从表加载 (false 表示回退代码常量)")
+    source: Literal["table", "fallback"] = Field(..., description="当前生效配置来源")
+    items: list[MatrixEntry] = Field(default_factory=list)

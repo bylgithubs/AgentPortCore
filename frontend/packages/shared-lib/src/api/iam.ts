@@ -160,6 +160,31 @@ export interface ClassificationUpdate {
   classification: Classification
 }
 
+// ── 权限矩阵动态化管理 ──────────────────────────────────────────
+export type MatrixDim =
+  | 'system_actions'
+  | 'resource_role_actions'
+  | 'risk_gate'
+  | 'classification'
+
+export interface MatrixEntry {
+  key: string
+  values: string[]
+}
+
+export interface MatrixSnapshotResponse {
+  loaded: boolean
+  source: 'table' | 'fallback'
+  items: MatrixEntry[]
+}
+
+const MATRIX_PATH_MAP: Record<MatrixDim, string> = {
+  system_actions: 'system-actions',
+  resource_role_actions: 'resource-role-actions',
+  risk_gate: 'risk-gate',
+  classification: 'classification',
+}
+
 export const iamApi = {
   getMeta: () => engineClient.get<IamMetaResponse>('/v1/iam/meta').then((r) => r.data),
   getMyPermissions: () =>
@@ -238,4 +263,70 @@ export const iamApi = {
       .then((r) => r.data),
   setResourceClassification: (req: ClassificationUpdate) =>
     engineClient.put<{ ok: boolean }>('/v1/iam/abac/classification', req).then((r) => r.data),
+  getMatrixSnapshot: (dim: MatrixDim) =>
+    engineClient
+      .get<MatrixSnapshotResponse>(`/v1/iam/matrix/${MATRIX_PATH_MAP[dim]}`)
+      .then((r) => r.data),
+  updateMatrixSystemAction: (action: string, values: string[]) =>
+    engineClient
+      .put<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/system-actions/${encodeURIComponent(action)}`,
+        { values },
+      )
+      .then((r) => r.data),
+  updateMatrixResourceRoleAction: (resourceType: string, role: string, values: string[]) =>
+    engineClient
+      .put<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/resource-role-actions/${encodeURIComponent(
+          resourceType,
+        )}/${encodeURIComponent(role)}`,
+        { values },
+      )
+      .then((r) => r.data),
+  updateMatrixRiskGate: (riskLevel: string, values: string[]) =>
+    engineClient
+      .put<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/risk-gate/${encodeURIComponent(riskLevel)}`,
+        { values },
+      )
+      .then((r) => r.data),
+  updateMatrixClassification: (classification: string, ruleType: string, values: string[]) =>
+    engineClient
+      .put<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/classification/${encodeURIComponent(
+          classification,
+        )}/${encodeURIComponent(ruleType)}`,
+        { values },
+      )
+      .then((r) => r.data),
+  deleteMatrixSystemAction: (action: string) =>
+    engineClient
+      .delete<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/system-actions/${encodeURIComponent(action)}`,
+      )
+      .then((r) => r.data),
+  deleteMatrixResourceRoleAction: (resourceType: string, role: string) =>
+    engineClient
+      .delete<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/resource-role-actions/${encodeURIComponent(
+          resourceType,
+        )}/${encodeURIComponent(role)}`,
+      )
+      .then((r) => r.data),
+  deleteMatrixRiskGate: (riskLevel: string) =>
+    engineClient
+      .delete<MatrixSnapshotResponse>(`/v1/iam/matrix/risk-gate/${encodeURIComponent(riskLevel)}`)
+      .then((r) => r.data),
+  deleteMatrixClassification: (classification: string, ruleType: string) =>
+    engineClient
+      .delete<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/classification/${encodeURIComponent(
+          classification,
+        )}/${encodeURIComponent(ruleType)}`,
+      )
+      .then((r) => r.data),
+  reloadMatrix: () =>
+    engineClient
+      .post<{ ok: boolean; loaded: boolean }>('/v1/iam/matrix/reload')
+      .then((r) => r.data),
 }

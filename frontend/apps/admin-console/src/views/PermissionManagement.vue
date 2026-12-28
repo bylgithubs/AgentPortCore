@@ -10,6 +10,8 @@ import {
   type GrantRequest,
   type IamGroupMemberRecord,
   type IamGroupMeta,
+  type MatrixDim,
+  type MatrixSnapshotResponse,
   type PermissionRecord,
   type RiskLevel,
   type RiskProfileRecord,
@@ -335,9 +337,201 @@ const classificationForm = ref<{
 const classificationSaving = ref(false)
 const classificationOptions: Classification[] = ['public', 'internal', 'confidential', 'restricted']
 
+// ── Tab: 矩阵动态配置 (4 张 authz_* 表为唯一真源, 修改后热生效) ──
+interface MatrixDimMeta {
+  dim: MatrixDim
+  label: string
+  keyLabel: string
+  valueLabel: string
+  hint: string
+}
+const MATRIX_DIMS: MatrixDimMeta[] = [
+  { dim: 'system_actions', label: '系统动作 → 允许角色', keyLabel: '系统动作', valueLabel: '允许角色', hint: '全量替换该系统动作允许的角色集合' },
+  { dim: 'resource_role_actions', label: '资源类型×角色 → 动作', keyLabel: '资源类型:角色', valueLabel: '允许动作', hint: '全量替换该 (资源类型, 角色) 组合的动作集合' },
+  { dim: 'risk_gate', label: '风险等级 → 收紧动作', keyLabel: '风险等级', valueLabel: '收紧动作', hint: '全量替换该风险等级下被收紧的动作集合' },
+  { dim: 'classification', label: '密级 → 约束规则', keyLabel: '密级:规则类型', valueLabel: '约束值', hint: '全量替换该 (密级, 规则类型) 的值集合' },
+]
+const matrixSnapshots = ref<Record<MatrixDim, MatrixSnapshotResponse | null>>({
+  system_actions: null,
+  resource_role_actions: null,
+  risk_gate: null,
+  classification: null,
+})
+const matrixLoading = ref(false)
+const matrixActiveDim = ref<MatrixDim>('system_actions')
+const matrixReloading = ref(false)
+
+const currentMatrixMeta = computed<MatrixDimMeta>(
+  () => MATRIX_DIMS.find((d) => d.dim === matrixActiveDim.value) ?? MATRIX_DIMS[0],
+)
+const currentMatrixItems = computed(
+  () => matrixSnapshots.value[matrixActiveDim.value]?.items ?? [],
+)
+const currentMatrixSource = computed(
+  () => matrixSnapshots.value[matrixActiveDim.value],
+)
+
+async function loadMatrixSnapshots() {
+  matrixLoading.value = true
+  try {
+    const res = await Promise.all(MATRIX_DIMS.map((d) => iamApi.getMatrixSnapshot(d.dim)))
+    MATRIX_DIMS.forEach((d, i) => {
+      matrixSnapshots.value[d.dim] = res[i]
+    })
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    matrixLoading.value = false
+  }
+}
+
+const matrixEditVisible = ref(false)
+const matrixEditMode = ref<'create' | 'edit'>('edit')
+const matrixEditDim = ref<MatrixDim>('system_actions')
+const matrixEditPart1 = ref('')
+const matrixEditPart2 = ref('')
+const matrixEditValuesText = ref('')
+const matrixEditSaving = ref(false)
+const matrixDeleteLoading = ref('')
+
+function isCompoundMatrixKey(dim: MatrixDim): boolean {
+  return dim === 'resource_role_actions' || dim === 'classification'
+}
+
+const matrixEditKeyLabels = computed<[string, string]>(() => {
+  if (matrixEditDim.value === 'resource_role_actions') return ['资源类型', '角色']
+  if (matrixEditDim.value === 'classification') return ['密级', '规则类型']
+  return [currentMatrixMeta.value.keyLabel, '']
+})
+
+function openMatrixCreate(dim: MatrixDim) {
+  matrixEditMode.value = 'create'
+  matrixEditDim.value = dim
+  matrixEditPart1.value = ''
+  matrixEditPart2.value = ''
+  matrixEditValuesText.value = ''
+  matrixEditVisible.value = true
+}
+
+function openMatrixEdit(dim: MatrixDim, key: string, values: string[]) {
+  matrixEditMode.value = 'edit'
+  matrixEditDim.value = dim
+  const [p1, p2] = splitMatrixKey(key)
+  matrixEditPart1.value = p1
+  matrixEditPart2.value = p2
+  matrixEditValuesText.value = values.join(', ')
+  matrixEditVisible.value = true
+}
+
+function parseMatrixValues(text: string): string[] {
+  return text
+    .split(/[,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function splitMatrixKey(key: string): [string, string] {
+  const idx = key.indexOf(':')
+  return idx >= 0 ? [key.slice(0, idx), key.slice(idx + 1)] : [key, '']
+}
+
+function buildMatrixEditKey(): string {
+  return isCompoundMatrixKey(matrixEditDim.value)
+    ? `${matrixEditPart1.value.trim()}:${matrixEditPart2.value.trim()}`
+    : matrixEditPart1.value.trim()
+}
+
+async function saveMatrixEdit() {
+  const dim = matrixEditDim.value
+  const part1 = matrixEditPart1.value.trim()
+  const part2 = matrixEditPart2.value.trim()
+  if (!part1 || (isCompoundMatrixKey(dim) && !part2)) {
+    ElMessage.warning('请填写完整的键')
+    return
+  }
+  const isCreate = matrixEditMode.value === 'create'
+  if (isCreate && currentMatrixItems.value.some((i) => i.key === buildMatrixEditKey())) {
+    ElMessage.warning('该键已存在，请改用编辑')
+    return
+  }
+  const values = parseMatrixValues(matrixEditValuesText.value)
+  matrixEditSaving.value = true
+  try {
+    let resp: MatrixSnapshotResponse
+    if (dim === 'system_actions') {
+      resp = await iamApi.updateMatrixSystemAction(part1, values)
+    } else if (dim === 'resource_role_actions') {
+      resp = await iamApi.updateMatrixResourceRoleAction(part1, part2, values)
+    } else if (dim === 'risk_gate') {
+      resp = await iamApi.updateMatrixRiskGate(part1, values)
+    } else {
+      resp = await iamApi.updateMatrixClassification(part1, part2, values)
+    }
+    matrixSnapshots.value[dim] = resp
+    ElMessage.success(isCreate ? '已新增并热生效' : '已保存并热生效')
+    matrixEditVisible.value = false
+    permissionStore.load(true)
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    matrixEditSaving.value = false
+  }
+}
+
+async function deleteMatrixRow(dim: MatrixDim, key: string) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除矩阵行「${key}」吗？删除后该键视为无授权/无约束，立即热生效。`,
+      '删除确认',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  matrixDeleteLoading.value = key
+  try {
+    let resp: MatrixSnapshotResponse
+    if (dim === 'system_actions') {
+      resp = await iamApi.deleteMatrixSystemAction(key)
+    } else if (dim === 'resource_role_actions') {
+      const [rt, role] = splitMatrixKey(key)
+      resp = await iamApi.deleteMatrixResourceRoleAction(rt, role)
+    } else if (dim === 'risk_gate') {
+      resp = await iamApi.deleteMatrixRiskGate(key)
+    } else {
+      const [classification, ruleType] = splitMatrixKey(key)
+      resp = await iamApi.deleteMatrixClassification(classification, ruleType)
+    }
+    matrixSnapshots.value[dim] = resp
+    ElMessage.success('已删除并热生效')
+    permissionStore.load(true)
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    matrixDeleteLoading.value = ''
+  }
+}
+
+async function reloadMatrixCache() {
+  matrixReloading.value = true
+  try {
+    const r = await iamApi.reloadMatrix()
+    ElMessage.success(`已重载矩阵缓存 (loaded=${r.loaded})`)
+    await loadMatrixSnapshots()
+    permissionStore.load(true)
+  } catch (e) {
+    ElMessage.error(extractErrorMessage(e))
+  } finally {
+    matrixReloading.value = false
+  }
+}
+
 watch(activeTab, (v) => {
   if (v === 'abac') {
     loadAbacAll()
+  }
+  if (v === 'matrix-config') {
+    loadMatrixSnapshots()
   }
 })
 
@@ -567,6 +761,94 @@ async function saveClassification() {
             </el-card>
           </el-col>
         </el-row>
+      </el-tab-pane>
+
+      <!-- Tab: 矩阵动态配置 -->
+      <el-tab-pane label="矩阵动态配置" name="matrix-config">
+        <el-card shadow="never" class="perm-card">
+          <template #header>
+            <div class="card-header">
+              <span>权限矩阵动态化配置（4 张 <code>authz_*</code> 表为唯一真源，修改后热生效）</span>
+              <div>
+                <el-tag
+                  v-if="currentMatrixSource"
+                  :type="currentMatrixSource.loaded ? 'success' : 'warning'"
+                  size="small"
+                  effect="plain"
+                >
+                  来源: {{ currentMatrixSource.source }}（{{ currentMatrixSource.loaded ? '表已加载' : '回退代码常量' }}）
+                </el-tag>
+                <el-button
+                  v-if="permissionStore.canManage()"
+                  size="small"
+                  type="primary"
+                  style="margin-left: 8px"
+                  @click="openMatrixCreate(matrixActiveDim)"
+                >新增</el-button>
+                <el-button
+                  size="small"
+                  :loading="matrixReloading"
+                  :disabled="!permissionStore.canManage()"
+                  style="margin-left: 8px"
+                  @click="reloadMatrixCache"
+                >重新加载缓存</el-button>
+                <el-button size="small" :loading="matrixLoading" style="margin-left: 8px" @click="loadMatrixSnapshots">刷新</el-button>
+              </div>
+            </div>
+          </template>
+          <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
+            表已加载时以表为全量真源（键缺失视为无授权，不与代码常量取并集）；4 张表全空（迁移未跑）时回退代码常量，避免空表锁死系统。修改经 Redis Pub/Sub 广播，所有实例热生效，最长 600s 兜底刷新。
+          </el-alert>
+          <el-radio-group v-model="matrixActiveDim" style="margin-bottom: 12px">
+            <el-radio-button v-for="d in MATRIX_DIMS" :key="d.dim" :label="d.dim">{{ d.label }}</el-radio-button>
+          </el-radio-group>
+          <el-table :data="currentMatrixItems" v-loading="matrixLoading" size="small" border>
+            <el-table-column :label="currentMatrixMeta.keyLabel" prop="key" min-width="240" />
+            <el-table-column :label="currentMatrixMeta.valueLabel">
+              <template #default="{ row }">
+                <el-tag v-for="v in row.values" :key="v" size="small" effect="plain" class="role-tag">{{ v }}</el-tag>
+                <span v-if="!row.values.length" class="muted">（空：该键无授权/无约束）</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="160" v-if="permissionStore.canManage()">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" @click="openMatrixEdit(matrixActiveDim, row.key, row.values)">编辑</el-button>
+                <el-button size="small" link type="danger" :loading="matrixDeleteLoading === row.key" @click="deleteMatrixRow(matrixActiveDim, row.key)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-dialog v-model="matrixEditVisible" :title="`${matrixEditMode === 'create' ? '新增' : '编辑'} - ${currentMatrixMeta.label}`" width="520px">
+          <el-form label-width="110px">
+            <el-form-item :label="matrixEditKeyLabels[0]">
+              <el-input
+                v-model="matrixEditPart1"
+                :disabled="matrixEditMode === 'edit'"
+                :placeholder="matrixEditMode === 'create' ? '如 system:manage' : ''"
+              />
+            </el-form-item>
+            <el-form-item v-if="isCompoundMatrixKey(matrixEditDim)" :label="matrixEditKeyLabels[1]">
+              <el-input
+                v-model="matrixEditPart2"
+                :disabled="matrixEditMode === 'edit'"
+                :placeholder="matrixEditMode === 'create' ? '如 owner' : ''"
+              />
+            </el-form-item>
+            <el-form-item :label="currentMatrixMeta.valueLabel">
+              <el-input v-model="matrixEditValuesText" type="textarea" :rows="3" placeholder="多个值用逗号分隔，如：super_admin, ops" />
+              <div class="muted" style="font-size: 12px; margin-top: 4px">
+                {{ currentMatrixMeta.hint }}<template v-if="matrixEditMode === 'edit'">；留空表示清空该键（键缺失视为无授权）</template>
+              </div>
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="matrixEditVisible = false">取消</el-button>
+            <el-button type="primary" :loading="matrixEditSaving" @click="saveMatrixEdit">
+              {{ matrixEditMode === 'create' ? '新增并热生效' : '保存并热生效' }}
+            </el-button>
+          </template>
+        </el-dialog>
       </el-tab-pane>
 
       <!-- Tab 2: 资源授权管理 -->

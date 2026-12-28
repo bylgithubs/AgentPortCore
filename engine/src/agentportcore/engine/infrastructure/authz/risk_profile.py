@@ -24,6 +24,22 @@ _HIGH_RESTRICTED_ACTIONS = frozenset(
 )
 
 
+def _risk_gate_actions(level: str) -> frozenset[str]:
+    """矩阵7: 某风险等级下被收紧 (禁止) 的动作集.
+
+    表为全量真源 (authz_risk_gate_rules), 未加载时回退代码常量, 不放宽.
+    """
+    try:
+        from .matrix_store import matrix_store
+
+        actions = matrix_store.get_risk_gate_actions(level)
+    except Exception:
+        actions = None
+    if actions is not None:
+        return actions
+    return _HIGH_RESTRICTED_ACTIONS if level == RISK_HIGH else _ELEVATED_RESTRICTED_ACTIONS
+
+
 def _cfg() -> Any | None:
     try:
         from agentportcore.engine.config.settings import get_settings
@@ -334,6 +350,26 @@ _RESTRICTED_ALLOWED_ROLES = frozenset({"super_admin", "ops", "support"})
 # confidential 及以上: 写类型动作 / 下载原文禁止 (7.4 数据策略)
 _CONFIDENTIAL_WRITE_ACTIONS = frozenset({"write", "delete", "manage", "share", "download"})
 
+# 矩阵8 rule_type 取值 (与 authz_classification_rules 表对齐)
+_RULE_RESTRICTED_ALLOWED_ROLE = "restricted_allowed_role"
+_RULE_CONFIDENTIAL_WRITE_ACTION = "confidential_write_action"
+
+
+def _classification_rule_values(
+    classification: str, rule_type: str, default: frozenset[str]
+) -> frozenset[str]:
+    """矩阵8: 某密级某类约束规则的值集合.
+
+    表为全量真源 (authz_classification_rules), 未加载时回退代码常量, 不放宽.
+    """
+    try:
+        from .matrix_store import matrix_store
+
+        vals = matrix_store.get_classification_values(classification, rule_type)
+    except Exception:
+        vals = None
+    return vals if vals is not None else default
+
 
 def classification_index(value: str | None) -> int:
     return _CLASSIFICATION_INDEX.get((value or "internal").lower(), 1)
@@ -423,7 +459,7 @@ async def abac_risk_gate(
 
     # 7.4.7 主体风险收紧
     if level != RISK_LOW:
-        restricted = _HIGH_RESTRICTED_ACTIONS if level == RISK_HIGH else _ELEVATED_RESTRICTED_ACTIONS
+        restricted = _risk_gate_actions(level)
         if action in restricted:
             _audit(
                 "authz.abac_tighten", "user", uid, level,
@@ -440,10 +476,15 @@ async def abac_risk_gate(
         reason = ""
         if ci >= classification_index("restricted"):
             role = await _user_system_role(uid)
-            if role not in _RESTRICTED_ALLOWED_ROLES:
+            allowed_roles = _classification_rule_values(
+                "restricted", _RULE_RESTRICTED_ALLOWED_ROLE, _RESTRICTED_ALLOWED_ROLES
+            )
+            if role not in allowed_roles:
                 deny = True
                 reason = f"restricted_classification:{classification}:role={role or 'unknown'}"
-        elif ci >= classification_index("confidential") and action in _CONFIDENTIAL_WRITE_ACTIONS:
+        elif ci >= classification_index("confidential") and action in _classification_rule_values(
+            "confidential", _RULE_CONFIDENTIAL_WRITE_ACTION, _CONFIDENTIAL_WRITE_ACTIONS
+        ):
             deny = True
             reason = f"confidential_write_action:{classification}:{action}"
         if deny:

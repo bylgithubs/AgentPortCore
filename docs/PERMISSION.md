@@ -15,7 +15,7 @@
 
 | 模型 | 解决的问题 | 判定依据 | 实现载体 |
 |------|-----------|---------|---------|
-| **RBAC** | 系统级 / 租户级功能权限（粗粒度） | 主体角色 + 角色→动作矩阵 | `domain/value_objects/roles.py`（`users.role` 字段） |
+| **RBAC** | 系统级 / 租户级功能权限（粗粒度） | 主体角色 + 角色→动作矩阵 | 4 张配置表（`authz_*`）→ `matrix_store` 内存缓存判定，`roles.py` 常量兜底（`users.role` 字段） |
 | **ReBAC** | 资源级细粒度访问（谁对哪个资源有什么关系） | 资源→主体关系图 + 关系推理 | SpiceDB（独立服务模式）/ PG `resource_permissions` 表（默认模式） |
 | **ABAC** | 动态属性约束（风险、密级、MFA、运行模式） | 主体/资源/环境属性 + 策略 | OPA Rego 策略 + 运行时风险画像 |
 
@@ -59,7 +59,7 @@
 
 ## 2. RBAC — 角色与功能权限矩阵
 
-定义于 `domain/value_objects/roles.py`。`users.role` 字段存储全局身份，控制台角色与产品端角色共用一套层级（`ROLE_RANK`）。
+角色层级与默认矩阵定义于 `domain/value_objects/roles.py`（`roles.py` 为代码兜底真源）；4 张权限矩阵已表化，可通过 IAM 管理接口动态配置，启动时由 `matrix_store` 加载到内存参与判定（详见 [§2.3 矩阵动态化](#23-矩阵动态化表化配置)）。`users.role` 字段存储全局身份，控制台角色与产品端角色共用一套层级（`ROLE_RANK`）。
 
 ### 角色体系
 
@@ -96,7 +96,7 @@
 
 ### 资源级角色权限矩阵
 
-`RESOURCE_ROLE_PERMISSIONS`（`roles.py`，默认资源）与 `infrastructure/authz/schema.py::RESOURCE_ROLE_PERMISSIONS`（按资源类型扩展，与 SpiceDB Schema 对齐）双处声明、保持一致：
+`RESOURCE_ROLE_PERMISSIONS`（`roles.py`，默认资源）与 `infrastructure/authz/schema.py::RESOURCE_ROLE_PERMISSIONS`（按资源类型扩展，与 SpiceDB Schema 对齐）双处声明、保持一致；表化后同步沉淀到 `authz_resource_role_actions` 表（PG 适配器读表，SpiceDB 模式仍以 schema 为准，变更本表须同步评估 schema）：
 
 | 资源类型 | owner | member | viewer |
 |---------|-------|--------|--------|
@@ -106,6 +106,34 @@
 | sandbox | execute/manage | execute | — |
 | mcp | invoke/manage | invoke | — |
 | minio | read/write/manage/share | read | — |
+
+### 2.3 矩阵动态化（表化配置）
+
+4 张权限矩阵已从 `roles.py` / `risk_profile.py` 的代码常量表化到 Postgres，可在不发版的前提下热调整角色→动作映射。判定热路径读内存缓存（零 IO），表为配置唯一真源，代码常量为兜底。
+
+| 配置表 | 对应矩阵 | 说明 |
+|--------|---------|------|
+| `authz_system_action_roles` | 矩阵2 | action → 允许角色集合，system/tenant RBAC 短路判定 |
+| `authz_resource_role_actions` | 矩阵4 | (resource_type, role) → 动作集合，PG 适配器资源判定（SpiceDB 模式以 schema 为准，变更本表须同步评估 schema） |
+| `authz_risk_gate_rules` | 矩阵7 | risk_level → 收紧动作集合，ABAC 风险画像门 |
+| `authz_classification_rules` | 矩阵8 | (classification, rule_type) → 值集合，ABAC 资源密级约束 |
+
+- **加载**：engine 与 authz-service 启动时 `matrix_store.refresh()` 全量加载；4 张表全空（迁移未跑）时不标记已加载，回退代码常量，避免空表锁死系统。
+- **热生效**：IAM 接口写表后 `refresh()` 刷新本实例 + Redis Pub/Sub 广播其他实例 + 清鉴权结果缓存，无需重启。
+- **兜底**：管理接口变更正常走上述链路；表被外部直接修改时，`matrix_store` 有 TTL（600s）周期刷新兜底，也可手动 `POST /iam/matrix/reload`。
+- **fail-close**：表已加载时，键缺失视为「无授权 / 无约束」（拒绝或不收紧），不与代码常量取并集，杜绝放宽。
+
+管理接口（均需 `system:manage` 权限，PUT 为 upsert：键不存在即新增，存在即全量替换）：
+
+- `GET/PUT/DELETE /iam/matrix/system-actions[/{action}]`
+- `GET/PUT/DELETE /iam/matrix/resource-role-actions[/{resource_type}/{role}]`
+- `GET/PUT/DELETE /iam/matrix/risk-gate[/{risk_level}]`
+- `GET/PUT/DELETE /iam/matrix/classification[/{classification}/{rule_type}]`
+- `POST /iam/matrix/reload`
+
+控制台可视化管理：权限管理页（`/admin/permissions`）→「矩阵动态配置」Tab，覆盖 4 个维度的增删改查（CRUD）：列表展示、行内编辑全量替换值集合、按当前维度新增键、删除键（删除前二次确认），保存/删除即热生效；仅持 `system:manage` 权限可见新增、编辑、删除与重载操作。封装见 `frontend/packages/shared-lib/src/api/iam.ts`，页面见 `frontend/apps/admin-console/src/views/PermissionManagement.vue`。
+
+迁移版本：`engine/alembic/versions/v52_authz_matrix_tables.py`（幂等建表 + 从代码常量灌入种子，`ON CONFLICT DO NOTHING`）。
 
 ---
 
@@ -450,10 +478,11 @@ export AGENTPORTCORE_AUTHZ_SERVICE_ABAC_MODE=enforce
 │   └── infrastructure/authz/memory_adapter.py :: MemoryPermissionAdapter           [测试]
 │
 ├── 决策模型
-│   ├── RBAC   domain/value_objects/roles.py
+│   ├── RBAC   domain/value_objects/roles.py（代码兜底真源）
 │   │         ├── SYSTEM_ACTION_ROLES（system:* 动作矩阵）
 │   │         ├── RESOURCE_ROLE_PERMISSIONS（owner/member/viewer → 动作）
-│   │         └── ROLE_RANK（super_admin>ops>support>owner>member>viewer）
+│   │         ├── ROLE_RANK（super_admin>ops>support>owner>member>viewer）
+│   │         └── infrastructure/authz/matrix_store.py ← 4 张 authz_* 表加载到内存, 判定热路径读缓存
 │   ├── ReBAC  infrastructure/authz/schema.py (SPICEDB_SCHEMA) + SpiceDB
 │   │         ├── 资源：tenant/project/kb(→knowledge_base)/agent_instance/tool/skill/sandbox/mcp/minio
 │   │         ├── 主体：user / group#inherited_member / tenant#member / agent
@@ -473,7 +502,8 @@ export AGENTPORTCORE_AUTHZ_SERVICE_ABAC_MODE=enforce
 ├── 管理面（独立权限管理）server/routers/iam.py  /v1/iam
 │   ├── 权限授予/撤销/查询  /permissions · /users/{uid}/access · /check
 │   ├── 组管理              /groups（SCIM 同步 + 祖先链继承）
-│   └── ABAC 热管理         /abac/policy · /abac/mode · /abac/risk-profiles · /abac/classification
+│   ├── ABAC 热管理         /abac/policy · /abac/mode · /abac/risk-profiles · /abac/classification
+│   └── 矩阵动态化管理       /matrix/system-actions · /matrix/resource-role-actions · /matrix/risk-gate · /matrix/classification · /matrix/reload
 │   前端：admin-console/src/views/PermissionManagement.vue
 │
 ├── 横切配套

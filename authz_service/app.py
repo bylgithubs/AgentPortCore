@@ -87,6 +87,18 @@ async def lifespan(app: FastAPI):
                 logger.warning(f"[authz] startup full sync failed (non-fatal): {exc}")
     except Exception as exc:
         logger.warning(f"[authz] startup provisioning skipped: {exc}")
+    # 权限矩阵动态化: 加载表化矩阵到内存 (失败回退代码常量), 启动跨实例刷新监听,
+    # 使 authz-service 侧的 system_action_allowed / abac_risk_gate 与 engine 侧一致.
+    try:
+        from agentportcore.engine.infrastructure.authz.matrix_store import (
+            matrix_store,
+            start_matrix_refresh_listener,
+        )
+
+        await matrix_store.refresh()
+        await start_matrix_refresh_listener()
+    except Exception as exc:
+        logger.debug(f"[authz] matrix store init skipped (fallback to code constants): {exc}")
     yield
     await spicedb.aclose()
     await opa.aclose()
