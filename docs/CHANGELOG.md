@@ -8,6 +8,19 @@
 
 ## [Unreleased] — 多Agent动态编排与自主规划融合升级
 
+### 🛡️ 重构：ABAC 矩阵8 拆分平铺表 + 兜底常量收敛（消除 EAV 语义漂移）
+
+- **背景**：原 `authz_classification_rules` 采用 EAV（Entity-Attribute-Value，实体-属性-值）模式，`(classification, rule_type) → value`，`value` 列随 `rule_type` 在「允许角色」与「禁止动作」两种语义间漂移，与矩阵2/4/7 的「维度键 → 集合」平铺心智模型不一致，理解与维护成本高。
+- **修改**：
+  - 拆分为两张语义单一的平铺表：`authz_classification_allowed_roles`（矩阵8a，classification → 允许角色集合）、`authz_classification_denied_actions`（矩阵8b，classification → 禁止动作集合），主键为维度键 + 集合元素。
+  - ABAC 兜底常量（`RISK_GATE_*`、`CLASSIFICATION_*`）从 `risk_profile.py` 收敛到 `domain/value_objects/roles.py`，与矩阵2/4 常量同域集中。
+  - `matrix_store` 实例字段拆分为 `_classification_allowed_roles` / `_classification_denied_actions`，新增对应 getter；`snapshot()` / `refresh()` 同步更新，保持原子替换 + TTL（Time To Live，生存时间，600s）兜底刷新 + Redis（Remote Dictionary Server，远程字典服务）Pub/Sub（Publish/Subscribe，发布/订阅）广播热生效机制不变。
+  - IAM（Identity and Access Management，身份与访问管理）接口：移除旧 `/matrix/classification`，新增 `/matrix/classification-allowed-roles/{classification}` 与 `/matrix/classification-denied-actions/{classification}`（GET/PUT/DELETE），沿用「先删后插全量替换 + 写后广播」模式。
+  - 新增 alembic 迁移 `v53_split_classification_matrix`：幂等建新表 → 从旧表迁移存量数据 → 删除旧表，downgrade 可逆。
+  - 前端 `shared-lib` / `admin-console` 矩阵配置页适配为 5 个维度；同步重新生成 `openapi.json` 与 `generated.ts`，修复 `openapi:check` CI 门禁。
+  - `docs/PERMISSION.md` 同步矩阵清单、接口列表与架构图（4 张 → 5 张）。
+- **验证**：authz 单元测试 74 passed；前端 shared-lib / engine-ui-kit / admin-console type-check 全绿；`openapi:check` 通过；DB head=v53，新接口返回正确、写后热生效、旧接口 404，数据已还原。
+
 ### 🛡️ 优化：权限矩阵表化查漏补缺（修复 TTL 兜底刷新死代码 + 展示层与判定脱节）
 
 - **背景**：权限矩阵已表化（4 张 `authz_*` 配置表 → `matrix_store` 内存缓存判定，`roles.py` 常量兜底）。深度扫描发现两处实现缺口：
