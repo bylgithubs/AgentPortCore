@@ -165,7 +165,8 @@ export type MatrixDim =
   | 'system_actions'
   | 'resource_role_actions'
   | 'risk_gate'
-  | 'classification'
+  | 'classification_allowed_roles'
+  | 'classification_denied_actions'
 
 export interface MatrixEntry {
   key: string
@@ -182,7 +183,8 @@ const MATRIX_PATH_MAP: Record<MatrixDim, string> = {
   system_actions: 'system-actions',
   resource_role_actions: 'resource-role-actions',
   risk_gate: 'risk-gate',
-  classification: 'classification',
+  classification_allowed_roles: 'classification-allowed-roles',
+  classification_denied_actions: 'classification-denied-actions',
 }
 
 export const iamApi = {
@@ -290,12 +292,17 @@ export const iamApi = {
         { values },
       )
       .then((r) => r.data),
-  updateMatrixClassification: (classification: string, ruleType: string, values: string[]) =>
+  updateMatrixClassificationAllowedRoles: (classification: string, values: string[]) =>
     engineClient
       .put<MatrixSnapshotResponse>(
-        `/v1/iam/matrix/classification/${encodeURIComponent(
-          classification,
-        )}/${encodeURIComponent(ruleType)}`,
+        `/v1/iam/matrix/classification-allowed-roles/${encodeURIComponent(classification)}`,
+        { values },
+      )
+      .then((r) => r.data),
+  updateMatrixClassificationDeniedActions: (classification: string, values: string[]) =>
+    engineClient
+      .put<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/classification-denied-actions/${encodeURIComponent(classification)}`,
         { values },
       )
       .then((r) => r.data),
@@ -317,12 +324,16 @@ export const iamApi = {
     engineClient
       .delete<MatrixSnapshotResponse>(`/v1/iam/matrix/risk-gate/${encodeURIComponent(riskLevel)}`)
       .then((r) => r.data),
-  deleteMatrixClassification: (classification: string, ruleType: string) =>
+  deleteMatrixClassificationAllowedRoles: (classification: string) =>
     engineClient
       .delete<MatrixSnapshotResponse>(
-        `/v1/iam/matrix/classification/${encodeURIComponent(
-          classification,
-        )}/${encodeURIComponent(ruleType)}`,
+        `/v1/iam/matrix/classification-allowed-roles/${encodeURIComponent(classification)}`,
+      )
+      .then((r) => r.data),
+  deleteMatrixClassificationDeniedActions: (classification: string) =>
+    engineClient
+      .delete<MatrixSnapshotResponse>(
+        `/v1/iam/matrix/classification-denied-actions/${encodeURIComponent(classification)}`,
       )
       .then((r) => r.data),
   reloadMatrix: () =>

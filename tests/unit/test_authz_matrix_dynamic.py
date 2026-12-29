@@ -11,7 +11,11 @@ from __future__ import annotations
 
 import pytest
 from agentportcore.engine.domain.value_objects.roles import (
+    CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS,
+    CLASSIFICATION_RESTRICTED_ALLOWED_ROLES,
     RESOURCE_ROLE_PERMISSIONS,
+    RISK_GATE_ELEVATED_ACTIONS,
+    RISK_GATE_HIGH_ACTIONS,
     SYSTEM_ACTION_ROLES,
     role_permissions,
     system_action_allowed,
@@ -27,20 +31,23 @@ def _reset_matrix_store():
         matrix_store._system_actions,
         matrix_store._resource_role_actions,
         matrix_store._risk_gate,
-        matrix_store._classification,
+        matrix_store._classification_allowed_roles,
+        matrix_store._classification_denied_actions,
         matrix_store._loaded_at,
     )
     matrix_store._system_actions = None
     matrix_store._resource_role_actions = None
     matrix_store._risk_gate = None
-    matrix_store._classification = None
+    matrix_store._classification_allowed_roles = None
+    matrix_store._classification_denied_actions = None
     matrix_store._loaded_at = 0.0
     yield
     (
         matrix_store._system_actions,
         matrix_store._resource_role_actions,
         matrix_store._risk_gate,
-        matrix_store._classification,
+        matrix_store._classification_allowed_roles,
+        matrix_store._classification_denied_actions,
         matrix_store._loaded_at,
     ) = saved
 
@@ -95,8 +102,8 @@ def test_role_permissions_uses_table_when_loaded():
 def test_risk_gate_fallback_when_not_loaded():
     elevated = risk_profile._risk_gate_actions("elevated")
     high = risk_profile._risk_gate_actions("high")
-    assert elevated == risk_profile._ELEVATED_RESTRICTED_ACTIONS
-    assert high == risk_profile._HIGH_RESTRICTED_ACTIONS
+    assert elevated == RISK_GATE_ELEVATED_ACTIONS
+    assert high == RISK_GATE_HIGH_ACTIONS
 
 
 def test_risk_gate_uses_table_when_loaded():
@@ -106,24 +113,25 @@ def test_risk_gate_uses_table_when_loaded():
     assert risk_profile._risk_gate_actions("elevated") == frozenset()  # 键缺失 → 空集
 
 
-# ── 矩阵8: classification ───────────────────────────────────────
+# ── 矩阵8a/8b: classification (拆分为允许角色 / 禁止动作两张平铺表) ──
 def test_classification_fallback_when_not_loaded():
-    assert risk_profile._classification_rule_values(
-        "restricted", "restricted_allowed_role", risk_profile._RESTRICTED_ALLOWED_ROLES
-    ) == risk_profile._RESTRICTED_ALLOWED_ROLES
-    assert risk_profile._classification_rule_values(
-        "confidential", "confidential_write_action", risk_profile._CONFIDENTIAL_WRITE_ACTIONS
-    ) == risk_profile._CONFIDENTIAL_WRITE_ACTIONS
+    assert risk_profile._classification_allowed_roles(
+        "restricted"
+    ) == CLASSIFICATION_RESTRICTED_ALLOWED_ROLES
+    assert risk_profile._classification_denied_actions(
+        "confidential"
+    ) == CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS
 
 
 def test_classification_uses_table_when_loaded():
     matrix_store._system_actions = {}  # 标记已加载
-    matrix_store._classification = {
-        ("restricted", "restricted_allowed_role"): frozenset({"super_admin"})
-    }
-    assert risk_profile._classification_rule_values(
-        "restricted", "restricted_allowed_role", risk_profile._RESTRICTED_ALLOWED_ROLES
-    ) == frozenset({"super_admin"})
+    matrix_store._classification_allowed_roles = {"restricted": frozenset({"super_admin"})}
+    matrix_store._classification_denied_actions = {"confidential": frozenset({"write"})}
+    assert risk_profile._classification_allowed_roles("restricted") == frozenset({"super_admin"})
+    assert risk_profile._classification_denied_actions("confidential") == frozenset({"write"})
+    # 键缺失 → 空集 (表为全量真源, 不回退常量)
+    assert risk_profile._classification_allowed_roles("internal") == frozenset()
+    assert risk_profile._classification_denied_actions("internal") == frozenset()
 
 
 # ── snapshot 只读导出 ───────────────────────────────────────────

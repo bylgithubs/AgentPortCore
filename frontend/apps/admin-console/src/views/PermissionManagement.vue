@@ -337,7 +337,7 @@ const classificationForm = ref<{
 const classificationSaving = ref(false)
 const classificationOptions: Classification[] = ['public', 'internal', 'confidential', 'restricted']
 
-// ── Tab: 矩阵动态配置 (4 张 authz_* 表为唯一真源, 修改后热生效) ──
+// ── Tab: 矩阵动态配置 (5 张 authz_* 表为唯一真源, 修改后热生效) ──
 interface MatrixDimMeta {
   dim: MatrixDim
   label: string
@@ -349,13 +349,15 @@ const MATRIX_DIMS: MatrixDimMeta[] = [
   { dim: 'system_actions', label: '系统动作 → 允许角色', keyLabel: '系统动作', valueLabel: '允许角色', hint: '全量替换该系统动作允许的角色集合' },
   { dim: 'resource_role_actions', label: '资源类型×角色 → 动作', keyLabel: '资源类型:角色', valueLabel: '允许动作', hint: '全量替换该 (资源类型, 角色) 组合的动作集合' },
   { dim: 'risk_gate', label: '风险等级 → 收紧动作', keyLabel: '风险等级', valueLabel: '收紧动作', hint: '全量替换该风险等级下被收紧的动作集合' },
-  { dim: 'classification', label: '密级 → 约束规则', keyLabel: '密级:规则类型', valueLabel: '约束值', hint: '全量替换该 (密级, 规则类型) 的值集合' },
+  { dim: 'classification_allowed_roles', label: '密级 → 允许角色', keyLabel: '密级', valueLabel: '允许角色', hint: '全量替换该密级及以上允许访问的角色集合（白名单）' },
+  { dim: 'classification_denied_actions', label: '密级 → 禁止动作', keyLabel: '密级', valueLabel: '禁止动作', hint: '全量替换该密级及以上被禁止的动作集合（黑名单）' },
 ]
 const matrixSnapshots = ref<Record<MatrixDim, MatrixSnapshotResponse | null>>({
   system_actions: null,
   resource_role_actions: null,
   risk_gate: null,
-  classification: null,
+  classification_allowed_roles: null,
+  classification_denied_actions: null,
 })
 const matrixLoading = ref(false)
 const matrixActiveDim = ref<MatrixDim>('system_actions')
@@ -395,12 +397,11 @@ const matrixEditSaving = ref(false)
 const matrixDeleteLoading = ref('')
 
 function isCompoundMatrixKey(dim: MatrixDim): boolean {
-  return dim === 'resource_role_actions' || dim === 'classification'
+  return dim === 'resource_role_actions'
 }
 
 const matrixEditKeyLabels = computed<[string, string]>(() => {
   if (matrixEditDim.value === 'resource_role_actions') return ['资源类型', '角色']
-  if (matrixEditDim.value === 'classification') return ['密级', '规则类型']
   return [currentMatrixMeta.value.keyLabel, '']
 })
 
@@ -464,8 +465,10 @@ async function saveMatrixEdit() {
       resp = await iamApi.updateMatrixResourceRoleAction(part1, part2, values)
     } else if (dim === 'risk_gate') {
       resp = await iamApi.updateMatrixRiskGate(part1, values)
+    } else if (dim === 'classification_allowed_roles') {
+      resp = await iamApi.updateMatrixClassificationAllowedRoles(part1, values)
     } else {
-      resp = await iamApi.updateMatrixClassification(part1, part2, values)
+      resp = await iamApi.updateMatrixClassificationDeniedActions(part1, values)
     }
     matrixSnapshots.value[dim] = resp
     ElMessage.success(isCreate ? '已新增并热生效' : '已保存并热生效')
@@ -498,9 +501,10 @@ async function deleteMatrixRow(dim: MatrixDim, key: string) {
       resp = await iamApi.deleteMatrixResourceRoleAction(rt, role)
     } else if (dim === 'risk_gate') {
       resp = await iamApi.deleteMatrixRiskGate(key)
+    } else if (dim === 'classification_allowed_roles') {
+      resp = await iamApi.deleteMatrixClassificationAllowedRoles(key)
     } else {
-      const [classification, ruleType] = splitMatrixKey(key)
-      resp = await iamApi.deleteMatrixClassification(classification, ruleType)
+      resp = await iamApi.deleteMatrixClassificationDeniedActions(key)
     }
     matrixSnapshots.value[dim] = resp
     ElMessage.success('已删除并热生效')
@@ -768,7 +772,7 @@ async function saveClassification() {
         <el-card shadow="never" class="perm-card">
           <template #header>
             <div class="card-header">
-              <span>权限矩阵动态化配置（4 张 <code>authz_*</code> 表为唯一真源，修改后热生效）</span>
+              <span>权限矩阵动态化配置（5 张 <code>authz_*</code> 表为唯一真源，修改后热生效）</span>
               <div>
                 <el-tag
                   v-if="currentMatrixSource"
@@ -797,7 +801,7 @@ async function saveClassification() {
             </div>
           </template>
           <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
-            表已加载时以表为全量真源（键缺失视为无授权，不与代码常量取并集）；4 张表全空（迁移未跑）时回退代码常量，避免空表锁死系统。修改经 Redis Pub/Sub 广播，所有实例热生效，最长 600s 兜底刷新。
+            表已加载时以表为全量真源（键缺失视为无授权，不与代码常量取并集）；5 张表全空（迁移未跑）时回退代码常量，避免空表锁死系统。修改经 Redis Pub/Sub 广播，所有实例热生效，最长 600s 兜底刷新。
           </el-alert>
           <el-radio-group v-model="matrixActiveDim" style="margin-bottom: 12px">
             <el-radio-button v-for="d in MATRIX_DIMS" :key="d.dim" :label="d.dim">{{ d.label }}</el-radio-button>

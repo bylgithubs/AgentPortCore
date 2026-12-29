@@ -1,12 +1,13 @@
 """权限矩阵配置的内存缓存单例 (表为配置源, 判定走内存, 代码常量兜底).
 
 矩阵动态化的核心:
-  - 4 张配置表 (authz_system_action_roles / authz_resource_role_actions /
-    authz_risk_gate_rules / authz_classification_rules) 是配置的唯一真源;
+  - 5 张配置表 (authz_system_action_roles / authz_resource_role_actions /
+    authz_risk_gate_rules / authz_classification_allowed_roles /
+    authz_classification_denied_actions) 是配置的唯一真源;
   - 本单例在启动时一次性加载到内存, 判定函数 (system_action_allowed /
     role_permissions / abac_risk_gate) 以零 IO 方式同步读取内存;
-  - 表为空 / DB 不可用 / 加载失败时, getter 返回 None, 调用方回退 roles.py /
-    risk_profile.py 中的代码常量, 保证 fail-close (不放宽) 与本地无库可跑;
+  - 表为空 / DB 不可用 / 加载失败时, getter 返回 None, 调用方回退 roles.py
+    中的代码常量, 保证 fail-close (不放宽) 与本地无库可跑;
   - 管理接口写表后调用 refresh() 重载本实例, 并通过 Redis Pub/Sub 广播让
     其他实例同步刷新 (复用 AUTHZ_INVALIDATE_CHANNEL, payload="matrix").
 
@@ -45,8 +46,10 @@ class AuthzMatrixStore:
         self._resource_role_actions: dict[tuple[str, str], frozenset[str]] | None = None
         # risk_level -> frozenset[action]  (矩阵7)
         self._risk_gate: dict[str, frozenset[str]] | None = None
-        # (classification, rule_type) -> frozenset[value]  (矩阵8)
-        self._classification: dict[tuple[str, str], frozenset[str]] | None = None
+        # classification -> frozenset[role]  (矩阵8a: 该密级及以上允许访问的角色)
+        self._classification_allowed_roles: dict[str, frozenset[str]] | None = None
+        # classification -> frozenset[action]  (矩阵8b: 该密级及以上禁止的动作)
+        self._classification_denied_actions: dict[str, frozenset[str]] | None = None
         self._loaded_at: float = 0.0
         self._lock = asyncio.Lock()
 
@@ -75,12 +78,15 @@ class AuthzMatrixStore:
             return None
         return self._risk_gate.get(risk_level, frozenset())
 
-    def get_classification_values(
-        self, classification: str, rule_type: str
-    ) -> frozenset[str] | None:
+    def get_classification_allowed_roles(self, classification: str) -> frozenset[str] | None:
         if not self.is_loaded():
             return None
-        return self._classification.get((classification, rule_type), frozenset())
+        return self._classification_allowed_roles.get(classification, frozenset())
+
+    def get_classification_denied_actions(self, classification: str) -> frozenset[str] | None:
+        if not self.is_loaded():
+            return None
+        return self._classification_denied_actions.get(classification, frozenset())
 
     def is_loaded(self) -> bool:
         return self._system_actions is not None
@@ -92,16 +98,16 @@ class AuthzMatrixStore:
         system_actions = self._system_actions or {}
         resource_role_actions = self._resource_role_actions or {}
         risk_gate = self._risk_gate or {}
-        classification = self._classification or {}
+        allowed_roles = self._classification_allowed_roles or {}
+        denied_actions = self._classification_denied_actions or {}
         return {
             "system_actions": {k: sorted(v) for k, v in system_actions.items()},
             "resource_role_actions": {
                 f"{rt}:{role}": sorted(v) for (rt, role), v in resource_role_actions.items()
             },
             "risk_gate": {k: sorted(v) for k, v in risk_gate.items()},
-            "classification": {
-                f"{c}:{rt}": sorted(v) for (c, rt), v in classification.items()
-            },
+            "classification_allowed_roles": {k: sorted(v) for k, v in allowed_roles.items()},
+            "classification_denied_actions": {k: sorted(v) for k, v in denied_actions.items()},
         }
 
     # ── 异步加载 / 刷新 ─────────────────────────────────────────
@@ -112,19 +118,21 @@ class AuthzMatrixStore:
         await self.refresh()
 
     async def refresh(self) -> None:
-        """从 DB 全量重载 4 张矩阵配置表到内存. 任一表加载异常时仅记日志, 不抛异常.
+        """从 DB 全量重载 5 张矩阵配置表到内存. 任一表加载异常时仅记日志, 不抛异常.
 
         采用"先构建新快照再原子替换"策略, 避免刷新过程中判定读到半新半旧数据.
         """
         async with self._lock:
-            system_actions: dict[str, frozenset[str]] = {}
-            resource_role_actions: dict[tuple[str, str], frozenset[str]] = {}
-            risk_gate: dict[str, frozenset[str]] = {}
-            classification: dict[tuple[str, str], frozenset[str]] = {}
+            system_actions: dict[str, set[str]] = {}
+            resource_role_actions: dict[tuple[str, str], set[str]] = {}
+            risk_gate: dict[str, set[str]] = {}
+            allowed_roles: dict[str, set[str]] = {}
+            denied_actions: dict[str, set[str]] = {}
             try:
                 from agentportcore.engine.infrastructure.postgres.database import db_manager
                 from agentportcore.engine.infrastructure.postgres.models import (
-                    AuthzClassificationRule,
+                    AuthzClassificationAllowedRole,
+                    AuthzClassificationDeniedAction,
                     AuthzResourceRoleAction,
                     AuthzRiskGateRule,
                     AuthzSystemActionRole,
@@ -144,18 +152,22 @@ class AuthzMatrixStore:
                     for r in rows:
                         risk_gate.setdefault(r.risk_level, set()).add(r.action)
 
-                    rows = (await db.execute(select(AuthzClassificationRule))).scalars().all()
+                    rows = (await db.execute(select(AuthzClassificationAllowedRole))).scalars().all()
                     for r in rows:
-                        classification.setdefault((r.classification, r.rule_type), set()).add(r.value)
+                        allowed_roles.setdefault(r.classification, set()).add(r.role)
+
+                    rows = (await db.execute(select(AuthzClassificationDeniedAction))).scalars().all()
+                    for r in rows:
+                        denied_actions.setdefault(r.classification, set()).add(r.action)
             except Exception as exc:
                 logger.warning(f"[authz] matrix store refresh failed, keep using fallback constants: {exc}")
                 return
 
-            # 保护: 4 张表全空 (迁移未跑 / 未初始化) 时不标记已加载, 保持 None 以回退常量,
+            # 保护: 5 张表全空 (迁移未跑 / 未初始化) 时不标记已加载, 保持 None 以回退常量,
             # 避免空表导致全量拒绝锁死系统. 只要任一表有数据即视为已初始化.
             total_rows = (
                 len(system_actions) + len(resource_role_actions)
-                + len(risk_gate) + len(classification)
+                + len(risk_gate) + len(allowed_roles) + len(denied_actions)
             )
             if total_rows == 0:
                 logger.debug("[authz] matrix tables empty, keep using fallback constants (not initialized)")
@@ -165,14 +177,16 @@ class AuthzMatrixStore:
             self._system_actions = {k: frozenset(v) for k, v in system_actions.items()}
             self._resource_role_actions = {k: frozenset(v) for k, v in resource_role_actions.items()}
             self._risk_gate = {k: frozenset(v) for k, v in risk_gate.items()}
-            self._classification = {k: frozenset(v) for k, v in classification.items()}
+            self._classification_allowed_roles = {k: frozenset(v) for k, v in allowed_roles.items()}
+            self._classification_denied_actions = {k: frozenset(v) for k, v in denied_actions.items()}
             self._loaded_at = time.time()
             logger.debug(
                 "[authz] matrix store refreshed: "
                 f"system_actions={len(self._system_actions)} "
                 f"resource_role_actions={len(self._resource_role_actions)} "
                 f"risk_gate={len(self._risk_gate)} "
-                f"classification={len(self._classification)}"
+                f"classification_allowed_roles={len(self._classification_allowed_roles)} "
+                f"classification_denied_actions={len(self._classification_denied_actions)}"
             )
 
 

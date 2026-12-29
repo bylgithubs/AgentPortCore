@@ -83,14 +83,12 @@ def upgrade() -> None:
 
     # ── 种子数据 (从代码常量生成, 与当前行为一致; ON CONFLICT DO NOTHING) ──
     from agentportcore.engine.domain.value_objects.roles import (
+        CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS,
+        CLASSIFICATION_RESTRICTED_ALLOWED_ROLES,
         RESOURCE_ROLE_PERMISSIONS,
+        RISK_GATE_ELEVATED_ACTIONS,
+        RISK_GATE_HIGH_ACTIONS,
         SYSTEM_ACTION_ROLES,
-    )
-    from agentportcore.engine.infrastructure.authz.risk_profile import (
-        _CONFIDENTIAL_WRITE_ACTIONS,
-        _ELEVATED_RESTRICTED_ACTIONS,
-        _HIGH_RESTRICTED_ACTIONS,
-        _RESTRICTED_ALLOWED_ROLES,
     )
 
     conn = op.get_bind()
@@ -125,9 +123,9 @@ def upgrade() -> None:
         )
 
     risk_rows = [
-        {"risk_level": "elevated", "action": a} for a in _ELEVATED_RESTRICTED_ACTIONS
+        {"risk_level": "elevated", "action": a} for a in RISK_GATE_ELEVATED_ACTIONS
     ] + [
-        {"risk_level": "high", "action": a} for a in _HIGH_RESTRICTED_ACTIONS
+        {"risk_level": "high", "action": a} for a in RISK_GATE_HIGH_ACTIONS
     ]
     if risk_rows:
         conn.execute(
@@ -140,10 +138,10 @@ def upgrade() -> None:
 
     cls_rows = [
         {"classification": "restricted", "rule_type": "restricted_allowed_role", "value": r}
-        for r in _RESTRICTED_ALLOWED_ROLES
+        for r in CLASSIFICATION_RESTRICTED_ALLOWED_ROLES
     ] + [
         {"classification": "confidential", "rule_type": "confidential_write_action", "value": a}
-        for a in _CONFIDENTIAL_WRITE_ACTIONS
+        for a in CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS
     ]
     if cls_rows:
         conn.execute(

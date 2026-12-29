@@ -1162,7 +1162,7 @@ class AuthzRiskGateRule(Base):
     """矩阵7: 风险等级 → 在该等级下被收紧 (禁止) 的动作集合.
 
     表为配置源, 由 AuthzMatrixStore 加载, 供 abac_risk_gate 使用;
-    回退 risk_profile.py 中的 _ELEVATED_RESTRICTED_ACTIONS / _HIGH_RESTRICTED_ACTIONS.
+    回退 roles.py 中的 RISK_GATE_ELEVATED_ACTIONS / RISK_GATE_HIGH_ACTIONS.
     """
 
     __tablename__ = "authz_risk_gate_rules"
@@ -1172,19 +1172,32 @@ class AuthzRiskGateRule(Base):
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
 
-# 矩阵8: 资源密级 → 约束规则 (restricted 允许的写角色 / confidential 禁止的写动作)
-class AuthzClassificationRule(Base):
-    """矩阵8: 资源密级 → 约束规则.
+# 矩阵8a: 资源密级 → 允许访问的角色集合 (白名单, restricted 及以上)
+class AuthzClassificationAllowedRole(Base):
+    """矩阵8a: 资源密级 → 该密级及以上允许访问的角色集合 (白名单).
 
-    rule_type:
-      - restricted_allowed_role: restricted 密级下允许写入的角色 (白名单, 默认 super_admin/ops)
-      - confidential_write_action: confidential 密级下禁止的写动作 (黑名单)
-    回退 risk_profile.py 中的 _RESTRICTED_ALLOWED_ROLES / _CONFIDENTIAL_WRITE_ACTIONS.
+    表为配置源, 由 AuthzMatrixStore 加载, 供 abac_risk_gate 的密级收紧使用;
+    行缺失视为无授权 → 拒绝. 回退 roles.py 中的 CLASSIFICATION_RESTRICTED_ALLOWED_ROLES.
     """
 
-    __tablename__ = "authz_classification_rules"
+    __tablename__ = "authz_classification_allowed_roles"
 
-    classification = Column(String(32), primary_key=True)
-    rule_type = Column(String(48), primary_key=True, comment="restricted_allowed_role|confidential_write_action")
-    value = Column(String(64), primary_key=True)
+    classification = Column(String(32), primary_key=True, comment="public|internal|confidential|restricted")
+    role = Column(String(32), primary_key=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+# 矩阵8b: 资源密级 → 禁止的动作集合 (黑名单, confidential 及以上)
+class AuthzClassificationDeniedAction(Base):
+    """矩阵8b: 资源密级 → 该密级及以上被禁止的动作集合 (黑名单).
+
+    表为配置源, 由 AuthzMatrixStore 加载, 供 abac_risk_gate 的密级收紧使用;
+    行缺失视为无禁止动作 → 放行 (不收紧). 回退 roles.py 中的
+    CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS.
+    """
+
+    __tablename__ = "authz_classification_denied_actions"
+
+    classification = Column(String(32), primary_key=True, comment="public|internal|confidential|restricted")
+    action = Column(String(64), primary_key=True)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)

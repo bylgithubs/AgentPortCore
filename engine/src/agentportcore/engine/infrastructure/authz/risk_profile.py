@@ -6,6 +6,13 @@ from typing import Any
 
 from loguru import logger
 
+from agentportcore.engine.domain.value_objects.roles import (
+    CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS,
+    CLASSIFICATION_RESTRICTED_ALLOWED_ROLES,
+    RISK_GATE_ELEVATED_ACTIONS,
+    RISK_GATE_HIGH_ACTIONS,
+)
+
 # 主体风险等级 (7.4.7): low → elevated → high, 驱动 ABAC 自动收紧
 RISK_LEVELS = ("low", "elevated", "high")
 RISK_LOW = "low"
@@ -17,17 +24,11 @@ _KEY_COUNT = "authz:risk:count:{st}:{sid}:{bucket}"
 _KEY_TENANTS = "authz:risk:tenants:{st}:{sid}:{bucket}"
 _PROFILE_TTL = 300
 
-# ABAC 收紧动作集 (7.4.7: 敏感操作强制二次认证/审批、限制高密级、触发 review)
-_ELEVATED_RESTRICTED_ACTIONS = frozenset({"delete", "manage", "share"})
-_HIGH_RESTRICTED_ACTIONS = frozenset(
-    {"delete", "manage", "share", "sandbox_execute", "write_mcp", "write", "invoke"}
-)
-
 
 def _risk_gate_actions(level: str) -> frozenset[str]:
     """矩阵7: 某风险等级下被收紧 (禁止) 的动作集.
 
-    表为全量真源 (authz_risk_gate_rules), 未加载时回退代码常量, 不放宽.
+    表为全量真源 (authz_risk_gate_rules), 未加载时回退 domain 常量, 不放宽.
     """
     try:
         from .matrix_store import matrix_store
@@ -37,7 +38,7 @@ def _risk_gate_actions(level: str) -> frozenset[str]:
         actions = None
     if actions is not None:
         return actions
-    return _HIGH_RESTRICTED_ACTIONS if level == RISK_HIGH else _ELEVATED_RESTRICTED_ACTIONS
+    return RISK_GATE_HIGH_ACTIONS if level == RISK_HIGH else RISK_GATE_ELEVATED_ACTIONS
 
 
 def _cfg() -> Any | None:
@@ -345,30 +346,32 @@ async def record_security_event(
 CLASSIFICATIONS = ("public", "internal", "confidential", "restricted")
 _CLASSIFICATION_INDEX = {c: i for i, c in enumerate(CLASSIFICATIONS)}
 
-# restricted 资源仅系统角色可访问 (7.4: 高密级检索要求审计/合规角色)
-_RESTRICTED_ALLOWED_ROLES = frozenset({"super_admin", "ops", "support"})
-# confidential 及以上: 写类型动作 / 下载原文禁止 (7.4 数据策略)
-_CONFIDENTIAL_WRITE_ACTIONS = frozenset({"write", "delete", "manage", "share", "download"})
+def _classification_allowed_roles(classification: str) -> frozenset[str]:
+    """矩阵8a: 某密级及以上允许访问的角色集.
 
-# 矩阵8 rule_type 取值 (与 authz_classification_rules 表对齐)
-_RULE_RESTRICTED_ALLOWED_ROLE = "restricted_allowed_role"
-_RULE_CONFIDENTIAL_WRITE_ACTION = "confidential_write_action"
-
-
-def _classification_rule_values(
-    classification: str, rule_type: str, default: frozenset[str]
-) -> frozenset[str]:
-    """矩阵8: 某密级某类约束规则的值集合.
-
-    表为全量真源 (authz_classification_rules), 未加载时回退代码常量, 不放宽.
+    表为全量真源 (authz_classification_allowed_roles), 未加载时回退 domain 常量, 不放宽.
     """
     try:
         from .matrix_store import matrix_store
 
-        vals = matrix_store.get_classification_values(classification, rule_type)
+        vals = matrix_store.get_classification_allowed_roles(classification)
     except Exception:
         vals = None
-    return vals if vals is not None else default
+    return vals if vals is not None else CLASSIFICATION_RESTRICTED_ALLOWED_ROLES
+
+
+def _classification_denied_actions(classification: str) -> frozenset[str]:
+    """矩阵8b: 某密级及以上被禁止的动作集.
+
+    表为全量真源 (authz_classification_denied_actions), 未加载时回退 domain 常量, 不放宽.
+    """
+    try:
+        from .matrix_store import matrix_store
+
+        vals = matrix_store.get_classification_denied_actions(classification)
+    except Exception:
+        vals = None
+    return vals if vals is not None else CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS
 
 
 def classification_index(value: str | None) -> int:
@@ -476,14 +479,12 @@ async def abac_risk_gate(
         reason = ""
         if ci >= classification_index("restricted"):
             role = await _user_system_role(uid)
-            allowed_roles = _classification_rule_values(
-                "restricted", _RULE_RESTRICTED_ALLOWED_ROLE, _RESTRICTED_ALLOWED_ROLES
-            )
+            allowed_roles = _classification_allowed_roles(classification)
             if role not in allowed_roles:
                 deny = True
                 reason = f"restricted_classification:{classification}:role={role or 'unknown'}"
-        elif ci >= classification_index("confidential") and action in _classification_rule_values(
-            "confidential", _RULE_CONFIDENTIAL_WRITE_ACTION, _CONFIDENTIAL_WRITE_ACTIONS
+        elif ci >= classification_index("confidential") and action in _classification_denied_actions(
+            classification
         ):
             deny = True
             reason = f"confidential_write_action:{classification}:{action}"

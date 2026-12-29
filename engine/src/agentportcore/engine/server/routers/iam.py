@@ -846,25 +846,27 @@ def _matrix_snapshot(dim: str) -> MatrixSnapshotResponse:
             for role, v in matrix.items()
         }
     elif dim == "risk_gate":
-        from agentportcore.engine.infrastructure.authz.risk_profile import (
-            _ELEVATED_RESTRICTED_ACTIONS,
-            _HIGH_RESTRICTED_ACTIONS,
+        from agentportcore.engine.domain.value_objects.roles import (
+            RISK_GATE_ELEVATED_ACTIONS,
+            RISK_GATE_HIGH_ACTIONS,
         )
 
         data = {
-            "elevated": sorted(_ELEVATED_RESTRICTED_ACTIONS),
-            "high": sorted(_HIGH_RESTRICTED_ACTIONS),
+            "elevated": sorted(RISK_GATE_ELEVATED_ACTIONS),
+            "high": sorted(RISK_GATE_HIGH_ACTIONS),
         }
-    else:  # classification
-        from agentportcore.engine.infrastructure.authz.risk_profile import (
-            _CONFIDENTIAL_WRITE_ACTIONS,
-            _RESTRICTED_ALLOWED_ROLES,
+    elif dim == "classification_allowed_roles":
+        from agentportcore.engine.domain.value_objects.roles import (
+            CLASSIFICATION_RESTRICTED_ALLOWED_ROLES,
         )
 
-        data = {
-            "restricted:restricted_allowed_role": sorted(_RESTRICTED_ALLOWED_ROLES),
-            "confidential:confidential_write_action": sorted(_CONFIDENTIAL_WRITE_ACTIONS),
-        }
+        data = {"restricted": sorted(CLASSIFICATION_RESTRICTED_ALLOWED_ROLES)}
+    else:  # classification_denied_actions
+        from agentportcore.engine.domain.value_objects.roles import (
+            CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS,
+        )
+
+        data = {"confidential": sorted(CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS)}
     items = [MatrixEntry(key=k, values=v) for k, v in data.items()]
     return MatrixSnapshotResponse(loaded=False, source="fallback", items=items)
 
@@ -981,44 +983,80 @@ async def update_matrix_risk_gate(
     return _matrix_snapshot("risk_gate")
 
 
-@router.get("/matrix/classification", response_model=MatrixSnapshotResponse)
-async def get_matrix_classification(
+@router.get("/matrix/classification-allowed-roles", response_model=MatrixSnapshotResponse)
+async def get_matrix_classification_allowed_roles(
     _: AppUser = Depends(require_system_action("system:manage")),
 ) -> MatrixSnapshotResponse:
-    """查看矩阵8 (密级 → 约束规则), 展示当前生效配置."""
-    return _matrix_snapshot("classification")
+    """查看矩阵8a (密级 → 允许访问的角色集), 展示当前生效配置."""
+    return _matrix_snapshot("classification_allowed_roles")
 
 
-@router.put("/matrix/classification/{classification}/{rule_type}", response_model=MatrixSnapshotResponse)
-async def update_matrix_classification(
+@router.put(
+    "/matrix/classification-allowed-roles/{classification}", response_model=MatrixSnapshotResponse
+)
+async def update_matrix_classification_allowed_roles(
     classification: str,
-    rule_type: str,
     req: MatrixValuesUpdate,
     user: AppUser = Depends(require_system_action("system:manage")),
 ) -> MatrixSnapshotResponse:
-    """全量替换某 (密级, 规则类型) 的值集合 (写表后热生效)."""
+    """全量替换某密级允许访问的角色集合 (写表后热生效)."""
     from sqlalchemy import delete
 
     from agentportcore.engine.infrastructure.postgres.database import db_manager
-    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationRule
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationAllowedRole
 
     async with db_manager.session() as db:
         await db.execute(
-            delete(AuthzClassificationRule).where(
-                AuthzClassificationRule.classification == classification,
-                AuthzClassificationRule.rule_type == rule_type,
+            delete(AuthzClassificationAllowedRole).where(
+                AuthzClassificationAllowedRole.classification == classification
             )
         )
-        for value in req.values:
-            db.add(
-                AuthzClassificationRule(classification=classification, rule_type=rule_type, value=value)
-            )
+        for role in req.values:
+            db.add(AuthzClassificationAllowedRole(classification=classification, role=role))
         await db.commit()
     logger.info(
-        f"[iam] matrix classification '{classification}:{rule_type}' updated to {req.values} by {user.uid}"
+        f"[iam] matrix classification-allowed-roles '{classification}' updated to {req.values} by {user.uid}"
     )
     await _matrix_publish()
-    return _matrix_snapshot("classification")
+    return _matrix_snapshot("classification_allowed_roles")
+
+
+@router.get("/matrix/classification-denied-actions", response_model=MatrixSnapshotResponse)
+async def get_matrix_classification_denied_actions(
+    _: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """查看矩阵8b (密级 → 禁止的动作集), 展示当前生效配置."""
+    return _matrix_snapshot("classification_denied_actions")
+
+
+@router.put(
+    "/matrix/classification-denied-actions/{classification}", response_model=MatrixSnapshotResponse
+)
+async def update_matrix_classification_denied_actions(
+    classification: str,
+    req: MatrixValuesUpdate,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """全量替换某密级禁止的动作集合 (写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationDeniedAction
+
+    async with db_manager.session() as db:
+        await db.execute(
+            delete(AuthzClassificationDeniedAction).where(
+                AuthzClassificationDeniedAction.classification == classification
+            )
+        )
+        for action in req.values:
+            db.add(AuthzClassificationDeniedAction(classification=classification, action=action))
+        await db.commit()
+    logger.info(
+        f"[iam] matrix classification-denied-actions '{classification}' updated to {req.values} by {user.uid}"
+    )
+    await _matrix_publish()
+    return _matrix_snapshot("classification_denied_actions")
 
 
 @router.delete("/matrix/system-actions/{action}", response_model=MatrixSnapshotResponse)
@@ -1100,37 +1138,67 @@ async def delete_matrix_risk_gate(
 
 
 @router.delete(
-    "/matrix/classification/{classification}/{rule_type}", response_model=MatrixSnapshotResponse
+    "/matrix/classification-allowed-roles/{classification}", response_model=MatrixSnapshotResponse
 )
-async def delete_matrix_classification(
+async def delete_matrix_classification_allowed_roles(
     classification: str,
-    rule_type: str,
     user: AppUser = Depends(require_system_action("system:manage")),
 ) -> MatrixSnapshotResponse:
-    """删除某 (密级, 规则类型) 的约束矩阵行 (键缺失视为无约束, 写表后热生效)."""
+    """删除某密级允许访问角色的矩阵行 (键缺失视为无授权 → 拒绝, 写表后热生效)."""
     from sqlalchemy import delete
 
     from agentportcore.engine.infrastructure.postgres.database import db_manager
-    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationRule
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationAllowedRole
 
     async with db_manager.session() as db:
         res = await db.execute(
-            delete(AuthzClassificationRule).where(
-                AuthzClassificationRule.classification == classification,
-                AuthzClassificationRule.rule_type == rule_type,
+            delete(AuthzClassificationAllowedRole).where(
+                AuthzClassificationAllowedRole.classification == classification
             )
         )
         if getattr(res, "rowcount", 0) == 0:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"密级规则 '{classification}:{rule_type}' 不存在",
+                detail=f"密级 '{classification}' 的允许角色行不存在",
             )
         await db.commit()
     logger.info(
-        f"[iam] matrix classification '{classification}:{rule_type}' deleted by {user.uid}"
+        f"[iam] matrix classification-allowed-roles '{classification}' deleted by {user.uid}"
     )
     await _matrix_publish()
-    return _matrix_snapshot("classification")
+    return _matrix_snapshot("classification_allowed_roles")
+
+
+@router.delete(
+    "/matrix/classification-denied-actions/{classification}", response_model=MatrixSnapshotResponse
+)
+async def delete_matrix_classification_denied_actions(
+    classification: str,
+    user: AppUser = Depends(require_system_action("system:manage")),
+) -> MatrixSnapshotResponse:
+    """删除某密级禁止动作的矩阵行 (键缺失视为无禁止 → 放行, 写表后热生效)."""
+    from sqlalchemy import delete
+
+    from agentportcore.engine.infrastructure.postgres.database import db_manager
+    from agentportcore.engine.infrastructure.postgres.models import AuthzClassificationDeniedAction
+
+    async with db_manager.session() as db:
+        res = await db.execute(
+            delete(AuthzClassificationDeniedAction).where(
+                AuthzClassificationDeniedAction.classification == classification
+            )
+        )
+        if getattr(res, "rowcount", 0) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"密级 '{classification}' 的禁止动作行不存在",
+            )
+        await db.commit()
+    logger.info(
+        f"[iam] matrix classification-denied-actions '{classification}' deleted by {user.uid}"
+    )
+    await _matrix_publish()
+    return _matrix_snapshot("classification_denied_actions")
 
 
 @router.post("/matrix/reload", response_model=dict[str, object])

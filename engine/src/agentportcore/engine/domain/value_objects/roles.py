@@ -136,6 +136,21 @@ RESOURCE_ROLE_PERMISSIONS: dict[str, dict[str, frozenset[str]]] = {
     },
 }
 
+# ── ABAC 收紧门兜底常量 (矩阵7/8 未加载时回退; 表为全量真源) ──
+# 矩阵7: 风险等级 → 被收紧 (禁止) 的动作集
+RISK_GATE_ELEVATED_ACTIONS: Final[frozenset[str]] = frozenset({"delete", "manage", "share"})
+RISK_GATE_HIGH_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"delete", "manage", "share", "sandbox_execute", "write_mcp", "write", "invoke"}
+)
+# 矩阵8a: 密级 → 允许访问的角色集 (restricted 及以上)
+CLASSIFICATION_RESTRICTED_ALLOWED_ROLES: Final[frozenset[str]] = frozenset(
+    {ROLE_SUPER_ADMIN, ROLE_OPS, ROLE_SUPPORT}
+)
+# 矩阵8b: 密级 → 禁止的动作集 (confidential 及以上)
+CLASSIFICATION_CONFIDENTIAL_DENIED_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"write", "delete", "manage", "share", "download"}
+)
+
 
 def role_permissions(resource_type: str, role: str) -> frozenset[str]:
     """resource_type 命中则取该资源矩阵, 否则回退 default; 未知角色返回空集.
