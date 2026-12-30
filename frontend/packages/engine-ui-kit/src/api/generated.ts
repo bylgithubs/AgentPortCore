@@ -3839,6 +3839,246 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/iam/matrix/system-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix System Actions
+         * @description 查看矩阵2 (系统动作 → 允许角色), 展示当前生效配置.
+         */
+        get: operations["get_matrix_system_actions_v1_iam_matrix_system_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/system-actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Matrix System Action
+         * @description 全量替换某系统动作的允许角色集合 (写表后热生效).
+         */
+        put: operations["update_matrix_system_action_v1_iam_matrix_system_actions__action__put"];
+        post?: never;
+        /**
+         * Delete Matrix System Action
+         * @description 删除某系统动作的矩阵行 (键缺失视为无授权, 写表后热生效).
+         */
+        delete: operations["delete_matrix_system_action_v1_iam_matrix_system_actions__action__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/resource-role-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix Resource Role Actions
+         * @description 查看矩阵4 (资源类型 × 角色 → 动作), 展示当前生效配置.
+         */
+        get: operations["get_matrix_resource_role_actions_v1_iam_matrix_resource_role_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/resource-role-actions/{resource_type}/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Matrix Resource Role Action
+         * @description 全量替换某 (资源类型, 角色) 的动作集合 (写表后热生效).
+         */
+        put: operations["update_matrix_resource_role_action_v1_iam_matrix_resource_role_actions__resource_type___role__put"];
+        post?: never;
+        /**
+         * Delete Matrix Resource Role Action
+         * @description 删除某 (资源类型, 角色) 的矩阵行 (键缺失视为无授权, 写表后热生效).
+         */
+        delete: operations["delete_matrix_resource_role_action_v1_iam_matrix_resource_role_actions__resource_type___role__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/risk-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix Risk Gate
+         * @description 查看矩阵7 (风险等级 → 收紧动作集), 展示当前生效配置.
+         */
+        get: operations["get_matrix_risk_gate_v1_iam_matrix_risk_gate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/risk-gate/{risk_level}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Matrix Risk Gate
+         * @description 全量替换某风险等级的收紧动作集合 (写表后热生效).
+         */
+        put: operations["update_matrix_risk_gate_v1_iam_matrix_risk_gate__risk_level__put"];
+        post?: never;
+        /**
+         * Delete Matrix Risk Gate
+         * @description 删除某风险等级的收紧动作矩阵行 (写表后热生效).
+         */
+        delete: operations["delete_matrix_risk_gate_v1_iam_matrix_risk_gate__risk_level__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/classification-allowed-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix Classification Allowed Roles
+         * @description 查看矩阵8a (密级 → 允许访问的角色集), 展示当前生效配置.
+         */
+        get: operations["get_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/classification-allowed-roles/{classification}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Matrix Classification Allowed Roles
+         * @description 全量替换某密级允许访问的角色集合 (写表后热生效).
+         */
+        put: operations["update_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles__classification__put"];
+        post?: never;
+        /**
+         * Delete Matrix Classification Allowed Roles
+         * @description 删除某密级允许访问角色的矩阵行 (键缺失视为无授权 → 拒绝, 写表后热生效).
+         */
+        delete: operations["delete_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles__classification__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/classification-denied-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Matrix Classification Denied Actions
+         * @description 查看矩阵8b (密级 → 禁止的动作集), 展示当前生效配置.
+         */
+        get: operations["get_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/classification-denied-actions/{classification}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Matrix Classification Denied Actions
+         * @description 全量替换某密级禁止的动作集合 (写表后热生效).
+         */
+        put: operations["update_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions__classification__put"];
+        post?: never;
+        /**
+         * Delete Matrix Classification Denied Actions
+         * @description 删除某密级禁止动作的矩阵行 (键缺失视为无禁止 → 放行, 写表后热生效).
+         */
+        delete: operations["delete_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions__classification__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/iam/matrix/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reload Matrix
+         * @description 手动从 DB 重载矩阵缓存并跨实例广播 (迁移后 / 外部直改表后调用).
+         */
+        post: operations["reload_matrix_v1_iam_matrix_reload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memory/status": {
         parameters: {
             query?: never;
@@ -7298,6 +7538,43 @@ export interface components {
              * @default console
              */
             client: string;
+        };
+        /** MatrixEntry */
+        MatrixEntry: {
+            /**
+             * Key
+             * @description 复合键, 如 system:view / tool:owner / elevated / restricted:restricted_allowed_role
+             */
+            key: string;
+            /** Values */
+            values?: string[];
+        };
+        /** MatrixSnapshotResponse */
+        MatrixSnapshotResponse: {
+            /**
+             * Loaded
+             * @description 矩阵缓存是否已从表加载 (false 表示回退代码常量)
+             */
+            loaded: boolean;
+            /**
+             * Source
+             * @description 当前生效配置来源
+             * @enum {string}
+             */
+            source: "table" | "fallback";
+            /** Items */
+            items?: components["schemas"]["MatrixEntry"][];
+        };
+        /**
+         * MatrixValuesUpdate
+         * @description 全量替换某矩阵键对应的值集合.
+         */
+        MatrixValuesUpdate: {
+            /**
+             * Values
+             * @description 该键的完整值集合 (全量替换)
+             */
+            values?: string[];
         };
         /** McpToolSchema */
         McpToolSchema: {
@@ -16441,6 +16718,460 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_system_actions_v1_iam_matrix_system_actions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+        };
+    };
+    update_matrix_system_action_v1_iam_matrix_system_actions__action__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatrixValuesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_matrix_system_action_v1_iam_matrix_system_actions__action__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_resource_role_actions_v1_iam_matrix_resource_role_actions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+        };
+    };
+    update_matrix_resource_role_action_v1_iam_matrix_resource_role_actions__resource_type___role__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resource_type: string;
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatrixValuesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_matrix_resource_role_action_v1_iam_matrix_resource_role_actions__resource_type___role__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resource_type: string;
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_risk_gate_v1_iam_matrix_risk_gate_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+        };
+    };
+    update_matrix_risk_gate_v1_iam_matrix_risk_gate__risk_level__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                risk_level: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatrixValuesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_matrix_risk_gate_v1_iam_matrix_risk_gate__risk_level__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                risk_level: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+        };
+    };
+    update_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles__classification__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                classification: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatrixValuesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_matrix_classification_allowed_roles_v1_iam_matrix_classification_allowed_roles__classification__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                classification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+        };
+    };
+    update_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions__classification__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                classification: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatrixValuesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_matrix_classification_denied_actions_v1_iam_matrix_classification_denied_actions__classification__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                classification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatrixSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reload_matrix_v1_iam_matrix_reload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
