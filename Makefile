@@ -9,6 +9,7 @@
 #    make compose-down     Docker Compose 停止并移除容器（保留数据卷）
 #    make k8s-up           K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker-desktop 自适应）
 #    make k8s-up-ui        K8s 一键部署（额外部署 product-a + frontend）
+#    make k8s-rebuild      K8s 一键部署（强制重建镜像 + product-a + frontend）
 #    make k8s-down         K8s 删除整个 namespace
 #    make test             全量 pytest
 #
@@ -50,7 +51,7 @@ PG_CONTAINER := agentportcore-postgres
 .DEFAULT_GOAL := help
 .PHONY: help init init-backend init-frontend \
   compose-up compose-down compose-down-v compose-status compose-rebuild \
-  k8s-up k8s-up-ui k8s-down k8s-status \
+  k8s-up k8s-up-ui k8s-rebuild k8s-down k8s-status \
   postgres-up postgres-down postgres-nuke migrate \
   backend-api backend-worker backend-producta backend-authz backend-all backend-kill stop \
   mcp-server-start mcp-server-start-http mcp-tools-list \
@@ -121,6 +122,9 @@ k8s-up: ## K8s 一键部署核心引擎 + 可观测性（kubeadm / kind / docker
 
 k8s-up-ui: ## K8s 一键部署（额外部署 product-a + frontend）
 	bash scripts/k8s-deploy.sh --with-ui
+
+k8s-rebuild: ## K8s 一键部署（强制重建应用镜像 + product-a + frontend，代码变更后使用）
+	bash scripts/k8s-deploy.sh --rebuild --with-ui
 
 k8s-down: ## K8s 删除整个 namespace（含所有资源与 PVC 数据）
 	bash scripts/k8s-deploy.sh --down
