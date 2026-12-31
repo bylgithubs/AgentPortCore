@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -59,6 +61,35 @@ async def _push_opa_policy() -> None:
         logger.warning(f"[authz] push OPA policy skipped (opa unavailable): {exc}")
 
 
+async def _retry_provision(
+    label: str,
+    coro_fn: Callable[[], Awaitable[Any]],
+    *,
+    attempts: int,
+    base_delay: float,
+) -> tuple[bool, Any]:
+    """启动期幂等任务退避重试。
+
+    authz 与 SpiceDB/OPA 可能同时启动，单次调用在依赖未就绪时会瞬态失败；
+    若仅捕获并跳过，SpiceDB schema 将永不写入，后续所有 grant 都被拒绝。
+    schema 写入与全量同步均幂等，故重试至成功（或达到上限）是安全的。
+    """
+    last_exc: Exception | None = None
+    for i in range(attempts):
+        try:
+            return True, await coro_fn()
+        except Exception as exc:
+            last_exc = exc
+            delay = min(base_delay * (2 ** i), 10.0)
+            logger.warning(
+                f"[authz] {label} attempt {i + 1}/{attempts} failed: {exc}; "
+                f"retry in {delay:.1f}s"
+            )
+            await asyncio.sleep(delay)
+    logger.error(f"[authz] {label} failed permanently after {attempts} attempts: {last_exc}")
+    return False, None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _authz_service, _service_token
@@ -74,19 +105,23 @@ async def lifespan(app: FastAPI):
         user_resolver=make_pg_user_resolver(),
         default_abac_mode=s.authz_service_abac_mode,
     )
-    try:
-        await _write_schema()
-        await _push_opa_policy()
-        if getattr(s, "authz_service_startup_full_sync", True):
-            try:
-                from .sync import full_sync_to_spicedb
+    schema_ok, _ = await _retry_provision(
+        "write_schema", _write_schema, attempts=10, base_delay=1.0
+    )
+    await _push_opa_policy()
+    if schema_ok and getattr(s, "authz_service_startup_full_sync", True):
+        from .sync import full_sync_to_spicedb
 
-                stats = await full_sync_to_spicedb()
-                logger.info(f"[authz] startup full sync done: {stats}")
-            except Exception as exc:
-                logger.warning(f"[authz] startup full sync failed (non-fatal): {exc}")
-    except Exception as exc:
-        logger.warning(f"[authz] startup provisioning skipped: {exc}")
+        ok, stats = await _retry_provision(
+            "startup_full_sync", full_sync_to_spicedb, attempts=5, base_delay=1.0
+        )
+        if ok and stats is not None:
+            logger.info(f"[authz] startup full sync done: {stats}")
+    if not schema_ok:
+        logger.error(
+            "[authz] SpiceDB schema missing after retries; grants will be rejected "
+            "until POST /v1/admin/schema succeeds"
+        )
     # 权限矩阵动态化: 加载表化矩阵到内存 (失败回退代码常量), 启动跨实例刷新监听,
     # 使 authz-service 侧的 system_action_allowed / abac_risk_gate 与 engine 侧一致.
     try:

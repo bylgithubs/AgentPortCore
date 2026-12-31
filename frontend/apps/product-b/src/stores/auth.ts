@@ -1,11 +1,15 @@
 import { ref, computed } from 'vue'
-import type { AuthUser, AuthResponse, LoginRequest, RegisterRequest } from '@agentportcore/shared-lib'
+import type { AuthUser, AuthResponse, LoginRequest, RegisterRequest, MfaChallengeResponse } from '@agentportcore/shared-lib'
 import { authApi, setAccessToken, clearAuth, getAccessToken, getCachedUser, setCachedUser } from '@agentportcore/shared-lib'
 
 const user = ref<AuthUser | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 let cacheRestored = false
+
+function isMfaChallenge(resp: AuthResponse | MfaChallengeResponse): resp is MfaChallengeResponse {
+  return (resp as MfaChallengeResponse).mfa_required === true
+}
 
 export function useAuthStore() {
   if (!cacheRestored) {
@@ -23,6 +27,9 @@ export function useAuthStore() {
     error.value = null
     try {
       const resp = await authApi.login(req)
+      if (isMfaChallenge(resp)) {
+        throw new Error('该账号已开启二次验证，请通过管理控制台完成登录')
+      }
       user.value = resp.user
       setAccessToken(resp.access_token)
       setCachedUser(resp.user)
